@@ -9,7 +9,7 @@ import type { HealthReport, HealthResult, ProbeContext } from './shared.ts';
 // exists — delegations needs `delegation`, memory_outage needs
 // `memory`, and the telegram channel tables need the boot-pinned
 // `telegram.enabled` (startBot, which creates them, is gated on it).
-function expectedTables(config: Config | undefined): string[] {
+export function expectedTables(config: Config | undefined): string[] {
 	const boot = [
 		"projects",
 		"notes",
@@ -45,6 +45,43 @@ function expectedTables(config: Config | undefined): string[] {
 		"wake_events",
 		"skill_sources",
 		"cache_pruning_suspensions",
+		"action_requests",
+		"agent_children",
+		"app_roll_highwater",
+		"app_rolls",
+		"asks",
+		"boot_notices",
+		"bot_chats",
+		"bot_proposals",
+		"bots",
+		"chat_note_pin_deliveries",
+		"chat_note_pins",
+		"claude_sessions",
+		"compactions",
+		"conversations",
+		"dm_roll_highwater",
+		"dm_rolls",
+		"events",
+		"handover_calls",
+		"handover_chains",
+		"journal_opens",
+		"last_turn_tools",
+		"mailbox_watches",
+		"memory_recall_state",
+		"note_edits",
+		"posts",
+		"program_run_alerts",
+		"program_runs",
+		"project_retirements",
+		"prompt_snapshots",
+		"public_grants",
+		"repeating_reminders",
+		"reply_ratings",
+		"smtp_outbox",
+		"source_records",
+		"task_secret_requests",
+		"telegram_deliveries",
+		"watches",
 	];
 	if (config?.telegram.enabled) boot.push("tg_inbox", "tg_inbox_archives", "guest_dedup");
 	if (config?.delegation !== undefined) boot.push("delegations");

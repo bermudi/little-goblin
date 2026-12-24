@@ -20,18 +20,9 @@ import { paths } from "../home-layout.ts";
 import { serveAppDist } from "../http/app-dist.ts";
 import { CACHE_CONTRACT_REVIEWED_AT } from "../agent/cache-contracts.ts";
 import { openStore } from "../conversation.ts";
-import { openDelegations } from "../delegations.ts";
-import { openOutbox } from "../mail-outbox.ts";
-import { openPrograms } from "../programs.ts";
-import { openSandboxes } from "../sandboxes.ts";
-import { openGuestStore } from "../tg/guest.ts";
-import { openTelegramInbox } from "../tg/inbox.ts";
-import { openPings } from "../tg/pings.ts";
-import { openCacheObservation } from "../cache-observation.ts";
-import { SkillSources } from "../skill-provenance.ts";
-import { openTurnJournal } from "../turn-journal.ts";
 import { checkAppAssets } from "./app-assets.ts";
 import { runHealth } from "./mod.ts";
+import { expectedTables } from "./sqlite.ts";
 import {
 	healthReportSchema,
 	healthResultSchema,
@@ -828,22 +819,13 @@ describe("read-only WAL-aware SQL worker", () => {
 });
 
 describe("delegation host, subsystem tables and configured sandbox", () => {
-	// openStore plus the unconditional open* calls = the boot table set.
-	function bootSchema(path: string): { close(): void } {
+	const gatedTables = ["tg_inbox", "tg_inbox_archives", "guest_dedup", "delegations", "memory_outage"];
+	function bootSchema(path: string, gated = gatedTables): { close(): void } {
 		const store = openStore(path);
-		const extras = [openPrograms(path), openOutbox(path), openSandboxes(path)];
-		openCacheObservation(store.db);
-		openPings(store.db);
-		openTelegramInbox(store.db);
-		openGuestStore(store.db);
-		openTurnJournal(store.db);
-		new SkillSources(store.db);
-		return {
-			close() {
-				for (const extra of extras) extra.close();
-				store.close();
-			},
-		};
+		for (const table of [...expectedTables(undefined), ...gated]) {
+			store.db.run(`CREATE TABLE IF NOT EXISTS ${table} (stub)`);
+		}
+		return store;
 	}
 	test("missing boot-created subsystem tables warn by name; a full boot schema passes", async () => {
 		const f = fixture();
@@ -890,12 +872,10 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		expect(gated.detail).toContain("delegations");
 		partial.close();
 		const complete = bootSchema(path);
-		const delegations = openDelegations(path);
 		try {
 			const full = await runHealth({ ...f.options, phase: "installed" });
 			expect(finding(full, "sqlite.subsystems").status).toBe("pass");
 		} finally {
-			delegations.close();
 			complete.close();
 		}
 	});
@@ -904,10 +884,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		installLayout(f.home);
 		assets(f.checkout);
 		const path = join(f.home, "state/goblin.sqlite");
-		const boot = bootSchema(path);
-		const delegations = openDelegations(path);
-		boot.close();
-		delegations.close();
+		bootSchema(path).close();
 		const db = new Database(path);
 		try {
 			db.run("DROP TABLE wake_events");
@@ -930,21 +907,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		installLayout(f.home);
 		assets(f.checkout);
 		const path = join(f.home, "state/goblin.sqlite");
-		const bootSansTelegram = (): { close(): void } => {
-			const store = openStore(path);
-			const extras = [openPrograms(path), openOutbox(path), openSandboxes(path)];
-			openCacheObservation(store.db);
-			openPings(store.db);
-			openTurnJournal(store.db);
-				new SkillSources(store.db);
-			return {
-				close() {
-					for (const extra of extras) extra.close();
-					store.close();
-				},
-			};
-		};
-		const partial = bootSansTelegram();
+		const partial = bootSchema(path, []);
 		writeFileSync(
 			join(f.home, "goblin.json5"),
 			JSON.stringify({ ...f.config, operators: [], telegram: { enabled: false } }),

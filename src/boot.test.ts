@@ -6,8 +6,11 @@
 
 import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
-import { mkdirSync } from "node:fs";
+import { Database } from "bun:sqlite";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parseConfigFile } from "./config.ts";
+import { expectedTables } from "./health/sqlite.ts";
 import { setLogFile } from "./log.ts";
 import { openOutbox } from "./mail-outbox.ts";
 import { openPrograms } from "./programs.ts";
@@ -566,3 +569,33 @@ describe("deferred telegram boot", () => {
 		T,
 	);
 });
+
+test(
+	"the doctor expects every table a boot creates",
+	async () => {
+		const tg = fakeTelegram({ getMe: "ok", getUpdates: "hold" });
+		const child = bootChild({ baseDir: tmpDir(), telegram: { enabled: true, apiRoot: tg.apiRoot } });
+		try {
+			await child.waitLog("http listening");
+			await tg.waitMethod("getUpdates");
+			const db = new Database(join(child.home, "state/goblin.sqlite"), { readonly: true });
+			const tables = db
+				.query<{ name: string }, []>(
+					`SELECT name FROM sqlite_master AS t WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+					 AND NOT EXISTS (SELECT 1 FROM sqlite_master AS v WHERE v.sql LIKE 'CREATE VIRTUAL TABLE%'
+					 AND t.name != v.name AND t.name LIKE v.name || '!_%' ESCAPE '!')`,
+				)
+				.all()
+				.map((row) => row.name);
+			db.close();
+			const expected = expectedTables(parseConfigFile(readFileSync(join(child.home, "goblin.json5"), "utf8")));
+			const onDemand = ["guest_refusals", "tg_dm_navigation", "tg_dm_navigation_updates"];
+			expect(tables.filter((name) => !expected.includes(name) && !onDemand.includes(name))).toEqual([]);
+			expect(expected.filter((name) => !tables.includes(name) && !name.includes("_fts"))).toEqual([]);
+		} finally {
+			await child.stop();
+			tg.stop();
+		}
+	},
+	T,
+);

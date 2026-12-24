@@ -124,6 +124,7 @@ function fakeEngine(opts?: {
 	execGate?: Promise<void>;
 	existingDirs?: Set<string>;
 	rootDirs?: Set<string>;
+	windows?: Array<{ pid: number; app_name: string; z_index: number }>;
 }) {
 	const containers = new Map<string, FakeContainer>();
 	let boot = 0;
@@ -154,7 +155,12 @@ function fakeEngine(opts?: {
 		// exits 0 with nonempty bytes.
 		truncatedRead: false,
 		cappedRead: false,
+		emptyRead: false,
+		failRead: false,
+		ignoreNetworkToggle: false,
+		failExec: undefined as ((args: string[]) => boolean) | undefined,
 	};
+	const cuaInputs: unknown[] = [];
 
 	const runner = async (args: string[]) => {
 		calls.push([...args]);
@@ -197,6 +203,7 @@ function fakeEngine(opts?: {
 			return { code: 0, stdout: args.at(-1)! + "\n", stderr: "" };
 		}
 		if (cmd === "network" && sub === "connect") {
+			if (flags.ignoreNetworkToggle) return { code: 0, stdout: "", stderr: "" };
 			containers.get(args[3]!)?.networks.add(args[2]!);
 			return { code: 0, stdout: "", stderr: "" };
 		}
@@ -204,7 +211,7 @@ function fakeEngine(opts?: {
 			if (flags.failDisconnect) {
 				return { code: 1, stdout: "", stderr: "Error: disconnect refused" };
 			}
-			containers.get(args[3]!)?.networks.delete(args[2]!);
+			if (!flags.ignoreNetworkToggle) containers.get(args[3]!)?.networks.delete(args[2]!);
 			return { code: 0, stdout: "", stderr: "" };
 		}
 		if (cmd === "image" && sub === "exists") {
@@ -253,6 +260,9 @@ function fakeEngine(opts?: {
 
 	const execRunner = async (args: string[], execOpts: PodmanExecOpts): Promise<BoundedProc> => {
 		execCalls.push([...args]);
+		if (flags.failExec?.(args) === true) {
+			return { stdout: "", stderr: "Error: refused in the guest", exitCode: 1, timedOut: false, killed: false, truncated: false };
+		}
 		// The cpIn pre-check probe — the arg after the "pre" marker is
 		// the guest path.
 		const marker = args.indexOf("pre");
@@ -364,28 +374,6 @@ function fakeEngine(opts?: {
 				truncated: false,
 			};
 		}
-		if (args.includes("list_windows")) {
-			return {
-				stdout: JSON.stringify({
-					windows: [{ pid: 100, app_name: "Chromium", title: "w", z_index: 5 }],
-				}),
-				stderr: "",
-				exitCode: 0,
-				timedOut: false,
-				killed: false,
-				truncated: false,
-			};
-		}
-		if (args.includes("get_window_state")) {
-			return {
-				stdout: JSON.stringify({ elements: [{ role: "button", label: "b" }] }),
-				stderr: "",
-				exitCode: 0,
-				timedOut: false,
-				killed: false,
-				truncated: false,
-			};
-		}
 		if (opts?.execGate !== undefined) await opts.execGate;
 		if (opts?.failCua === true || opts?.failCuaStdout !== undefined || opts?.failCuaTimeout === true) {
 			return {
@@ -413,9 +401,9 @@ function fakeEngine(opts?: {
 	): Promise<BoundedProcBytes> => {
 		frame += 1;
 		return {
-			stdout: opts?.varyFrames === true ? new Uint8Array([...PNG, frame & 0xff]) : PNG,
+			stdout: flags.emptyRead ? new Uint8Array() : opts?.varyFrames === true ? new Uint8Array([...PNG, frame & 0xff]) : PNG,
 			stderr: "",
-			exitCode: 0,
+			exitCode: flags.failRead ? 1 : 0,
 			timedOut: false,
 			killed: false,
 			truncated: flags.truncatedRead,
@@ -431,7 +419,12 @@ function fakeEngine(opts?: {
 		let input = "";
 		const finish = () => {
 			const failed = opts?.failCua === true || opts?.failCuaStdout !== undefined;
-			controller?.enqueue(new TextEncoder().encode(failed ? (opts?.failCuaStdout ?? "") : JSON.stringify({ status: "done", effect: "unverifiable" })));
+			const reply = args.includes("list_windows")
+				? { windows: opts?.windows ?? [{ pid: 100, app_name: "Chromium", z_index: 5 }] }
+				: args.includes("get_window_state")
+					? { elements: [{ role: "button", label: "b" }] }
+					: { status: "done", effect: "unverifiable" };
+			controller?.enqueue(new TextEncoder().encode(failed ? (opts?.failCuaStdout ?? "") : JSON.stringify(reply)));
 			controller?.close();
 			exit.resolve({ exitCode: failed ? 1 : 0, stderr: opts?.failCuaStdout !== undefined ? "" : failed ? "driver exploded" : "" });
 		};
@@ -447,6 +440,7 @@ function fakeEngine(opts?: {
 			},
 			endInput() {
 				expect(JSON.parse(input)).toHaveProperty("session");
+				cuaInputs.push(JSON.parse(input));
 				if (opts?.stallCuaExitAfterStdout) {
 					controller?.close();
 				} else if (opts?.failCuaTimeout) {
@@ -471,6 +465,7 @@ function fakeEngine(opts?: {
 		calls,
 		execCalls,
 		streamCalls,
+		cuaInputs,
 		flags,
 	};
 }
@@ -2043,6 +2038,23 @@ describe("operator control and the live view", () => {
 		);
 	});
 
+	test.each([
+		["is handed back", async (desktops: Desktops, _store: ReturnType<typeof openDesktops>, name: string) => desktops.release(name, OPERATOR)],
+		["runs out", async (_desktops: Desktops, store: ReturnType<typeof openDesktops>, name: string) => store.put({ ...store.get(name)!, leaseExpiresAt: 1 })],
+	])("a frame taken while the operator drove cannot be acted on once control %s", async (_how, end) => {
+		const engine = fakeEngine({ varyFrames: true });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.takeControl(name);
+		const during = await desktops.screenshot(name);
+
+		await end(desktops, store, name);
+		await desktops.claim(name, CHILD);
+
+		await expect(desktops.act(name, CHILD, during.id, CLICK)).rejects.toThrow(/stale/);
+		const after = await desktops.screenshot(name);
+		await desktops.act(name, CHILD, after.id, CLICK);
+	});
+
 	test("takeControl calls liftLock before taking the lease, and a liftLock failure does not block it", async () => {
 		const engine = fakeEngine();
 		const calls: string[] = [];
@@ -2118,5 +2130,292 @@ describe("operator control and the live view", () => {
 
 		await desktops.release(name, OPERATOR);
 		await expect(desktops.openLiveView(name, "control")).rejects.toThrow(/take control first/);
+	});
+});
+
+describe("desktop pool keeps what it was asked", () => {
+	const CHILD: LeaseHolder = { kind: "conversation", id: "app/child" };
+	const OPERATOR: LeaseHolder = { kind: "operator" };
+	const ours = (name: string) => ({ "goblin.desktop": "1", "goblin.desktop.name": name });
+	const container = containerNameForDesktop("d1");
+	const runArgs = (engine: ReturnType<typeof fakeEngine>) => engine.calls.find((c) => c[0] === "run")!;
+
+	test("allocate runs the asked image under the configured limits and refuses a name already taken", async () => {
+		const engine = fakeEngine();
+		const { desktops } = rig(engine, { image: "localhost/other:1", memory: "3g", cpus: 3, pids: 333 });
+
+		await desktops.allocate("d1", { image: IMAGE });
+
+		const run = runArgs(engine);
+		expect(run).toContain(IMAGE);
+		expect(run).not.toContain("localhost/other:1");
+		for (const [flag, value] of [["--memory", "3g"], ["--cpus", "3"], ["--pids-limit", "333"]]) {
+			expect(run[run.indexOf(flag!) + 1]).toBe(value!);
+		}
+		await expect(desktops.allocate("d1")).rejects.toThrow(/already exists/);
+	});
+
+	test("an adopted container keeps the network state it had", async () => {
+		const engine = fakeEngine({ containers: [{ name: container, labels: ours("d1"), networks: [NETWORK] }] });
+		const { desktops } = rig(engine);
+
+		const { row } = await desktops.allocate("d1");
+
+		expect(row.network).toBe(true);
+		expect(engine.containers.get(container)!.networks.has(NETWORK)).toBe(true);
+	});
+
+	test("a container labelled as a different desktop is left alone", async () => {
+		const engine = fakeEngine({ containers: [{ name: container, labels: ours("d2") }] });
+		const { desktops } = rig(engine);
+
+		await expect(desktops.allocate("d1")).rejects.toThrow(/not a goblin desktop/);
+		await expect(desktops.destroy("d1", RUN_A)).rejects.toThrow(/not a goblin desktop/);
+
+		expect(engine.containers.has(container)).toBe(true);
+	});
+
+	test("destroying a name that is neither a row nor a container is a refusal", async () => {
+		const { desktops } = rig(fakeEngine());
+
+		await expect(desktops.destroy("d1", RUN_A)).rejects.toThrow(/no desktop named d1/);
+	});
+
+	test("a refusing claim guard leaves the desktop unclaimed", async () => {
+		const engine = fakeEngine();
+		const store = openDesktops(tmpdb());
+		const desktops = makeDesktops({
+			podman: engine.podman,
+			store,
+			config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE }),
+			shotsRoot: mkdtempSync(join(tmpdir(), "goblin-desk-shots-")),
+			networkName: NETWORK,
+			claimGuard: async () => {
+				throw new Error("a sign-in is using this desktop");
+			},
+		});
+		await desktops.allocate("d1");
+
+		await expect(desktops.claim("d1", CHILD)).rejects.toThrow(/a sign-in is using this desktop/);
+
+		expect(store.get("d1")!.leaseKind).toBeNull();
+	});
+
+	test("only the holder can hand a desktop off, and the new holder gets a full lease", async () => {
+		const { desktops, store, name } = await fresh(fakeEngine());
+		await desktops.claim(name, RUN_A);
+		store.put({ ...store.get(name)!, leaseExpiresAt: Date.now() + 1000 });
+
+		await expect(desktops.handoff(name, RUN_B, CHILD)).rejects.toThrow(/does not hold it/);
+		await desktops.handoff(name, RUN_A, RUN_B);
+
+		expect(store.get(name)!.leaseId).toBe("b");
+		expect(store.get(name)!.leaseExpiresAt!).toBeGreaterThan(Date.now() + 60_000);
+	});
+
+	test("a reservation can be taken back", async () => {
+		const { desktops, store, name } = await fresh(fakeEngine());
+
+		await desktops.reserve(name, true);
+		expect(store.get(name)!.reserved).toBe(true);
+		await desktops.reserve(name, false);
+
+		expect(store.get(name)!.reserved).toBe(false);
+	});
+
+	test("an action renews the lease it rides on", async () => {
+		const { desktops, store, name } = await fresh(fakeEngine({ varyFrames: true }));
+		await desktops.claim(name, CHILD);
+		const shot = await desktops.screenshot(name);
+		store.put({ ...store.get(name)!, leaseExpiresAt: Date.now() + 1000 });
+
+		await desktops.act(name, CHILD, shot.id, CLICK);
+
+		expect(store.get(name)!.leaseExpiresAt!).toBeGreaterThan(Date.now() + 60_000);
+	});
+
+	test("key order does not let the same action run twice on an unchanged screen", async () => {
+		const { desktops, name } = await fresh(fakeEngine());
+		await desktops.claim(name, CHILD);
+		const first = await desktops.inspect(name);
+		await desktops.act(name, CHILD, first.id, { kind: "cua", tool: "click", args: { pid: 100, x: 1 } });
+		const second = await desktops.inspect(name);
+
+		await expect(
+			desktops.act(name, CHILD, second.id, { kind: "cua", tool: "click", args: { x: 1, pid: 100 } }),
+		).rejects.toThrow(/identical action/);
+	});
+
+	test("typed input goes to the foreground window unless the caller says otherwise", async () => {
+		const engine = fakeEngine({ varyFrames: true });
+		const { desktops, name } = await fresh(engine);
+		await desktops.claim(name, CHILD);
+		const first = await desktops.screenshot(name);
+		await desktops.act(name, CHILD, first.id, CLICK);
+		const second = await desktops.screenshot(name);
+		await desktops.act(name, CHILD, second.id, {
+			kind: "cua",
+			tool: "type_text",
+			args: { pid: 100, text: "héllo 👋", delivery_mode: "background" },
+		});
+
+		expect(engine.cuaInputs).toEqual([
+			expect.objectContaining({ delivery_mode: "foreground" }),
+			expect.objectContaining({ delivery_mode: "background", text: "héllo 👋" }),
+		]);
+	});
+
+	test.each([
+		["the topmost app window, not the panel above it", [
+			{ pid: 1, app_name: "xfce4-panel", z_index: 99 },
+			{ pid: 2, app_name: "Terminal", z_index: 3 },
+			{ pid: 3, app_name: "Chromium", z_index: 7 },
+			{ pid: 4, app_name: "xfdesktop", z_index: 1 },
+		], 3],
+		["the desktop itself when no app is open", [
+			{ pid: 4, app_name: "xfdesktop", z_index: 1 },
+			{ pid: 1, app_name: "xfce4-panel", z_index: 9 },
+		], 1],
+	])("inspect reads %s", async (_what, windows, pid) => {
+		const engine = fakeEngine({ windows });
+		const { desktops, name } = await fresh(engine);
+
+		await desktops.inspect(name);
+		await desktops.inspect(name, { pid: 42, windowId: 7 });
+
+		expect(engine.cuaInputs.at(-3)).toEqual({ session: name });
+		expect(engine.cuaInputs.at(-2)).toEqual({ session: name, pid });
+		expect(engine.cuaInputs.at(-1)).toEqual({ session: name, pid: 42, window_id: 7 });
+	});
+
+	test.each([
+		["the camera fails", (engine: ReturnType<typeof fakeEngine>) => (engine.flags.failExec = (args) => args.includes("scrot"))],
+		["the frame reads back empty", (engine: ReturnType<typeof fakeEngine>) => (engine.flags.emptyRead = true)],
+	])("no observation is minted when %s", async (_what, arm) => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		arm(engine);
+
+		await expect(desktops.screenshot(name)).rejects.toThrow(DesktopError);
+
+		expect(store.get(name)!.lastObsId).toBeNull();
+		expect(store.get(name)!.shotSeq).toBe(0);
+	});
+
+	test.each([
+		["the folder cannot be made", (args: string[]) => args.includes("mkdir") && args.includes("/home/desk/in")],
+		["the written file is not a plain file", (args: string[]) => args.includes("post")],
+	])("an import reports failure when %s", async (_what, fails) => {
+		const engine = fakeEngine();
+		const { desktops, name } = await fresh(engine);
+		engine.flags.failExec = fails;
+
+		await expect(desktops.cpIn(name, "/tmp/a", "/home/desk/in/a.txt")).rejects.toThrow(DesktopError);
+	});
+
+	test.each([
+		["the path is not a regular file", (engine: ReturnType<typeof fakeEngine>) => (engine.flags.failExec = (args) => args.includes("desk-check")), /not a regular file/],
+		["the file is cut off", (engine: ReturnType<typeof fakeEngine>) => (engine.flags.truncatedRead = true), /cap/],
+		["the read fails", (engine: ReturnType<typeof fakeEngine>) => (engine.flags.failRead = true), /could not read/],
+	])("an export returns no bytes when %s", async (_what, arm, message) => {
+		const engine = fakeEngine();
+		const { desktops, name } = await fresh(engine);
+		arm(engine);
+
+		await expect(desktops.catFile(name, "/home/desk/a.txt")).rejects.toThrow(message);
+	});
+
+	test("a network toggle the engine did not apply is never reported as done", async () => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		engine.flags.ignoreNetworkToggle = true;
+
+		await expect(desktops.setNetwork(name, true)).rejects.toThrow(/would not confirm network connect/);
+		expect(store.get(name)!.network).toBe(false);
+
+		engine.containers.get(container)!.networks.add(NETWORK);
+		await expect(desktops.setNetwork(name, false)).rejects.toThrow(/would not confirm network off/);
+		expect(engine.containers.has(container)).toBe(false);
+		expect(store.get(name)!.network).toBe(false);
+	});
+
+	test("a restart takes a network the engine brought back off again", async () => {
+		const engine = fakeEngine();
+		const { desktops, name } = await fresh(engine);
+		const guest = engine.containers.get(container)!;
+		guest.running = false;
+		guest.networks.add(NETWORK);
+
+		await desktops.claim(name, CHILD);
+
+		expect(guest.running).toBe(true);
+		expect(guest.networks.has(NETWORK)).toBe(false);
+	});
+
+	test("an operation queued behind a finished one still holds the desktop", async () => {
+		const gate = Promise.withResolvers<void>();
+		const engine = fakeEngine({ execGate: gate.promise, varyFrames: true });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, CHILD);
+		const shot = await desktops.screenshot(name);
+		const first = desktops.reserve(name, true);
+		const acting = desktops.act(name, CHILD, shot.id, CLICK);
+		await first;
+		await waitFor("the act parked in the guest", () => engine.cuaInputs.length === 1);
+
+		let taken = false;
+		const taking = desktops.takeControl(name).then(() => {
+			taken = true;
+		});
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(taken).toBe(false);
+		expect(store.get(name)!.leaseKind).toBe("conversation");
+
+		gate.resolve();
+		await acting;
+		await taking;
+		expect(store.get(name)!.leaseKind).toBe("operator");
+	});
+
+	test("idle desktops keep being reaped call after call, frames pruned, the caller spared", async () => {
+		const engine = fakeEngine();
+		const { desktops, store, shotsRoot } = rig(engine, { idleHours: 1, max: 4 });
+		await desktops.allocate("caller");
+		const age = (name: string) => store.put({ ...store.get(name)!, lastUsedAt: 1 });
+		const shots = join(shotsRoot, "old", "shots");
+		await desktops.allocate("old");
+		mkdirSync(shots, { recursive: true });
+		for (let i = 0; i < 205; i++) writeFileSync(join(shots, `${i}.png`), "x");
+		age("old");
+		age("caller");
+
+		await desktops.claim("caller", CHILD);
+		await waitFor("the idle desktop to be reaped", () => store.get("old") === null && readdirSync(shots).length === 200);
+		expect(store.get("caller")).not.toBeNull();
+
+		await desktops.allocate("older");
+		age("older");
+		await desktops.release("caller", CHILD);
+
+		await waitFor("the second idle desktop to be reaped", () => store.get("older") === null);
+	});
+
+	test("a store written before boot generations still opens and remembers them", () => {
+		const path = tmpdb();
+		const old = new Database(path);
+		old.run(`CREATE TABLE desktops (name TEXT PRIMARY KEY, container TEXT NOT NULL, image TEXT NOT NULL,
+			network INTEGER NOT NULL, reserved INTEGER NOT NULL DEFAULT 0, lease_kind TEXT, lease_id TEXT,
+			lease_expires_at INTEGER, last_obs_id TEXT, last_obs_used INTEGER NOT NULL DEFAULT 0, last_obs_hash TEXT,
+			last_act_sig TEXT, last_act_frame_hash TEXT, shot_seq INTEGER NOT NULL DEFAULT 0,
+			created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)`);
+		old.run("INSERT INTO desktops (name, container, image, network, created_at, last_used_at) VALUES ('d1', 'c', 'i', 0, 1, 1)");
+		old.close();
+
+		const store = openDesktops(path);
+		expect(store.get("d1")!.bootGen).toBeNull();
+		store.put({ ...store.get("d1")!, bootGen: "boot-9" });
+
+		expect(store.get("d1")!.bootGen).toBe("boot-9");
+		store.close();
 	});
 });

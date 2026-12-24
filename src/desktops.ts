@@ -362,6 +362,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						: leaseHeldBy(row, holder, now)
 							? "renew"
 							: "expired-claim";
+				if (row.leaseKind === "operator" && holder.kind !== "operator") row.lastObsUsed = true;
 				row.leaseKind = holder.kind;
 				row.leaseId = holderId(holder);
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
@@ -397,6 +398,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 				}
+				if (holder.kind === "operator") row.lastObsUsed = true;
 				row.leaseKind = null;
 				row.leaseId = null;
 				row.leaseExpiresAt = null;

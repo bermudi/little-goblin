@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -10,6 +10,7 @@ import { makeTaskPass } from "../task-pass.ts";
 import { deferred, waitUntil } from "../testkit.ts";
 import { fakeTaskShare, prepareFakeTaskPass } from "../testkit/prepare-fake-task-pass.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
+import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 import type { AppAttentionResponse } from "./app-wire.ts";
 
@@ -325,4 +326,27 @@ test("stopping a chat during a Pass write does not restart it; real Proton Pass 
 		release.resolve();
 		await app.close();
 	}
+});
+
+test("a key form from another chat, or a blank or oversized key, stores nothing", async () => {
+	let submitted = 0;
+	let status: "open" | "other-chat" = "open";
+	const owner = {
+		status: () => status,
+		submit: async () => {
+			submitted++;
+			return "saved";
+		},
+		dismiss: () => "dismissed",
+		attention: () => [],
+	} as unknown as Parameters<typeof handleTaskSecretRoute>[2];
+	const send = (body: unknown) => {
+		const url = new URL(`http://x/api/app/task-secrets/${randomUUID()}?conversationId=app/weather`);
+		return handleTaskSecretRoute(new Request(url.href, post(body)), url, owner);
+	};
+	expect((await send({ action: "submit", value: "   " }))?.status).toBe(422);
+	expect((await send({ action: "submit", value: "k".repeat(40_000) }))?.status).toBe(413);
+	status = "other-chat";
+	expect((await send({ action: "submit", value: "fake-key" }))?.status).toBe(403);
+	expect(submitted).toBe(0);
 });

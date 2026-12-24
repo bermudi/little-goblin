@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { SendResult } from "web-push";
 import { z } from "zod";
 import { APP_PUSH_VAPID, openAppPush } from "./app-push.ts";
+import type { AppPush } from "./app-push.ts";
 import { openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
 import { EMPTY_ANSWER_TEXT } from "./turn/empty-answer.ts";
@@ -261,6 +262,76 @@ describe("app push owner", () => {
 		expect(sends).toBe(1);
 	});
 
+	const second = { ...SUBSCRIPTION, endpoint: "https://push.example.test/registrations/endpoint-2" };
+
+	test("every failed turn rings, even two in a row in one chat", async () => {
+		const bodies: string[] = [];
+		const { store, push } = fixture({
+			send: (_subscription, payload) => {
+				bodies.push(payloadSchema.parse(JSON.parse(payload)).body);
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "error", message: "provider down" });
+		await push.notifyDone(conv, { kind: "error", message: "provider down" });
+		expect(bodies).toEqual(["A background turn failed", "A background turn failed"]);
+	});
+
+	test("a gone endpoint does not stop the other devices from ringing", async () => {
+		const calls: string[] = [];
+		const { store, push } = fixture({
+			send: (subscription) => {
+				calls.push(subscription.endpoint);
+				return subscription.endpoint === SUBSCRIPTION.endpoint
+					? Promise.reject(Object.assign(new Error("gone"), { statusCode: 404 }))
+					: Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		await push.register(second, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(calls.sort()).toEqual([SUBSCRIPTION.endpoint, second.endpoint]);
+		expect((await push.status()).subscriptions).toHaveLength(1);
+	});
+
+	test("a device removed while earlier devices are being rung is not rung", async () => {
+		const calls: string[] = [];
+		const { store, push } = fixture({
+			send: (subscription) => {
+				calls.push(subscription.endpoint);
+				push.unregister(subscription.endpoint === SUBSCRIPTION.endpoint ? second.endpoint : SUBSCRIPTION.endpoint);
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		await push.register(second, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(calls).toHaveLength(1);
+	});
+
+	test("an old empty-answer notice does not relabel a later reply", async () => {
+		const bodies: string[] = [];
+		const { store, push } = fixture({
+			send: (_subscription, payload) => {
+				bodies.push(payloadSchema.parse(JSON.parse(payload)).body);
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		store.append(conv.id, [
+			{ id: "n1", role: "system", parts: [{ type: "text", text: EMPTY_ANSWER_TEXT }], metadata: { goblinNotice: "empty-answer" } },
+		]);
+		store.append(conv.id, [{ id: "u2", role: "user", parts: [{ type: "text", text: "again" }] }]);
+		store.append(conv.id, [{ id: "a2", role: "assistant", parts: [{ type: "text", text: "here" }] }]);
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(bodies).toEqual(["A background turn finished"]);
+	});
+
 	test("a turn that saved no reply still rings, and says the model returned nothing", async () => {
 		const bodies: string[] = [];
 		const { store, push } = fixture({
@@ -365,5 +436,59 @@ test("a foreground-orphaned reply pushes 'Your reply is ready'", async () => {
 		title: "goblin",
 		body: "Your reply is ready",
 		url: "/app/c/push-room",
+	});
+});
+
+describe("app push to Android", () => {
+	const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
+	const otherInstallation = "1e8a2a7d-3b0c-4e7e-9a53-6d0b6c1f9a11";
+
+	function android(during: (push: AppPush) => void = () => {}) {
+		const { store } = openTestStore("goblin-push-android-");
+		const sent: { installationId: string; token: string | null }[] = [];
+		const push: AppPush = openAppPush(store.db, {
+			auth: { has: () => false, resolve: () => Promise.reject(new Error("none")) },
+			store,
+			subject: () => "mailto:goblin@example.test",
+			android: {
+				configured: () => true,
+				send: (currentToken, message) => {
+					during(push);
+					sent.push({ installationId: message.installationId, token: currentToken() });
+					return Promise.resolve("sent");
+				},
+			},
+		});
+		return { store, push, sent };
+	}
+
+	test("a delivered Android push that could not be recorded does not ring again", async () => {
+		const { store, push, sent } = android();
+		const conv = seedReply(store);
+		push.registerAndroid({ installationId, token: "token-1" });
+		store.db.run(
+			"CREATE TRIGGER no_marks BEFORE INSERT ON app_android_push_deliveries BEGIN SELECT RAISE(ABORT, 'disk full'); END",
+		);
+		const done: TurnDone = { kind: "completed" };
+		await push.notifyDone(conv, done);
+		await push.notifyDone(conv, done);
+		expect(sent).toHaveLength(1);
+	});
+
+	test("a phone that unregisters while its push is being prepared has no token to send to", async () => {
+		const { store, push, sent } = android((push) => push.unregisterAndroid(installationId));
+		const conv = seedReply(store);
+		push.registerAndroid({ installationId, token: "token-1" });
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(sent).toEqual([{ installationId, token: null }]);
+	});
+
+	test("a reinstalled app replaces its old entry, so one phone rings once", async () => {
+		const { store, push, sent } = android();
+		const conv = seedReply(store);
+		push.registerAndroid({ installationId, token: "token-1" });
+		push.registerAndroid({ installationId: otherInstallation, token: "token-1" });
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(sent).toEqual([{ installationId: otherInstallation, token: "token-1" }]);
 	});
 });

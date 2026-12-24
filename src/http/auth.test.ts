@@ -31,6 +31,15 @@ describe("initData validation", () => {
 		expect(validateInitData(data, TOKEN, allowed)).toEqual({ ok: true, user: { id: 42 } });
 	});
 
+	test("Telegram may send the fields in any order", () => {
+		const signed = new URLSearchParams(
+			makeInitData({ user: JSON.stringify({ id: 42 }), query_id: "q", auth_date: fresh() }),
+		);
+		const descending = [...signed.entries()].sort(([a], [b]) => b.localeCompare(a));
+		const shuffled = new URLSearchParams(descending).toString();
+		expect(validateInitData(shuffled, TOKEN, allowed)).toEqual({ ok: true, user: { id: 42 } });
+	});
+
 	test("missing hash is refused as no-hash", () => {
 		const params = new URLSearchParams({ auth_date: fresh(), user: JSON.stringify({ id: 42 }) });
 		expect(refused(params.toString())).toBe("no-hash");

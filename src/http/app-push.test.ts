@@ -190,6 +190,16 @@ describe("app push routes", () => {
 		}
 	});
 
+	test("an Android status question about a malformed installation is refused", async () => {
+		const { http, call } = wired();
+		try {
+			expect((await call(`${androidPath}?installationId=not-an-id`)).status).toBe(400);
+			expect((await call(androidStatusPath)).status).toBe(200);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("Android push without a server key is off while Web Push remains available", async () => {
 		const { http, call } = wired();
 		try {

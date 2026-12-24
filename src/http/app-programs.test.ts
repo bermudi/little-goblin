@@ -285,3 +285,21 @@ describe("app program operations", () => {
 		}
 	});
 });
+
+describe("app program answers", () => {
+	test("an unknown program is a 404, a stray field is refused, and a webhook shows as on", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			expect((await call("/api/app/programs/999")).status).toBe(404);
+			expect((await patch(call, 999, { name: "x" })).status).toBe(404);
+			expect((await patch(call, program.id, { name: "x", enabled: false })).status).toBe(422);
+			expect(programs.get(program.id)?.name).toBe("reports");
+			const view = (await (await call(`/api/app/programs/${program.id}`)).json()) as { hasHook: boolean };
+			expect(view.hasHook).toBe(true);
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+});

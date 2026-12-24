@@ -52,3 +52,11 @@ test("a run mode change reads Runs in with its two labels", () => {
 	]);
 	expect(changesSummary(changes)).toBe("changes runs in");
 });
+
+test("removing the schedule and adding a webhook read as words the operator can weigh", () => {
+	const changes = programChanges(BASE, { ...BASE, cron: null, hook: true });
+	expect(changes.map((c) => [c.field, c.before, c.after])).toEqual([
+		["cron", "0 9 * * *", "none"],
+		["hook", "off", "on"],
+	]);
+});

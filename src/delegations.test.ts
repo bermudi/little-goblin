@@ -1,3 +1,4 @@
+import { tmpDb } from "./testkit.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -228,3 +229,24 @@ describe("leftover responsibility link columns", () => {
 	});
 });
 
+describe("a delegations table from an older goblin", () => {
+	test("gains its new columns, and a row the old transport left open is settled once", () => {
+		const path = tmpDb("goblin-deleg-old-");
+		const old = new Database(path);
+		old.run(`CREATE TABLE delegations (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, harness TEXT NOT NULL,
+			cwd TEXT NOT NULL, task TEXT NOT NULL, chat_id INTEGER NOT NULL, thread_id INTEGER, agent_name TEXT NOT NULL,
+			workspace_id TEXT NOT NULL, pane_id TEXT NOT NULL, status TEXT NOT NULL, baseline_seq INTEGER,
+			prompted_at TEXT NOT NULL, created_at TEXT NOT NULL, finished_at TEXT)`);
+		old.run(`INSERT INTO delegations (name, harness, cwd, task, chat_id, agent_name, workspace_id, pane_id, status, baseline_seq, prompted_at, created_at)
+			VALUES ('t3 era', 'codex', '/w', 'x', 1, '', '', '', 'running', 1, '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z')`);
+		old.close();
+		const at = new Date("2026-02-01T00:00:00.000Z");
+
+		const store = openDelegations(path, at);
+
+		expect(store.get(1)).toMatchObject({ status: "failed", finishedAt: at.toISOString(), promptPending: false, appConversation: null });
+		const next = store.create({ name: "n", harness: "codex", cwd: "/w", task: "t", address: { chatId: 1, threadId: null }, appConversation: "app/a" });
+		expect(store.get(next.id)!.appConversation).toBe("app/a");
+		store.close();
+	});
+});

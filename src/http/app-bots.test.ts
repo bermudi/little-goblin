@@ -3,6 +3,8 @@ import { linkSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { noteTool } from "../agent/tools/note.ts";
+import { makeBotProposals } from "../bot-proposals.ts";
+import { paths } from "../home-layout.ts";
 import { appAddress, appIdOf } from "../conversation-address.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
 import { deferred, tmpDir, waitUntil } from "../testkit.ts";
@@ -573,6 +575,134 @@ test("conversion validates the source and rechecks eligibility after reading the
 		expect(result?.status).toBe(409);
 		expect(await result?.json()).toEqual({ error: "Unarchive this chat before converting it." });
 		expect(store.bots.membership(chat.id)).toBeNull();
+	} finally {
+		http.stop();
+		store.close();
+	}
+});
+
+test("a bot with a running reply cannot be converted or moved back", async () => {
+	const gate = deferred<void>();
+	const entered = deferred<void>();
+	const script = sdkScript();
+	script.script({ kind: "hold", parts: [{ type: "text", text: "working" }], gate: gate.promise, entered: () => entered.resolve() });
+	const { call, store, runtime, http } = setup({ token: APP_TOKEN_NAME, scriptedModel: script });
+	try {
+		const chat = store.resolve(appAddress("busy-desk"), "/workshop");
+		const convert = () => call("/api/app/conversations/busy-desk/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Desk" }),
+		});
+		await call("/api/app/chat", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({
+				conversationId: chat.id, message: { id: "u1", role: "user", parts: [{ type: "text", text: "go" }] },
+			}),
+		});
+		await entered.promise;
+		expect((await convert()).status).toBe(409);
+		expect(store.bots.membership(chat.id)).toBeNull();
+		gate.resolve();
+		await waitUntil(() => !runtime.busy(chat.id), "turn settles");
+		const bot = (await (await convert()).json()) as AppBot;
+		const hold = deferred<void>();
+		const running = deferred<void>();
+		script.script({ kind: "hold", parts: [{ type: "text", text: "more" }], gate: hold.promise, entered: () => running.resolve() });
+		await call("/api/app/chat", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({
+				conversationId: chat.id, message: { id: "u2", role: "user", parts: [{ type: "text", text: "again" }] },
+			}),
+		});
+		await running.promise;
+		const moveBack = () => call(`/api/app/bots/${bot.id}/move-back`, { method: "POST", headers: jsonHeaders, body: "{}" });
+		const current = store.bots.mainId(bot.id)!;
+		expect(current).toBe(chat.id);
+		expect((await moveBack()).status).toBe(409);
+		expect(store.bots.get(bot.id)).not.toBeNull();
+		hold.resolve();
+		await waitUntil(() => !runtime.busy(current), "second turn settles");
+	} finally {
+		gate.resolve();
+		http.stop();
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a long memory file is cut without breaking a character and says so", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	const root = mkdtempSync(join(tmpdir(), "goblin-bot-memory-"));
+	try {
+		store.resolve(appAddress("long-memory"), "/workshop");
+		const bot = await (await call("/api/app/conversations/long-memory/convert-to-bot", {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Memory bot" }),
+		})).json() as AppBot;
+		await call(`/api/app/bots/${bot.id}`, { method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ folder: root }) });
+		writeFileSync(join(root, "MEMORY.md"), `${"x".repeat(64 * 1024 - 1)}é and more`);
+		const read = await (await call(`/api/app/bots/${bot.id}/memory`)).json() as { text: string; truncated?: boolean };
+		expect(read.truncated).toBe(true);
+		expect(read.text).toBe("x".repeat(64 * 1024 - 1));
+	} finally {
+		http.stop();
+		store.close();
+		rmSync(root, { recursive: true, force: true });
+	}
+});
+
+test("clearing a bot's thinking returns its latest chat to the app level, within what the model offers", async () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const { first, configOf, saveBot } = await botCarryFixture(fx, "bot-thinking-reset");
+		await saveBot({ thinking: "high" });
+		await saveBot({ thinking: null });
+		expect(await configOf(first.id)).toMatchObject({ thinking: fx.configRef.current.thinking });
+		await saveBot({ model: "zai/glm-5.3", thinking: "xhigh" });
+		expect(fx.store.readAppSettings(first.id, fx.configRef.current)).toEqual({ model: "zai/glm-5.3", thinking: "max" });
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
+test("a new bot's chat starts on a thinking level its model offers", () => {
+	const fx = setup({ token: APP_TOKEN_NAME });
+	try {
+		const bot = fx.store.bots.create({
+			id: "33333333-3333-4333-8333-333333333333", name: "Clamped", instructions: "", folder: "/workshop/clamped",
+			model: "zai/glm-5.3", thinking: "xhigh", createdAt: new Date(),
+		}, fx.configRef.current);
+		expect(fx.store.readAppSettings(bot.mainConversationId, fx.configRef.current).thinking).toBe("max");
+	} finally {
+		fx.http.stop();
+		fx.store.close();
+	}
+});
+
+test("a helper's own chat cannot become a bot", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		const parent = store.resolve(appAddress("parent"), "/workshop");
+		const child = store.resolveAgentChild(parent, "general", "task", { model: "zai/m", thinking: "low" }, "2026-11-24T00:00:00.000Z");
+		const res = await call(`/api/app/conversations/${appIdOf(child.id)}/convert-to-bot`, {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Helper" }),
+		});
+		expect(res.status).toBe(409);
+		expect(store.bots.membership(child.id)).toBeNull();
+	} finally {
+		http.stop();
+		store.close();
+	}
+});
+
+test("a bot that came from a proposal cannot be moved back", () => {
+	const { store, configRef, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		const source = store.resolve(appAddress("proposer"), "/workshop");
+		const proposals = makeBotProposals(store.db, store.bots, store, paths.workspace, () => ({
+			model: configRef.current.model, thinking: configRef.current.thinking, providers: configRef.current.providers,
+		}), () => new Date("2026-11-28T01:02:03Z"));
+		const proposal = proposals.propose({ conversationId: source.id, name: "Research", instructions: "Notes.", model: null, thinking: null });
+		const outcome = proposals.approve(proposal!.id);
+		if (outcome.kind !== "approved") throw new Error("expected approval");
+		expect(store.bots.get(outcome.bot.id)?.canMoveBack).toBe(false);
 	} finally {
 		http.stop();
 		store.close();

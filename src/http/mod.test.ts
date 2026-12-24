@@ -94,6 +94,62 @@ function setup(
 }
 
 describe("http door", () => {
+	test("settings answers are never kept by a cache", async () => {
+		const { http, get } = setup();
+		try {
+			const res = await get("/api/status", false);
+			expect(res.status).toBe(401);
+			const authed = await get("/api/identity");
+			expect(authed.status).toBe(200);
+			expect(authed.headers.get("cache-control")).toBe("no-store");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a chat member who is not an operator cannot open Settings", async () => {
+		useHome("goblin-http-");
+		const http = startHttp({
+			configRef: { current: { ...baseConfig, allowedUsers: [42, 7] } },
+			botToken: TOKEN,
+			onConfigWritten: () => {},
+		});
+		try {
+			const as = (id: number) =>
+				fetch(`http://127.0.0.1:${http.port}/api/settings`, {
+					headers: {
+						"x-init-data": makeInitData({
+							auth_date: String(Math.floor(Date.now() / 1000)),
+							user: JSON.stringify({ id }),
+						}),
+					},
+				});
+			expect((await as(42)).status).toBe(200);
+			expect((await as(7)).status).toBe(401);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("stopping the server stops its open streams", () => {
+		useHome("goblin-http-");
+		let stopped = 0;
+		const http = startHttp({
+			configRef: { current: { ...baseConfig } },
+			onConfigWritten: () => {},
+			streams: {
+				isStreamPath: () => false,
+				upgrade: () => undefined,
+				websocket: { message: () => {} },
+				stop: () => {
+					stopped++;
+				},
+			},
+		});
+		http.stop();
+		expect(stopped).toBe(1);
+	});
+
 	test("state viewer tails mount on the initData door (ruling 2026-10-11)", async () => {
 		const { http, get } = setup();
 		try {
@@ -1818,3 +1874,10 @@ describe("runtime busy endpoint", () => {
 		expect(isLoopback(undefined)).toBe(false);
 	});
 });
+
+test.each(["/app/c/x/memory", "/app/b/x/window", "/app/n/x/window", "/app/n/x/new"])(
+	"%s is not a page of the app",
+	(path) => {
+		expect(parseAppPath(path)).toBeNull();
+	},
+);

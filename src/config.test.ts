@@ -15,10 +15,12 @@ import { join } from "node:path";
 import JSON5 from "json5";
 import {
 	authReferences,
+	ConfigValidationError,
 	loadConfig,
 	missingAuthNames,
 	observeConfigWrites,
 	parseConfig,
+	parseConfigFile,
 	warnOnExampleOperator,
 	writeConfig,
 } from "./config.ts";
@@ -1644,5 +1646,90 @@ describe("parked capability blocks", () => {
 		expect(parked.commands).toBeUndefined();
 		expect(parked.parked?.commands).toEqual({});
 		expect(parseConfig({ ...base(), commands: {} }).commands).toEqual({});
+	});
+});
+
+describe("config refuses what would break later", () => {
+	const refused: [string, Record<string, unknown>, RegExp][] = [
+		["a child cap of zero, which would queue every child forever", { agents: { maxRunning: 0 } }, /agents\.maxRunning/],
+		["a guest reply longer than one Telegram message", { guest: { outputChars: 5000 } }, /guest\.outputChars/],
+		["a model ref with no model after the slash", { model: "test/" }, /model: model ref must be/],
+		[
+			"a mailbox login that could smuggle a second mail command",
+			{
+				mailbox: {
+					address: "a@example.org",
+					login: "a\r\nLOGOUT",
+					passwordAuth: "p",
+					imap: { host: "imap.example.org", port: 993, encryption: "tls" },
+					smtp: { host: "smtp.example.org", port: 465, encryption: "tls" },
+				},
+			},
+			/mailbox\.login/,
+		],
+		["delegation with no harness, which would mount a tool nothing can run", { delegation: { harnesses: {} } }, /at least one harness/],
+		["a delegation harness with only the retired model key", { delegation: { harnesses: { x: { kind: "pi", model: "m" } } } }, /retired T3 Code shape/],
+	];
+	test.each(refused)("%s", (_name, extra, said) => {
+		expect(() => parseConfig({ ...objBase, ...extra })).toThrow(said);
+	});
+
+	test("a Codex provider with no web search setting searches live", () => {
+		const c = parseConfig({ ...objBase, providers: { test: { kind: "codex" } } });
+
+		expect(c.providers["test"]).toMatchObject({ webSearch: "live" });
+	});
+
+	test("an unknown key is reported once, with its line", () => {
+		const text = `{\n providers: {test: {kind: "codex"}},\n model: "test/m",\n operators: [7],\n zzTop: 1,\n}`;
+
+		expect(() => parseConfigFile(text)).toThrow(/invalid config — config: unrecognized_keys at line 5$/);
+	});
+
+	test("a wrong field inside an optional block names only that field", () => {
+		expect(() => parseConfig({ ...objBase, tts: { kind: "edge" } })).toThrow(
+			/invalid config — tts\.voice: invalid_type \(expected string\)$/,
+		);
+	});
+
+	test("every feature that needs a key is in the sweep", () => {
+		const server = { host: "mail.example.org", port: 993, encryption: "tls" };
+		const c = parseConfig({
+			...objBase,
+			telegram: { enabled: false },
+			memory: { baseUrl: "http://127.0.0.1:8888", bankId: "b", auth: "memory-key" },
+			reviewer: { auth: "reviewer-key" },
+			system1: { auth: "decisions-key" },
+			fetch: [{ kind: "tavily", auth: "fetch-key" }],
+			mail: { clientId: "c", clientSecretAuth: "mail-secret", sendAuth: "mail-send" },
+			mailbox: { address: "a@example.org", login: "a", passwordAuth: "mailbox-password", imap: server, smtp: server },
+		});
+
+		expect([...authReferences(c)].sort()).toEqual([
+			"decisions-key",
+			"fetch-key",
+			"mail-secret",
+			"mail-send",
+			"mailbox-password",
+			"memory-key",
+			"reviewer-key",
+		]);
+	});
+
+	test("a bad file on disk is server state, not a caller's bad edit", () => {
+		const dir = useHome("goblin-cfg-");
+		writeFileSync(join(dir, "goblin.json5"), "{model: 1}");
+
+		for (const attempt of [() => loadConfig(), () => writeConfig(valid)]) {
+			let thrown: unknown;
+			try {
+				attempt();
+			} catch (err) {
+				thrown = err;
+			}
+			expect(thrown).toBeInstanceOf(Error);
+			expect(thrown).not.toBeInstanceOf(ConfigValidationError);
+		}
+		expect(() => parseConfig({ model: 1 })).toThrow(ConfigValidationError);
 	});
 });

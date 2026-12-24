@@ -21,6 +21,7 @@ import { openPrograms } from "../programs.ts";
 import { SkillSources } from "../skill-provenance.ts";
 import { useHome } from "../testkit.ts";
 import { handleAppApi, resolveAppAuth, type AppChannelDeps } from "./app-channel.ts";
+import { handleSearchRoute } from "./app-search.ts";
 import { capJsonBody } from "./app-shared.ts";
 import { APP_TOKEN_NAME, APP_TOKEN_VALUE, setup } from "./app-testing.ts";
 import { startHttp } from "./mod.ts";
@@ -1437,5 +1438,48 @@ describe("app operator surface — chatgpt sign-in", () => {
 		} finally {
 			http.stop();
 		}
+	});
+});
+
+describe("app operator writes", () => {
+	test.each([
+		"settings",
+		"secrets",
+		"skills/preview",
+		"skills/decide",
+		"skills/forget-thread",
+		"memory/blocked",
+		"memory/forget-thread",
+	])("a write to %s that is not JSON is refused before it is read", async (tail) => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME, operator: {} as never });
+		try {
+			const res = await call(`/api/app/${tail}`, {
+				method: "POST",
+				headers: { "content-type": "text/plain" },
+				body: "{}",
+			});
+			expect(res.status).toBe(415);
+		} finally {
+			http.stop();
+		}
+	});
+});
+
+describe("app history search", () => {
+	test("the page size stays between 1 and 25 whatever is asked", async () => {
+		const asked: number[] = [];
+		const deps = {
+			store: {
+				searchHistory: (_q: string, limit: number) => {
+					asked.push(limit);
+					return [];
+				},
+			},
+		} as unknown as AppChannelDeps;
+		for (const query of ["limit=1000", "limit=0", "limit=-3", "limit=abc", "limit=7.9", ""]) {
+			const url = new URL(`http://x/api/app/search?q=a&${query}`);
+			await handleSearchRoute(new Request(url.href), url, deps);
+		}
+		expect(asked).toEqual([25, 10, 10, 10, 7, 10]);
 	});
 });

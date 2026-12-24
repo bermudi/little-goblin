@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setSystemTime, test } from "bun:test";
 import {
 	closeSync,
 	existsSync,
@@ -23,7 +23,9 @@ import {
 	type DelegationsStore,
 } from "./delegations.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
-import type { DelegationLifecycleDeps } from "./delegation-lifecycle.ts";
+import { makeDelegateDeps, type DelegationLifecycleDeps } from "./delegation-lifecycle.ts";
+import { parseConfig } from "./config.ts";
+import { delegationConfigSchema } from "./config-schema.ts";
 import { HcError, makeHcDelegation, type HcRunInfo, type HcDelegation } from "./hc-delegation.ts";
 import { makeHc } from "./hc.ts";
 import { goblinHome } from "./goblin-home.ts";
@@ -1695,5 +1697,340 @@ describe("hc unreachable", () => {
 		expect(h.store.get(d.id)!.status).toBe("running");
 		expect(h.wakes).toEqual([]);
 		expect(existsSync(paths.hcBinary())).toBe(false);
+	});
+});
+
+describe("delegation notices and verbs under pressure", () => {
+	const launchInput = {
+		harness: { name: "codex", kind: "codex", args: [] },
+		task: "do it",
+		cwd: "/w",
+		name: "x",
+		address: { chatId: 1, threadId: null },
+	};
+	const report = (h: Harness, d: Delegation, text: string) => {
+		mkdirSync(join(h.delegationsDir, String(d.id)), { recursive: true });
+		writeFileSync(join(h.delegationsDir, String(d.id), "report.md"), text);
+	};
+	const atStall = async (fn: (at: (ms: number) => void) => Promise<void>) => {
+		const start = Date.now();
+		try {
+			await fn((ms) => setSystemTime(new Date(start + ms)));
+		} finally {
+			setSystemTime();
+		}
+	};
+
+	test("a failed start stays a failed start when closing its terminal also fails", async () => {
+		const h = harness();
+		h.deps.hc.start = async () => {
+			throw new Error("harness missing");
+		};
+		h.deps.hc.read = async () => {
+			throw new Error("no screen");
+		};
+		h.deps.hc.kill = async () => {
+			throw new Error("close failed");
+		};
+		const owner = startDelegationLifecycle(h.deps);
+
+		const out = await owner.launch(launchInput);
+		await owner.stopTicker();
+
+		expect(out.kind).toBe("failed");
+		expect(h.store.get(1)!.status).toBe("failed");
+	});
+
+	test("a store runs one watcher at a time", async () => {
+		const h = harness();
+		const first = startDelegationLifecycle(h.deps);
+
+		expect(() => startDelegationLifecycle(h.deps)).toThrow(/already active/);
+
+		await first.stopTicker();
+	});
+
+	test("an owed task the agent rejects waits for the screen to move again", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		h.store.markParked(d.id, 1);
+		let prompts = 0;
+		h.deps.hc.prompt = async () => {
+			prompts += 1;
+			throw new Error("still on the dialog");
+		};
+		h.agents.set(d.agentName, agent(d.agentName, "idle", 2));
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		await w.tick();
+		expect(prompts).toBe(1);
+
+		h.agents.set(d.agentName, agent(d.agentName, "idle", 3));
+		await w.tick();
+		await w.stopTicker();
+		expect(prompts).toBe(2);
+		expect(h.store.get(d.id)!.status).toBe("needs_input");
+	});
+
+	test("a long report that ends in a question waits for an answer", async () => {
+		const h = harness();
+		const d = runningRow(h, "long", 2);
+		report(h, d, `${"finding\n".repeat(4000)}Should I go on?\n`);
+		h.agents.set(d.agentName, agent(d.agentName, "done", 3));
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		await w.stopTicker();
+
+		expect(h.store.get(d.id)!.status).toBe("needs_input");
+	});
+
+	test("a follow-up sent while the agent is being checked makes the old answer void", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		h.deps.hc.get = async () => {
+			h.store.markRunning(d.id, 9, new Date(Date.now() + 5));
+			return null;
+		};
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		await w.stopTicker();
+
+		expect(h.wakes).toEqual([]);
+		expect(h.store.get(d.id)!.status).toBe("running");
+	});
+
+	test("a dialog notice that cannot be delivered is retried", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		h.agents.set(d.agentName, agent(d.agentName, "blocked", 2));
+		let open = false;
+		h.deps.wake = (_address, text) => {
+			if (open) h.wakes.push(text);
+			return open;
+		};
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		expect(h.store.get(d.id)!.status).toBe("running");
+		open = true;
+		await w.tick();
+		await w.stopTicker();
+
+		expect(h.store.get(d.id)!.status).toBe("needs_input");
+		expect(h.wakes).toHaveLength(1);
+	});
+
+	test.each([
+		["the agent vanished", "stopped" as const, (h: Harness, d: Delegation) => h.agents.set(d.agentName, null)],
+		["it finished before its baseline was read", "done" as const, (h: Harness, d: Delegation) => {
+			h.store.markRunning(d.id, null, new Date(Date.now() - 1000));
+			report(h, d, "all done");
+			h.agents.set(d.agentName, agent(d.agentName, "done", 4));
+		}],
+	])("a notice that cannot be delivered is retried when %s", async (_what, verdict, arm) => {
+		const h = harness();
+		const d = runningRow(h);
+		arm(h, d);
+		let open = false;
+		h.deps.wake = (_address, text) => {
+			if (open) h.wakes.push(text);
+			return open;
+		};
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		expect(h.store.get(d.id)!.status).toBe("running");
+		open = true;
+		await w.tick();
+		await w.stopTicker();
+
+		expect(h.store.get(d.id)!.status).toBe(verdict);
+		expect(h.wakes).toHaveLength(1);
+		expect(h.store.get(d.id)!.finishedAt).not.toBeNull();
+	});
+
+	test("an idle agent whose newest completion predates the prompt is not done", async () => {
+		const h = harness();
+		const d = runningRow(h, "quiet", 5);
+		h.agents.set(d.agentName, { ...agent(d.agentName, "idle", 9), completion_seq: 5 });
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		await w.stopTicker();
+
+		expect(h.store.get(d.id)!.status).toBe("running");
+		expect(h.wakes).toEqual([]);
+	});
+
+	test("an agent that keeps moving is never called frozen", async () => {
+		await atStall(async (at) => {
+			const h = harness();
+			const d = runningRow(h, "busy", 5);
+			h.agents.set(d.agentName, agent(d.agentName, "working", 9));
+			const w = startDelegationLifecycle(h.deps, 24 * 3_600_000);
+			for (const [hours, seq] of [[0, 9], [1, 10], [2.5, 11], [4, 12]] as const) {
+				at(hours * 3_600_000);
+				h.agents.set(d.agentName, agent(d.agentName, "working", seq));
+				await w.tick();
+			}
+			await w.stopTicker();
+			expect(h.wakes).toEqual([]);
+		});
+	});
+
+	test("an agent hc cannot classify is still called frozen after two hours", async () => {
+		const h = harness();
+		const d = runningRow(h, "odd", 5, 2 * 3_600_000 + 1000);
+		h.agents.set(d.agentName, agent(d.agentName, "unknown", 5));
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		await w.stopTicker();
+
+		expect(h.wakes[0]).toContain("may be frozen");
+	});
+
+	test("a completion notice reads deep history, and an unreadable screen still sends it", async () => {
+		const h = harness();
+		const deep = runningRow(h, "deep", 2);
+		const gone = runningRow(h, "gone", 2);
+		const asked: number[] = [];
+		h.deps.hc.read = async (name, lines) => {
+			if (name === gone.agentName) throw new Error("no such terminal");
+			asked.push(lines);
+			return "screen";
+		};
+		h.agents.set(deep.agentName, agent(deep.agentName, "done", 3));
+		h.agents.set(gone.agentName, null);
+		const w = startDelegationLifecycle(h.deps);
+
+		await w.tick();
+		await w.stopTicker();
+
+		expect(asked).toEqual([300]);
+		expect(h.wakes[1]).toContain("(screen unreadable: no such terminal)");
+		expect(h.store.get(gone.id)!.status).toBe("stopped");
+	});
+
+	test("a stop that wins while the launch parks on a dialog stays stopped", async () => {
+		const h = harness();
+		const gate = Promise.withResolvers<void>();
+		const started = Promise.withResolvers<void>();
+		h.deps.hc.start = async () => {
+			started.resolve();
+			await gate.promise;
+			throw new HcError("terminal.run", "blocked during startup", "agent_not_ready");
+		};
+		const owner = startDelegationLifecycle(h.deps);
+		const launching = owner.launch(launchInput);
+		await started.promise;
+		await owner.stop(1);
+		gate.resolve();
+
+		const out = await launching;
+		await owner.stopTicker();
+
+		expect(out.kind).toBe("stopped");
+		expect(h.store.get(1)!.status).toBe("stopped");
+		expect(h.wakes).toEqual([]);
+	});
+
+	test("a stop that wins during a follow-up is reported and holds", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		const gate = Promise.withResolvers<void>();
+		h.deps.hc.prompt = () => gate.promise;
+		const owner = startDelegationLifecycle(h.deps);
+		const sending = owner.send(d.id, "more");
+		await owner.stop(d.id);
+		gate.resolve();
+
+		const out = await sending;
+		await owner.stopTicker();
+
+		expect(out.kind).toBe("stopped mid send");
+		expect(h.store.get(d.id)!.status).toBe("stopped");
+	});
+
+	test("a stopped row takes no keypress", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		h.agents.set(d.agentName, agent(d.agentName, "blocked", 2));
+		const keys: string[] = [];
+		h.deps.hc.sendKey = async (_name, key) => void keys.push(key);
+		const owner = startDelegationLifecycle(h.deps);
+		await owner.stop(d.id);
+
+		expect(await owner.answer(d.id, "y")).toMatchObject({ kind: "refused", why: "stopped" });
+
+		await owner.stopTicker();
+		expect(keys).toEqual([]);
+	});
+
+	test("stop interrupts a working agent, and refuses when it cannot tell the agent is gone", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		const interrupted: string[] = [];
+		h.deps.hc.interrupt = async (name) => void interrupted.push(name);
+		h.deps.hc.kill = async () => {
+			throw new Error("core busy");
+		};
+		h.deps.hc.get = async () => {
+			throw new Error("core down");
+		};
+		const owner = startDelegationLifecycle(h.deps);
+
+		const out = await owner.stop(d.id);
+		await owner.stopTicker();
+
+		expect(interrupted).toEqual([d.agentName]);
+		expect(out.kind).toBe("still running");
+		expect(h.store.get(d.id)!.status).toBe("running");
+	});
+
+	test("an operator stop whose notice cannot be delivered says so", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		h.deps.wake = () => false;
+		const owner = startDelegationLifecycle(h.deps);
+
+		const out = await owner.stopByOperator(d.id);
+		await owner.stopTicker();
+
+		expect(out).toMatchObject({ kind: "stopped", notes: ["goblin's conversation was not told about this stop"] });
+	});
+
+	test("a restored report leaves no scratch copy behind", async () => {
+		const h = harness();
+		const d = runningRow(h);
+		report(h, d, "first answer");
+		h.deps.hc.prompt = async () => {
+			throw new Error("rejected");
+		};
+		const owner = startDelegationLifecycle(h.deps);
+
+		await owner.send(d.id, "again");
+		await owner.stopTicker();
+
+		expect(readdirSync(join(h.delegationsDir, String(d.id))).filter((f) => f.startsWith(".report-restore"))).toEqual([]);
+		expect(readFileSync(join(h.delegationsDir, String(d.id), "report.md"), "utf8")).toBe("first answer");
+	});
+
+	test("the delegate tool leaves once delegation is switched off", () => {
+		const config = delegationConfigSchema.parse({ harnesses: { codex: { kind: "codex" } } });
+		const configRef = { current: parseConfig({ providers: { t: { kind: "codex" } }, model: "t/m", operators: [1], delegation: config }), ttsDown: false };
+		const h = harness();
+		const owner = startDelegationLifecycle(h.deps);
+		const build = makeDelegateDeps({ config, configRef, lifecycle: owner, pin: () => ({ address: { chatId: 1, threadId: null } }) });
+		const conv = {} as Parameters<typeof build>[0];
+		expect(build(conv, "/w")).toBeDefined();
+
+		delete configRef.current.delegation;
+
+		expect(build(conv, "/w")).toBeUndefined();
+		return owner.stopTicker();
 	});
 });

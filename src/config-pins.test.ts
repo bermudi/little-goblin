@@ -16,7 +16,7 @@ import {
 	sandboxConfigured,
 	wireConfigWrite,
 } from "./config-pins.ts";
-import { setLogFile, setLogWriter } from "./log.ts";
+import { log, setLogFile, setLogWriter } from "./log.ts";
 import { useHome } from "./testkit.ts";
 
 const BASE = `{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"zai/glm-4.6",operators:[7]}`;
@@ -173,6 +173,30 @@ describe("wireConfigWrite", () => {
 		w.ref.current = loadExtra(`sandbox:{}`);
 		w.onConfigWritten();
 		expect(w.calls.stranded).toBe(1);
+	});
+
+	test("a config that never had a sandbox is not warned about stranded containers", () => {
+		const w = wire(loadExtra(""), loadExtra(""));
+		w.onConfigWritten();
+		w.onConfigWritten();
+		expect(w.calls.stranded).toBe(0);
+	});
+
+	test("a saved log level applies without a restart", () => {
+		const cap = capture();
+		try {
+			const boot = loadExtra("");
+			const w = wire(boot, loadExtra(`logLevel:"error"`));
+			w.onConfigWritten();
+			log.warn("below the saved level");
+			w.ref.current = loadExtra(`logLevel:"info"`);
+			w.onConfigWritten();
+			log.warn("at the saved level");
+			expect(cap.lines.some((l) => l.includes("below the saved level"))).toBe(false);
+			expect(cap.lines.some((l) => l.includes("at the saved level"))).toBe(true);
+		} finally {
+			cap.stop();
+		}
 	});
 
 	test("reviewer parking warns and needs restart until the boot block is restored", () => {

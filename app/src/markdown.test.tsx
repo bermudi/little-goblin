@@ -378,6 +378,33 @@ describe("Markdown", () => {
 	});
 });
 
+describe("Markdown block shapes that stay plain", () => {
+	test("a note fence with an unknown label, or where cards are off, is code", () => {
+		const unknown = renderToStaticMarkup(<Markdown text={"```note to self\nbread\n```"} />);
+		const off = renderToStaticMarkup(<Markdown text={"```note\nbread\n```"} allowNoteCards={false} />);
+		for (const html of [unknown, off]) {
+			expect(html).toContain('class="codeblock"');
+			expect(html).not.toContain("note-card");
+		}
+	});
+
+	test("a drawn box with a spanning cell stays fixed-width art", () => {
+		const html = renderToStaticMarkup(
+			<Markdown text={"┌────┬────┐\n│ a  │ b  │\n├────┼────┤\n│ spans   │\n└────┴────┘"} />,
+		);
+		expect(html).not.toContain("<table");
+		expect(html).toContain("spans");
+	});
+
+	test("a cell wrapped by the drawing rejoins its row", () => {
+		const html = renderToStaticMarkup(
+			<Markdown text={"┌──────┬───────┐\n│ name │ long  │\n│      │ story │\n└──────┴───────┘"} />,
+		);
+		expect(html.match(/<tr>/g)?.length).toBe(1);
+		expect(html).toContain("long story");
+	});
+});
+
 describe("note card", () => {
 	let win: Window;
 	let container: HTMLElement;
@@ -474,10 +501,72 @@ describe("note card", () => {
 		await searched();
 	};
 
+	test("a new note carries the card's title, text and chat, and opens from the card", async () => {
+		const opened: string[] = [];
+		await open('```note title="List ideas"\nbread\n```', (id) => void opened.push(id));
+		await press(row("New note “List ideas”"));
+		expect(posts).toEqual([
+			{ url: "/api/app/notes", body: { title: "List ideas", body: "bread", conversation: "app/chat" } },
+		]);
+		const status = container.querySelector(".note-card-status")!;
+		expect(status.textContent).toContain("Created");
+		await press(status.querySelector("button"));
+		expect(opened).toEqual(["n-new"]);
+	});
+
 	test("a blank title counts as none", async () => {
 		await open('```note title=" "\nbread\n```');
 		await press(row("New note"));
 		expect(posts[0]?.body).toMatchObject({ title: "untitled" });
 	});
 
+	test("a refused write says why, for a new note and for an append", async () => {
+		writeFails = true;
+		await open("```note\nbread\n```");
+		await press(row("Shopping"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("note is archived");
+		await press(row("New note"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("note is archived");
+		expect(container.querySelector(".note-card-status")).toBeNull();
+	});
+
+	test("a second press while the first write runs adds nothing", async () => {
+		holdWrites = true;
+		await open("```note\nbread\n```");
+		await press(row("Shopping"));
+		await press(row("Shopping"));
+		await press(row("New note"));
+		expect(posts).toHaveLength(1);
+	});
+
+	test("Enter on an empty search writes nothing", async () => {
+		await open("```note\nbread\n```");
+		const input = container.querySelector(".note-pick input")!;
+		for (const key of ["ArrowDown", "Enter"]) {
+			await act(async () => {
+				input.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }) as unknown as Event);
+			});
+			await settle();
+		}
+		expect(posts).toEqual([]);
+	});
+
+	test("a list that fails says so", async () => {
+		listFails = true;
+		await open("```note\nbread\n```");
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe("Couldn't list notes.");
+	});
+
+	test("a slow answer to an earlier search does not replace the newer one", async () => {
+		holdLists = true;
+		await open("```note\nbread\n```");
+		await search("milk");
+		expect(lists.map((l) => l.q)).toEqual(["", "milk"]);
+		await act(async () => lists[1]!.resolve(listOf(note("n-2", "Milk run"))));
+		await settle();
+		await act(async () => lists[0]!.resolve(listOf(note("n-1", "Shopping"))));
+		await settle();
+		expect(row("Milk run")).toBeTruthy();
+		expect(row("Shopping")).toBeUndefined();
+	});
 });

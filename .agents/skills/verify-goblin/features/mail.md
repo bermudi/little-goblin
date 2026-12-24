@@ -108,6 +108,8 @@ Use the fixture unless the operator explicitly approves a
    look for `EXAMINE` and `text part requested`, with no raw or attachment
    fetches or mailbox edits.
 2. Send `[tool mailbox {"action":"watch","filter":{"subject":"Pushed fixture"},"reason":"Tell me when the fixture arrives"}]`.
+   Reading mail marked this chat, so the watch first shows an **Action
+   request** card: tap **Approve**.
    When the watch is active, add a new message to the loopback fixture:
    `curl -fsS -X POST "http://127.0.0.1:$(cat /tmp/goblin-verify/mailbox-1075/fake-port)/fixture-mailbox"`.
    The chat should wake without waiting for the five-minute poll.

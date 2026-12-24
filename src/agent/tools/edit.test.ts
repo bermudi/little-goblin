@@ -17,6 +17,14 @@ import { tmpDir } from "../../testkit.ts";
 const opts = { toolCallId: "t1", messages: [], context: {} };
 
 describe("edit_file", () => {
+	test("a file that mixes line endings is edited byte for byte", async () => {
+		const dir = tmpDir("goblin-edit-mixed-");
+		writeFileSync(join(dir, "f.txt"), "one\r\ntwo\nthree\n");
+		const out = await editFileTool(dir).execute!({ path: "f.txt", old_string: "two\nthree", new_string: "2\n3" }, opts);
+		expect(out).toMatchObject({ replaced: 1 });
+		expect(readFileSync(join(dir, "f.txt"), "utf8")).toBe("one\r\n2\n3\n");
+	});
+
 	test("edited file source records include the prior bytes", async () => {
 		const dir = tmpDir("goblin-edit-source-");
 		writeFileSync(join(dir, "f.txt"), "outside source\n");

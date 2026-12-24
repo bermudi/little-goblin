@@ -11,7 +11,9 @@ import {
 	contextLimitDetailed,
 	inputModalities,
 	inputModalitiesCached,
+	modelCatalogFor,
 	modelOptionsCached,
+	openrouterRoute,
 	readOpenRouterCache,
 } from "./models-dev.ts";
 import { useHome } from "../testkit.ts";
@@ -116,6 +118,8 @@ describe("models.dev catalog", () => {
 		}) as unknown as typeof fetch;
 		try {
 			expect(inputModalitiesCached("testprov", "seer")).toBeNull();
+			await Bun.sleep(0);
+			expect(calls).toBe(1);
 			await inputModalities("testprov", "seer"); // warm via the kicked fetch
 			expect(calls).toBe(1);
 			expect(inputModalitiesCached("testprov", "seer")!.has("image")).toBe(true);
@@ -363,5 +367,62 @@ describe("readOpenRouterCache", () => {
 	test("no cache file: ENOENT → null, cold and silent", () => {
 		useHome("goblin-mdev-");
 		expect(readOpenRouterCache()).toBeNull();
+	});
+});
+
+describe("catalog answers when something is missing", () => {
+	const offline = (): { calls: () => number; restore: () => void } => {
+		const prev = globalThis.fetch;
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			calls++;
+			throw new Error("offline");
+		}) as unknown as typeof fetch;
+		return { calls: () => calls, restore: () => void (globalThis.fetch = prev) };
+	};
+
+	test("with no catalog at all a model is treated as text only", async () => {
+		useHome("goblin-mdev-");
+		_resetModelsDevForTest();
+		const net = offline();
+		try {
+			expect(await inputModalities("testprov", "seer")).toEqual(new Set(["text"]));
+		} finally {
+			net.restore();
+			_resetModelsDevForTest();
+		}
+	});
+
+	test("asking about a cold OpenRouter route starts loading the catalog", async () => {
+		useHome("goblin-mdev-");
+		_resetOpenRouterForTest();
+		const net = offline();
+		try {
+			expect(openrouterRoute("vendor/model")).toBeNull();
+			await Bun.sleep(0);
+			expect(net.calls()).toBe(1);
+		} finally {
+			net.restore();
+			_resetOpenRouterForTest();
+		}
+	});
+
+	test("the picker lists each provider from its own catalog, never a look-alike", () => {
+		useHome("goblin-mdev-");
+		_primeModelsDevForTest({
+			anthropic: { models: { "claude-x": {} } },
+			vendor: { api: "https://api.example.com/v1", models: { "vendor-model": {} } },
+			codex: { models: { "not-my-account": {} } },
+		});
+		try {
+			expect(modelOptionsCached("sub", "claude-code", undefined).map((m) => m.id)).toEqual(["claude-x"]);
+			expect(modelOptionsCached("main", "openai-compatible", "https://api.example.co/v1")).toEqual([]);
+			const listed = modelCatalogFor({
+				providers: { codex: { kind: "codex", webSearch: "live" } },
+			} as never);
+			expect(listed).toEqual([{ provider: "codex", models: [] }]);
+		} finally {
+			_resetModelsDevForTest();
+		}
 	});
 });

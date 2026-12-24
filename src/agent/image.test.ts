@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { AuthStore } from "../auth.ts";
 import type { ConfigRef } from "../config.ts";
 import type { Config } from "../config-schema.ts";
+import { setLogFile, setLogWriter } from "../log.ts";
 import { generateImages } from "./image.ts";
 
 const auth: AuthStore = {
@@ -117,6 +118,51 @@ describe("generateImages", () => {
 		);
 		expect(images).toHaveLength(3);
 		expect(JSON.parse(last().body)).toMatchObject({ size: "512x512", n: 3 });
+	});
+
+	test("a trailing slash on the base url is not doubled", async () => {
+		const ref = cfgRef({ model: "logfare/img" });
+		ref.current.providers.logfare = { kind: "openai-compatible", baseUrl: "https://logfare.ai/v1//", auth: "logfare" };
+		const { fn, last } = fakeFetch(200, okBody(1));
+		await generateImages({ prompt: "p" }, { configRef: ref, auth, conversation: "c", fetchFn: fn });
+		expect(last().url).toBe("https://logfare.ai/v1/images/generations");
+	});
+
+	test("a jpeg is named a jpeg, and only the start of a long prompt is logged", async () => {
+		const jpeg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4);
+		const { fn } = fakeFetch(200, JSON.stringify({ data: [{ b64_json: Buffer.from(jpeg).toString("base64") }] }));
+		const lines: string[] = [];
+		setLogFile("unused-by-the-fake-writer.log");
+		setLogWriter((_path, line) => { lines.push(line); });
+		try {
+			const [image] = await generateImages({ prompt: "p".repeat(5_000) }, {
+				configRef: cfgRef({ model: "logfare/img" }), auth, conversation: "c", fetchFn: fn,
+			});
+			expect(image).toMatchObject({ mediaType: "image/jpeg", ext: "jpg" });
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
+		expect(lines.join("")).toContain("p".repeat(120));
+		expect(lines.join("")).not.toContain("p".repeat(121));
+	});
+
+	test("a gateway that sends more than 64 MiB is refused", async () => {
+		const { fn } = fakeFetch(200, new Uint8Array(64 * 1024 * 1024 + 1));
+		await expect(
+			generateImages({ prompt: "p" }, { configRef: cfgRef({ model: "logfare/img" }), auth, conversation: "c", fetchFn: fn }),
+		).rejects.toThrow("response over");
+	});
+
+	test("a render is given up after four minutes", async () => {
+		const timeout = spyOn(AbortSignal, "timeout");
+		try {
+			const { fn } = fakeFetch(200, okBody(1));
+			await generateImages({ prompt: "p" }, { configRef: cfgRef({ model: "logfare/img" }), auth, conversation: "c", fetchFn: fn });
+			expect(timeout.mock.calls).toEqual([[240_000]]);
+		} finally {
+			timeout.mockRestore();
+		}
 	});
 
 	test("the api error envelope renders with the provider named", async () => {

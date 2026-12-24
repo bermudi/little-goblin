@@ -65,6 +65,47 @@ function holdFileStats(file: string, count: number) {
 }
 
 describe("bash", () => {
+	test("what a command prints to stderr is in the output", async () => {
+		const out = (await bashTool(home).execute!({ command: "echo out; echo oops >&2; exit 3" }, opts)) as BashResult;
+		expect(out.exit_code).toBe(3);
+		expect(out.output).toContain("out");
+		expect(out.output).toContain("oops");
+	});
+
+	test("a command that names a SKILL.md under ~ records the read of the home file", async () => {
+		const seen: string[] = [];
+		await bashTool(home, home, { onRead: (abs) => seen.push(abs) }).execute!(
+			{ command: "true ~/goblin-test-skill/SKILL.md" },
+			opts,
+		);
+		expect(seen).toEqual([join(homedir(), "goblin-test-skill/SKILL.md")]);
+	});
+
+	test("a failed skill provenance record loses neither the result nor the other records", async () => {
+		const skills = join(home, "skills");
+		for (const name of ["first", "second"]) {
+			mkdirSync(join(skills, name), { recursive: true });
+			writeFileSync(join(skills, name, "SKILL.md"), "one");
+		}
+		const tried: string[] = [];
+		const out = (await bashTool(home, home, {
+			skillWrites: {
+				dirs: [skills],
+				conversation: "c",
+				record: (name) => {
+					tried.push(name);
+					throw new Error("database is locked");
+				},
+			},
+		}).execute!(
+			{ command: `for f in '${skills}'/*/SKILL.md; do echo two >> "$f"; done; echo done` },
+			opts,
+		)) as BashResult;
+		expect(out.exit_code).toBe(0);
+		expect(out.output).toContain("done");
+		expect(tried.toSorted()).toEqual(["first", "second"]);
+	});
+
 	test("advertises the read-only doctor — the workspace form keeps ../doctor, other cwds get the shim absolute", () => {
 		// The workspace form: ../doctor resolves from the deployment
 		// workspace only.

@@ -32,6 +32,12 @@ import {
 } from "../../turn/stream.ts";
 import type { TurnJournal } from "../../turn-journal.ts";
 import { type ClaudeEngineConfig, driveClaude } from "./engine.ts";
+import type {
+	ClaudeContentBlock,
+	ClaudeEvent,
+	ClaudeQuery,
+	ClaudeStreamEvent,
+} from "./translate.ts";
 import type { ClaudeStep } from "./mod.ts";
 import { createToolBridge, type ToolBridge } from "./tools.ts";
 
@@ -481,7 +487,42 @@ describe("driveClaude — steers fold mid-turn (#582)", () => {
 		);
 		expect(outcome.steerMark).toBe(7);
 		// The window the gauge itemizes includes the steer.
-		expect(outcome.window?.messages.at(-1)).toMatchObject({ role: "user" });
+		expect(JSON.stringify(outcome.window?.messages.at(-1))).toContain("also mention bananas");
+	});
+
+	test("a steer whose claim outlasts the query goes back to pending input", async () => {
+		const steers = Array.from({ length: 40 }, () => steerMember());
+		const returned: RecMember[] = [];
+		const r = rig({
+			claimSteers: () => steers.splice(0),
+			unrequeueSteers: (members) => returned.push(...(members as RecMember[])),
+		});
+		let afterCall: (() => Promise<void>) | undefined;
+		let claiming: Promise<void> | undefined;
+		const claimed = [...steers];
+		const fake = fakeClaude([{ kind: "text", text: "done already" }]);
+		const late: ClaudeQuery = (call) =>
+			(async function* () {
+				for await (const event of fake.query(call)) {
+					if (event.type === "result") claiming = afterCall?.();
+					yield event;
+				}
+			})();
+		await driveClaude(
+			{
+				query: late,
+				auth: fakeAuth,
+				configRef: fakeConfigRef(),
+				configDir: "/tmp",
+				bridgeFactory: (d) => {
+					afterCall = d.afterCall as () => Promise<void>;
+					return createToolBridge(d);
+				},
+			},
+			{ ...r.deps },
+		);
+		await claiming;
+		expect(returned).toEqual(claimed);
 	});
 
 	test("a result before the ack reads on through the CLI's follow-up turn", async () => {
@@ -954,5 +995,282 @@ describe("driveClaude — the prompt and request identity", () => {
 			data: "aGVsbG8=",
 		});
 		expect(blocks[1]).toEqual({ kind: "text", text: "[operator]\nlook at this" });
+	});
+});
+
+describe("driveClaude — what a failed or unusual turn must still say", () => {
+	const assistantFrame = (content: ClaudeContentBlock[], stop = "end_turn"): ClaudeEvent => ({
+		type: "assistant",
+		uuid: "uuid-raw",
+		message: { id: "msg-raw", model: "fake", role: "assistant", content, stop_reason: stop, usage: null },
+	});
+	const streamEvent = (event: ClaudeStreamEvent): ClaudeEvent => ({ type: "stream", event });
+	const resultEvent = (isError: boolean, result = "done"): ClaudeEvent => ({
+		type: "result",
+		subtype: isError ? "error_during_execution" : "success",
+		isError,
+		result,
+		numTurns: 1,
+		durationMs: 1,
+		totalCostUsd: 0,
+		usage: null,
+		modelUsage: null,
+	});
+
+	test("reported input counts cached and newly cached prompt tokens", async () => {
+		const { outcome } = await run([
+			{ kind: "text", text: "hi", usage: { inputTokens: 10, cacheRead: 200, cacheWrite: 30 } },
+		]);
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		expect(outcome.usage?.inputTokens).toBe(240);
+	});
+
+	test("a closing usage delta without input counts does not erase them", async () => {
+		const usage = (input: number | null, output: number | null) => ({
+			input_tokens: input,
+			output_tokens: output,
+			cache_read_input_tokens: null,
+			cache_creation_input_tokens: null,
+		});
+		const { outcome } = await run([
+			{
+				kind: "raw",
+				events: [
+					streamEvent({ type: "message_start", message: { model: "fake", usage: usage(50, 1) } }),
+					streamEvent({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: usage(null, 9) }),
+					{
+						type: "assistant",
+						message: { id: "m", model: "fake", role: "assistant", content: [{ type: "text", text: "a" }], stop_reason: "end_turn", usage: usage(50, 1) },
+					},
+				],
+			},
+		]);
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		expect(outcome.usage?.inputTokens).toBe(50);
+		expect(outcome.usage?.outputTokens).toBe(9);
+	});
+
+	test("a reply cut at the output limit or refused is finished as such, not as a normal stop", async () => {
+		for (const [stop, finish] of [["max_output_tokens", "length"], ["refusal", "content-filter"]] as const) {
+			const { outcome } = await run([{ kind: "raw", events: [assistantFrame([{ type: "text", text: "half" }], stop)] }]);
+			if (outcome.kind !== "ok") throw new Error("expected ok");
+			expect(outcome.finishReason, stop).toBe(finish);
+		}
+	});
+
+	test("typed SDK errors name the real cause even when the text is bland", async () => {
+		for (const [assistantError, words] of [
+			["account_on_hold", "account is on hold"],
+			["billing_error", "auth failed"],
+		] as const) {
+			const { outcome } = await run([{ kind: "error", assistantError, resultText: "something went wrong" }]);
+			if (outcome.kind !== "failed") throw new Error("expected failed");
+			expect(outcome.errorText, assistantError).toContain(words);
+		}
+	});
+
+	test("an image echoed by the CLI never lands in the stored tool output", async () => {
+		const { outcome } = await run([
+			{
+				kind: "raw",
+				events: [
+					assistantFrame([{ type: "tool_use", id: "t1", name: "Read", input: {} }], "tool_use"),
+					{
+						type: "user",
+						content: [
+							{
+								type: "tool_result",
+								tool_use_id: "t1",
+								content: [{ type: "image", source: { data: "BASE64PAYLOAD" } }, { type: "text", text: "seen" }],
+							},
+						],
+					},
+				],
+			},
+		]);
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		const stored = JSON.stringify(outcome.responseMessage);
+		expect(stored).not.toContain("BASE64PAYLOAD");
+		expect(stored).toContain("seen");
+	});
+
+	test("a failure the CLI reports for its own tool is shown as a failed call", async () => {
+		const { members, outcome } = await run([{ kind: "tool", name: "Bash", input: {}, content: "denied", isError: true }]);
+		expect(types(members[0]!.chunks)).toContain("tool-output-error");
+		expect(types(members[0]!.chunks)).not.toContain("tool-output-available");
+		if (outcome.kind !== "ok") throw new Error("expected ok");
+		expect(JSON.stringify(outcome.responseMessage)).toContain("output-error");
+	});
+
+	test("a text block the stream never closed is closed with its message", async () => {
+		const { members } = await run([
+			{
+				kind: "raw",
+				events: [
+					streamEvent({ type: "message_start", message: { model: "fake", usage: null } }),
+					streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+					streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "cut" } }),
+					assistantFrame([{ type: "text", text: "cut" }]),
+				],
+			},
+		]);
+		expect(types(members[0]!.chunks)).toContain("text-end");
+	});
+
+	test("an overflow that cannot be recovered still reaches the chat", async () => {
+		const { outcome, members } = await run([
+			{ kind: "error", resultText: "Prompt is too long: 190234 tokens > 200000 maximum." },
+		]);
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(outcome.holdForRecovery).toBe(false);
+		expect(types(members[0]!.chunks)).toContain("error");
+	});
+
+	test("a failure before any output is held back while a fallback model waits", async () => {
+		const { outcome, members } = await run([{ kind: "error", throw: new Error("overloaded") }], {
+			holdZeroEffectError: true,
+		});
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(outcome.errorHeld).toBe(true);
+		expect(types(members[0]!.chunks)).not.toContain("error");
+		expect(outcome.window).toBeNull();
+	});
+
+	test("text already streamed is kept and counted as a model call when the query dies", async () => {
+		const { outcome } = await run(
+			[
+				{
+					kind: "raw",
+					events: [
+						streamEvent({ type: "message_start", message: { model: "fake", usage: null } }),
+						streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+					],
+				},
+				{ kind: "error", throw: new Error("child crashed") },
+			],
+			{ holdZeroEffectError: true },
+		);
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(outcome.errorHeld).toBeFalsy();
+	});
+
+	test("the reply text of a completed step survives a later failure", async () => {
+		const { outcome } = await run([
+			{ kind: "text", text: "kept words" },
+			{ kind: "error", throw: new Error("child crashed") },
+		]);
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(JSON.stringify(outcome.partial)).toContain("kept words");
+	});
+
+	test("a stop rejects the turn instead of recording a provider failure", async () => {
+		const controller = new AbortController();
+		const gate = Promise.withResolvers<void>();
+		const r = rig({ signal: controller.signal });
+		const fake = fakeClaude([{ kind: "stream-text", text: "x", hold: { onEnter: () => controller.abort(), until: gate.promise } }]);
+		const stopped: ClaudeQuery = (call) => {
+			const events = fake.query(call);
+			return (async function* () {
+				yield* events;
+				throw new Error("aborted by signal");
+			})();
+		};
+		await expect(
+			driveClaude({ query: stopped, auth: fakeAuth, configRef: fakeConfigRef(), configDir: "/tmp" }, { ...r.deps }),
+		).rejects.toThrow("aborted by signal");
+		gate.resolve();
+	});
+
+	test("authority lost while the query dies surfaces as the fence, not a provider error", async () => {
+		let fenced = false;
+		const r = rig({
+			assertAuthority: () => {
+				if (fenced) throw new Error("fenced: epoch advanced");
+			},
+		});
+		const dying: ClaudeQuery = () =>
+			(async function* () {
+				yield* [] as ClaudeEvent[];
+				fenced = true;
+				throw new Error("child crashed");
+			})();
+		await expect(
+			driveClaude({ query: dying, auth: fakeAuth, configRef: fakeConfigRef(), configDir: "/tmp" }, { ...r.deps }),
+		).rejects.toThrow("fenced: epoch advanced");
+	});
+
+	test("a retry the CLI recovered from does not colour a later unrelated failure", async () => {
+		const { outcome } = await run([
+			{ kind: "raw", events: [{ type: "api_retry", status: 503 }, assistantFrame([{ type: "text", text: "ok" }])] },
+			{ kind: "error", resultText: "something odd" },
+		]);
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(isTransientTurnFailure(outcome.rawError)).toBe(false);
+	});
+
+	test("an error result ends the turn even while a steer is unacknowledged", async () => {
+		const never = Promise.withResolvers<void>();
+		const controller = new AbortController();
+		const steer = member();
+		steer.seq = 9;
+		let handed = false;
+		const r = rig({
+			signal: controller.signal,
+			tools: echoTools(),
+			claimSteers: () => {
+				if (handed) return [];
+				handed = true;
+				return [steer];
+			},
+		});
+		const bridgeRef: { current: ToolBridge | null } = { current: null };
+		const fake = fakeClaude([
+			{ kind: "tool", name: "echo", input: { message: "hi" }, run: () => bridgeRef.current!.invoke("echo", { message: "hi" }) },
+			{ kind: "raw", events: [resultEvent(true, "broke")] },
+			{ kind: "hold", until: never.promise },
+		]);
+		const turn = driveClaude(
+			{
+				query: fake.query,
+				auth: fakeAuth,
+				configRef: fakeConfigRef(),
+				configDir: "/tmp",
+				bridgeFactory: (d) => {
+					bridgeRef.current = createToolBridge(d);
+					return bridgeRef.current;
+				},
+			},
+			{ ...r.deps },
+		);
+		const settled = await Promise.race([turn.then((o) => o.kind), Bun.sleep(2000).then(() => "hung")]);
+		controller.abort();
+		never.resolve();
+		expect(settled).toBe("failed");
+	});
+
+	test("resume is not retried after the reply started streaming", async () => {
+		const fake = fakeClaude([
+			{
+				kind: "raw",
+				events: [
+					streamEvent({ type: "message_start", message: { model: "fake", usage: null } }),
+					streamEvent({ type: "content_block_start", index: 0, content_block: { type: "text" } }),
+					streamEvent({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "seen" } }),
+				],
+			},
+			{ kind: "error", throw: new Error("failed to resume session") },
+		]);
+		const r = rig();
+		await driveClaude(
+			{ query: fake.query, auth: fakeAuth, configRef: fakeConfigRef(), configDir: "/tmp" },
+			{
+				...r.deps,
+				claudeSession: {
+					resume: { sessionId: "s1", headUuid: "h1" },
+					fullPrompt: async () => [{ role: "user", content: "all" }],
+				},
+			},
+		);
+		expect(fake.calls).toHaveLength(1);
 	});
 });

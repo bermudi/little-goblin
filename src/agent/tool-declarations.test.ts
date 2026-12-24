@@ -51,6 +51,10 @@ describe("tool declarations", () => {
 
 	test("rejects malformed stored changes", () => {
 		expect(toolChangeSchema.safeParse({ added: [{ name: "bad" }], removed: [] }).success).toBe(false);
+		expect(toolChangeSchema.safeParse({ added: [], removed: [], renamed: [] }).success).toBe(false);
+		const declaration = { type: "function", name: "read", description: "", parameters: {}, strict: false };
+		expect(toolChangeSchema.safeParse({ added: [declaration], removed: [] }).success).toBe(true);
+		expect(toolChangeSchema.safeParse({ added: [{ ...declaration, deferred: true }], removed: [] }).success).toBe(false);
 		const bad = {
 			id: "message-1",
 			role: "assistant",
@@ -59,6 +63,12 @@ describe("tool declarations", () => {
 		expect(() => storedToolChanges([{ message: bad }], "dm:1")).toThrow(
 			/malformed data-tools part in conversation dm:1, message message-1/,
 		);
+	});
+
+	test("a tool mounted without being declared is not announced to the model", () => {
+		const shown = defineTool({ description: "Shown", input: z.object({}), execute: () => "" });
+		const hidden = { ...shown, declared: false as const };
+		expect(declarationsOf({ shown, hidden }).map((declaration) => declaration.name)).toEqual(["shown"]);
 	});
 
 	test("exports exact Codex update notices and identifies flagged system messages", () => {

@@ -261,4 +261,33 @@ describe("memory_reflect", () => {
 		expect(result).toMatchObject({ error: "memory investigation unavailable" });
 		expect(outcomes).toEqual([]);
 	});
+
+	test("credentials in the synthesis and in the evidence are screened out", async () => {
+		const secret = 'password = "correct-horse-battery"';
+		const client = served(() => Response.json({
+			text: `The router ${secret}.`,
+			based_on: { memories: [{ id: "f1", text: `Set ${secret}.` }], mental_models: [], directives: [] },
+		}));
+		const out = await execute(memoryReflectTool(deps(client)), { query: "router" });
+		expect(JSON.stringify(out)).not.toContain("correct-horse-battery");
+		expect(JSON.stringify(out)).toContain("[REDACTED:");
+	});
+
+	test("a synthesis that leans on a mental model is untrusted even when its facts are clean", async () => {
+		const client = served(() => Response.json({
+			text: "Grounded.",
+			based_on: {
+				memories: [{ id: "f1", document_id: "doc-1", text: "clean" }],
+				mental_models: [{ id: "m1", text: "Unsourced model." }],
+				directives: [],
+			},
+		}));
+		const reads: unknown[] = [];
+		const sources = { lookupKey: () => ({ trust: "trusted", origins: [] }) } as unknown as NonNullable<MemoryReflectDeps["sources"]>;
+		const tool = memoryReflectTool({ ...deps(client), sources }) as unknown as {
+			execute: (input: unknown, options: { noteRead: (read: unknown) => void }) => Promise<unknown>;
+		};
+		await tool.execute({ query: "x" }, { noteRead: (read) => reads.push(read) });
+		expect(reads).toContainEqual({ trust: "untrusted", origins: ["unknown"] });
+	});
 });

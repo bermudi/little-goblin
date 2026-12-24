@@ -6,7 +6,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { createOpenAI } from "@ai-sdk/openai";
-import { isZaiHost, zaiReasoningFetch } from "./zai-responses.ts";
+import { isZaiHost, zaiReasoningFetch, zaiStatelessReplay } from "./zai-responses.ts";
 
 // Verbatim z.ai SSE events (data payloads; event: lines elided in the
 // capture but carried here as z.ai sends them).
@@ -142,6 +142,66 @@ describe("zaiReasoningFetch", () => {
 	});
 });
 
+async function through(chunks: Uint8Array[], status = 200): Promise<{ status: number; text: string }> {
+	const body = new ReadableStream<Uint8Array>({
+		start(controller) {
+			for (const chunk of chunks) controller.enqueue(chunk);
+			controller.close();
+		},
+	});
+	const shim = zaiReasoningFetch(
+		async () => new Response(body, { status, headers: { "content-type": "text/event-stream" } }),
+	);
+	const res = await shim("https://api.z.ai/api/v1/responses", {});
+	return { status: res.status, text: await res.text() };
+}
+
+const bytes = (text: string) => new TextEncoder().encode(text);
+const DELTA = '{"content_index":2,"delta":"é€😀","item_id":"rs","output_index":0,"type":"response.reasoning_text.delta"}';
+const rewritten = 'event: response.reasoning_summary_text.delta\ndata: {"type":"response.reasoning_summary_text.delta","item_id":"rs","output_index":0,"summary_index":2,"delta":"é€😀"}';
+
+describe("zaiReasoningFetch on awkward streams", () => {
+	test("characters split across chunks survive, and the reasoning index is kept", async () => {
+		const whole = bytes(`data: ${DELTA}\n\n`);
+		const out = await through(Array.from(whole, (byte) => Uint8Array.of(byte)));
+		expect(out.text).toBe(`${rewritten}\n\n`);
+	});
+
+	test("Windows line endings and a last event with no blank line are both translated", async () => {
+		const out = await through([bytes(`data: ${DELTA}\r\n\r\ndata: ${DELTA}`)]);
+		expect(out.text).toBe(`${rewritten}\r\n\r\n${rewritten}`);
+	});
+
+	test("an event whose data spans two lines is read as one", async () => {
+		const [head, tail] = DELTA.split(',"item_id"');
+		const out = await through([bytes(`data: ${head},\ndata: "item_id"${tail}\n\n`)]);
+		expect(out.text).toBe(`${rewritten}\n\n`);
+	});
+
+	test("what it does not translate stays byte for byte, with the status it came with", async () => {
+		const other = [
+			'data: {"broken":',
+			': keep-alive',
+			'data: {"type":"response.content_part.added","part":{"type":"output_text"},"item_id":"m"}',
+			'data: {"type":"response.content_part.done","part":{"type":"output_text"},"item_id":"m"}',
+		].join("\n\n") + "\n\n";
+		expect(await through([bytes(other)], 503)).toEqual({ status: 503, text: other });
+	});
+});
+
+describe("zaiStatelessReplay", () => {
+	test("turns storage off and keeps every other provider option", async () => {
+		const transform = zaiStatelessReplay().transformParams;
+		if (transform === undefined) throw new Error("no transform");
+		const out = await transform({
+			type: "stream",
+			params: { prompt: [], providerOptions: { openai: { reasoningEffort: "high", store: true }, zai: { a: 1 } } },
+			model: {} as never,
+		});
+		expect(out.providerOptions).toEqual({ openai: { reasoningEffort: "high", store: false }, zai: { a: 1 } });
+	});
+});
+
 describe("isZaiHost", () => {
 	test("scopes the shim to api.z.ai", () => {
 		expect(isZaiHost("https://api.z.ai/api/v1")).toBe(true);
@@ -150,5 +210,7 @@ describe("isZaiHost", () => {
 		expect(isZaiHost("http://127.0.0.1:8799/v1")).toBe(false);
 		expect(isZaiHost(undefined)).toBe(false);
 		expect(isZaiHost("not a url")).toBe(false);
+		expect(isZaiHost("https://biz.ai/v1")).toBe(false);
+		expect(isZaiHost("https://api.z.ai.example.test/v1")).toBe(false);
 	});
 });

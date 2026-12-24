@@ -2,7 +2,7 @@
 // observedModel, thinkingOptions, and the abort wiring all run as
 // production code. What it captures is what a provider would receive.
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 import { generateModel } from "../testkit/fake-model.ts";
 import { APICallError } from "@ai-sdk/provider";
 import type { LanguageModelV4CallOptions, LanguageModelV4GenerateResult } from "@ai-sdk/provider";
@@ -110,6 +110,28 @@ describe("generateNoteRewrite", () => {
 		const md = "```ts\nconst x = 1;\n```\n\n**bold** and a [link](https://x)";
 		const { deps } = setup(() => answer(md));
 		expect(await generateNoteRewrite(deps, QUERY)).toBe(md);
+	});
+
+	test("indentation and the closing newline survive in both directions", async () => {
+		const passage = "    indented code\n\n";
+		const { calls, deps } = setup(() => answer(passage));
+		expect(await generateNoteRewrite(deps, { ...QUERY, selection: passage })).toBe(passage);
+		expect(JSON.stringify(calls[0]?.prompt)).toContain(JSON.stringify(JSON.stringify(passage).slice(1, -1)).slice(1, -1));
+	});
+
+	test("a model that never answers is given up after two minutes", async () => {
+		const clock = new AbortController();
+		const timeout = spyOn(AbortSignal, "timeout").mockReturnValue(clock.signal);
+		try {
+			const { deps } = setup((opts) => new Promise((_resolve, reject) => {
+				opts.abortSignal?.addEventListener("abort", () => reject(new Error("gave up")));
+				clock.abort();
+			}));
+			await expect(generateNoteRewrite(deps, QUERY)).rejects.toThrow("gave up");
+			expect(timeout.mock.calls).toEqual([[120_000]]);
+		} finally {
+			timeout.mockRestore();
+		}
 	});
 
 	test("empty output, truncation, and provider errors all refuse", async () => {

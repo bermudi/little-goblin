@@ -3,6 +3,7 @@
 // file contents — the directory reads and their containment wall live in
 // stateview.ts.
 
+import { isUtf8 } from 'node:buffer';
 import { diffLines } from './line-diff.ts';
 import type { DiffLine } from './line-diff.ts';
 
@@ -62,7 +63,8 @@ function fileDiff(
 	if ((beforeBuf !== null && isBinary(beforeBuf)) || (afterBuf !== null && isBinary(afterBuf))) {
 		return { path, status, binary: true, tooLarge: null, added: 0, removed: 0, lines: [] };
 	}
-	const lines = diffLines(beforeBuf?.toString("utf8") ?? "", afterBuf?.toString("utf8") ?? "");
+	const encoding = [beforeBuf, afterBuf].every((b) => b === null || isUtf8(b)) ? "utf8" : "latin1";
+	const lines = diffLines(beforeBuf?.toString(encoding) ?? "", afterBuf?.toString(encoding) ?? "");
 	return {
 		path,
 		status,

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CONSERVATIVE_POLICY, TOOL_NAMES, TOOL_POLICY, policyOf } from "./tool-policy.ts";
+import { CONSERVATIVE_POLICY, EXTRA_POLICY, TOOL_NAMES, TOOL_POLICY, policyOf, toolLogArgument } from "./tool-policy.ts";
 
 const names = (pick: (p: (typeof TOOL_POLICY)[keyof typeof TOOL_POLICY]) => boolean): string[] =>
 	TOOL_NAMES.filter((n) => pick(TOOL_POLICY[n])).sort();
@@ -254,4 +254,59 @@ test("every action value in each multi-action policy has a bounded classificatio
 	for (const action of ["open", "close"]) {
 		expect(policyOf("ask").rule({ action })).toEqual({ read: "none", acts: true });
 	}
+});
+
+const acting = { read: "none", acts: true } as const;
+const reading = { read: "untrusted", acts: false } as const;
+
+test("an action named like a built-in property is treated as unknown", () => {
+	for (const tool of ["note", "mail", "mailbox", "sandbox", "delegate", "desktop", "ask", "handover", "history_search", "agent", "bot"]) {
+		for (const action of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+			expect(policyOf(tool).rule({ action }), `${tool}.${action}`).toEqual({ read: "untrusted", acts: true });
+		}
+	}
+});
+
+test("input that is not an action object is treated as risky", () => {
+	for (const input of ["list", null, [], {}, { action: 1 }]) {
+		expect(policyOf("note").rule(input)).toEqual({ read: "untrusted", acts: true });
+	}
+});
+
+test("every call that changes something counts as acting", () => {
+	const plain = ["edit_file", "write_file", "speak", "generate_image", "send_file", "artifact", "post", "ui", "request_secret"];
+	for (const tool of plain) expect(policyOf(tool).rule({}), tool).toEqual(acting);
+	const byAction = {
+		note: ["create", "append", "replace", "replace_range", "archive", "restore"],
+		watch: ["cancel"],
+		handover: ["send"],
+		sandbox: ["import", "export", "network", "reset"],
+		desktop: ["new", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"],
+	};
+	for (const [tool, actions] of Object.entries(byAction)) {
+		for (const action of actions) expect(policyOf(tool).rule({ action }), `${tool}.${action}`).toEqual(acting);
+	}
+});
+
+test("every call that brings in outside words marks the chat", () => {
+	expect(policyOf("web_search").rule({})).toEqual(reading);
+	expect(policyOf("desktop").rule({ action: "shot" })).toEqual(reading);
+	expect(policyOf("mail").rule({ action: "waiting" })).toEqual(reading);
+	expect(policyOf("mailbox").rule({ action: "waiting" })).toEqual(reading);
+});
+
+test("these calls can not be filed for approval once the chat is marked", () => {
+	const unfiled = [
+		...TOOL_NAMES.filter((n) => TOOL_POLICY[n].approvable === false),
+		...Object.keys(EXTRA_POLICY).filter((n) => policyOf(n).approvable === false),
+	].sort();
+	expect(unfiled).toEqual(
+		["act", "agent", "ask", "bash", "bot", "generate_image", "handover", "launch", "mail", "program", "request_secret", "send_file", "speak", "ui"],
+	);
+});
+
+test("the log keeps a short line per call and nothing of the mailbox", () => {
+	expect(toolLogArgument("mailbox", { action: "read", id: "private" })).toBe("[omitted]");
+	expect(toolLogArgument("fetch", { url: "u".repeat(500) })).toHaveLength(200);
+	expect(toolLogArgument("fetch", undefined)).toBe("null");
 });

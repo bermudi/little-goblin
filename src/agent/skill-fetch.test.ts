@@ -867,3 +867,126 @@ describe("tar phase deadlines", () => {
 		},
 	);
 });
+
+describe("what an outside link or archive may not do", () => {
+	test("an owner or repository with odd characters is not turned into a download address", () => {
+		expect(normalizeGithubSkillUrl("https://github.com/o%20x/r")).toBeNull();
+		expect(normalizeGithubSkillUrl("https://github.com/o/r%3Fx/tree/main/demo")).toBeNull();
+		expect(normalizeGithubSkillUrl("https://raw.githubusercontent.com/o%2Fx/r/main/SKILL.md")).toBeNull();
+	});
+
+	test("a link to an issue or a release is not read as a skill directory", () => {
+		expect(normalizeGithubSkillUrl("https://github.com/o/r/issues/12")).toBeNull();
+		expect(normalizeGithubSkillUrl("https://github.com/o/r/releases/tag/v1")).toBeNull();
+	});
+
+	test("a missing repository is the link's fault and a server error is not", async () => {
+		const status = async (code: number): Promise<string> => {
+			const err = await fetchSkill(DEMO_URL, {
+				fetchImpl: tarballFetch(new Uint8Array(), code),
+				cacheRoot: useCache(),
+			}).then(
+				() => expect.unreachable(),
+				(e: unknown) => e,
+			);
+			expect(err).toBeInstanceOf(SkillFetchError);
+			return (err as SkillFetchError).status;
+		};
+		expect(await status(404)).toBe("invalid");
+		expect(await status(503)).toBe("unreachable");
+	});
+
+	test("an archive whose top directory climbs out is refused before extraction", async () => {
+		const src = mkdtempSync(join(tmpdir(), "goblin-tarsrc-"));
+		dirs.push(src);
+		mkdirSync(join(src, "r-main/demo"), { recursive: true });
+		writeFileSync(join(src, "r-main/demo/SKILL.md"), demoBody);
+		const ballPath = join(useCache(), "ball.tgz");
+		const tar = Bun.spawn(
+			["tar", "-czf", ballPath, "-P", "--transform", "s,^r-main,..,", "r-main"],
+			{ cwd: src, stdout: "ignore", stderr: "ignore" },
+		);
+		if ((await tar.exited) !== 0) throw new Error("fixture tar failed");
+		const { err, extracted } = await withSpawnSpy(await Bun.file(ballPath).bytes());
+		expect(err.status).toBe("invalid");
+		expect(err.message).toContain("unsafe top-level");
+		expect(extracted).toBe(0);
+	});
+
+	test("a named pipe inside the skill is refused before extraction", async () => {
+		const src = mkdtempSync(join(tmpdir(), "goblin-tarsrc-"));
+		dirs.push(src);
+		mkdirSync(join(src, "r-main/demo"), { recursive: true });
+		writeFileSync(join(src, "r-main/demo/SKILL.md"), demoBody);
+		const fifo = Bun.spawn(["mkfifo", join(src, "r-main/demo/pipe")]);
+		if ((await fifo.exited) !== 0) throw new Error("fixture fifo failed");
+		const ballPath = join(useCache(), "ball.tgz");
+		const tar = Bun.spawn(["tar", "-czf", ballPath, "r-main"], {
+			cwd: src,
+			stdout: "ignore",
+			stderr: "ignore",
+		});
+		if ((await tar.exited) !== 0) throw new Error("fixture tar failed");
+		const { err, extracted } = await withSpawnSpy(await Bun.file(ballPath).bytes());
+		expect(err.status).toBe("invalid");
+		expect(err.message).toContain("special entry");
+		expect(extracted).toBe(0);
+	});
+
+	test("a cached SKILL.md that has grown past its cap is not served", async () => {
+		const cache = useCache();
+		const ball = await makeTarball({ "r-main/demo/SKILL.md": demoBody });
+		const deps = { fetchImpl: tarballFetch(ball), cacheRoot: cache };
+		const first = await fetchSkill(DEMO_URL, deps);
+		writeFileSync(first.path, `${demoBody}${"x".repeat(BODY_MAX_BYTES)}`);
+		const err = await fetchSkill(DEMO_URL, deps).then(
+			() => expect.unreachable(),
+			(e: unknown) => e,
+		);
+		expect((err as SkillFetchError).status).toBe("oversized");
+	});
+
+	test("a cached record without the previewed flag still waits for its preview", async () => {
+		const cache = useCache();
+		const ball = await makeTarball({ "r-main/demo/SKILL.md": demoBody });
+		const first = await fetchSkill(DEMO_URL, { fetchImpl: tarballFetch(ball), cacheRoot: cache });
+		const record = join(cache, first.digest, "skill.json");
+		const { previewed: _previewed, ...older } = JSON.parse(readFileSync(record, "utf8")) as Record<
+			string,
+			unknown
+		>;
+		writeFileSync(record, JSON.stringify(older));
+		expect(readDescriptor(join(cache, first.digest))?.previewed).toBe(false);
+		const stamped = stampVerdict(cache, first.digest, {
+			status: "suspicious",
+			injection: 0.9,
+			severity: 2,
+		});
+		expect(stamped.verdict.status).toBe("suspicious");
+	});
+
+	test("tar options in the operator's environment do not change what is unpacked", async () => {
+		const ballPath = join(useCache(), "ball.tgz");
+		await Bun.write(ballPath, await makeTarball({ "r-main/demo/SKILL.md": demoBody }));
+		const script = `
+			const { fetchSkill } = await import(${JSON.stringify(join(import.meta.dir, "skill-fetch.ts"))});
+			const bytes = await Bun.file(${JSON.stringify(ballPath)}).bytes();
+			const got = await fetchSkill(${JSON.stringify(DEMO_URL)}, {
+				fetchImpl: async () => new Response(bytes),
+				cacheRoot: ${JSON.stringify(useCache())},
+			});
+			process.stdout.write("fetched:" + got.descriptor.name);
+		`;
+		const child = Bun.spawn([process.execPath, "-e", script], {
+			env: { ...process.env, TAR_OPTIONS: "--exclude=SKILL.md" },
+			stdout: "pipe",
+			stderr: "pipe",
+		});
+		const [out, stderr] = await Promise.all([
+			new Response(child.stdout).text(),
+			new Response(child.stderr).text(),
+		]);
+		await child.exited;
+		expect(out, stderr).toContain("fetched:demo");
+	});
+});

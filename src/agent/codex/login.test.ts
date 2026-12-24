@@ -80,7 +80,10 @@ function rig(opts: {
 		},
 		...(opts.onSignedIn !== undefined ? { onSignedIn: opts.onSignedIn } : {}),
 	});
-	return { home, calls, login, sleeps };
+	const advance = (ms: number): void => {
+		t += ms;
+	};
+	return { home, calls, login, sleeps, advance };
 }
 
 const json = (body: unknown, status = 200) =>
@@ -317,14 +320,22 @@ describe("chatgpt device login", () => {
 								if (!url.endsWith(`/${endpoint}`)) return happyFlow(url);
 								heldUrl = url;
 								signal = init?.signal;
-								reached.resolve();
-								if (boundary === "fetch") return response.promise;
+								if (boundary === "fetch") {
+									reached.resolve();
+									return response.promise;
+								}
 								return new Response(
-									new ReadableStream<Uint8Array>({
-										start(controller) {
-											body = controller;
+									new ReadableStream<Uint8Array>(
+										{
+											start(controller) {
+												body = controller;
+											},
+											pull() {
+												reached.resolve();
+											},
 										},
-									}),
+										{ highWaterMark: 0 },
+									),
 								);
 							},
 						});
@@ -601,5 +612,65 @@ describe("chatgpt device login", () => {
 		// And once configured, a later sign-in adds nothing.
 		ensureCodexProvider(configRef, () => writes++);
 		expect(writes).toBe(1);
+	});
+
+	const failedPoll = (url: string) =>
+		url.endsWith("/deviceauth/token") ? json({}, 401) : happyFlow(url);
+
+	test("a pairing left past its deadline reads as expired, not as still waiting", async () => {
+		const home = mkdtempSync(join(tmpdir(), "goblin-login-pin-"));
+		const { login, advance } = rig({
+			config: () => pinnedConfig(home),
+			respond: happyFlow,
+			sleep: () => new Promise<void>(() => {}),
+		});
+		await login.start();
+		expect(login.status().state).toBe("pending");
+		advance(16 * 60 * 1000);
+		expect(login.status()).toMatchObject({ state: "error", pending: null });
+		expect(login.status().error).toContain("expired");
+	});
+
+	test("an approval that is not there yet keeps the code waiting, whichever status says so", async () => {
+		let polls = 0;
+		const { login } = rig({
+			respond: (url) =>
+				url.endsWith("/deviceauth/token") && ++polls < 3 ? json({}, 404) : happyFlow(url),
+		});
+		await login.start();
+		await flush();
+		expect(login.status().state).toBe("signed-in");
+	});
+
+	test("a relay without device sign-in says so, and an old error does not outlive a retry", async () => {
+		let status = 404;
+		const home = mkdtempSync(join(tmpdir(), "goblin-login-pin-"));
+		const { login } = rig({
+			config: () => pinnedConfig(home),
+			respond: (url) => (status === 404 ? json({}, 404) : happyFlow(url)),
+			sleep: () => new Promise<void>(() => {}),
+		});
+		expect((await login.start()).error).toContain("not enabled");
+		status = 200;
+		await login.start();
+		expect(login.cancel()).toMatchObject({ state: "signed-out", error: null });
+	});
+
+	test("either spelling of the user code is read, and polling is never faster than 5 s", async () => {
+		const { login, sleeps } = rig({
+			respond: (url) =>
+				url.endsWith("/deviceauth/usercode")
+					? json({ device_auth_id: "dev-1", usercode: "WXYZ-9999", interval: "1" })
+					: failedPoll(url),
+		});
+		expect((await login.start()).pending?.userCode).toBe("WXYZ-9999");
+		await flush();
+		expect(sleeps.map(({ ms }) => ms)).toEqual([5_000]);
+	});
+
+	test("signing out says when the sign-in file could not be removed", () => {
+		const { login } = rig({ respond: happyFlow });
+		mkdirSync(join(paths.codexAuth(), "in-the-way"), { recursive: true });
+		expect(() => login.signOut()).toThrow();
 	});
 });

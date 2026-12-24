@@ -668,7 +668,10 @@ describe("fetch tool — thin results fall through", () => {
 		});
 		try {
 			const tool = fetchTool(depsWith([{ kind: "local" }, { kind: "parallel", auth: "parallel" }]));
-			await expect(exec(tool, { url: `${page}/app` }, controller.signal)).rejects.toThrow("fetch aborted");
+			await expect(exec(tool, { url: `${page}/app` }, controller.signal)).rejects.toMatchObject({
+				name: "AbortError",
+				message: "fetch aborted",
+			});
 			expect(asked).toBe(0);
 		} finally {
 			restore();
@@ -980,4 +983,28 @@ test("a minified page keeps its paragraphs, list items and table cells apart", (
 	const { text } = extractReadable("https://example.com/a", html);
 	for (const glued of ["MilkEggs", "Bread20", "ItemPrice", "one" + "line", "paragraph.Milk"]) expect(text).not.toContain(glued);
 	expect(text).toContain("Milk\nEggs");
+});
+
+describe("fetch tool — what each source must do before its answer counts", () => {
+	test("an HTML page sent without a content type is still read as a page", async () => {
+		const base = serveUntyped(new TextEncoder().encode(ARTICLE_HTML));
+		const out = String(await exec(fetchTool(depsWith(undefined)), { url: `${base}/untyped` }));
+		expect(out).toContain("Sentence about the subject matter.");
+		expect(out).not.toContain("<article>");
+	});
+
+	test("a scrape the service says failed is a failure even with a body", async () => {
+		const base = serve(() => Response.json({ success: false, data: { markdown: "blocked stub ".repeat(40) } }));
+		await expect(extractors.firecrawl("https://example.com/", "key", base)).rejects.toThrow("scrape failed");
+	});
+
+	test("the reader service is sent the operator's key", async () => {
+		let sawAuth = "";
+		const base = serve((req) => {
+			sawAuth = req.headers.get("authorization") ?? "";
+			return Response.json({ data: { title: "t", content: "c".repeat(400) } });
+		});
+		await extractors.jina("https://example.com/", "key-for-jina", base);
+		expect(sawAuth).toBe("Bearer key-for-jina");
+	});
 });

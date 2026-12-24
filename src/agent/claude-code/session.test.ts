@@ -574,3 +574,123 @@ describe("claude forked compaction summary (#617)", () => {
 		}
 	});
 });
+
+describe("claude summaries and compaction when they fail or are stopped", () => {
+	const modelRef = "claude/claude-sonnet-4-5";
+	const config = {
+		current: {
+			providers: {
+				claude: { kind: "claude-code", auth: "claude-code" },
+				other: { kind: "openai-compatible", baseUrl: "https://example.test/v1" },
+			},
+		} as unknown as Config,
+		ttsDown: false,
+	} satisfies ConfigRef;
+
+	function fixture(query: ReturnType<typeof fakeClaude>["query"]) {
+		const store = openStore(tmpDb("goblin-claude-stop-"));
+		const sessions = openClaudeSessions(store.db);
+		const engine = createClaudeEngine({
+			query,
+			auth: fakeAuth,
+			configRef: config,
+			configDir: tmpDir("goblin-claude-stop-cc-"),
+			sessions,
+		});
+		const record = (ref: string) =>
+			sessions.put({
+				conversationId: "c",
+				modelRef: ref,
+				sessionId: "sess",
+				headUuid: "head",
+				seenSeq: 9,
+				replySeq: 8,
+			});
+		return { store, sessions, engine, record };
+	}
+
+	const summary = {
+		conversationId: "c",
+		modelRef,
+		step: {
+			engine: "claude-code" as const,
+			label: modelRef,
+			modelId: "claude-sonnet-4-5",
+			auth: "claude-code",
+			system: "s",
+			thinking: { disabled: true },
+		},
+		tools: {},
+		foldedThroughSeq: 1,
+		prompt: "summarize",
+	};
+
+	test("a provider error is never returned as the summary", async () => {
+		const fake = fakeClaude();
+		fake.scriptSequence([
+			[{ kind: "error", resultText: "overloaded" }],
+			[{ kind: "error", resultText: "overloaded" }],
+		]);
+		const { store, engine, record } = fixture(fake.query);
+		try {
+			record(modelRef);
+			const signal = new AbortController().signal;
+			await expect(
+				engine.compact({ modelId: "m", auth: "claude-code", system: "s", prompt: "p", signal }),
+			).rejects.toThrow("overloaded");
+			await expect(engine.forkSummarize?.({ ...summary, signal })).rejects.toThrow("overloaded");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("stopping reaches the summary query, and a stopped fork never starts", async () => {
+		const controller = new AbortController();
+		const reached: boolean[] = [];
+		const { store, engine, record } = fixture(async function* (call) {
+			controller.abort();
+			reached.push(call.options.abortController.signal.aborted);
+		});
+		try {
+			record(modelRef);
+			await engine.compact({
+				modelId: "m",
+				auth: "claude-code",
+				system: "s",
+				prompt: "p",
+				signal: controller.signal,
+			});
+			await expect(
+				engine.forkSummarize?.({ ...summary, signal: controller.signal }),
+			).rejects.toThrow();
+			expect(reached).toEqual([true]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a stopped native compaction keeps the session, and other providers have none", async () => {
+		const controller = new AbortController();
+		let queries = 0;
+		const { store, sessions, engine, record } = fixture(async function* () {
+			queries += 1;
+			controller.abort();
+			throw new Error("aborted");
+		});
+		try {
+			record(modelRef);
+			record("other/model");
+			await expect(
+				engine.nativeCompact({ conversationId: "c", modelRef, signal: controller.signal }),
+			).rejects.toThrow("aborted");
+			expect(sessions.get("c", modelRef)?.headUuid).toBe("head");
+			const other = { conversationId: "c", modelRef: "other/model" };
+			expect(
+				await engine.nativeCompact({ ...other, signal: new AbortController().signal }),
+			).toBeNull();
+			expect(queries).toBe(1);
+		} finally {
+			store.close();
+		}
+	});
+});

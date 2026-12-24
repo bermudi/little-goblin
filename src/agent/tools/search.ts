@@ -288,15 +288,18 @@ function unwrapDdgHref(href: string): string {
 	return href.startsWith("http") ? href : "";
 }
 
+const NAMED_ENTITIES = new Map([["amp", "&"], ["lt", "<"], ["gt", ">"], ["quot", '"'], ["apos", "'"], ["nbsp", " "]]);
+
+function decodeEntity(whole: string, name: string): string {
+	if (!name.startsWith("#")) return NAMED_ENTITIES.get(name) ?? whole;
+	const code = /^#x/i.test(name) ? parseInt(name.slice(2), 16) : Number(name.slice(1));
+	return code <= 0x10ffff ? String.fromCodePoint(code) : whole;
+}
+
 function stripTags(html: string): string {
 	return html
 		.replace(/<[^>]*>/g, "")
-		.replace(/&amp;/g, "&")
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&quot;/g, '"')
-		.replace(/&#x27;|&#39;/g, "'")
-		.replace(/&nbsp;/g, " ")
+		.replace(/&(#x[0-9a-f]+|#\d+|[a-z]+);/gi, decodeEntity)
 		.replace(/\s+/g, " ")
 		.trim();
 }

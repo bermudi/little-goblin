@@ -16,13 +16,13 @@ export function proposalFingerprint(proposedDir: string, skill: string): string 
 		for (const entry of entries) {
 			const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
 			if (entry.isSymbolicLink()) {
-				hash.update(`L ${childRel} -> ${readlinkSync(join(dir, entry.name))}\n`);
+				hash.update(`L ${JSON.stringify([childRel, readlinkSync(join(dir, entry.name))])}\n`);
 			} else if (entry.isDirectory()) {
 				walk(join(dir, entry.name), childRel);
 			} else if (entry.isFile()) {
-				hash.update(`F ${childRel}\n`);
-				hash.update(readFileSync(join(dir, entry.name)));
-				hash.update("\n");
+				const bytes = readFileSync(join(dir, entry.name));
+				hash.update(`F ${JSON.stringify([childRel, bytes.byteLength])}\n`);
+				hash.update(bytes);
 			}
 		}
 	};

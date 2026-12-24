@@ -57,6 +57,45 @@ describe("note tool input schema", () => {
 	});
 });
 
+describe("note tool trust", () => {
+	const heard = async (tool: ReturnType<typeof noteTool>, input: unknown) => {
+		const reads: unknown[] = [];
+		const result = await (tool as unknown as {
+			execute: (i: unknown, o: { noteRead: (read: unknown) => void }) => Promise<unknown>;
+		}).execute(input, { noteRead: (read) => reads.push(read) });
+		return { result, reads };
+	};
+
+	test("a note made in a clean chat lists and reads as trusted, one made after outside content does not", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const trusted = { trust: "trusted", origins: [] };
+		const made = (await exec(tool, { action: "create", title: "Clean", body: "mine" })) as { note: { id: string } };
+		expect((await heard(tool, { action: "list" })).reads).toEqual([trusted]);
+		expect((await heard(tool, { action: "read", id: made.note.id })).reads).toEqual([trusted]);
+
+		sources.markConversation("app/c1", ["web:example"]);
+		const later = (await exec(tool, { action: "create", title: "Later", body: "theirs" })) as { note: { id: string } };
+		expect((await heard(tool, { action: "read", id: later.note.id })).reads).toEqual([
+			{ trust: "untrusted", origins: ["web:example"] },
+		]);
+	});
+
+	test("edit history and diffs are reported as untrusted", async () => {
+		const { deps } = setup();
+		const note = deps.notes.create({ title: "N", body: "one" }, "app");
+		const tool = noteTool({ ...deps, editHistory: true });
+		await exec(tool, { action: "append", id: note.id, text: "two", what: "added", reason: "asked" });
+		const untrusted = [{ trust: "untrusted", origins: ["note-history:unknown"] }];
+		expect((await heard(tool, { action: "history", id: note.id })).reads).toEqual(untrusted);
+		const diff = await heard(tool, { action: "diff", id: note.id, rev: 2 });
+		expect(diff.reads).toEqual(untrusted);
+		const past = await heard(tool, { action: "diff", id: note.id, rev: 2, offset: 5_000 });
+		expect(past.result).toEqual({ error: expect.stringContaining("offset exceeds diff length") });
+	});
+});
+
 describe("note tool actions", () => {
 	test("long note pages never carry half of a character pair", async () => {
 		const { tool, deps } = setup();

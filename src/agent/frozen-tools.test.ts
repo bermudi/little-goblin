@@ -166,6 +166,13 @@ describe("frozenTools", () => {
 		expect(last.calls()).toBe(0);
 	});
 
+	test("one mount decides the legacy file tools once", () => {
+		const last = spy(null);
+		const frozen = frozenTools({ saved: ["SOUL.md"], engine: "zai", lastTurn: last.lastTurn });
+		expect([frozen.fileToolsLegacy, frozen.fileToolsLegacy]).toEqual([true, true]);
+		expect(last.calls()).toBe(1);
+	});
+
 	test("stamps the fixed marker order", () => {
 		expect(stampFrozenTools([])).toEqual([
 			"note-edit-history",

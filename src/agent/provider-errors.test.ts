@@ -591,3 +591,39 @@ describe("providerFailureMessage", () => {
 		expect(providerFailureMessage(null)).toBeNull();
 	});
 });
+
+describe("what goblin's own failure shape is sorted as", () => {
+	const failed = (message: string, facts: { body?: string } = {}) => new ProviderError(message, facts);
+
+	test("an overflow under several wrappers is still found", () => {
+		const wrapped = [1, 2, 3].reduce<Error>(
+			(cause, n) => new Error(`layer ${n}`, { cause }),
+			failed("prompt is too long"),
+		);
+		expect(sortContextOverflow(wrapped)).toBe(true);
+	});
+
+	test("a provider's capital letters do not hide an overflow", () => {
+		expect(sortContextOverflow(failed("Prompt Is Too Long"))).toBe(true);
+	});
+
+	test("z.ai's code alone marks an overflow", () => {
+		expect(sortContextOverflow(failed("Bad Request", { body: '{"error":{"code":"1261"}}' }))).toBe(true);
+	});
+
+	test("a required reasoning mode is not mistaken for a full context", () => {
+		const message = "Reasoning is mandatory for this model; its context window exceeds nothing";
+		expect(sortContextOverflow(failed(message))).toBe(false);
+	});
+
+	test("naming the context window is not by itself an overflow", () => {
+		expect(sortContextOverflow(failed("unknown context window for this model"))).toBe(false);
+		expect(sortContextOverflow(failed("the request exceeds the context window"))).toBe(true);
+	});
+
+	test("a failed compaction asks to compact again, not to send", () => {
+		const outage = new ProviderError("down", { status: 503 });
+		expect(providerFailureMessage(outage, "compact")).toContain("compact again");
+		expect(providerFailureMessage(outage)).toContain("send again");
+	});
+});

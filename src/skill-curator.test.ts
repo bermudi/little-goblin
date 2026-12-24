@@ -346,3 +346,42 @@ describe("curator surfaces", () => {
 		expect(restoreArchivedSkill(usagePath, "gone", new Date()).reason).toContain("live skill");
 	});
 });
+
+describe("curator limits", () => {
+	test("restoring one skill never takes a sibling whose name starts the same", () => {
+		const { usagePath } = home();
+		mkdirSync(join(paths.skillsArchive(), "git-helpers.2026-11-01T00-00-00"), { recursive: true });
+		mkdirSync(join(paths.skillsArchive(), "git.notes"), { recursive: true });
+		expect(restoreArchivedSkill(usagePath, "git", new Date()).reason).toBe("not in archive");
+	});
+
+	test("an unused skill is not archived before it could go stale, even with a short archive", () => {
+		const { usagePath, sources } = home();
+		sources.record("app/1", "young", "turn");
+		seedSkill("young");
+		const file = readSkillUsage(usagePath);
+		file.skills.young = freshUsageRecord(ago(20));
+		writeSkillUsage(usagePath, file);
+		const { counters } = runCuratorPass(
+			readSkillUsage(usagePath),
+			sources.managedNames(),
+			{ staleDays: 30, archiveDays: 14 },
+			new Date(),
+		);
+		expect(counters.archived).toBe(0);
+		expect(existsSync(join(paths.skills(), "young"))).toBe(true);
+	});
+
+	test("a skill already archived is not counted again by the next pass", () => {
+		const { usagePath, sources } = home();
+		sources.record("app/1", "old", "turn");
+		seedSkill("old");
+		const file = readSkillUsage(usagePath);
+		file.skills.old = { ...freshUsageRecord(ago(90)), useCount: 1 };
+		writeSkillUsage(usagePath, file);
+		const first = runCuratorPass(readSkillUsage(usagePath), sources.managedNames(), CFG, new Date());
+		expect(first.counters.archived).toBe(1);
+		const second = runCuratorPass(first.file, sources.managedNames(), CFG, new Date());
+		expect(second.counters.archived).toBe(0);
+	});
+});

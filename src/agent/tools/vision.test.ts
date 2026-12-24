@@ -120,6 +120,12 @@ describe("vision tool", () => {
 		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(false);
 	});
 
+	test("a remote vision model is declared remote, so a marked chat cannot send it an image unasked", () => {
+		const d = deps();
+		d.configRef.current.providers.zai = { kind: "openai-compatible", baseUrl: "https://remote.example/v1", auth: "zai" };
+		expect(visionTool(workdir(), d).policyContext?.({})).toEqual({ destination: "remote" });
+	});
+
 	test("blank questions are rejected before any I/O or model call", async () => {
 		const dir = workdir();
 		writeFileSync(join(dir, "q.png"), pngBytes(1, 1));

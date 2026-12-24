@@ -14,8 +14,9 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readFileSync } from "node:fs";
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { setLogFile } from "../log.ts";
+import * as timing from "../timing.ts";
 import { tmpDir } from "../testkit.ts";
 import type { AuthStore } from "../auth.ts";
 import { oneminEngine, oneminSpeech } from "./onemin-speech.ts";
@@ -559,5 +560,135 @@ describe("onemin STT (SPEECH_TO_TEXT)", () => {
 			{ fetchFn: d.fetchFn },
 		);
 		expect(engine.transcribe(await speechFile())).rejects.toThrow(/no storage path/);
+	});
+});
+
+const realAfter = timing.after;
+
+async function hurried<T>(run: (waits: number[]) => Promise<T>, budgetMs = 30): Promise<T> {
+	const waits: number[] = [];
+	const clock = spyOn(timing, "after").mockImplementation((ms, label, fn) => {
+		if (label !== "onemin speech poll") return realAfter(budgetMs, label, fn);
+		waits.push(ms);
+		return realAfter(1, label, fn);
+	});
+	try {
+		return await run(waits);
+	} finally {
+		clock.mockRestore();
+	}
+}
+
+const hang = (signal: AbortSignal | null | undefined): Promise<Response> =>
+	new Promise((_resolve, reject) => {
+		const fail = (): void => reject(new Error("aborted by the caller"));
+		if (signal?.aborted) fail();
+		else signal?.addEventListener("abort", fail);
+	});
+
+const speakOver = (fetchFn: unknown) =>
+	oneminSpeech(ttsCfg, auth, { fetchFn: fetchFn as typeof fetch })("hi", ttsOptions);
+
+const ttsCfg = { kind: "onemin" as const, model: "tts-1", auth: "onemin", voice: "nova" };
+const ttsOptions = { voice: "nova", lang: "", outputFormat: "mp3" };
+const signed = "https://s3.example.com/signed.mp3";
+const ready = () => jsonRes(envelope("SUCCESS", ["a.mp3"], signed));
+
+type Handler = Parameters<typeof dispatcher>[0][number];
+
+const speak = (...handlers: Handler[]) => {
+	const d = dispatcher(handlers);
+	return oneminSpeech(ttsCfg, auth, { fetchFn: d.fetchFn })("hi", ttsOptions);
+};
+
+const features =
+	(answer: () => Response): Handler =>
+	(call) =>
+		call.url.endsWith("/api/features") ? answer() : undefined;
+
+const audio =
+	(answer: () => Response): Handler =>
+	(call) =>
+		call.url === signed ? answer() : undefined;
+
+const down = (): never => {
+	throw new Error("socket closed");
+};
+
+describe("onemin when the relay misbehaves", () => {
+	test("a relay that never answers is abandoned", async () => {
+		await expect(
+			hurried(() => speakOver((_url: string, init: RequestInit) => hang(init.signal))),
+		).rejects.toThrow("onemin: request failed");
+	});
+
+	test("a result poll that never answers is abandoned, naming the record", async () => {
+		await expect(
+			hurried(() =>
+				speakOver(async (url: string, init: RequestInit) =>
+					url.endsWith("/api/features")
+						? jsonRes(envelope("PROCESSING", []))
+						: hang(init.signal),
+				),
+			),
+		).rejects.toThrow("onemin: result poll failed (uuid rec-uuid)");
+	});
+
+	test("a record that stays PROCESSING is polled slowly and then given up on", async () => {
+		await hurried(async (waits) => {
+			await expect(
+				speakOver(async (_url: string, init: RequestInit) => {
+					init.signal?.throwIfAborted();
+					return jsonRes(envelope("PROCESSING", []));
+				}),
+			).rejects.toThrow("rec-uuid");
+			expect(waits.length).toBeGreaterThan(1);
+			expect(Math.min(...waits)).toBeGreaterThanOrEqual(1_000);
+		});
+	});
+
+	test("every dead connection says which step failed", async () => {
+		await expect(speak(features(down))).rejects.toThrow("onemin: request failed");
+		await expect(speak(features(ready), audio(down))).rejects.toThrow(
+			"onemin: audio download failed",
+		);
+		const file = join(tmpDir("goblin-1min-"), "v.ogg");
+		await writeFile(file, "ogg");
+		const note = { path: file, mediaType: "audio/ogg", filename: "v.ogg" };
+		const hear = (answer: () => Response) =>
+			oneminEngine({ kind: "onemin", model: "whisper-1", auth: "onemin" }, auth, {
+				fetchFn: dispatcher([answer]).fetchFn,
+			}).transcribe(note);
+		await expect(hear(down)).rejects.toThrow("onemin: asset upload failed");
+		await expect(hear(() => new Response("quota spent", { status: 402 }))).rejects.toThrow(
+			"onemin: HTTP 402 — quota spent",
+		);
+	});
+
+	test("nothing but real audio comes back as speech", async () => {
+		await expect(speak(features(() => jsonRes('{"aiRecord":null}')))).rejects.toThrow(
+			"aiRecord is null",
+		);
+		await expect(
+			speak(features(() => jsonRes(`{"aiRecord":null,"pad":"${"x".repeat(1024 * 1024)}"}`))),
+		).rejects.toThrow("onemin: response over");
+		await expect(
+			speak(
+				features(ready),
+				audio(() => new Response("link expired", { status: 403 })),
+			),
+		).rejects.toThrow("onemin: HTTP 403 — link expired");
+		await expect(
+			speak(
+				features(ready),
+				audio(() => new Response(new Uint8Array(0))),
+			),
+		).rejects.toThrow("onemin: empty audio response");
+		await expect(
+			speak(
+				features(ready),
+				audio(() => new Response(new Uint8Array(33 * 1024 * 1024))),
+			),
+		).rejects.toThrow("onemin: audio response over");
 	});
 });

@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { writeFileSync } from "node:fs";
+import { readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AuthStore } from "../auth.ts";
 import {
@@ -629,5 +629,100 @@ describe("mimoEngine", () => {
 		});
 		await expect(engine.transcribe(wavFile())).rejects.toThrow("no such secret: gone");
 		expect(seen.length).toBe(0);
+	});
+});
+
+describe("every cloud engine", () => {
+	const engines = [
+		["groq", groqEngine],
+		["elevenlabs", elevenlabsEngine],
+		["openrouter", openrouterEngine],
+		["gemini", geminiEngine],
+		["mimo", mimoEngine],
+	] as const;
+
+	test("names itself and the status when the provider refuses", async () => {
+		for (const [kind, build] of engines) {
+			const { fn } = fakeFetch(429, JSON.stringify({ error: { message: "slow down" } }));
+			const engine = build({ kind, model: "m", auth: "groq" }, auth, { fetchFn: fn });
+			await expect(engine.transcribe(voiceFile())).rejects.toThrow(`${kind}: HTTP 429 — slow down`);
+		}
+	});
+
+	test("keeps an HTML error page out of the failure text", async () => {
+		const page = `<html>${"nope ".repeat(5_000)}</html>`;
+		for (const status of [200, 502]) {
+			const { fn } = fakeFetch(status, page);
+			const engine = groqEngine({ kind: "groq", model: "m", auth: "groq" }, auth, { fetchFn: fn });
+			const failure = await engine.transcribe(voiceFile()).catch((err: unknown) => String(err));
+			expect(String(failure).length).toBeLessThan(500);
+		}
+	});
+
+	test("refuses a runaway response instead of reading it all", async () => {
+		const { fn } = fakeFetch(200, JSON.stringify({ text: "a".repeat(9 * 1024 * 1024) }));
+		const engine = groqEngine({ kind: "groq", model: "m", auth: "groq" }, auth, { fetchFn: fn });
+		await expect(engine.transcribe(voiceFile())).rejects.toThrow("groq: response over");
+	});
+
+	test("elevenlabs sends the configured language", async () => {
+		const { fn, last } = fakeFetch(200, JSON.stringify({ text: "hola" }));
+		const engine = elevenlabsEngine(
+			{ kind: "elevenlabs", model: "scribe_v1", auth: "groq", language: "es" },
+			auth,
+			{ fetchFn: fn },
+		);
+		await engine.transcribe(voiceFile());
+		expect(last().body.get("language_code")).toBe("es");
+	});
+});
+
+describe("openrouter audio preparation", () => {
+	const openrouter = (fn: typeof fetch) =>
+		openrouterEngine({ kind: "openrouter", model: "m", auth: "groq" }, auth, { fetchFn: fn });
+
+	test("an upper-case extension is sent as it is, without re-encoding", async () => {
+		const path = join(tmpDir("goblin-cloud-"), "SONG.MP3");
+		writeFileSync(path, "not-really-mp3");
+		const { fn, last } = fakeFetch(200, JSON.stringify({ text: "ok" }));
+		await openrouter(fn).transcribe({ path, mediaType: "audio/mpeg", filename: "SONG.MP3" });
+		expect(JSON.parse(String(last().body))).toMatchObject({
+			input_audio: { format: "mp3", data: Buffer.from("not-really-mp3").toString("base64") },
+		});
+	});
+
+	test("an extracted audio track is removed afterwards, even when the upload fails", async () => {
+		const dir = tmpDir("goblin-cloud-");
+		const path = join(dir, "note.mp4");
+		const made = Bun.spawnSync([
+			"ffmpeg",
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			"sine=duration=1",
+			path,
+		]);
+		expect(made.exitCode).toBe(0);
+		const scratch = tmpDir("goblin-scratch-");
+		const before = process.env.TMPDIR;
+		process.env.TMPDIR = scratch;
+		try {
+			const note = { path, mediaType: "video/mp4", filename: "note.mp4" };
+			const { fn } = fakeFetch(200, JSON.stringify({ text: "ok" }));
+			await openrouter(fn).transcribe(note);
+			await expect(openrouter(fakeFetch(500, "down").fn).transcribe(note)).rejects.toThrow(
+				"HTTP 500",
+			);
+			await expect(
+				openrouter(fn).transcribe({ ...note, path: join(dir, "gone.mp4") }),
+			).rejects.toThrow("audio extraction failed");
+		} finally {
+			if (before === undefined) delete process.env.TMPDIR;
+			else process.env.TMPDIR = before;
+		}
+		expect(readdirSync(scratch)).toEqual([]);
 	});
 });

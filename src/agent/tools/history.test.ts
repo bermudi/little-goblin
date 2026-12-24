@@ -758,6 +758,66 @@ describe("history refusals", () => {
 	});
 });
 
+describe("history trust marks", () => {
+	const actions = (conversation: string) => [
+		{ action: "search", query: "needle" },
+		{ action: "context", conversation, seq: 1 },
+		{ action: "context", conversation, seq: 1, toolCallId: "call-1" },
+	];
+
+	test.each([
+		["vouched for", true, { trust: "trusted", origins: [] }],
+		["not vouched for", false, { trust: "untrusted", origins: ["history"] }],
+		["from before tracking existed", undefined, { trust: "untrusted", origins: ["history"] }],
+	] as const)("recalled history %s is reported as such by every action", async (_name, verdict, expected) => {
+		const store = openStore(tmpDb("goblin-test-"));
+		try {
+			const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			store.append(c.id, [
+				{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "text", text: "the needle" },
+						{ type: "tool-bash", toolCallId: "call-1", state: "output-available", input: {}, output: "hay" },
+					],
+				} as unknown as Message,
+			]);
+			const tool = historySearchTool({
+				...deps(store),
+				...(verdict === undefined ? {} : { historyTrusted: () => verdict }),
+			}) as unknown as {
+				execute: (input: unknown, options: { noteRead: (read: unknown) => void }) => Promise<unknown>;
+			};
+			for (const input of actions(c.id)) {
+				const reads: unknown[] = [];
+				await tool.execute(input, { noteRead: (read) => reads.push(read) });
+				expect(reads).toEqual([expected]);
+			}
+		} finally {
+			store.close();
+		}
+	});
+
+	test("an assistant line that repeats the question still counts as an answer", async () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		try {
+			const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			store.append(c.id, [
+				{ id: "a1", role: "assistant", parts: [{ type: "text", text: "did we decide about the dishwasher?" }] },
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "the dishwasher arrived" }] },
+			]);
+			const out = await exec(historySearchTool(deps(store)), {
+				action: "search",
+				query: "did we decide about the dishwasher",
+			});
+			expect(out).not.toContain("the dishwasher arrived");
+		} finally {
+			store.close();
+		}
+	});
+});
+
 describe("history dates", () => {
 	test("search and context name the operator's day, as the days list does", async () => {
 		const saved = process.env.TZ;

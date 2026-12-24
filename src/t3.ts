@@ -15,6 +15,7 @@ import { BoundaryError } from './boundary-error.ts';
 import type { BoundaryKind } from './boundary-error.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
+import { headOf } from "./text-head.ts";
 
 export interface T3RunResult {
 	code: number;
@@ -48,7 +49,7 @@ const PROJECT_UNKNOWN_RE = /^No T3 Code project matches /;
 function cliFallbackMessage(r: T3RunResult): string {
 	const text = (r.stderr || r.stdout).trim();
 	if (text === "") return `exit ${r.code}`;
-	const cut = text.slice(0, FALLBACK_EXCERPT);
+	const cut = headOf(text, FALLBACK_EXCERPT);
 	return cut.length < text.length ? `${cut}…` : cut;
 }
 

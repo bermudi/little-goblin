@@ -379,6 +379,15 @@ describe("delivery", () => {
 		expect(msgs.join("")).toBe("a".repeat(3791) + "\n\n—\n⚙ t \u{1f600}" + "\n⚙ t p".repeat(4));
 	});
 
+	test("a long command in the status line is cut between characters", async () => {
+		const { api, msgs } = fakeApi({});
+		const sink = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		sink.onTextDelta("done");
+		sink.onToolCall("bash", { command: `${"a".repeat(59)}\u{1f600}tail` });
+		await sink.onDone({ kind: "completed" });
+		expect(msgs.join("").isWellFormed()).toBe(true);
+	});
+
 	test("a reply splits on the last paragraph break under the cap, not the cap itself", async () => {
 		const { api, msgs } = fakeApi({});
 		const sink = makeDeliverySink(api, conv, { editIntervalMs: 0 });

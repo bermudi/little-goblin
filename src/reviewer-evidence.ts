@@ -1,4 +1,5 @@
 import { isObject } from "./narrow.ts";
+import { headOf } from "./text-head.ts";
 // Turn-snapshot evidence for the skill reviewer — the runtime's side.
 // The turn modules build these digests during the turn (the stream is
 // gone once it ends) and the reviewer's gate and review read them.
@@ -64,7 +65,7 @@ export function summarize(value: unknown, limit: number): string {
 		text = String(value);
 	}
 	if (text === undefined) text = "undefined";
-	return text.length > limit ? `${text.slice(0, limit)}…` : text;
+	return text.length > limit ? `${headOf(text, limit)}…` : text;
 }
 
 // ok/fail for a tool result across the tool set's shapes: an error

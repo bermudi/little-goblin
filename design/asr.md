@@ -114,8 +114,8 @@ Size and duration limits, container profiles and segmentation are owned by
 
 ## TTS (text → speech)
 
-Server side, `tts.ts` is hand-rolled like ASR: sentence chunks (10k chars),
-one synth + ffmpeg ogg remux per chunk — each chunk is a complete standalone
+Server side, `tts.ts` is hand-rolled like ASR: sentence chunks (10k chars,
+4k for 1min), one synth + ffmpeg ogg remux per chunk — each chunk is a complete standalone
 ogg file on the wire (`/api/app/tts`, base64). Up to three chunks run in
 parallel; on the first failure no new chunk starts, and in-flight work is
 joined before the original failure is reported.

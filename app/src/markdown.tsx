@@ -776,11 +776,12 @@ export function Markdown({
 			if (allowNoteCards && (info === "note" || info.startsWith("note "))) {
 				const titled = /^note\s+title="([^"]*)"\s*$/.exec(info);
 				const bare = info === "note";
+				const named = titled?.[1]?.trim() ?? "";
 				if (bare || titled !== null) {
 					blocks.push(
 						<NoteAppendCard
 							key={key++}
-							title={titled?.[1] ?? null}
+							title={named === "" ? null : named}
 							body={body}
 							token={token ?? null}
 							onOpenNote={onOpenNote}

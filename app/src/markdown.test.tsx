@@ -1,6 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown, shortColumns } from "./markdown.tsx";
+import { Markdown, NoteConversationContext, shortColumns } from "./markdown.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Static markup only — guards the render contract (which elements a
 // block shape produces), not React behavior.
@@ -372,4 +376,108 @@ describe("Markdown", () => {
 		expect(html).toContain("мой_файл_тут and é_x_é");
 		expect(html).toContain("<em>да</em>");
 	});
+});
+
+describe("note card", () => {
+	let win: Window;
+	let container: HTMLElement;
+	let root: Root | null = null;
+	let installed: string[] = [];
+	let posts: { url: string; body: unknown }[];
+	let lists: { q: string; resolve: (res: Response) => void }[];
+	let holdLists: boolean;
+	let listFails: boolean;
+	let writeFails: boolean;
+	let holdWrites: boolean;
+	const realFetch = globalThis.fetch;
+
+	const note = (id: string, title: string) => ({ id, title });
+	const listOf = (...rows: ReturnType<typeof note>[]) => Response.json({ notes: rows, truncated: false });
+
+	beforeEach(() => {
+		win = new Window({ url: "http://localhost/app" });
+		const div = win.document.createElement("div");
+		win.document.body.appendChild(div);
+		container = div as unknown as HTMLElement;
+		installed = [];
+		for (const [name, value] of [
+			["window", win],
+			["document", win.document],
+			["navigator", win.navigator],
+			...sdkDomGlobals(win),
+		] as const) {
+			if (!(name in globalThis)) installed.push(name);
+			Reflect.set(globalThis, name, value);
+		}
+		Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+		posts = [];
+		lists = [];
+		holdLists = false;
+		listFails = false;
+		writeFails = false;
+		holdWrites = false;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === "POST") {
+				posts.push({ url, body: JSON.parse(String(init.body)) as unknown });
+				if (holdWrites) return new Promise<Response>(() => {});
+				return Promise.resolve(
+					writeFails ? Response.json({ error: "note is archived" }, { status: 409 }) : Response.json(note("n-new", "List ideas")),
+				);
+			}
+			const q = new URL(url, "http://localhost").searchParams.get("q") ?? "";
+			if (holdLists) return new Promise<Response>((resolve) => lists.push({ q, resolve }));
+			return Promise.resolve(listFails ? new Response("no", { status: 500 }) : listOf(note("n-1", "Shopping")));
+		}) as typeof fetch;
+	});
+
+	afterEach(async () => {
+		if (root !== null) {
+			await act(async () => root?.unmount());
+			root = null;
+		}
+		await win.happyDOM.close();
+		globalThis.fetch = realFetch;
+		Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+		for (const name of installed) Reflect.deleteProperty(globalThis, name);
+	});
+
+	const settle = (ms = 0) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+	const searched = () => settle(230);
+	const press = async (el: Element | null | undefined) => {
+		expect(el).toBeTruthy();
+		await act(async () => (el as HTMLElement).click());
+		await settle();
+	};
+	const row = (label: string) =>
+		[...container.querySelectorAll(".note-pick [role=option] button")].find((b) => b.textContent === label);
+	const search = async (value: string) => {
+		const input = container.querySelector(".note-pick input") as HTMLInputElement;
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(input, value);
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event);
+		});
+		await searched();
+	};
+	const open = async (text: string, onOpenNote?: (id: string) => void) => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<NoteConversationContext value="app/chat">
+					<Markdown text={text} onOpenNote={onOpenNote} />
+				</NoteConversationContext>,
+			);
+		});
+		await press(container.querySelector(".note-card-append"));
+		await searched();
+	};
+
+	test("a blank title counts as none", async () => {
+		await open('```note title=" "\nbread\n```');
+		await press(row("New note"));
+		expect(posts[0]?.body).toMatchObject({ title: "untitled" });
+	});
+
 });

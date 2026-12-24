@@ -664,6 +664,33 @@ describe("ThreadSourcesSheet", () => {
 		expect(container.textContent).toContain("Nothing retained.");
 	});
 
+	test("Forget everything re-reads the exchanges it forgot even when the skills half fails", async () => {
+		let forgotMemories = false;
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(
+					json(forgotMemories ? { items: [], total: 0, limit: 20, offset: 0 } : { items: [DOC], total: 1, limit: 20, offset: 0 }),
+				);
+			if (url.pathname === "/api/app/memory/forget-thread") {
+				forgotMemories = true;
+				return Promise.resolve(json({ ok: true, forgotten: 1, failed: [], remaining: 0 }));
+			}
+			if (url.pathname === "/api/app/skills/forget-thread")
+				return Promise.resolve(json({ error: "skill records are busy" }, 500));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		await click(btn("Forget everything"));
+		await approveForget();
+		await flush();
+		expect(container.textContent).toContain("skill records are busy");
+		expect(container.textContent).toContain("Nothing retained.");
+	});
+
 	test("all three bulk buttons disable while a forget is in flight", async () => {
 		let release: ((r: Response) => void) | null = null;
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

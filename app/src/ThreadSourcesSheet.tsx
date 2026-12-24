@@ -258,6 +258,8 @@ export function ThreadSourcesSheet({
 					(e: unknown) => {
 						setForgetting(null);
 						setForgetErr(describe(e));
+						loadDocs(0, false);
+						loadSkills();
 					},
 				);
 			},

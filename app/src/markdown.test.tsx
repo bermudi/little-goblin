@@ -178,6 +178,23 @@ describe("Markdown", () => {
 		expect(html).toContain("hljs-keyword");
 	});
 
+	test("links and code inside bold, italic and link text render, not as raw markup", () => {
+		const html = renderToStaticMarkup(
+			<Markdown
+				text={"**[Docs](https://example.com/d)** and **`bun test`** and *see https://example.com/e now* and [the `run` step](https://example.com/r)"}
+			/>,
+		);
+		expect(html).toContain('<strong><a href="https://example.com/d" target="_blank" rel="noreferrer">Docs</a></strong>');
+		expect(html).toContain("<strong><code>bun test</code></strong>");
+		expect(html).toContain('<a href="https://example.com/e" target="_blank" rel="noreferrer">https://example.com/e</a> now</em>');
+		expect(html).toContain('<a href="https://example.com/r" target="_blank" rel="noreferrer">the <code>run</code> step</a>');
+	});
+
+	test("an address used as link text stays one link", () => {
+		const html = renderToStaticMarkup(<Markdown text={"[https://example.com](https://example.com)"} />);
+		expect(html.match(/<a /g)?.length).toBe(1);
+	});
+
 	test("an unknown fence tag stays plain, code intact", () => {
 		const html = renderToStaticMarkup(<Markdown text={"```notalang\n<raw> & stuff\n```"} />);
 		expect(html).toContain('class="codeblock-lang">notalang');

@@ -111,6 +111,7 @@ export function inline(
 	onFileLink?: ((path: string) => void) | undefined,
 	chips?: readonly ReactNode[] | undefined,
 	chipLabels?: readonly string[] | undefined,
+	linkText = false,
 ): ReactNode[] {
 	const out: ReactNode[] = [];
 	const tokenNodes = (value: string): ReactNode[] => {
@@ -134,21 +135,23 @@ export function inline(
 		return nodes;
 	};
 	const addText = (value: string) => out.push(...tokenNodes(value));
+	const nested = (value: string, inLink = linkText) => inline(value, onFileLink, chips, chipLabels, inLink);
 	let last = 0;
 	let i = 0;
 	for (const m of text.matchAll(INLINE)) {
 		if (m.index > last) addText(text.slice(last, m.index));
-		if (m[1] !== undefined)
+		if (linkText && (m[1] !== undefined || m[8] !== undefined || m[9] !== undefined)) addText(m[0]);
+		else if (m[1] !== undefined)
 			out.push(
 				<a key={i} href={m[2]} target="_blank" rel="noreferrer">
-					{tokenNodes(m[1])}
+					{nested(m[1], true)}
 				</a>,
 			);
 		else if (m[3] !== undefined) out.push(<code key={i}>{labelsIn(m[3], chipLabels)}</code>);
-		else if (m[4] !== undefined) out.push(<strong key={i}>{tokenNodes(m[4])}</strong>);
-		else if (m[5] !== undefined) out.push(<em key={i}>{tokenNodes(m[5])}</em>);
-		else if (m[6] !== undefined) out.push(<em key={i}>{tokenNodes(m[6])}</em>);
-		else if (m[7] !== undefined) out.push(<s key={i}>{tokenNodes(m[7])}</s>);
+		else if (m[4] !== undefined) out.push(<strong key={i}>{nested(m[4])}</strong>);
+		else if (m[5] !== undefined) out.push(<em key={i}>{nested(m[5])}</em>);
+		else if (m[6] !== undefined) out.push(<em key={i}>{nested(m[6])}</em>);
+		else if (m[7] !== undefined) out.push(<s key={i}>{nested(m[7])}</s>);
 		else if (m[8] !== undefined) {
 			const url = m[8].replace(URL_TRAIL, "");
 			out.push(
@@ -166,7 +169,7 @@ export function inline(
 			else
 				out.push(
 					<button key={i} type="button" className="md-filelink" onClick={() => onFileLink(dest)}>
-						{tokenNodes(m[9])}
+						{nested(m[9], true)}
 					</button>,
 				);
 		} else addText(m[0]);

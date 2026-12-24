@@ -455,9 +455,8 @@ describe("speech player", () => {
 		await mount(
 			<ActionBar
 				message={msg}
-				isLastAssistant={false}
 				busy={false}
-				onRetry={() => {}}
+				onRetry={null}
 				token="tok"
 				rateable={false}
 				rating={null}

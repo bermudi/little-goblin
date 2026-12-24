@@ -20,6 +20,7 @@ import type {
 	AppNote,
 	AppNoteSummary,
 	AppAttentionTarget,
+	AppSearchHit,
 } from "../../src/http/app-wire.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../../src/note-owner.ts";
 import { ArchiveView } from "./ArchiveView.tsx";
@@ -54,6 +55,7 @@ import { handOffComposerDraft } from "./chat/useSubmit.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
+import type { JumpTarget } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
@@ -340,6 +342,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const navigationSeq = useRef(0);
 	const [goblinSheetOpen, setGoblinSheetOpen] = useState(false);
 	const { query, setQuery, hits, searchError } = useConversationSearch(token);
+	const [jump, setJump] = useState<(JumpTarget & { conversationId: string }) | null>(null);
+	const jumps = useRef(0);
 	// The empty state has the composer too — its send creates the
 	// conversation, then ChatView delivers the parked message as `seed`.
 	const [seed, setSeed] = useState<{
@@ -1075,6 +1079,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const openConversation = (id: string) => {
 		void select(id).catch((err: unknown) => console.error("open conversation failed", err));
 	};
+	const openFound = (hit: AppSearchHit) => {
+		void select(hit.conversationId)
+			.then(() => {
+				const route = routeRef.current;
+				if (route.kind !== "conversation" || route.id !== hit.conversationId) return;
+				setJump({ conversationId: hit.conversationId, messageId: hit.messageId, n: ++jumps.current });
+			})
+			.catch((err: unknown) => console.error("open found message failed", err));
+	};
 	const openAttentionTarget = async (target: AppAttentionTarget) => {
 		if (target.kind === "page") {
 			await navigate({ kind: "page", page: target.page });
@@ -1324,7 +1337,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							type="button"
 							className="hit"
 							onClick={() => {
-								openConversation(h.conversationId);
+								openFound(h);
 								setQuery("");
 							}}
 						>
@@ -1899,6 +1912,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								key={current}
 								token={token}
 								conversationId={current}
+								jumpTo={jump?.conversationId === current ? jump : undefined}
+								onJumped={() => setJump(null)}
 								shared={sharedFor({ kind: "conversation", id: current })}
 								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}

@@ -631,8 +631,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   fresh id and draws as a plain system message; either way exactly one
   record shows, immediately and after reload. The record draws as the
   reply the operator watched, marked Stopped / Failed / Interrupted, with
-  the model-facing text in a closed fold and no actions; a tool part
-  with no result reads "no result recorded", never a running shimmer.
+  the model-facing text in a closed fold; a tool part with no result
+  reads "no result recorded", never a running shimmer. Its one action is
+  Retry, below (Editing a prompt & branching).
   Stop answers after the turn settled (`settled` in the response, false
   only past the 5 s bound) and the client refreshes then.
 - **Conversation subscription (#678 PR1/PR2).** The `/events` subscription
@@ -923,6 +924,14 @@ box cannot show ride into the replacement unchanged.
 
 Retry is an edit with the same text: the same rewind, so the reply it
 replaces is deleted, not kept above the new one (operator, 2026-11-21).
+
+**Retry sits on what the newest message got (ruling 2026-12-24).** That
+is its reply, or the Stopped, Failed or Interrupted record of a turn that
+ended without one, because Retry always runs the newest message again. The
+record's button is always shown, not only on hover: it is the way on from a
+dead end. An older answer above such a record has no Retry: there it read
+as "redo this answer", and it did not. A message with neither a reply nor a
+record has no Retry; Edit, then **Save and resend**, does the same.
 
 After a Retry or Edit commits its rewind, the conversation event stream
 sends `rewound` with the cut message id and its replacement id. Other open
@@ -1450,6 +1459,28 @@ are read-only: edit stays on the live window because a rewind's view
 reconciliation doesn't cover loaded pages; copy, branch and rating work
 anywhere. Loading a page shifts scrollTop by the added height so the view
 doesn't jump.
+
+**A search hit opens at its message (ruling 2026-12-24).** A hit names its
+message id. The app opens the chat, scrolls to that message and tints it
+for a moment. A message above the loaded window is read with
+`?before=<cursor>&through=<id>`, which serves one page from the found
+message (and a few rows before it) up to the cursor, so the loaded range
+stays one unbroken run and nothing new is on screen. A fold needs no
+special case: the app keeps folded messages in the transcript. A message
+that an Edit or Retry removed opens the chat with "That message is no
+longer in this chat." A failed read says so and offers "Try again".
+Rejected: a separate view around the hit, which needs a second way to page
+and to rejoin the live end. Accepted: a hit far back in a very long chat
+loads everything after it.
+
+**Chat search matches the start of each word (ruling 2026-12-24),** as note
+search does: `groc` finds "groceries". The app's search reads a second index
+that keeps words as written (`events_word_fts`), then fills any places left
+from the stemmed index, so "walking" still finds "walked". Words as typed
+come first. It is not substring search. The `history` tool's search is
+unchanged. The first start after the upgrade builds the index from stored
+messages (measured: 1.3 s and 19 MB for 50,000 made-up messages). An older
+release opens the same database and its writes keep the index current.
 
 ## Interrupted turns (ruling 2026-11-16, #594)
 

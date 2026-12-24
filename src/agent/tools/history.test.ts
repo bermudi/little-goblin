@@ -43,6 +43,7 @@ describe("planDays", () => {
 			return {
 				conversationId: `app/${chat}`,
 				title: chat,
+				messageId: `${chat}-${seq}`,
 				seq,
 				role: "user",
 				text: `${chat} ${seq}`,

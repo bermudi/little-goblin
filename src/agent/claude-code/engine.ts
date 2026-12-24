@@ -84,6 +84,7 @@ export function claudeProviderError(
 	result: ClaudeResultEvent | null,
 	assistantError: string | undefined,
 	retryStatus: number | null,
+	quotaResetsAt: number | null,
 	cause?: unknown,
 ): ProviderError {
 	// The CLI retries throttles and overloads itself; a surfaced rate_limit is the subscription window.
@@ -91,6 +92,7 @@ export function claudeProviderError(
 		status: result?.apiErrorStatus ?? retryStatus ?? undefined,
 		body: result?.result,
 		verdict: assistantError === undefined ? undefined : CLAUDE_VERDICTS.get(assistantError),
+		quotaResetsAt: quotaResetsAt ?? undefined,
 	}, { cause });
 }
 
@@ -331,6 +333,7 @@ interface RunState {
 	lastStopReason: string | null;
 	lastAssistantError: string | undefined;
 	lastRetryStatus: number | null;
+	quotaResetsAt: number | null;
 	// stream block bookkeeping
 	streamedBlocks: Set<number>;
 	blockIds: Map<number, string>;
@@ -362,6 +365,7 @@ export async function driveClaude<M extends WireMember>(
 		lastStopReason: null,
 		lastAssistantError: undefined,
 		lastRetryStatus: null,
+		quotaResetsAt: null,
 		streamedBlocks: new Set(),
 		blockIds: new Map(),
 		openTextBlocks: new Set(),
@@ -801,6 +805,7 @@ export async function driveClaude<M extends WireMember>(
 		run.lastStopReason = null;
 		run.lastAssistantError = undefined;
 		run.lastRetryStatus = null;
+		run.quotaResetsAt = null;
 		run.streamedBlocks.clear();
 		run.blockIds.clear();
 		run.openTextBlocks.clear();
@@ -867,6 +872,7 @@ export async function driveClaude<M extends WireMember>(
 				},
 			})) {
 				deps.assertAuthority();
+				if (ev.type === "rate_limit") run.quotaResetsAt = ev.resetsAt;
 				if (ev.type === "api_retry") {
 					run.lastRetryStatus = ev.status;
 				} else if (ev.type === "assistant" && ev.error === undefined) {
@@ -916,6 +922,7 @@ export async function driveClaude<M extends WireMember>(
 						}
 						break;
 					case "api_retry":
+					case "rate_limit":
 					case "compact_boundary":
 						break;
 					case "result":
@@ -1025,6 +1032,7 @@ export async function driveClaude<M extends WireMember>(
 					engineState.resultFrame,
 					run.lastAssistantError,
 					run.lastRetryStatus,
+					run.quotaResetsAt,
 					engineState.rawError ?? undefined,
 				);
 	if (

@@ -17,6 +17,7 @@ function expectedTables(config: Config | undefined): string[] {
 		"notes_fts",
 		"notes_word_fts",
 		"events_fts",
+		"events_word_fts",
 		"memory_outbox",
 		"memory_blocked_notices",
 		"memory_contexts",

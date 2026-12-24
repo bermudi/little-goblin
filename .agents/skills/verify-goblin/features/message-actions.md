@@ -17,7 +17,10 @@ The accessible names are `Copy`, `Read aloud`, `Rate reply helpful`,
 - **Copy** reads **✓ Copied** for a moment.
 - **Read aloud** on a plain instance shows **speech is unavailable**.
 - **Helpful** stays pressed after a reload.
-- **Retry** replaces the last reply.
+- **Retry** runs the newest message again and replaces its reply. It is on
+  that reply, or, after `[fail]` or `[hold]` then **Stop**, on the Failed or
+  Stopped record, where it shows without hover. The older answer above the
+  record has none.
 - **Branch conversation** opens a chat titled with ` (branch)`.
 - **Edit message**, then **Save and resend**. See [chat.md](chat.md).
 - **Compact now** in a short chat answers "nothing to compact".

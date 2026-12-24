@@ -5199,6 +5199,7 @@ describe("app notes and chat navigation", () => {
 	const searchHit = (text: string): AppSearchHit => ({
 		conversationId: "app/fixture",
 		title: "fixture chat",
+		messageId: "u1",
 		seq: 1,
 		role: "user",
 		text,

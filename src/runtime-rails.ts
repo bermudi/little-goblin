@@ -193,6 +193,7 @@ export async function errorRail(a: AttemptScope, err: unknown): Promise<AttemptO
 			to: next,
 			failureClass: errClass,
 			...(quota?.resetAt !== undefined ? { quotaResetAt: quota.resetAt } : {}),
+			...(quota?.returnsAt !== undefined ? { quotaReturnsAt: quota.returnsAt } : {}),
 			attempt: fallback.misses.length + 1,
 			error: err instanceof Error ? err.message : String(err),
 		});
@@ -225,6 +226,7 @@ export async function errorRail(a: AttemptScope, err: unknown): Promise<AttemptO
 		conversation: convId,
 		failureClass: errClass,
 		...(quota?.resetAt !== undefined ? { quotaResetAt: quota.resetAt } : {}),
+		...(quota?.returnsAt !== undefined ? { quotaReturnsAt: quota.returnsAt } : {}),
 		...(misses.length > 1 ? { fallbacksTried: misses.map((m) => m.ref) } : {}),
 	});
 	const done: TurnDone = {

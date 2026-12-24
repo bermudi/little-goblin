@@ -247,6 +247,13 @@ describe("pinEvent", () => {
 		expect(pinEvent(msg)).toEqual({ type: "api_retry", status: 503 });
 	});
 
+	test("a rate limit frame carries the reset time only while requests are refused", () => {
+		const frame = (status: string) =>
+			({ type: "rate_limit_event", rate_limit_info: { status, resetsAt: 1_800_000_000 } }) as unknown as SDKMessage;
+		expect(pinEvent(frame("rejected"))).toEqual({ type: "rate_limit", resetsAt: 1_800_000_000_000 });
+		expect(pinEvent(frame("allowed_warning"))).toEqual({ type: "rate_limit", resetsAt: null });
+	});
+
 	test("unconsumed frame types drop to null", () => {
 		for (const msg of [
 			{ type: "task_notification" },

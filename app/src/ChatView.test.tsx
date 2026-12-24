@@ -5808,6 +5808,58 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).toContain("old answer");
   });
 
+  const record = (kind: "aborted" | "failed", reply: UIMessage["parts"] | null): UIMessage => ({
+    id: "r2",
+    role: "system",
+    parts: [{ type: "text", text: "The previous turn did not finish." }],
+    metadata: {
+      unlanded: {
+        kind,
+        ...(kind === "failed" ? { failure: "The provider is overloaded." } : {}),
+        runId: "run-2",
+        ...(reply === null ? {} : { reply }),
+      },
+    },
+  });
+  const retries = () => [...dom.container.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]')];
+  const asked = [userMsg("u1", "ask"), assistantMsg("a1", "old answer"), userMsg("u2", "newer ask")];
+
+  for (const [name, kind, reply] of [
+    ["a stopped turn", "aborted", [{ type: "text", text: "half a reply" }]],
+    ["a turn stopped before any words", "aborted", null],
+    ["a failed turn", "failed", null],
+  ] as const)
+    test(`Retry sits on the record of ${name}, not under the older answer`, async () => {
+      let posted = "";
+      serveChat([...asked, record(kind, reply === null ? null : [...reply])], () => {
+        posted = "retry";
+        return jsonResponse({ submitted: true }, 202);
+      });
+      await mountChat();
+      expect(retries()).toHaveLength(1);
+      const holder = retries()[0]!.closest(".msg")!;
+      expect(holder.textContent).toContain(
+        kind === "failed" ? "The provider is overloaded." : reply === null ? "Turn stopped — record" : "Stopped",
+      );
+      expect(holder.textContent).not.toContain("old answer");
+      await act(async () => retries()[0]!.click());
+      await settle(() => posted === "retry");
+    });
+
+  test("an answer after a stopped turn takes Retry back", async () => {
+    serveChat([...asked, record("aborted", null), assistantMsg("a2", "newest answer")]);
+    await mountChat();
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]!.closest(".msg")!.textContent).toContain("newest answer");
+  });
+
+  test("an unanswered message puts no Retry under the older answer", async () => {
+    serveChat(asked);
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("newer ask") === true);
+    expect(retries()).toHaveLength(0);
+  });
+
   test("sending from the box asks for notification permission once it is still undecided", async () => {
     let asked = 0;
     const before = Object.getOwnPropertyDescriptor(globalThis, "Notification");
@@ -6228,6 +6280,109 @@ describe("ChatView paged history", () => {
     await mountChat();
     await settle(() => msgTexts().join(" ").includes("only question"));
     expect(dom.container.querySelector(".load-older")).toBeNull();
+  });
+});
+
+describe("ChatView jump to a found message", () => {
+  const dom = mountDom();
+  const row = (id: string): UIMessage => ({
+    id,
+    role: id.startsWith("a") ? "assistant" : "user",
+    parts: [{ type: "text", text: `text ${id}` }],
+  });
+  const tick = (ms = 15) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  const settle = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++) await tick();
+    expect(check()).toBe(true);
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const found = () => dom.container.querySelector(".quote-source-flash")?.getAttribute("data-message-id");
+  const line = () => dom.container.querySelector(".found-note")?.textContent ?? "";
+
+  const mount = async (stored: UIMessage[], failures = 0) => {
+    const server = { stored, failures, asked: [] as string[], jumped: [] as number[] };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/messages")) {
+        const params = new URL(url, "http://goblin.test").searchParams;
+        const through = params.get("through");
+        const end = Number(params.get("before")?.split(":")[0] ?? server.stored.length);
+        let start = Math.max(0, end - 2);
+        if (through !== null) {
+          server.asked.push(through);
+          if (server.failures-- > 0) return json({ error: "boom" }, 500);
+          const at = server.stored.findIndex((m) => m.id === through);
+          if (at === -1 || at >= end) return json({ error: "no such message" }, 404);
+          start = Math.min(start, at);
+        }
+        return json({
+          messages: server.stored.slice(start, end),
+          start,
+          olderCursor: start > 0 ? `${start}:${start}` : null,
+          ratings: [],
+          rateableMessageIds: [],
+          compactions: [],
+        });
+      }
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      if (url.endsWith("/pending")) return json({ items: [] });
+      return json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    const render = async (messageId: string, n: number) =>
+      act(async () =>
+        dom.root?.render(
+          <ChatView
+            token={null}
+            conversationId="app/found-01"
+            title={null}
+            seed={null}
+            onSeeded={() => {}}
+            jumpTo={{ messageId, n }}
+            onJumped={(taken) => server.jumped.push(taken)}
+          />,
+        ),
+      );
+    return { server, render };
+  };
+  const stored = ["u1", "a1", "u2", "a2", "u3", "a3"].map(row);
+
+  test("a message older than the loaded page is paged in and marked", async () => {
+    const { server, render } = await mount(stored);
+    await render("u1", 1);
+    await settle(() => found() === "u1");
+    expect(server.asked).toEqual(["u1"]);
+    expect(dom.container.querySelectorAll(".msg")).toHaveLength(6);
+    expect(dom.container.querySelector(".load-older")).toBeNull();
+    expect(line()).toBe("");
+    await settle(() => server.jumped.includes(1));
+  });
+
+  test("a message already on screen is marked without paging, again on a second search", async () => {
+    const { server, render } = await mount(stored);
+    await render("a3", 1);
+    await settle(() => found() === "a3");
+    await render("u3", 2);
+    await settle(() => dom.container.querySelector('[data-message-id="u3"]')?.classList.contains("quote-source-flash") === true);
+    expect(server.asked).toEqual([]);
+  });
+
+  test("a message that no longer exists opens the chat with one line", async () => {
+    const { render } = await mount(stored);
+    await render("rewound-away", 1);
+    await settle(() => line() === "That message is no longer in this chat.");
+    expect(found()).toBeUndefined();
+    expect(dom.container.textContent).toContain("text a3");
+  });
+
+  test("a failed read says so and Try again finds the message", async () => {
+    const { render } = await mount(stored, 1);
+    await render("u1", 1);
+    await settle(() => line().startsWith("Couldn't load that message."));
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".found-note button")?.click());
+    await settle(() => found() === "u1");
+    expect(line()).toBe("");
   });
 });
 

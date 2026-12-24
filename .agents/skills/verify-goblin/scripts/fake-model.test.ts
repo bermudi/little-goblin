@@ -248,7 +248,7 @@ for (const marker of ["[ask When?|Now]", "[post hi]", "[note Groceries]", "[agen
 	});
 }
 
-for (const control of ["[hold]", "[slow]", "[fail]"]) {
+for (const control of ["[hold]", "[slow]", "[fail]", "[quota]"]) {
 	test(`fake model tool marker streams a tool result holding ${control} as plain text`, async () => {
 		await withFakeServer(async (baseUrl) => {
 			const response = await fetch(`${baseUrl}/v1/chat/completions`, {

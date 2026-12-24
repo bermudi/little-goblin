@@ -186,6 +186,8 @@ The fake model takes the rail title from its own reply, so the title starts with
 
 To test Stop or a failed turn, put `[slow]` in the message (one word every 400ms, so there's time to press Stop) or `[fail]` (a few words, then the connection breaks). The fake checks the last user-role message as goblin sends it, and an unlanded-turn record from a previous turn quotes that turn's text. So after a `[slow]` turn is stopped, a `[fail]` turn also streams slowly before it fails.
 
+`[quota]` ends the turn with a used-up quota: the Failed record says "Try again after" and a time 3 hours ahead, with the date if that is tomorrow. Use a new side chat after it, because its record quotes the marker.
+
 To keep a turn busy until Stop, send `[hold]` and wait for **Stop** to appear. Type a draft to show the **Queue** and **Send** controls. Clear the draft to bring **Stop** back, then press it. A later message in the same chat can hold again because it quotes the stopped turn; start a new side chat for a normal reply.
 
 To watch a long reply stream after tool calls, put `[long]` in the message: two `bash` calls a second apart, then a reply several screens long, one line every 60ms. It starts with `verify-long: the head of the answer` and ends with `verify-long: the tail of the answer`.

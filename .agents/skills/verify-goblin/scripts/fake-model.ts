@@ -749,6 +749,13 @@ const server = Bun.serve({
 		}
 		const headers = { "content-type": "text/event-stream" };
 		const controls = toolAfterLastUser && toolMarker !== null ? markerText : reply;
+		if (controls.includes("[quota]")) {
+			const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+			return Response.json(
+				{ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt } },
+				{ status: 429 },
+			);
+		}
 		const slow = controls.includes("[slow]");
 		const fail = controls.includes("[fail]");
 		const hold = controls.includes("[hold]");

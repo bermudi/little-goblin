@@ -1938,6 +1938,9 @@ h6.md-h {
 .msg-actions:has(.msg-err) {
 	opacity: 1;
 }
+.msg-actions.record-actions {
+	opacity: 1;
+}
 .msg-actions button {
 	font-size: 11px;
 	white-space: nowrap;
@@ -2106,6 +2109,11 @@ h6.md-h {
 @keyframes quote-source-flash {
 	from { background: color-mix(in oklab, var(--app-accent) 24%, transparent); }
 	to { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.msg.quote-source-flash {
+		background: color-mix(in oklab, var(--app-accent) 16%, transparent);
+	}
 }
 
 .msg-meta {

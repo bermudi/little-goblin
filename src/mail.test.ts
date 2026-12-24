@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AuthStore } from "./auth.ts";
 import { setLogFile } from "./log.ts";
-import { decodeRfc2047 } from "./mail.ts";
+import { decodeRfc2047, domainOf } from "./mail.ts";
 import { mintMailAccessToken } from "./mail-oauth.ts";
 
 const fakeAuth: AuthStore = {
@@ -113,4 +113,8 @@ describe("send token mint", () => {
 		expect(form.get("client_secret")).toBe("secret:gmail-secret");
 		expect(body).not.toContain("gmail-read");
 	});
+});
+
+test("a log field carries the mail domain and never the address", () => {
+	expect(["Ana.Diaz@Example.TEST", "no-at-sign", "ana@"].map(domainOf)).toEqual(["example.test", "(invalid)", "(invalid)"]);
 });

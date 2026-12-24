@@ -72,7 +72,7 @@ test("open question shows choices; tap sends exact text and closes by tap", asyn
 			: Response.json({ items: [{ id: "ask:12" }], unavailable: [] }, { headers: { "x-goblin-version": "v1" } });
 	}) as unknown as typeof fetch;
 	const actions: string[] = [];
-	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => actions.push(text)} busy={false} token={null} /></LiveProvider>);
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => void actions.push(text)} busy={false} token={null} /></LiveProvider>);
 	const buttons = [...container.querySelectorAll<HTMLButtonElement>(".ui-choice")];
 	expect(buttons.map((button) => button.textContent)).toEqual(["9:00", "11:00"]);
 	await act(async () => buttons[1]!.click());
@@ -90,7 +90,7 @@ test("dismiss closes without a message; busy disables choices but not dismiss", 
 			: Response.json({ items: [{ id: "ask:12" }], unavailable: [] }, { headers: { "x-goblin-version": "v2" } });
 	}) as unknown as typeof fetch;
 	const actions: string[] = [];
-	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => actions.push(text)} busy token={null} /></LiveProvider>);
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => void actions.push(text)} busy token={null} /></LiveProvider>);
 	expect([...container.querySelectorAll<HTMLButtonElement>(".ui-choice")].every((button) => button.disabled)).toBe(true);
 	const dismiss = container.querySelector<HTMLButtonElement>(".ask-dismiss")!;
 	expect(dismiss.disabled).toBe(false);
@@ -155,7 +155,7 @@ test("a double tap on a choice sends the answer once", async () => {
 		return new Promise<Response>(() => {});
 	}) as unknown as typeof fetch;
 	const actions: string[] = [];
-	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => actions.push(text)} busy={false} token={null} /></LiveProvider>);
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => void actions.push(text)} busy={false} token={null} /></LiveProvider>);
 	const choice = container.querySelector<HTMLButtonElement>(".ui-choice")!;
 	await act(async () => {
 		choice.click();

@@ -735,7 +735,7 @@ function MessagePartsView({
         <UiPart
           key={p.toolCallId === "" ? i : p.toolCallId}
           part={p}
-          onAction={onAction}
+          onAction={onAction === undefined ? undefined : (text) => void onAction(text)}
           busy={busy}
           token={token}
           onOpenNote={onOpenNote}

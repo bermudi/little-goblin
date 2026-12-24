@@ -845,6 +845,103 @@ describe("MessageBox", () => {
 		expect(docText()).toBe("hello");
 	});
 
+	test("a long quote is shortened on its chip and an uploading file says so", async () => {
+		globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+		const box = await mount();
+		const long = "one two three four five six seven eight nine ten eleven";
+		await act(async () => {
+			box.insertChips([
+				{ kind: "quote", id: "q-long", text: long, speaker: "assistant" },
+				startUpload("token", new File([new Uint8Array([1])], "slow.txt", { type: "text/plain" })),
+			]);
+		});
+		const chips = [...container.querySelectorAll(".goblin-chip")];
+		expect(chips[0]?.querySelector(".goblin-chip-name")?.textContent).toBe(`${long.slice(0, 40)}…`);
+		expect(chips[1]?.getAttribute("aria-label")).toBe("File slow.txt, uploading");
+	});
+
+	test("pasted rich text with a chip keeps its lines, drops trailing ones and keeps a damaged chip's words", async () => {
+		await mount();
+		const good = JSON.stringify(noteChip).replaceAll('"', "&quot;");
+		await act(async () => {
+			paste(
+				"plain",
+				`<p>first<br>second <span data-goblin-chip="{broken">kept words</span></p><p><span data-goblin-chip="${good}">Budget</span></p><p><br></p><p></p>`,
+			);
+		});
+		expect(docText()).toBe("first\nsecond kept words\n☒");
+	});
+
+	test("one undo after a file finishes uploading takes the chip away", async () => {
+		let finish: (res: Response) => void = () => {};
+		globalThis.fetch = (() =>
+			new Promise<Response>((resolve) => {
+				finish = resolve;
+			})) as unknown as typeof fetch;
+		const box = await mount();
+		await act(async () => {
+			box.insertChips([startUpload("token", new File([new Uint8Array([1])], "c.txt", { type: "text/plain" }))]);
+		});
+		await act(async () => {
+			finish(Response.json({ ref: { path: "attachments/c.txt", mediaType: "text/plain", filename: "c.txt", size: 1 } }));
+			await new Promise((r) => setTimeout(r, 10));
+		});
+		expect(box.getDraft().items[0]).toMatchObject({ type: "chip", chip: { state: "ready" } });
+		await act(async () => {
+			key("z", { ctrlKey: true });
+		});
+		expect(chipCount()).toBe(0);
+	});
+
+	test("a picture whose upload is gone is reported even when only the shelf holds it", async () => {
+		const failures: string[] = [];
+		await mount({ initial: { items: [], shelf: [{ ...lostChip }] }, onUploadFailed: (message) => failures.push(message) });
+		expect(failures).toHaveLength(1);
+		expect(failures[0]).toContain("b.png");
+	});
+
+	test("the placeholder leaves as soon as there is something in the box", async () => {
+		await mount();
+		expect(container.querySelector(".box-placeholder")).not.toBeNull();
+		await edit((v) => v.dispatch(v.state.tr.insertText("h")));
+		expect(container.querySelector(".box-placeholder")).toBeNull();
+	});
+
+	test("a chip's popover closes when the chip is taken out of the box", async () => {
+		const box = await mount();
+		await act(async () => {
+			box.insertChips([{ ...noteChip }]);
+		});
+		await edit((v) => {
+			selectChip(v);
+		});
+		await act(async () => {
+			key("Enter");
+		});
+		expect(container.querySelector('[role="dialog"]')).not.toBeNull();
+		await act(async () => {
+			box.setDraft({ items: [], shelf: [] });
+		});
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+	});
+
+	test("holding Enter on a quote's pencil does not press it again and again", async () => {
+		const box = await mount();
+		await act(async () => {
+			box.insertChips([{ kind: "quote", id: "q-1", text: "words", speaker: "user" }]);
+		});
+		const pencil = container.querySelector<HTMLButtonElement>(".quote-comment-pencil")!;
+		let presses = 0;
+		pencil.addEventListener("click", () => presses++);
+		const KE = (win as unknown as { KeyboardEvent: typeof KeyboardEvent }).KeyboardEvent;
+		await act(async () => {
+			for (const repeat of [false, true, true]) {
+				pencil.dispatchEvent(new KE("keydown", { key: "Enter", bubbles: true, cancelable: true, repeat }) as unknown as Event);
+			}
+		});
+		expect(presses).toBe(1);
+	});
+
 	test("onChange fires with the normalized draft on every edit", async () => {
 		const seen: Draft[] = [];
 		const box = await mount({ onChange: (draft) => seen.push(draft) });

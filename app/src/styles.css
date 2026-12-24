@@ -2845,6 +2845,19 @@ button.pathchip:hover svg {
 .composer:focus-within {
 	border-color: color-mix(in oklab, var(--app-fg) 22%, transparent);
 }
+@media (max-height: 240px) {
+	main > header:has(+ .chat),
+	.chat > .rolling-history-bar,
+	.chat > .outline {
+		display: none;
+	}
+	.chat > .transcript {
+		padding-block: 0;
+	}
+	.chat > .composer {
+		margin-block: 0;
+	}
+}
 .composer textarea {
 	display: block;
 	width: 100%;

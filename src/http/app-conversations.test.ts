@@ -108,6 +108,52 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("a retried create of a bot side chat succeeds, and a plain chat cannot be claimed by a bot", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const post = (path: string, body: unknown) =>
+			call(path, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		try {
+			store.resolve(appAddress("bot-main"), "/w");
+			const bot = await (await post("/api/app/conversations/bot-main/convert-to-bot", { name: "Side bot" })).json() as { id: string };
+			expect((await post("/api/app/conversations", { id: "side-1", botId: bot.id })).status).toBe(201);
+			expect((await post("/api/app/conversations", { id: "side-1", botId: bot.id })).status).toBe(201);
+			expect(store.bots.get(bot.id)?.sideConversationIds).toEqual(["app/side-1"]);
+
+			expect((await post("/api/app/conversations", { id: "plain-1" })).status).toBe(201);
+			const claimed = await post("/api/app/conversations", { id: "plain-1", botId: bot.id });
+			expect(claimed.status).toBe(409);
+			expect(store.bots.membership("app/plain-1")).toBeNull();
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a retried create does not put back a note pin the operator removed", async () => {
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const note = notes.create({ title: "Packing", body: "socks" });
+			const create = () =>
+				call("/api/app/conversations", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ id: "pins-1", pinnedNoteIds: [note.id] }),
+				});
+			expect((await create()).status).toBe(201);
+			store.chatNotePins.set("app/pins-1", note.id, false);
+			const before = store.chatNotePins.view("app/pins-1", null);
+			expect((await create()).status).toBe(201);
+			expect(store.chatNotePins.view("app/pins-1", null)).toEqual(before);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
 	test("draft model choice is captured before the first turn and never changes defaults", async () => {
 		const { http, call, store, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -1723,6 +1769,59 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("delete stops the running turn, so its tools cannot keep acting", async () => {
+		const model = sdkScript();
+		model.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+		);
+		const started = deferred();
+		const release = deferred();
+		let signal: AbortSignal | undefined;
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			policyOf: policyForTestTools(["probe"]),
+			makeTools: () => ({
+				probe: defineTool({
+					description: "test probe",
+					input: z.object({}),
+					execute: async (_input, context) => {
+						signal = context?.abortSignal;
+						started.resolve();
+						await release.promise;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-01" }),
+			});
+			const chat = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/chat-01",
+					message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+				}),
+			});
+			expect(chat.status).toBe(202);
+			await started.promise;
+			expect(signal?.aborted).toBe(false);
+			const del = await call("/api/app/conversations/chat-01", { method: "DELETE" });
+			expect(del.status).toBe(200);
+			expect(store.get("app/chat-01")).toBeNull();
+			expect(signal?.aborted).toBe(true);
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+
 	test("delete takes the conversation's subagents with it and leaves other chats", async () => {
 		const stopped: string[] = [];
 		const { http, call, store } = setup({
@@ -2139,6 +2238,101 @@ test("conversation context reports last-turn usage, limit, and cache rates", asy
 		).toBe(405);
 	} finally {
 		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("the list marks the rolling chat busy while its turn runs", async () => {
+	const { http, call, runtime } = setup({
+		token: APP_TOKEN_NAME,
+		deltas: ["a", "b", "c", "d", "e"],
+		delayMs: 50,
+	});
+	const rolling = async () =>
+		(await (await call("/api/app/conversations")).json()) as {
+			rolling: { chain: { id: string; busy: boolean }[] };
+		};
+	try {
+		const sent = (await (await call("/api/app/chat", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ rolling: true, message: { id: "r1", role: "user", parts: [{ type: "text", text: "hi" }] } }),
+		})).json()) as { conversationId: string };
+		await waitUntil(() => runtime.busy(sent.conversationId), "turn running");
+		expect((await rolling()).rolling.chain).toMatchObject([{ id: sent.conversationId, busy: true }]);
+		await waitUntil(() => !runtime.busy(sent.conversationId), "turn over");
+		expect((await rolling()).rolling.chain).toMatchObject([{ id: sent.conversationId, busy: false }]);
+	} finally {
+		http.stop();
+	}
+});
+
+test("an estimated context counts the measured reply and offers no cache rate or breakdown", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-est" }),
+		});
+		const [u1] = store.append("app/ctx-est", [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "first" }] },
+		]);
+		store.append(
+			"app/ctx-est",
+			[{
+				id: "a1",
+				role: "assistant",
+				parts: [{ type: "text", text: "r".repeat(40_000) }],
+				metadata: {
+					usage: { input: 10_000, output: 10_000, cacheRead: 8_000, lastInput: 10_000, lastCacheRead: 8_000 },
+					promptChars: { identity: 100 },
+					quota: { limitName: "weekly", primary: null, secondary: null },
+				},
+			}],
+			{ anchorSeq: u1 ?? null },
+		);
+		const read = async () => (await call("/api/app/conversations/ctx-est/context")).json();
+		const settled = await read();
+		expect(settled).toMatchObject({ input: 10_000, estimated: false, cacheHitRate: 0.8 });
+		expect((settled as Record<string, unknown>).quota).toBeUndefined();
+		const [u2] = store.append("app/ctx-est", [
+			{ id: "u2", role: "user", parts: [{ type: "text", text: "second" }] },
+		]);
+		store.append(
+			"app/ctx-est",
+			[unlandedProgressEvent("n", { kind: "aborted", runId: "r-1", reply: { id: "a2", role: "assistant", parts: [] } })],
+			{ anchorSeq: u2 ?? null },
+		);
+		const body = (await read()) as { input: number };
+		expect(body).toMatchObject({ estimated: true, cacheHitRate: null, segments: null });
+		expect(body.input).toBeGreaterThan(19_000);
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("the window view keeps the runs of earlier turns, not only the newest", async () => {
+	const { http, call } = setup();
+	try {
+		await createAndChat(call, "one", "window-two");
+		await (await call("/api/app/chat", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				conversationId: "app/window-two",
+				message: { id: "w2", role: "user", parts: [{ type: "text", text: "two" }] },
+			}),
+		})).text();
+		const body = (await (await call("/api/app/conversations/window-two/window")).json()) as {
+			calls: unknown[];
+			runs: unknown[];
+		};
+		expect(body.calls).toHaveLength(2);
+		expect(body.runs).toHaveLength(2);
+	} finally {
 		http.stop();
 	}
 });
@@ -2941,6 +3135,22 @@ describe("app conversation branch", () => {
 		}
 	});
 
+	test("a branch keeps the model and thinking level of its source chat", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createConv(call, { id: "chat-01", initialModelSettings: { model: "zai/m2", thinking: "high" } });
+			await createAndChat(call, "first");
+			const source = await history(call, "chat-01");
+			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
+				messageId: source.messages[1]!.id,
+			});
+			const { id } = (await res.json()) as { id: string };
+			expect(store.readAppSettings(id, configRef.current)).toEqual({ model: "zai/m2", thinking: "high" });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a branch copies the causal prefix into a new chat and leaves the source untouched", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -3072,6 +3282,30 @@ describe("app conversation branch", () => {
 			expect(seen[0]!.text).not.toContain("Later: two");
 			expect(seen[0]!.text).not.toContain("assistant noise");
 			expect(store.get("app/sug-01")?.title).toBe("Old Name");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("suggest-title asks with the chat's own model and refuses a chat of blank messages", async () => {
+		const asked: { model?: string }[] = [];
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			titleFor: async (_input, opts) => {
+				asked.push({ ...(opts?.model === undefined ? {} : { model: opts.model }) });
+				return "Named";
+			},
+		});
+		try {
+			await createConv(call, { id: "own-model", title: "Old", initialModelSettings: { model: "zai/m2", thinking: "high" } });
+			store.append("app/own-model", [{ id: "u1", role: "user", parts: [{ type: "text", text: "plan the trip" }] }]);
+			expect((await postJson(call, "/api/app/conversations/own-model/suggest-title", {})).status).toBe(200);
+			expect(asked).toEqual([{ model: "zai/m2" }]);
+
+			await createConv(call, { id: "blank" });
+			store.append("app/blank", [{ id: "u2", role: "user", parts: [{ type: "text", text: "   " }] }]);
+			expect((await postJson(call, "/api/app/conversations/blank/suggest-title", {})).status).toBe(422);
+			expect(asked).toHaveLength(1);
 		} finally {
 			http.stop();
 		}

@@ -141,6 +141,7 @@ export function SettingsView({
 		text: string;
 		kind: "err" | "ok";
 		retryable?: boolean;
+		forDraft?: string;
 	} | null>(null);
 	const [saving, setSaving] = useState(false);
 	const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -588,7 +589,12 @@ export function SettingsView({
 		} catch (e) {
 			// UI save boundary: surface HTTP/network/decoding failures and
 			// retain the dirty draft; saveFailure marks safe retries.
-			setNotice({ kind: "err", ...saveFailure(e) });
+			const failure = saveFailure(e);
+			setNotice({
+				kind: "err",
+				...failure,
+				...(failure.retryable ? { forDraft: serialize(draft, provs) } : {}),
+			});
 		} finally {
 			setSaving(false);
 		}
@@ -611,6 +617,9 @@ export function SettingsView({
 		}, 800);
 		return () => clearTimeout(t);
 	}, [dirty, namePending, invalidReason, saving, leave, draft, provs]);
+
+	const shown =
+		notice?.forDraft === undefined || notice.forDraft === serialize(draft, provs) ? notice : null;
 
 	if (loadErr !== null) {
 		return (
@@ -853,18 +862,18 @@ export function SettingsView({
 			)}
 
 			<div className="savebar">
-				<span className={notice?.kind === "err" ? "savebar-msg err" : "savebar-msg"}>
+				<span className={shown?.kind === "err" ? "savebar-msg err" : "savebar-msg"}>
 					{(() => {
 						if (saving) return "Saving…";
-						if (notice?.kind === "err") return notice.text;
+						if (shown?.kind === "err") return shown.text;
 						if (invalidReason !== null) return invalidReason;
 						const fields = dirtyFields.slice();
 						if (namePending) fields.unshift("provider name (still editing)");
 						if (fields.length > 0) return `Unsaved: ${fields.join(", ")}`;
-						return notice?.text ?? "";
+						return shown?.text ?? "";
 					})()}
 				</span>
-				{notice?.kind === "err" && notice.retryable === true && !saving && dirty && (
+				{shown?.kind === "err" && shown.retryable === true && !saving && dirty && (
 					<button
 						type="button"
 						className="ghost-inline"

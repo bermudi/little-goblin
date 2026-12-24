@@ -1621,5 +1621,21 @@ describe("quiet harbor regressions", () => {
 			expect(posts).toHaveLength(1);
 			expect(savebar()).toBe("boom");
 		});
+
+		test("a refused save's message goes away once the edit is undone", async () => {
+			postScript.push(json({ error: "operators may not be empty" }, { status: 422 }));
+			await mount();
+			await editLogLevel();
+			await tick(950);
+			expect(savebar()).toBe("operators may not be empty");
+			const info = [...container.querySelectorAll('[aria-label="Log level"] button')].find(
+				(b) => b.textContent === "info",
+			)!;
+			await act(async () => {
+				info.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			expect(savebar()).toBe("");
+			expect(posts).toHaveLength(1);
+		});
 	});
 });

@@ -33,7 +33,7 @@ const refFor = (path: string) => ({
 
 interface Deferred {
 	promise: Promise<Response>;
-	settle: { ok: (ref: { path: string }) => void; fail: () => void };
+	settle: { ok: (ref: { path: string; mediaType?: string; filename?: string; size?: number }) => void; fail: () => void };
 }
 
 const jsonResponse = (body: unknown, status = 200): Response =>

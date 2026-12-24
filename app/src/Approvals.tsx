@@ -266,6 +266,7 @@ export function ApprovalsPanel({
 	const actions = approvals.data.actions ?? [];
 	const pendingActionIds = new Set(actions.map((request) => request.id));
 	const settled = settledActions.filter((request) => !pendingActionIds.has(request.id));
+	const serverTimeZone = approvals.data.serverTimeZone ?? "";
 	if (programs.length === 0 && mail.length === 0 && actions.length === 0 && settled.length === 0) {
 		return failed ?? <p className="empty">No pending approvals.</p>;
 	}
@@ -279,7 +280,7 @@ export function ApprovalsPanel({
 					proposal={proposal}
 					onDone={approvals.refresh}
 					layout="page"
-					serverTimeZone={approvals.data.serverTimeZone ?? ""}
+					serverTimeZone={serverTimeZone}
 				/>
 			))}
 			{mail.map((draft) => (

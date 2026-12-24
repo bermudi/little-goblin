@@ -457,6 +457,8 @@ describe("app conversations", () => {
 				hits: { messageId: string }[];
 			};
 			expect(search.hits.map((h) => h.messageId)).toEqual(["u40"]);
+			const half = (await (await call("/api/app/search?q=zebraf")).json()) as typeof search;
+			expect(half.hits.map((h) => h.messageId)).toEqual(["u40"]);
 
 			type Page = { messages: { id: string }[]; start: number; olderCursor: string | null };
 			const read = async (query: string) => call(`/api/app/conversations/found-01/messages${query}`);

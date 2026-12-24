@@ -1682,6 +1682,53 @@ describe("chat search", () => {
 		third.close();
 	});
 
+	test("a word-start search finds half-typed words and keeps matching other forms", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [msg("weekly groceries"), msg("I walked to the shop"), msg("reading list")]);
+		const find = (q: string) => store.searchHistory(q, 10, { wordStart: true }).map((h) => h.text);
+		expect(store.searchHistory("groc", 10)).toEqual([]);
+		for (const q of ["groc", "grocer", "grocerie", "week groc"]) expect(find(q)).toEqual(["weekly groceries"]);
+		for (const q of ["read", "readi", "readin"]) expect(find(q)).toEqual(["reading list"]);
+		expect(find("walking")).toEqual(["I walked to the shop"]);
+		expect(find("grocery")).toEqual(["weekly groceries"]);
+		expect(find("eries")).toEqual([]);
+		expect(find('" OR *:')).toEqual([]);
+		store.db.run("DELETE FROM events WHERE conversation_id = ?", [c.id]);
+		expect(find("groc")).toEqual([]);
+		store.close();
+	});
+
+	test("a word-start search lists each message once, the words as typed first", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [msg("she walks there"), msg("walking boots")]);
+		const find = (q: string, limit = 10) => store.searchHistory(q, limit, { wordStart: true }).map((h) => h.text);
+		expect(find("walking")).toEqual(["walking boots", "she walks there"]);
+		expect(find("walking", 1)).toEqual(["walking boots"]);
+		store.close();
+	});
+
+	test("upgrading DBs backfill the word-start index at open", () => {
+		const path = tmpDb("goblin-test-");
+		const first = openStore(path);
+		const c = first.resolve({ kind: "dm", chatId: 1 }, "/w");
+		first.append(c.id, [msg("the backfill checkword plans")]);
+		first.close();
+		const raw = new Database(path);
+		for (const suffix of ["ai", "ad", "au"]) raw.run(`DROP TRIGGER events_word_fts_${suffix}`);
+		raw.run("DROP TABLE events_word_fts");
+		raw.close();
+		const second = openStore(path);
+		expect(second.searchHistory("checkw", 10, { wordStart: true })).toHaveLength(1);
+		second.close();
+		const third = openStore(path);
+		expect(third.searchHistory("checkw", 10, { wordStart: true })).toHaveLength(1);
+		third.db.run("DELETE FROM events WHERE conversation_id = ?", [c.id]);
+		expect(third.searchHistory("checkw", 10, { wordStart: true })).toEqual([]);
+		third.close();
+	});
+
 	test("memory exclusion hides retroactively", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");

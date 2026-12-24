@@ -30,6 +30,7 @@ export interface HistorySearchOptions {
 	botId?: string;
 	match?: "all" | "any";
 	viewedBy?: string;
+	wordStart?: boolean;
 	demote?: (hit: HistoryHit) => boolean;
 }
 
@@ -95,6 +96,7 @@ export function makeConversationHistory(
 		| "qProjections"
 		| "qInsertProjection"
 		| "qSearch"
+		| "qSearchWords"
 		| "qSearchCount"
 		| "qMatching"
 		| "qSearchable"
@@ -115,6 +117,7 @@ export function makeConversationHistory(
 		qProjections,
 		qInsertProjection,
 		qSearch,
+		qSearchWords,
 		qSearchCount,
 		qMatching,
 		qSearchable,
@@ -144,8 +147,8 @@ export function makeConversationHistory(
 		return found === null ? null : { seq: found.seq, role: found.role };
 	}
 
-	function* searchRows(match: string, scope: SearchScope, limit: number): Generator<RowHit> {
-		for (const r of qSearch.iterate(...scope, match, limit)) {
+	function* searchRows(match: string, scope: SearchScope, limit: number, query = qSearch): Generator<RowHit> {
+		for (const r of query.iterate(...scope, match, limit)) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
 			if (message === null) continue;
 			yield {
@@ -249,6 +252,17 @@ export function makeConversationHistory(
 		return [...found, ...repeats.hits, ...demoted];
 	}
 
+	function wordStartHits(query: string, scope: SearchScope, wanted: number): RowHit[] {
+		const words = toFtsQuery(query, true);
+		const stems = toFtsQuery(query);
+		if (words === null || stems === null) return [];
+		const found = [...searchRows(words, scope, wanted, qSearchWords)];
+		if (found.length === wanted) return found;
+		const [prefix, bot, viewer, folded, split] = scope;
+		const unseen: SearchScope = [prefix, bot, viewer, folded, split, JSON.stringify(found.map((row) => row.id))];
+		return [...found, ...searchRows(stems, unseen, wanted - found.length)];
+	}
+
 	function scopeFor({ channelPrefix, botId, viewedBy }: HistoryViewer): SearchScope {
 		const fold = viewedBy === undefined ? null : getCompaction(viewedBy);
 		return [channelPrefix ?? null, botId ?? null, viewedBy ?? null, fold?.boundarySeq ?? 0, fold?.split?.seq ?? null, "[]"];
@@ -271,6 +285,7 @@ export function makeConversationHistory(
 		const scope = scopeFor(options);
 		const wanted = Math.max(1, Math.min(limit, SEARCH_LIMIT_MAX));
 		const top = (rows: readonly RowHit[]) => rows.slice(0, wanted).map((r) => r.hit);
+		if (options.wordStart === true) return top(wordStartHits(query, scope, wanted));
 		if (options.match === "any") return top(relatedHits(query, scope, wanted, demote));
 		const match = toFtsQuery(query);
 		if (match === null) return [];

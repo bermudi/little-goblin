@@ -1464,6 +1464,15 @@ Rejected: a separate view around the hit, which needs a second way to page
 and to rejoin the live end. Accepted: a hit far back in a very long chat
 loads everything after it.
 
+**Chat search matches the start of each word (ruling 2026-12-24),** as note
+search does: `groc` finds "groceries". The app's search reads a second index
+that keeps words as written (`events_word_fts`), then fills any places left
+from the stemmed index, so "walking" still finds "walked". Words as typed
+come first. It is not substring search. The `history` tool's search is
+unchanged. The first start after the upgrade builds the index from stored
+messages (measured: 1.3 s and 19 MB for 50,000 made-up messages). An older
+release opens the same database and its writes keep the index current.
+
 ## Interrupted turns (ruling 2026-11-16, #594)
 
 A crash leaves a turn `interrupted` in the journal (design/runtime-turn.md →

@@ -14,7 +14,8 @@ and as **Archived N** under the list.
 
 Send two side chats with distinct first messages. Type a word from one into
 `[aria-label="Search history"]`: hits are grouped by who said them, and a click
-opens that chat. A word in no chat shows **No matches.** Escape clears the box.
+opens that chat at the matching message and tints it for a moment. The start of
+a word is enough. A word in no chat shows **No matches.** Escape clears the box.
 
 Press **Rename** on a row, select the old title, type a new one, press Enter.
 **Pin** moves the row to the top. **Archive** removes it and shows a toast with

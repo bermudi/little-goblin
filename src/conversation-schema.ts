@@ -36,47 +36,56 @@ function ftsTextOf(qual: string): string {
 	);
 }
 
-const FTS_TRIGGERS = [
-	["events_fts_ai", "new"],
-	["events_fts_ad", "old"],
-	["events_fts_au", "new"],
+const EVENT_INDEXES = [
+	["events_fts", "porter"],
+	["events_word_fts", "unicode61"],
 ] as const;
 
-function dropStaleEventIndex(db: Database): void {
+type EventIndex = (typeof EVENT_INDEXES)[number][0];
+
+const triggersOf = (index: EventIndex) =>
+	[
+		[`${index}_ai`, "new"],
+		[`${index}_ad`, "old"],
+		[`${index}_au`, "new"],
+	] as const;
+
+function dropStaleEventIndex(db: Database, index: EventIndex): void {
 	const trigger = db.query<{ sql: string }, [string]>("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?");
-	const stale = FTS_TRIGGERS.some(([name, row]) => {
+	const stale = triggersOf(index).some(([name, row]) => {
 		const sql = trigger.get(name)?.sql;
 		return sql !== undefined && !sql.includes(ftsTextOf(row));
 	});
 	if (!stale) return;
-	for (const [name] of FTS_TRIGGERS) db.run(`DROP TRIGGER IF EXISTS ${name}`);
-	db.run("DROP TABLE IF EXISTS events_fts");
-	log.info("history search index outdated — rebuilding");
+	for (const [name] of triggersOf(index)) db.run(`DROP TRIGGER IF EXISTS ${name}`);
+	db.run(`DROP TABLE IF EXISTS ${index}`);
+	log.info("history search index outdated — rebuilding", { index });
 }
 
-function ensureEventIndex(db: Database): void {
-	dropStaleEventIndex(db);
+function ensureEventIndex(db: Database, index: EventIndex, tokenizer: string): void {
+	dropStaleEventIndex(db, index);
 	const ftsFresh =
 		db
-			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'events_fts'")
-			.get()?.n === 0;
+			.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = ?")
+			.get(index)?.n === 0;
 	db.run(
-		"CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(text, content='', content_rowid='id', tokenize='porter')",
+		`CREATE VIRTUAL TABLE IF NOT EXISTS ${index} USING fts5(text, content='', content_rowid='id', tokenize='${tokenizer}')`,
 	);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON events
+	db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ai AFTER INSERT ON events
 			WHEN NEW.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events
+			BEGIN INSERT INTO ${index}(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
+	db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ad AFTER DELETE ON events
 			WHEN OLD.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")}); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE ON events
+			BEGIN INSERT INTO ${index}(${index}, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")}); END`);
+	db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_au AFTER UPDATE ON events
 			WHEN NEW.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")});
-			INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
+			BEGIN INSERT INTO ${index}(${index}, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")});
+			INSERT INTO ${index}(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
 	// Backfill once for upgrading DBs, from the trigger's projection.
 	if (ftsFresh) {
-		db.run(`INSERT INTO events_fts(rowid, text)
-				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`);
+		const rows = db.run(`INSERT INTO ${index}(rowid, text)
+				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`).changes;
+		if (rows > 0) log.info("history search index built", { index, rows });
 	}
 }
 
@@ -248,7 +257,7 @@ export function ensureConversationSchema(db: Database): void {
 	// envelopes, so there is no plain-text column to point at. Created
 	// before the envelope migration below so the update trigger re-indexes
 	// migrated rows.
-	db.transaction(() => ensureEventIndex(db))();
+	for (const [index, tokenizer] of EVENT_INDEXES) db.transaction(() => ensureEventIndex(db, index, tokenizer))();
 
 	// Compaction pointers, append-only; the newest row per conversation
 	// is the active boundary. summary_eligible DEFAULT 0 fails legacy

@@ -368,6 +368,56 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a send the browser repeats is accepted once, idle, queued or rolling", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{ kind: "hold", parts: [], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "queued reply" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "unwanted reply" }] },
+		);
+		const { http, call, store, configRef, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			gate: () => ({ decide: async () => ({ answers: { follow_up: 0.1 }, inputTokens: 1, cost: 0 }) }),
+		});
+		configRef.current.telegram.dmGapMinutes = 0;
+		const send = (id: string) =>
+			call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					rolling: true,
+					message: { id, role: "user", parts: [{ type: "text", text: id }] },
+				}),
+			});
+		try {
+			const first = await (await send("same-1")).json() as { conversationId: string };
+			await entered.promise;
+			const again = await send("same-1");
+			expect(again.status).toBe(202);
+			expect(await again.json()).toEqual({ submitted: true, conversationId: first.conversationId, rolled: false });
+			expect(runtime.listPending(first.conversationId)).toEqual([]);
+			const queued = await (await send("same-2")).json() as { pendingId: string };
+			const queuedAgain = await (await send("same-2")).json() as { pendingId: string };
+			expect(queuedAgain.pendingId).toBe(queued.pendingId);
+			expect(runtime.listPending(first.conversationId)).toHaveLength(1);
+			gate.resolve();
+			await waitUntil(() => !runtime.busy(first.conversationId), "both replies");
+			const late = await send("same-2");
+			expect(await late.json()).toEqual({ submitted: true, conversationId: first.conversationId, rolled: false });
+			expect(store.appRollChain(50).map((chat) => chat.id)).toEqual([first.conversationId]);
+			expect(store.history(first.conversationId).filter((m) => m.role === "user").map((m) => m.id))
+				.toEqual(["same-1", "same-2"]);
+		} finally {
+			gate.resolve();
+			http.stop();
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
 	test("chat submits a user message with 202 and persists its reply", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

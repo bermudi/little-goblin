@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, jest, test } from "bun:test";
 import type { Server } from "bun";
 import type { AgentChild } from "../agent-children.ts";
+import { BoundaryError } from "../boundary-error.ts";
 import { DesktopLeaseError, type Desktops } from "../desktops.ts";
 import { LEASE_TTL_MS, leaseHeldBy, type DesktopRow, type LeaseHolder } from "../desktops-store.ts";
 import type { LiveViewMode } from "../desktops-cua.ts";
@@ -93,6 +94,7 @@ function echoStream(greeting: string): EchoStream {
 
 function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()]) {
 	let current = initial;
+	const clock = { at: NOW };
 	const opened: { mode: LiveViewMode; echo: EchoStream }[] = [];
 	const records: DevelopmentInput[] = [];
 	const refuse = (): never => {
@@ -109,7 +111,7 @@ function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()])
 			return { ...current };
 		},
 		release: async (_name, holder) => {
-			if (current === null || !leaseHeldBy(current, holder, NOW.getTime())) {
+			if (current === null || !leaseHeldBy(current, holder, clock.at.getTime())) {
 				throw new DesktopLeaseError("only the holder can release");
 			}
 			current = { ...current, leaseKind: null, leaseId: null, leaseExpiresAt: null };
@@ -150,7 +152,7 @@ function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()])
 		cpIn: refuse,
 		catFile: refuse,
 	};
-	const streams = makeDesktopStreams({ pool, now: () => NOW });
+	const streams = makeDesktopStreams({ pool, now: () => clock.at });
 	const deps: AppDesktopsDeps = {
 		pool,
 		children: { get: (id) => kids.find((k) => k.conversationId === id) ?? null },
@@ -159,9 +161,9 @@ function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()])
 			return null;
 		},
 		streams,
-		now: () => NOW,
+		now: () => clock.at,
 	};
-	return { deps, streams, opened, records, current: () => current };
+	return { deps, streams, opened, records, clock, pool, current: () => current };
 }
 
 async function call(
@@ -360,5 +362,176 @@ describe("desktop live view stream", () => {
 		expect(closed.code).toBe(DESKTOP_STREAM_CLOSE.refused);
 		expect(closed.reason).toContain("take control first");
 		expect(opened).toHaveLength(0);
+	});
+});
+
+describe("desktop live view limits and failures", () => {
+	const path = async (deps: AppDesktopsDeps, mode: LiveViewMode = "view") =>
+		`/api/app/desktops/d1/stream?ticket=${await ticket(deps, mode)}`;
+	const plain = (base: string, target: string) =>
+		fetch(`${base.replace("ws:", "http:")}${target}`, { headers: { upgrade: "websocket" } });
+
+	test("a ticket that has aged out, or that was made for another desktop, opens nothing", async () => {
+		const { deps, streams, clock, opened } = rig();
+		const base = serve(streams);
+		const elsewhere = await ticket(deps, "view");
+		expect((await plain(base, `/api/app/desktops/d2/stream?ticket=${elsewhere}`)).status).toBe(401);
+		const old = await path(deps);
+		clock.at = new Date(NOW.getTime() + 30_000);
+		expect((await plain(base, old)).status).toBe(401);
+		expect(opened).toHaveLength(0);
+	});
+
+	test("one desktop takes four live views, and a closed one frees its place", async () => {
+		const { deps, streams } = rig();
+		const base = serve(streams);
+		const views: Socket[] = [];
+		for (let i = 0; i < 4; i++) {
+			const view = connect(base, await path(deps));
+			await view.opened;
+			views.push(view);
+		}
+		expect((await plain(base, await path(deps))).status).toBe(429);
+		views[0]!.ws.close();
+		await views[0]!.closed;
+		const again = connect(base, await path(deps));
+		await again.opened;
+		for (const view of [...views.slice(1), again]) view.ws.close();
+	});
+
+	function held() {
+		const made = rig();
+		const gate = Promise.withResolvers<void>();
+		const open = made.pool.openLiveView;
+		made.pool.openLiveView = async (...args) => {
+			await gate.promise;
+			return open(...args);
+		};
+		const received = Promise.withResolvers<void>();
+		const gone = Promise.withResolvers<void>();
+		const { message, close } = made.streams.websocket;
+		made.streams.websocket.message = (ws, data) => {
+			void message(ws, data);
+			received.resolve();
+		};
+		made.streams.websocket.close = (ws, code, reason) => {
+			void close?.(ws, code, reason);
+			gone.resolve();
+		};
+		return { ...made, release: gate.resolve, received: received.promise, gone: gone.promise };
+	}
+
+	test("keys pressed while the view is still starting reach the desktop", async () => {
+		const { deps, streams, opened, release, received } = held();
+		const base = serve(streams);
+		const socket = connect(base, await path(deps));
+		await socket.opened;
+		socket.ws.send(new TextEncoder().encode("early"));
+		await received;
+		release();
+		await until("the early bytes", () => opened[0]?.echo.written.length === 1);
+		expect(new TextDecoder().decode(opened[0]!.echo.written[0]!)).toBe("early");
+		socket.ws.close();
+		await socket.closed;
+	});
+
+	test("a view closed while it was starting leaves no stream running", async () => {
+		const { deps, streams, opened, release, gone } = held();
+		const base = serve(streams);
+		const socket = connect(base, await path(deps));
+		await socket.opened;
+		socket.ws.close();
+		await gone;
+		release();
+		await until("the late stream killed", () => opened[0]?.echo.killed() === true);
+	});
+
+	test("a desktop image without a live view says to rebuild it", async () => {
+		const { deps, streams, pool } = rig();
+		pool.openLiveView = async () => ({
+			stdout: new ReadableStream<Uint8Array>({ start: (c) => c.close() }),
+			write: () => false,
+			endInput: () => {},
+			kill: () => {},
+			exited: Promise.resolve({ exitCode: 127, stderr: 'executable file "x11vnc" not found in $PATH' }),
+		});
+		const base = serve(streams);
+		const socket = connect(base, await path(deps));
+		const closed = await socket.closed;
+		expect(closed.code).toBe(DESKTOP_STREAM_CLOSE.noLiveView);
+		expect(closed.reason).toContain("Rebuild");
+	});
+
+	test("shutting down ends every live view", async () => {
+		const { deps, streams, opened } = rig();
+		const base = serve(streams);
+		const socket = connect(base, await path(deps));
+		await socket.opened;
+		await until("the stream attached", () => opened.length === 1);
+		streams.stop();
+		expect(opened[0]!.echo.killed()).toBe(true);
+		expect((await socket.closed).code).toBe(1001);
+	});
+
+	test("control stays renewed while the view is open, and ends when it is lost", async () => {
+		const { deps, streams, pool, opened } = rig();
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		const minted = await path(deps, "control");
+		const base = serve(streams);
+		let renewals = 0;
+		const renew = pool.renewControl;
+		pool.renewControl = async (...args) => {
+			renewals++;
+			if (renewals === 2) throw new DesktopLeaseError("the operator no longer controls desktop d1");
+			return renew(...args);
+		};
+		jest.useFakeTimers();
+		try {
+			const socket = connect(base, minted);
+			await socket.opened;
+			jest.advanceTimersByTime(60_000);
+			expect(renewals).toBe(1);
+			jest.advanceTimersByTime(60_000);
+			expect((await socket.closed).code).toBe(DESKTOP_STREAM_CLOSE.controlEnded);
+			expect(opened.every((o) => o.echo.killed())).toBe(true);
+		} finally {
+			jest.useRealTimers();
+		}
+	});
+});
+
+describe("desktop hand-back and view details", () => {
+	test("handing back after the lease ran out still tells the conversation", async () => {
+		const { deps, clock, records } = rig();
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		clock.at = new Date(NOW.getTime() + LEASE_TTL_MS + 1);
+		const res = await call(deps, "POST", "/api/app/desktops/d1/control", { action: "return", child: CHILD_ID });
+		expect(res.status).toBe(200);
+		expect(((await res.json()) as AppDesktopView).controller).toBeNull();
+		expect(records).toHaveLength(1);
+	});
+
+	test("a child working on another desktop is not shown or told", async () => {
+		const { deps, records } = rig(row(), [child({ desktop: "d2" })]);
+		const view = await call(deps, "GET", `/api/app/desktops/d1?child=${encodeURIComponent(CHILD_ID)}`);
+		expect(((await view.json()) as AppDesktopView).child).toBeNull();
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		await call(deps, "POST", "/api/app/desktops/d1/control", { action: "return", child: CHILD_ID });
+		expect(records).toHaveLength(0);
+	});
+
+	test("a desktop that cannot be taken says why", async () => {
+		const { deps, pool } = rig();
+		const take = () => call(deps, "POST", "/api/app/desktops/d1/control", { action: "take" });
+		pool.takeControl = async () => {
+			throw new DesktopLeaseError("someone else holds it");
+		};
+		expect((await take()).status).toBe(409);
+		for (const [kind, status] of [["missing", 404], ["transient", 503]] as const) {
+			pool.takeControl = async () => {
+				throw new BoundaryError("podman", kind, "engine said no");
+			};
+			expect((await take()).status).toBe(status);
+		}
 	});
 });

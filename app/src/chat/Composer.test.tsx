@@ -221,6 +221,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		seed,
 		onSend,
 		draftRestore = null,
+		onDraftRestored,
 		draftScope = "test",
 		busy = false,
 		onStop,
@@ -236,7 +237,8 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			whenBusy?: "steer" | "followUp",
 			initialModelSettings?: { model: string; thinking: string },
 		) => void | boolean | Promise<boolean>;
-		draftRestore?: { messages: UIMessage["parts"][] } | null;
+		draftRestore?: { messages: UIMessage["parts"][]; source?: "pending-edit" } | null;
+		onDraftRestored?: () => void;
 		draftScope?: string;
 		busy?: boolean;
 		onStop?: () => void;
@@ -260,6 +262,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				{...(onStop === undefined ? {} : { onStop })}
 				onSend={onSend}
 				draftRestore={draftRestore}
+				{...(onDraftRestored === undefined ? {} : { onDraftRestored })}
 			/>
 		);
 	}
@@ -2072,6 +2075,75 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(queue().disabled).toBe(false);
 		await type("");
 		expect(queue() === null || queue().disabled).toBe(true);
+	});
+
+	test("a first message that is refused goes back into the box", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<ComposerHarness seed={[{ type: "text", text: "first message" }]} onSend={() => Promise.resolve(false)} />,
+		));
+		await answered();
+		expect(textareaValue()).toBe("first message");
+	});
+
+	test("the same upload failure is said once, and a new pick clears it", async () => {
+		await mount();
+		const pick = async (names: string[]) => {
+			const input = container.querySelector('input[type="file"]')!;
+			Object.defineProperty(input, "files", { configurable: true, value: names.map((name) => new File([name], name)) });
+			await act(async () => {
+				input.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await answered();
+		};
+		await pick(["a.txt", "a.txt"]);
+		await act(async () => {
+			uploads[0]?.settle.fail();
+			uploads[1]?.settle.fail();
+		});
+		await answered();
+		expect(alerts()).toHaveLength(1);
+		await pick(["next.txt"]);
+		expect(alerts()).toEqual([]);
+	});
+
+	test.each([
+		[{ thinkingClamped: { from: "high", to: "off" } }, "thinking clamped high → off"],
+		[{ appliesFrom: "next-turn" }, "applies from the next turn"],
+	])("a change that does not take effect as asked says so (%o)", async (extra, said) => {
+		chatRoutes({ config: (init) => jsonResponse(init?.method === "PATCH" ? { ...VIEW, ...extra } : VIEW) });
+		await openChat();
+		await chooseOtherModel();
+		expect(container.querySelector(".composer-note")?.textContent).toContain(said);
+	});
+
+	test("a queued message taken back to edit goes before newer words, once", async () => {
+		let restored = 0;
+		const harness = (draftRestore: { messages: UIMessage["parts"][]; source: "pending-edit" } | null) => (
+			<ComposerHarness draftRestore={draftRestore} onDraftRestored={() => restored++} onSend={() => {}} />
+		);
+		root = createRoot(container);
+		await act(async () => root?.render(harness(null)));
+		await type("newer words");
+		await act(async () => root?.render(harness({ messages: [[{ type: "text", text: "queued words" }]], source: "pending-edit" })));
+		expect(textareaValue()).toBe("queued words\n\nnewer words");
+		expect(restored).toBe(1);
+	});
+
+	test("memory cannot be changed before the chat it belongs to exists", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(
+			<Composer token={null} draftScope="test" busy={false} onSend={() => true} stagedMemory={{ excluded: false, locked: true }} />,
+		));
+		expect(container.querySelector<HTMLButtonElement>('button[aria-label$="from memory"]')!.disabled).toBe(true);
+	});
+
+	test("the quick menu leaves out a favorite the operator hid from the picker", async () => {
+		chatRoutes({ config: () => jsonResponse({ ...VIEW, favorites: ["prov/hidden", "prov/other"], pickerModels: ["prov/other", "prov/plain"] }) });
+		await openChat();
+		await act(async () => modelButton().click());
+		expect([...container.querySelectorAll<HTMLButtonElement>('.model-pop [role="menuitemradio"]')].map((item) => item.title))
+			.toEqual(["prov/model", "prov/other", "prov/plain"]);
 	});
 
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {

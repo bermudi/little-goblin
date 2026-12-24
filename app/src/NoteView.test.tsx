@@ -779,6 +779,9 @@ describe("quiet harbor regressions", () => {
 			] as const) {
 				installGlobal(name, value);
 			}
+			for (const [name, value] of sdkDomGlobals(win)) {
+				if (!(name in globalThis)) installGlobal(name, value);
+			}
 			installGlobal("dispatchEvent", win.dispatchEvent.bind(win));
 			installGlobal("addEventListener", win.addEventListener.bind(win));
 			installGlobal("removeEventListener", win.removeEventListener.bind(win));
@@ -1190,6 +1193,9 @@ describe("quiet harbor regressions", () => {
 				["cancelAnimationFrame", win.cancelAnimationFrame],
 			] as const) {
 				installGlobal(name, value);
+			}
+			for (const [name, value] of sdkDomGlobals(win)) {
+				if (!(name in globalThis)) installGlobal(name, value);
 			}
 			installGlobal("dispatchEvent", win.dispatchEvent.bind(win));
 			installGlobal("addEventListener", win.addEventListener.bind(win));

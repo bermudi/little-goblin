@@ -39,3 +39,10 @@ test("closing a question only the operator may close says so, not that it is in 
 	});
 	db.close();
 });
+
+test("opening needs a question and closing needs an id", () => {
+	const input = askTool({ asks: {} as never, conversationId: "app/one" }).input;
+	expect(input.safeParse({ action: "open" }).success).toBe(false);
+	expect(input.safeParse({ action: "close" }).success).toBe(false);
+	expect(input.safeParse({ action: "list" }).success).toBe(true);
+});

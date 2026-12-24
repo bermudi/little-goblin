@@ -884,3 +884,45 @@ describe("delegate without responsibilities", () => {
 		expect(h.tool.description).not.toContain("responsibility");
 	});
 });
+
+test("a relative working folder under a home-based workspace stays home-based", async () => {
+	const h = harness();
+	const launched: string[] = [];
+	const lifecycle = {
+		launch: async (input: { cwd: string; name: string }) => {
+			launched.push(input.cwd, input.name);
+			return { kind: "stopped", delegation: { id: 1, name: input.name, agentName: "a" } };
+		},
+	} as unknown as DelegationLifecycle;
+	const tool = delegateTool({ ...h.deps, lifecycle, workspaceDir: "~/" });
+	await tool.execute!(
+		{ action: "start", harness: "codex", task: "fix the build\nthen push", cwd: "." },
+		{ toolCallId: "t" },
+	);
+	expect(launched).toEqual(["~/.", "fix the build"]);
+});
+
+test("list keeps every live delegation and only the ten latest finished ones, and read asks for 60 lines", async () => {
+	const h = harness();
+	const row = (id: number, status: string) => ({ id, name: `d${id}`, status, harness: "codex", cwd: "/w" });
+	const rows = [
+		row(1, "needs_input"),
+		row(2, "running"),
+		row(3, "starting"),
+		...Array.from({ length: 14 }, (_, i) => row(10 + i, "done")),
+	];
+	const asked: number[] = [];
+	const lifecycle = {
+		list: () => rows,
+		reportPath: (id: number) => `/r/${id}`,
+		read: async (id: number, lines: number) => {
+			asked.push(lines);
+			return { kind: "no row", id };
+		},
+	} as unknown as DelegationLifecycle;
+	const tool = delegateTool({ ...h.deps, lifecycle });
+	const out = (await tool.execute!({ action: "list" }, { toolCallId: "t" })) as { delegations: { id: number }[] };
+	expect(out.delegations.map((d) => d.id)).toEqual([1, 2, 3, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+	await tool.execute!({ action: "read", id: 1 }, { toolCallId: "t" });
+	expect(asked).toEqual([60]);
+});

@@ -334,3 +334,26 @@ describe("toolNames ↔ makeTools", () => {
 		expect(withBoth.at(-1)).toBe("ui");
 	});
 });
+
+test("writing a skill file records the skill, and a failed record does not fail the write", async () => {
+	const cwd = tmpDir("goblin-tool-skill-");
+	const skills = join(cwd, "skills");
+	const recorded: string[] = [];
+	const tools = makeTools({
+		cwd,
+		legacyFileTools: true,
+		skillWrites: {
+			dirs: [skills],
+			conversation: "c",
+			record: (name) => {
+				recorded.push(name);
+				throw new Error("database is locked");
+			},
+		},
+	});
+	const write = tools.write_file;
+	if (write === undefined || isHosted(write)) throw new Error("write_file was not mounted");
+	const out = await write.execute!({ path: join(skills, "made", "SKILL.md"), content: "x" }, { toolCallId: "t" });
+	expect(out).toMatchObject({ bytes: 1 });
+	expect(recorded).toEqual(["made"]);
+});

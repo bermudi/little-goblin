@@ -62,3 +62,22 @@ test("bot propose stores and presents a proposal; invalid models and text the ca
 		h.store.close();
 	}
 });
+
+test("a proposal keeps the thinking level, and a stopped turn proposes nothing", async () => {
+	const seen: unknown[] = [];
+	const tool = botTool({
+		proposals: {
+			propose: (input: unknown) => {
+				seen.push(input);
+				return { id: 1 };
+			},
+		} as never,
+		conversationId: "app/c",
+		configRef: {} as never,
+	});
+	const input = { action: "propose" as const, name: "Research", instructions: "Notes.", thinking: "high" as const };
+	expect(() => tool.execute(input, { toolCallId: "t", abortSignal: AbortSignal.abort() })).toThrow();
+	expect(seen).toEqual([]);
+	await tool.execute(input, { toolCallId: "t" });
+	expect(seen).toMatchObject([{ thinking: "high", model: null }]);
+});

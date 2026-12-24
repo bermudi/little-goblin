@@ -279,7 +279,8 @@ archived, it posts and rings in the Rolling chat. A repeating one goes back
 when the chat is unarchived. A one-time reminder follows the same rule when
 it fires. A reminder or watch made inside a fresh program run belongs to
 the program's own chat from the start, or to the Rolling chat in the cases
-where the program's alerts go there. The Programs page lists every active
+where the program's alerts go there. A bot's run reaches only the ones it made
+in that run: it cannot list or cancel Little Goblin's. The Programs page lists every active
 reminder, one-time and repeating, and cancels each. That includes one-time
 reminders set on Telegram: like programs, they are one operator's standing
 work, not a chat to read.

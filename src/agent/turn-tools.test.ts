@@ -736,6 +736,41 @@ describe("hosted web_search remains unmounted", () => {
 		store.close();
 	});
 
+	test("a bot's fresh program run does not see or cancel Little Goblin's reminders", async () => {
+		useHome("goblin-bot-run-reminders-");
+		const { store, dbPath } = openTestStore("goblin-bot-run-reminders-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const config = cfgFor("off");
+		const main = store.rollApp({ ...config, model: "zai/glm-5", thinking: "off" });
+		const theirs = reminders.add({ conversationId: main.id, cron: "0 7 * * *", text: "Call the clinic", from: null, until: null, everyDays: null, everyWeeks: null });
+		const bot = store.bots.create(
+			{ id: "33333333-3333-4333-8333-333333333333", name: "Gardener", instructions: "", folder: "/tmp", model: null, thinking: null, createdAt: clock() },
+			{ model: "zai/glm-5", thinking: "medium" },
+		);
+		const program = programs.create({ name: "Watering", charter: "look", cron: "0 9 * * *", address: { target: bot.mainConversationId } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("bot-run"), "/tmp");
+		store.bots.attachSideChat(hidden.id, bot.id);
+		programs.runs.attachConversation(run, hidden.id);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5" };
+		const watch = rigTools(config, fresh, null, undefined, { store, scheduled: { programs, watches, reminders } })(fresh).watch;
+		if (watch === undefined || isHosted(watch)) throw new Error("watch tool missing");
+		const list = () => watch.execute({ action: "list" }, { toolCallId: "list" });
+		expect(JSON.stringify(await list())).not.toContain("Call the clinic");
+		expect(await watch.execute({ action: "cancel", id: theirs.id }, { toolCallId: "cancel" })).toHaveProperty("error");
+		expect(reminders.active().map((r) => r.id)).toEqual([theirs.id]);
+		await watch.execute({ action: "add", cron: "0 8 * * *", reason: "Water the figs" }, { toolCallId: "own" });
+		const own = reminders.active().find((r) => r.text === "Water the figs")!;
+		expect(own.conversationId).toBe(main.id);
+		expect(await list()).toMatchObject({ watches: [{ reason: "Water the figs" }] });
+		expect(await watch.execute({ action: "cancel", id: own.id }, { toolCallId: "cancel-own" })).toEqual({ cancelled: own.id });
+		programs.close();
+		store.close();
+	});
+
 	test("the post tool mounts for the operator and stays off guest turns", () => {
 		const config = cfgFor("off");
 		const telegram = conv("zai/glm-5");

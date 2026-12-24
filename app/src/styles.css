@@ -5478,6 +5478,7 @@ button.pathchip:hover svg {
 
 .approval-card {
 	border: 1px solid var(--app-divider);
+	overflow-wrap: anywhere;
 	border-radius: 10px;
 	background: var(--app-gray-50);
 	padding: 0.7rem 0.8rem;
@@ -9811,6 +9812,9 @@ a.addbtn {
 	color: var(--app-fg-muted);
 	font-size: 0.75rem;
 	font-weight: 500;
+}
+.goblin-need-row {
+	overflow-wrap: anywhere;
 }
 button.goblin-need-row,
 button.goblin-panel-row {

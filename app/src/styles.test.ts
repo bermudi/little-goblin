@@ -419,3 +419,12 @@ describe("a voice note in the chat", () => {
 		expect(player).not.toMatch(/vw/);
 	});
 });
+
+describe("a very long name with no spaces", () => {
+	test("it wraps inside the Needs you card and inside a program card", () => {
+		for (const selector of ["goblin-need-row", "approval-card"]) {
+			const rules = [...css.matchAll(new RegExp(`(?:^|\\n)\\.${selector} \\{([^}]*)\\}`, "g"))].map((m) => m[1]).join("");
+			expect(rules, selector).toMatch(/overflow-wrap:\s*anywhere/);
+		}
+	});
+});

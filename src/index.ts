@@ -384,6 +384,7 @@ async function boot() {
 		noteRevision: (id) => notes.get(id)?.rev ?? null,
 		sources,
 		enforceRuleOfTwo: () => configRef.current.ruleOfTwo?.enforce !== false,
+		operators: () => configRef.current.operators,
 		turnJournal,
 		// First match wins: the claude engine accepts ClaudeSteps, the
 		// ai-sdk engine everything else (turn/engine.ts pickEngine).

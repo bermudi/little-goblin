@@ -105,6 +105,7 @@ import { appendUnrecordedFailure, replyFromWire } from "./turn/unlanded-progress
 import type { SourceStore } from "./sources.ts";
 import type { openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
+import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
 import { EMPTY_ANSWER_TEXT, emptyAnswerNotice } from "./turn/empty-answer.ts";
@@ -143,6 +144,7 @@ export interface RuntimeDeps {
 	noteRevision?: (id: string) => number | null;
 	policyOf?: (name: string) => ToolPolicy;
 	enforceRuleOfTwo?: () => boolean;
+	operators?: () => readonly number[];
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
@@ -1433,6 +1435,10 @@ export class Runtime {
 			...(this.deps.enforceRuleOfTwo === undefined
 				? {}
 				: { enforceRuleOfTwo: this.deps.enforceRuleOfTwo }),
+			operatorChat: () => {
+				const current = this.deps.store.get(convId);
+				return current !== null && isOperatorChat(current, this.deps.operators?.() ?? []);
+			},
 			publicLookupState: (lookupConv) => {
 				const eligible =
 					channelOf(lookupConv.id) === "app" &&

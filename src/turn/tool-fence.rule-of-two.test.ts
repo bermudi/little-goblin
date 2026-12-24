@@ -1632,3 +1632,40 @@ test("a command naming a bash call that is not running counts as its own call", 
 	await h.call("read", "r1", { viaBash: "ended" });
 	expect(h.sources.isMarked("c")).toBe(true);
 });
+
+test("a file going to your own chat does not hide a read made beside it", async () => {
+	const { sources } = setup();
+	sources.markConversation("c", ["web:example.test"]);
+	const gate = deferred<void>();
+	const fenced = fenceTools({
+		tools: {
+			send_file: defineTool({
+				description: "send",
+				input: z.object({}),
+				execute: async () => {
+					await gate.promise;
+					return { sent: "a.txt" };
+				},
+			}),
+			read_file: defineTool({
+				description: "read",
+				input: z.object({}),
+				execute: (_input, options) => {
+					options.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+					return { text: "file words" };
+				},
+			}),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		sources,
+		operatorChat: () => true,
+	});
+	const sending = Promise.resolve(execute(fenced, "send_file", {}, "send"));
+	const read = await execute(fenced, "read_file", {}, "read");
+	gate.resolve();
+	expect(await sending).toEqual({ sent: "a.txt" });
+	expect(read).toEqual({ text: "file words" });
+});

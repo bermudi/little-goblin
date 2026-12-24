@@ -89,6 +89,16 @@ describe("summonMessage", () => {
 			text: '[replying to: "my own words"]',
 		});
 	});
+	test("a long quote is cut between characters", () => {
+		const m = msg({
+			from: user(9, "Guest"),
+			text: "@goblin_bot and this?",
+			reply_to_message: msg({ text: `${"a".repeat(1_999)}😀 tail`, from: user(9, "Guest") }) as never,
+		});
+		const part = summonMessage(m).parts[0];
+		expect(part).toEqual({ type: "text", text: `[replying to: "${"a".repeat(1_999)}"]` });
+	});
+
 	test("a reply to a rich Goblin reply quotes its words", () => {
 		const m = msg({
 			from: user(9, "Guest"),

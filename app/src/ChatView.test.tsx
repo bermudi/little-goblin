@@ -5392,6 +5392,40 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).not.toContain("hi there");
   });
 
+  test("an edit of a message replaced elsewhere does not say the chat was deleted", async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({
+            messages: [userMsg("u1", "hello"), assistantMsg("a1", "hi there")],
+            ratings: [],
+            rateableMessageIds: ["a1"],
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") return jsonResponse({ error: "no such message" }, 404);
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(
+      () => dom.container.textContent?.includes("hi there") ?? false,
+    );
+
+    await editFirstMessage("hello, edited");
+    await approveEdit();
+    await settle(
+      () => dom.container.textContent?.includes("That message was already replaced") ?? false,
+    );
+    expect(dom.container.textContent).not.toContain("This chat was deleted");
+  });
+
   test("an edit request that never reached the server reconciles the tail back from history", async () => {
     let chatAttempts = 0;
     globalThis.fetch = Object.assign(

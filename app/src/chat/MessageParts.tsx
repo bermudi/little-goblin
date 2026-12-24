@@ -28,6 +28,7 @@ import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isInlineImage } from "./inlineImage.ts";
 import { downloadInApp } from "../download.ts";
 import { openPhoto } from "../photoViewer.tsx";
 import { isObject } from "../../../src/narrow.ts";
@@ -237,7 +238,7 @@ function AttachmentRefChip({
   attachment: AttachmentRef;
   token: string | null;
 }) {
-  const isImage = ref.mediaType.startsWith("image/");
+  const isImage = isInlineImage(ref.mediaType);
   const isAudio = ref.mediaType.startsWith("audio/");
   const path = ref.path;
   const [inlineUrl, setInlineUrl] = useState<string | null>(null);
@@ -684,11 +685,11 @@ function MessagePartsView({
         const ref = chip.kind === "file" && chip.state === "ready" ? chip.ref : null;
         if (
           ref !== null &&
-          (ref.mediaType.startsWith("image/") || ref.mediaType.startsWith("audio/")) &&
+          (isInlineImage(ref.mediaType) || ref.mediaType.startsWith("audio/")) &&
           !mediaPaths.has(ref.path)
         ) {
           mediaPaths.add(ref.path);
-          (ref.mediaType.startsWith("image/") ? imageMedia : audioMedia).push(part);
+          (isInlineImage(ref.mediaType) ? imageMedia : audioMedia).push(part);
         }
       }
     }

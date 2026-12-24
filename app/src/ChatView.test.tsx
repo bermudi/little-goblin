@@ -7272,6 +7272,30 @@ describe("AttachmentChip audio", () => {
     expect(seen).toEqual(["/api/app/attachments/a.png"]);
   });
 
+  test("a type the browser cannot draw is a file to download, not a broken picture", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      seen.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(new Response(new Blob(["<svg/>"], { type: "application/octet-stream" })));
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <MessageParts
+          parts={[
+            { type: "data-attachment", data: { path: "attachments/logo.svg", mediaType: "image/svg+xml", filename: "logo.svg", size: 6 } },
+            { type: "data-attachment", data: { path: "attachments/shot.heic", mediaType: "image/heic", filename: "shot.heic", size: 6 } },
+          ] as UIMessage["parts"]}
+          token={null}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(dom.container.querySelectorAll("img")).toHaveLength(0);
+    expect([...dom.container.querySelectorAll(".attachment button")].map((b) => b.textContent)).toEqual(["logo.svg", "shot.heic"]);
+    expect(seen).toEqual([]);
+  });
+
   test("a stored voice note renders an inline player", async () => {
     const seen: string[] = [];
     globalThis.fetch = ((input: RequestInfo | URL) => {

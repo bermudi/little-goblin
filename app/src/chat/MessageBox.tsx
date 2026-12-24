@@ -21,6 +21,7 @@ import { inlineChipLabel } from "../../../src/inline-parts.ts";
 import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isInlineImage } from "./inlineImage.ts";
 import { downloadInApp } from "../download.ts";
 import { openPhoto } from "../photoViewer.tsx";
 import type { Photo } from "../photoViewer.tsx";
@@ -957,8 +958,8 @@ export function ChipDetails({
 	const [quoteError, setQuoteError] = useState<string | null>(null);
 	const readyFile = chip.kind === "file" && chip.state === "ready";
 	const messageId = chip.kind === "quote" ? chip.messageId : undefined;
-	const openImage = readyFile && chip.ref.mediaType.startsWith("image/");
-	const downloadFile = readyFile && !chip.ref.mediaType.startsWith("image/");
+	const openImage = readyFile && isInlineImage(chip.ref.mediaType);
+	const downloadFile = readyFile && !isInlineImage(chip.ref.mediaType);
 	const viewPhoto = () => {
 		if (chip.kind !== "file" || chip.state !== "ready") return;
 		const { path, filename } = chip.ref;

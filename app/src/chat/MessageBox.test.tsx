@@ -704,6 +704,28 @@ describe("MessageBox", () => {
 		expect(container.querySelector('[role="dialog"] a')).toBeNull();
 	});
 
+	test("an SVG chip is a file: no thumbnail, Download and no Open", async () => {
+		const svg: Draft["shelf"][number] = {
+			kind: "file",
+			state: "ready",
+			ref: { path: "attachments/logo.svg", mediaType: "image/svg+xml", filename: "logo.svg", size: 6 },
+		};
+		await mount({ initial: { items: [{ type: "text", text: "see " }, { type: "chip", chip: svg }], shelf: [] } });
+		expect(container.querySelectorAll(".box-shelf-thumb").length).toBe(0);
+		await edit((v) => {
+			const pos = findChip(v);
+			expect(pos).not.toBeNull();
+			v.dispatch(v.state.tr.setSelection(NodeSelection.create(v.state.doc, pos as number)));
+		});
+		await act(async () => {
+			key("Enter");
+		});
+		await act(async () => {});
+		const buttons = [...container.querySelectorAll('[role="dialog"] button')].map((b) => b.textContent);
+		expect(buttons).toContain("Download");
+		expect(buttons).not.toContain("Open");
+	});
+
 	test("a restored chip whose upload is gone is removed on mount and reported", async () => {
 		const failures: string[] = [];
 		await mount({

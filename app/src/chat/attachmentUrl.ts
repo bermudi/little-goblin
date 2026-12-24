@@ -1,7 +1,6 @@
 import { rawRequest, statusFailure, telegramDoor } from "../api.ts";
+import { isInlineImage } from "./inlineImage.ts";
 
-const INLINE_IMAGE =
-	/^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/;
 const INLINE_AUDIO = /^audio\//;
 
 export async function fetchAttachment(
@@ -23,7 +22,7 @@ export async function fetchAttachmentUrl(
 ): Promise<string> {
 	const res = await fetchAttachment(token, path);
 	const bytes = await res.blob();
-	if (INLINE_IMAGE.test(bytes.type) || INLINE_AUDIO.test(bytes.type)) {
+	if (isInlineImage(bytes.type) || INLINE_AUDIO.test(bytes.type)) {
 		return URL.createObjectURL(bytes);
 	}
 	return URL.createObjectURL(

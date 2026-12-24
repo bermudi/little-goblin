@@ -1,5 +1,6 @@
 import { uploadAttachment } from "../api.ts";
 import { rewriteComposerDrafts } from "../composerDraft.ts";
+import { isInlineImage } from "./inlineImage.ts";
 import { normalizeDraft } from './draft.ts';
 import type { Chip, Draft, FileChip, FileRef } from './draft.ts';
 
@@ -36,7 +37,7 @@ export function startUpload(token: string | null, file: File, opts: { speech?: t
 		file,
 		token,
 		...(opts.speech === true ? { speech: true } : {}),
-		thumb: file.type.startsWith("image/") ? URL.createObjectURL(file) : null,
+		thumb: isInlineImage(file.type) ? URL.createObjectURL(file) : null,
 		state: "uploading",
 	});
 	void settle(uploadId, uploadAttachment(token, file));

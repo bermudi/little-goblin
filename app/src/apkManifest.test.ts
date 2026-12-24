@@ -9,6 +9,21 @@ function declaredPermissions(): string[] {
 	return [...document.querySelectorAll("uses-permission")].map((node) => node.getAttribute("android:name") ?? "");
 }
 
+const read = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
+
+describe("Android shell system bars", () => {
+	test("the strips behind the status and navigation bars are the web page's own background", () => {
+		const res = "../../apk/android/app/src/main/res";
+		const pageColors = [...read("./styles.css").matchAll(/--app-bg:\s*(#[0-9a-f]{6})/g)].map((match) => match[1]);
+		const shellColor = (folder: string) =>
+			/name="app_background">(#[0-9a-fA-F]{6})</.exec(read(`${res}/${folder}/app_colors.xml`))?.[1]?.toLowerCase();
+		expect([shellColor("values-night"), shellColor("values")]).toEqual(pageColors);
+		expect(read(`${res}/values/styles.xml`)).toMatch(
+			/name="AppTheme\.NoActionBar"[^>]*>(?:(?!<\/style>)[\s\S])*"android:windowBackground">@color\/app_background</,
+		);
+	});
+});
+
 describe("Android shell permissions", () => {
 	test("voice notes: the WebView can be granted the microphone", () => {
 		expect(declaredPermissions()).toEqual(

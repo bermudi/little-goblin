@@ -107,8 +107,8 @@ const FRONTMATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*\n/;
 
 function unsaid(content: string, { name, description }: OperatorSkillItem): string {
 	const block = FRONTMATTER.exec(content);
-	const said = [`name: ${name}`, `description: ${description ?? ""}`, ""];
-	return block?.[1]?.split("\n").every((line) => said.includes(line)) === true
+	const said = new Set([`name: ${name}`, `description: ${description ?? ""}`, ""]);
+	return block?.[1]?.split("\n").every((line) => said.has(line)) === true
 		? content.slice(block[0].length)
 		: content;
 }

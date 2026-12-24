@@ -1433,6 +1433,11 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		await browserGoesTo("/app/c/child");
 		const parentLink = container.querySelector("main > header .header-parent");
 		expect(parentLink?.textContent).toContain("fixture chat");
+		const modified = new win.MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true });
+		await act(async () => void parentLink?.dispatchEvent(modified as unknown as Event));
+		expect(modified.defaultPrevented).toBe(false);
+		await settle();
+		expect(container.querySelector("main > header .header-parent")).not.toBeNull();
 		await click(parentLink);
 		expect(win.location.pathname).toBe("/app/c/fixture");
 	});
@@ -2160,6 +2165,58 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		);
 		expect(operatorChips()).toBe(0);
 	});
+
+	test("Back twice under the leave sheet, then Discard, lands on the last target", async () => {
+		await mount();
+		await dirtyTheForm();
+		await browserGoesTo("/app/memory");
+		await browserGoesTo("/app/archive");
+		await answerConfirm(true);
+		expect(confirmSheet(container)).toBeNull();
+		expect(container.querySelector("main > header .header-title")?.textContent).toBe("Archive");
+		expect(container.querySelector(".settings")).toBeNull();
+	});
+
+	for (const always of [false, true]) {
+		test(`a share keeps waiting when unsaved settings are kept (always to Little Goblin: ${always})`, async () => {
+			installDrawerGlobals();
+			if (always) win.localStorage.setItem(ALWAYS_ROLLING_SHARE_KEY, "true");
+			let onShare: (() => void) | null = null;
+			let takes = 0;
+			Reflect.set(win, "Capacitor", {
+				Plugins: {
+					GoblinShare: {
+						addListener(_event: string, callback: () => void) {
+							onShare = callback;
+							return { remove: async () => {} };
+						},
+						async take() {
+							takes++;
+							return takes === 1
+								? { share: null }
+								: { share: { text: "held share", subject: null, files: [] } };
+						},
+					},
+				},
+			});
+			await mount();
+			await dirtyTheForm();
+			await act(async () => onShare!());
+			await settle();
+			const toGoblin = () => click([...container.querySelectorAll(".send-to-actions button")].find(
+				(button) => button.textContent === "Little Goblin",
+			));
+			if (!always) await toGoblin();
+			expect(confirmSheet(container)).not.toBeNull();
+			await answerConfirm(false);
+			expect(win.location.pathname).toBe("/app/settings");
+			expect(container.querySelector(".send-to-sheet")?.textContent).toContain("held share");
+			await toGoblin();
+			await answerConfirm(true);
+			await waitFor(() => composerText() === "held share", "the share in the composer");
+			expect(container.querySelector(".send-to-sheet")).toBeNull();
+		});
+	}
 
 	test("Back from a clean editor needs no question", async () => {
 		await mount();
@@ -4068,10 +4125,17 @@ describe("app notes and chat navigation", () => {
 			pm = container.querySelector(".ProseMirror");
 		}
 		expect(pm).not.toBeNull();
+		const warnsOnUnload = () => {
+			const event = new win.Event("beforeunload", { cancelable: true });
+			win.dispatchEvent(event);
+			return event.defaultPrevented;
+		};
+		expect(warnsOnUnload()).toBe(false);
 		await act(async () => {
 			pm!.querySelector("p")!.firstChild!.textContent = "paragraph to discard";
 			await new Promise((resolve) => setTimeout(resolve, 280));
 		});
+		expect(warnsOnUnload()).toBe(true);
 		await openPage("Archive");
 		expect(confirmText(container)).toBe("Discard unsaved note edits and any conflict?");
 		await answerConfirm(false);
@@ -5322,6 +5386,7 @@ describe("app notes and chat navigation", () => {
 		for (let i = 0; i < 20 && composerText() !== ""; i++) await settle();
 		expect(composerText()).toBe("");
 		expect(loadComposerDraft("app/roll-1")).toBeNull();
+		expect(container.textContent).not.toContain("Couldn’t confirm delivery");
 	});
 
 	for (const listFirst of [true, false]) {
@@ -5604,6 +5669,24 @@ describe("app notes and chat navigation", () => {
 		expect(win.location.pathname).toBe("/app/archive");
 		expect(startAlert()).toBeNull();
 	});
+
+	test("a create that fails after you left and came back posts no alert on the new page", async () => {
+		notes = [noteRow("Shopping")];
+		await mount();
+		await openNewChat();
+		const gate = hold();
+		createHold = gate.promise;
+		await sendComposer("hi");
+		await openDesktopPage(container, click, "Archive");
+		await openNewChat();
+		failCreate = true;
+		gate.resolve();
+		await settle();
+		expect(win.location.pathname).toBe("/app/");
+		expect(startAlert()).toBeNull();
+		expect(composerText()).toBe("hi");
+	});
+
 
 	test("navigating between notes remounts the editor — the autosave writes B at B's rev", async () => {
 		notes = [noteRow("Alpha", { rev: 3 }), noteRow("Beta", { rev: 4 })];

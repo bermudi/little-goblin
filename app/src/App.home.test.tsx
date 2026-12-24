@@ -1248,6 +1248,20 @@ describe("home screen", () => {
 		expect(headerTitle()).toBe("Archive");
 	});
 
+	test("moving a bot back that answers late does not pull you from where you went", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot({ canMoveBack: true })];
+		const moved = Promise.withResolvers<Response>();
+		intercept = (_method, path) => path === "/api/app/bots/bot-1/move-back" ? moved.promise : null;
+		await open("/app/b/bot-1");
+		await click(".bot-settings .danger");
+		expect(posts).toContain("/api/app/bots/bot-1/move-back");
+		await goTo("/app/archive");
+		await act(async () => moved.resolve(Response.json({ conversationId: "app/workshop" })));
+		await quiet();
+		expect(win.location.pathname).toBe("/app/archive");
+	});
+
 	test("a bot request typed while the last one sends is not cleared", async () => {
 		const accepted = Promise.withResolvers<Response>();
 		botRequestResponse = accepted.promise;

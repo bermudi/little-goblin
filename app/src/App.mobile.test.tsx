@@ -653,9 +653,11 @@ describe("mobile: chats screen and navigation", () => {
 			await act(async () => root?.render(<App />));
 			await waitFor(() => container.querySelector(".mobile-back") !== null, "page");
 
+			const entries = win.history.length;
 			expect(await androidBack(false)).toBe(true);
 			await waitFor(() => container.querySelector(".chatlist-screen") !== null, "chats screen");
 			expect(win.location.pathname).toBe("/app/");
+			expect(win.history.length).toBe(entries);
 			expect(await androidBack(false)).toBe(false);
 		},
 	);

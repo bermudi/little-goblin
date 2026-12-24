@@ -742,17 +742,19 @@ export function Markdown({
 		// Fenced code — a run of 3+ backticks whose closer is at least
 		// as long (so a ```note card can hold ``` blocks intact). An
 		// unclosed fence runs to EOF.
-		const fence = line.match(/^(`{3,})([^\n`]*)$/);
+		const fence = line.match(/^([ \t]*)(?:(`{3,})([^\n`]*)|(~{3,})(.*))$/);
 		if (fence) {
 			flushPara();
-			const ticks = matchGroup(fence, 1).length;
-			const info = (fence[2] ?? "").trim();
+			const indent = matchGroup(fence, 1).length;
+			const marker = fence[2] ?? matchGroup(fence, 4);
+			const info = (fence[3] ?? fence[5] ?? "").trim();
+			const indented = new RegExp(`^[ \\t]{0,${indent}}`);
 			const codeLines: string[] = [];
-			const closing = new RegExp(`^\\\`{${ticks},}\\s*$`);
+			const closing = new RegExp(`^[ \\t]{0,${indent + 3}}${marker[0]}{${marker.length},}\\s*$`);
 			i++;
 			/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index in both tests */
 			while (i < lines.length && !closing.test(lines[i]!)) {
-				codeLines.push(lines[i]!);
+				codeLines.push(lines[i]!.replace(indented, ""));
 				i++;
 			}
 			/* oxlint-enable typescript/no-non-null-assertion */

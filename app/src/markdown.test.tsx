@@ -299,4 +299,16 @@ describe("Markdown", () => {
 		expect(mixed).toContain("<ul");
 		expect(mixed).toContain("<ol");
 	});
+
+	test("an indented or tilde code fence is a code block", () => {
+		const nested = renderToStaticMarkup(<Markdown text={"1. Step\n\n   ```bash\n   npm i\n     --save\n   ```\n2. next"} />);
+		expect(nested).toContain('class="codeblock-lang">bash');
+		expect(nested).not.toContain("``");
+		expect(nested).not.toContain("   npm");
+		const tilde = renderToStaticMarkup(<Markdown text={"~~~notalang\n```\nx = 1\n~~~\nafter"} />);
+		expect(tilde).toContain('class="codeblock-lang">notalang');
+		expect(tilde).toContain("<p>after</p>");
+		const inner = renderToStaticMarkup(<Markdown text={"```\n    ```\nstill code\n```"} />);
+		expect(inner).not.toContain("<p>");
+	});
 });

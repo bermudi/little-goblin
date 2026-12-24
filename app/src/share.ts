@@ -1,11 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
 import { z } from "zod";
 
-const sharedFileSchema = z.object({
+const fileNameSchema = z.object({
 	name: z.string().min(1),
 	mediaType: z.string().min(1),
-	base64: z.string(),
 });
+
+const inlineFileSchema = fileNameSchema.extend({ base64: z.string() });
+
+const storedFileSchema = fileNameSchema.extend({ id: z.string().min(1), size: z.number().int().nonnegative() });
+
+const sharedFileSchema = z.union([inlineFileSchema, storedFileSchema]);
+
+const chunkSchema = z.object({ base64: z.string() });
 
 const sharedPayloadSchema = z.object({
 	text: z.string().nullable().default(null),
@@ -21,6 +28,7 @@ export interface ShareListener {
 
 export interface GoblinSharePlugin {
 	take(): Promise<unknown>;
+	readChunk?(options: { id: string; offset: number }): Promise<unknown>;
 	addListener(event: "share", listener: () => void): ShareListener | Promise<ShareListener>;
 }
 
@@ -61,31 +69,51 @@ export interface PendingShare {
 	files: File[];
 }
 
+function decodeBase64(base64: string): Uint8Array<ArrayBuffer> {
+	let binary: string;
+	try {
+		binary = atob(base64);
+	} catch {
+		throw new Error("Shared file has invalid base64 data");
+	}
+	const bytes = new Uint8Array(binary.length);
+	for (let index = 0; index < binary.length; index++) {
+		bytes[index] = binary.charCodeAt(index);
+	}
+	return bytes;
+}
+
+function inlineFile({ name, mediaType, base64 }: z.infer<typeof inlineFileSchema>): File {
+	return new File([decodeBase64(base64)], name, { type: mediaType });
+}
+
+async function storedFile(plugin: GoblinSharePlugin, { name, mediaType, id, size }: z.infer<typeof storedFileSchema>): Promise<File> {
+	const parts: Uint8Array<ArrayBuffer>[] = [];
+	let offset = 0;
+	while (offset < size) {
+		const bytes = decodeBase64(chunkSchema.parse(await plugin.readChunk?.({ id, offset })).base64);
+		if (bytes.length === 0) throw new Error("Shared file ended early");
+		parts.push(bytes);
+		offset += bytes.length;
+	}
+	return new File(parts, name, { type: mediaType });
+}
+
 export function parseSharedPayload(value: unknown): PendingShare {
 	const parsed = takeResultSchema.parse(value).share;
 	if (parsed === null) {
 		throw new Error("No shared item is pending");
 	}
-	const files = parsed.files.map(({ name, mediaType, base64 }) => {
-		let binary: string;
-		try {
-			binary = atob(base64);
-		} catch {
-			throw new Error("Shared file has invalid base64 data");
-		}
-		const bytes = new Uint8Array(binary.length);
-		for (let index = 0; index < binary.length; index++) {
-			bytes[index] = binary.charCodeAt(index);
-		}
-		return new File([bytes], name, { type: mediaType });
-	});
+	const files = parsed.files.map((file) => inlineFile(inlineFileSchema.parse(file)));
 	return { text: parsed.text, subject: parsed.subject, files };
 }
 
-async function takePendingShare(plugin: GoblinSharePlugin): Promise<PendingShare | null> {
-	const result = await plugin.take();
-	const parsed = takeResultSchema.parse(result);
-	return parsed.share === null ? null : parseSharedPayload(result);
+async function readShare(plugin: GoblinSharePlugin, share: z.infer<typeof sharedPayloadSchema>): Promise<PendingShare> {
+	const files: File[] = [];
+	for (const file of share.files) {
+		files.push("base64" in file ? inlineFile(file) : await storedFile(plugin, file));
+	}
+	return { text: share.text, subject: share.subject, files };
 }
 
 export function usePendingShare(): {
@@ -103,16 +131,21 @@ export function usePendingShare(): {
 		if (plugin === undefined) return;
 		let live = true;
 		let listener: ShareListener | null = null;
+		let newest = 0;
 		const take = async () => {
+			let mine = newest;
 			try {
-				const pending = await takePendingShare(plugin);
-				if (live && pending !== null) {
+				const taken = takeResultSchema.parse(await plugin.take()).share;
+				if (taken === null) return;
+				mine = ++newest;
+				const pending = await readShare(plugin, taken);
+				if (live && mine === newest) {
 					setUnreadable(false);
 					setShare(pending);
 				}
 			} catch (error) {
 				console.warn("Shared item dropped: unreadable", error);
-				if (live) {
+				if (live && mine === newest) {
 					setShare(null);
 					setUnreadable(true);
 				}

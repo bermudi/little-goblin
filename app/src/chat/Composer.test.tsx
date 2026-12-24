@@ -1691,6 +1691,50 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(loadComposerDraft("app/next")).toBeNull();
 	});
 
+	const drag = async (type: "dragover" | "drop", target: EventTarget, names: string[]) => {
+		const event = new win.Event(type, { bubbles: true, cancelable: true }) as unknown as Event;
+		Object.defineProperty(event, "dataTransfer", {
+			value: {
+				types: names.length === 0 ? ["text/plain"] : ["Files"],
+				files: names.map((name) => new File([name], name, { type: "image/jpeg" })),
+			},
+		});
+		await act(async () => { target.dispatchEvent(event); });
+		return event.defaultPrevented;
+	};
+
+	test("files dropped anywhere are attached, and the page does not open them", async () => {
+		await mount();
+		expect(await drag("dragover", container, ["a.jpg"])).toBe(true);
+		expect(await drag("drop", container, ["a.jpg", "b.jpg"])).toBe(true);
+		expect(uploads).toHaveLength(2);
+	});
+
+	test("dragged words are left to the browser", async () => {
+		await mount();
+		expect(await drag("dragover", container, [])).toBe(false);
+		expect(await drag("drop", container, [])).toBe(false);
+		expect(uploads).toHaveLength(0);
+	});
+
+	test("a file dropped on a message being edited is not attached to the new message", async () => {
+		await mount();
+		const edit = win.document.createElement("div") as unknown as HTMLElement;
+		edit.setAttribute("data-message-edit", "");
+		edit.textContent = "editing";
+		document.body.appendChild(edit);
+		await drag("drop", edit.firstChild!, ["a.jpg"]);
+		expect(uploads).toHaveLength(0);
+	});
+
+	test("a composer that is gone takes no more dropped files", async () => {
+		await mount();
+		await act(async () => root?.unmount());
+		root = null;
+		await drag("drop", document.body, ["a.jpg"]);
+		expect(uploads).toHaveLength(0);
+	});
+
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {
 		const KEY = "goblin.composer-draft.v1:test";
 		const raw = "{not json";

@@ -176,7 +176,7 @@ export default function NoteToolbar({
 	// DOM selection collapse; preventing it keeps formatting on the
 	// selection the operator picked.
 	const keepFocus = (e: React.MouseEvent) => e.preventDefault();
-	const currentBlock = BLOCKS.some((b) => b.value === fmt.block) ? fmt.block : "paragraph";
+	const currentBlock = fmt.block === "other" ? "paragraph" : fmt.block;
 
 	function applyLink(): void {
 		const v = href.trim();

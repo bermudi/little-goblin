@@ -2256,6 +2256,47 @@ describe("ChatView reload window (issue #79)", () => {
     expect(status()).toBe("Reply finished.");
   });
 
+  test("a send that fails is not announced as a finished reply", async () => {
+    let failSend: ((reason: unknown) => void) | undefined;
+    const stored: UIMessage[] = [userMsg("u0", "previous question"), assistantMsg("a0", "finished answer")];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+        if (url === "/api/app/chat")
+          return new Promise<Response>((_, reject) => { failSend = reject; });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n'));
+            },
+          }), { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-failed-announce" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    const status = () => dom.container.querySelector('.turn-status[role="status"]')?.textContent;
+    const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+    if (!editor) throw new Error("composer missing");
+    await act(async () => { editor.dispatch(editor.state.tr.insertText("please wait")); });
+    await act(async () => { dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click(); });
+    for (let i = 0; i < 100 && failSend === undefined; i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    await act(async () => { failSend?.(new TypeError("Failed to fetch")); });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn’t confirm delivery");
+    expect(status()).toBe("");
+  });
+
   test("a reconnect state reconciles a turn whose turn-end event was missed", async () => {
     let stored: UIMessage[] = [];
     let historyFetches = 0;

@@ -1341,8 +1341,9 @@ function Chat({
   const unlandedLast = lastMessage?.role === "system" ? unlandedMeta(lastMessage) : null;
   const recordedFailure = unlandedLast?.failure;
   const [turnSeen, setTurnSeen] = useState(false);
-  if (busy && !turnSeen) setTurnSeen(true);
-  const turnStatus = busy
+  const replying = turn.eventsLive || turn.streamStatus === "streaming";
+  if (replying && !turnSeen) setTurnSeen(true);
+  const turnStatus = replying
     ? "Goblin is replying."
     : !turnSeen
       ? ""

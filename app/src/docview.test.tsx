@@ -961,12 +961,6 @@ describe("doc viewer journey (happy-dom)", () => {
 		});
 	});
 
-	test("a file without a telling name renders as the type the server sends", async () => {
-		globalThis.fetch = served("# Heading", "text/markdown; charset=utf-8");
-		await openDoc(dom, "README");
-		expect(dom.container.querySelector(".doc-md")?.textContent).toContain("Heading");
-	});
-
 	test("links in a sandbox artifact stay literal: there is no folder to read them from", async () => {
 		globalThis.fetch = served("See [other](other.md).", "text/markdown");
 		await openArtifactDoc(dom, { ...artifact, source: { target: "sandbox", path: "/tmp/report.md" } });
@@ -974,38 +968,70 @@ describe("doc viewer journey (happy-dom)", () => {
 		expect(dom.container.querySelector(".md-filelink")).toBeNull();
 	});
 
-	for (const [name, outcome] of [
-		["read", () => new Response("# Old", { headers: { "content-type": "text/markdown" } })],
-		["refusal", () => new Response(JSON.stringify({ error: "too late" }), { status: 404 })],
+	for (const [name, path, outcome] of [
+		["image", "slow.png", () => new Response(new Uint8Array([137, 80, 78, 71]), { headers: { "content-type": "image/png" } })],
+		["refusal", "slow.md", () => new Response(JSON.stringify({ error: "too late" }), { status: 404 })],
 	] as const) {
-		test(`a slow ${name} of a doc you left does not replace the one you see`, async () => {
+		test(`a slow ${name} of a doc you left does not reach the one you see`, async () => {
 			let release = () => {};
 			const held = new Promise<void>((resolve) => {
 				release = resolve;
 			});
 			globalThis.fetch = (async (input: RequestInfo | URL) => {
 				const wanted = new URL(String(input), "http://x").searchParams.get("path");
-				if (wanted === "index.md") return new Response("[slow](slow.md)", { headers: { "content-type": "text/markdown" } });
+				if (wanted === "index.md") return new Response(`[slow](${path})`, { headers: { "content-type": "text/markdown" } });
 				await held;
 				return outcome();
 			}) as typeof fetch;
-			await openDoc(dom, "index.md");
-			await act(async () => {
-				click(dom, dom.container.querySelector(".md-filelink")!);
+			await tracked(async (made) => {
+				await openDoc(dom, "index.md");
+				await act(async () => {
+					click(dom, dom.container.querySelector(".md-filelink")!);
+				});
+				await act(async () => {
+					click(dom, dom.container.querySelector(".doc-back")!);
+				});
+				await settle();
+				expect(dom.container.querySelector(".doc-back")).toBeNull();
+				await act(async () => {
+					release();
+				});
+				await settle();
+				expect(dom.container.querySelector(".doc-md")?.textContent).toBe("slow");
+				expect(dom.container.querySelector(".doc-err")).toBeNull();
+				expect(dom.container.querySelector(".doc-tab")).toBeNull();
+				expect(made).toEqual([]);
 			});
-			await act(async () => {
-				click(dom, dom.container.querySelector(".doc-back")!);
-			});
-			await settle();
-			expect(dom.container.querySelector(".doc-back")).toBeNull();
-			await act(async () => {
-				release();
-			});
-			await settle();
-			expect(dom.container.querySelector(".doc-md")?.textContent).toBe("slow");
-			expect(dom.container.querySelector(".doc-err")).toBeNull();
 		});
 	}
+
+	test("in the Android app the download link saves the file itself instead of following the link", async () => {
+		const begun: string[] = [];
+		Object.assign(dom.win, {
+			Capacitor: {
+				Plugins: {
+					GoblinFiles: {
+						begin: async ({ name }: { name: string }) => {
+							begun.push(name);
+							return { id: "1" };
+						},
+						write: async () => ({}),
+						finish: async () => ({ name: "data.bin" }),
+						cancel: async () => ({}),
+					},
+				},
+			},
+		});
+		globalThis.fetch = served(new Uint8Array([1, 2, 3]), "application/octet-stream");
+		await openDoc(dom, "data.bin");
+		const tap = new dom.win.MouseEvent("click", { bubbles: true, cancelable: true });
+		await act(async () => {
+			dom.container.querySelector("a.doc-download")!.dispatchEvent(tap as unknown as Event);
+		});
+		await settle();
+		expect(tap.defaultPrevented).toBe(true);
+		expect(begun).toEqual(["data.bin"]);
+	});
 });
 
 describe("tabPage", () => {

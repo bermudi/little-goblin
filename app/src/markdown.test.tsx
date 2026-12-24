@@ -323,4 +323,9 @@ describe("Markdown", () => {
 		expect(href("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
 		expect(html("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toContain(">w</a></p>");
 	});
+
+	test("a heading keeps the # that belongs to its last word", () => {
+		expect(renderToStaticMarkup(<Markdown text={"## Intro to C#"} />)).toContain(">Intro to C#</h3>");
+		expect(renderToStaticMarkup(<Markdown text={"## Closed ##"} />)).toContain(">Closed</h3>");
+	});
 });

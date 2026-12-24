@@ -805,7 +805,7 @@ export function Markdown({
 			continue;
 		}
 
-		const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+		const heading = line.match(/^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
 		if (heading) {
 			flushPara();
 			const level = Math.min(matchGroup(heading, 1).length + 1, 6);

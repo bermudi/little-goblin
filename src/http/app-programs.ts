@@ -11,7 +11,7 @@ const patchBody = z
 	.object({
 		name: z.string().min(1).max(100).optional(),
 		charter: z.string().min(1).max(PROPOSAL_CHARTER_MAX).optional(),
-		cron: z.string().min(5).nullable().optional(),
+		cron: z.string().min(1).nullable().optional(),
 		maxLatenessMinutes: z
 			.number()
 			.int()

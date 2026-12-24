@@ -395,6 +395,12 @@ function ProgramDetail({
 			setErr("max lateness must be a positive whole number of minutes");
 			return;
 		}
+		const missing = name.trim() === "" ? "a name" : charter.trim() === "" ? "instructions" : null;
+		if (missing !== null) {
+			setResult(null);
+			setErr(`the program needs ${missing}`);
+			return;
+		}
 		const from = opened.current;
 		const next = {
 			name: name.trim(),

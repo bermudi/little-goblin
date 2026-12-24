@@ -287,6 +287,20 @@ describe("app program operations", () => {
 });
 
 describe("app program answers", () => {
+	test("a short bad schedule is refused in words about the schedule", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs);
+			const response = await patch(call, program.id, { cron: "8am" });
+			expect(response.status).toBe(422);
+			expect(((await response.json()) as { message?: string }).message).toContain('invalid cron "8am"');
+			expect(programs.get(program.id)?.cron).toBe("0 9 * * 1");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("an unknown program is a 404, a stray field is refused, and a webhook shows as on", async () => {
 		const { http, call, programs } = wired();
 		try {

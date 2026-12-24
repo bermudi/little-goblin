@@ -276,6 +276,28 @@ describe("main branch regressions", () => {
 		container.querySelector('.chain-card input[aria-label="service name"]') as HTMLInputElement;
 	const lastDirty = () => dirtyLog.at(-1);
 
+	for (const [typed, refusal] of [
+		["12345x", "Telegram user ids are positive integers."],
+		["111", "111 is already on that list."],
+	] as const) {
+		test(`a refused operator id ${typed} stays in the field to be corrected`, async () => {
+			await mount();
+			await openSection("Access");
+			const field = () => container.querySelector<HTMLInputElement>('input[aria-label="add operator"]')!;
+			await typeInto(field(), typed);
+			await act(async () => {
+				field().dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter" }) as unknown as Event);
+			});
+			expect(container.querySelector(".savebar-msg")?.textContent).toBe(refusal);
+			expect(field().value).toBe(typed);
+			await typeInto(field(), "222");
+			await act(async () => {
+				field().dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter" }) as unknown as Event);
+			});
+			expect(field().value).toBe("");
+		});
+	}
+
 	test("image model off and on restores the saved size in the next save", async () => {
 		settings = parseConfig({
 			...SETTINGS,

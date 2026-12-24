@@ -496,13 +496,14 @@ export function SettingsView({
 		const n = Number(v);
 		if (!Number.isInteger(n) || n <= 0) {
 			setNotice({ text: "Telegram user ids are positive integers.", kind: "err" });
-			return;
+			return false;
 		}
 		if (draft[list].includes(n)) {
 			setNotice({ text: `${n} is already on that list.`, kind: "err" });
-			return;
+			return false;
 		}
 		patchDraft({ [list]: [...draft[list], n] });
+		return true;
 	};
 
 	const save = async () => {

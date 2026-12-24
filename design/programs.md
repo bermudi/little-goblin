@@ -60,12 +60,13 @@ Rulings:
 - **Webhooks: one secret address per program.** Served on the loopback
   HTTP server, reachable only through whatever door the configured
   `publicUrl` fronts — `tailscale serve` keeps it tailnet-only, `funnel`
-  makes it public. **The token never enters model context**: the hook
-  tool DMs the full URL to each operator's private chat — never the
+  makes it public. **The token never enters model context**: the app's
+  approval and Programs page show the URL once; the `program` tool and
+  Telegram approvals DM it to each operator's private chat — never the
   program's topic (group readers aren't implicitly authorized) —
   outside conversation history, and the model learns only that delivery
   happened. Zero DMs delivered = tool error (hook stays set; rotate
-  resends). Unknown and disabled tokens read identically — no existence
+  resends). With Telegram off the tool refuses and points at the app. Unknown and disabled tokens read identically — no existence
   oracle, no body echo. **No log line carries the token** — the route's
   pathname *is* the credential, so a throw anywhere inside it (sender
   dropped mid-body, store read failure) logs `program hook failed` with

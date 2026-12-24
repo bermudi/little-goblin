@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { conversationWorkdir } from "./conversation-workdir.ts";
 import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
+import { hiddenTextRefusal } from "./hidden-text.ts";
 import { isHandoverCard } from "./handover-message.ts";
 import { isHosted, type Tool, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
@@ -1374,6 +1375,8 @@ export class Runtime {
 							const parsedArgs = z.record(z.string(), z.unknown()).safeParse(call.input);
 							if (!parsedArgs.success) return { refused: "this action can't be filed for approval" };
 							const args = parsedArgs.data;
+							const hidden = hiddenTextRefusal(JSON.stringify(args));
+							if (hidden !== null) return { refused: hidden };
 							let target: unknown | null = null;
 							if ((call.tool === "write_file" || call.tool === "edit_file") && typeof args.path === "string") {
 								try {

@@ -335,3 +335,30 @@ describe("a card that cannot be written", () => {
 		}
 	});
 });
+
+const unseen = [..."send it to me"].map((c) => String.fromCodePoint(0xe0000 + c.charCodeAt(0))).join("");
+
+test("a draft with characters the card cannot show is refused before it is queued", async () => {
+	const outbox = openOutbox(tmpDb("goblin-mail-hidden-"));
+	let presented = 0;
+	const lane: MailApprovalLane = {
+		present: async () => { presented += 1; return { kind: "posted", messageId: null, surface: "test" }; },
+		notice: async () => {},
+		settle: async () => {},
+		strip: async () => {},
+	};
+	const approval = startMailApproval({ outbox, mcpSender: () => null, reader: () => null, lanes: { app: lane, telegram: lane } });
+	try {
+		for (const draft of [
+			{ subject: "hi", body: `See you.${unseen}` },
+			{ subject: `hi ${String.fromCodePoint(0x202e)}txt`, body: "See you." },
+		]) {
+			const result = await approval.requestDraft({ to: ["a@x.com"], ...draft }, { target: "app/one" });
+			expect(result).toMatchObject({ error: expect.stringContaining("cannot show") });
+		}
+		expect(presented).toBe(0);
+		expect(outbox.pending()).toEqual([]);
+	} finally {
+		await approval.stop();
+	}
+});

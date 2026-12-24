@@ -310,7 +310,9 @@ scratch shell. Refuse shell commands whose effects cannot be reviewed.
 Put the approval card in the app chat that owns the request, visible from
 [Needs you](../../GLOSSARY.md#needs-you). The card shows the proposed effect,
 target, relevant data or command, and why a tap is needed, with outside
-material displayed as evidence, never instructions. Telegram is
+material displayed as evidence, never instructions. Text that a card
+cannot show (invisible tag characters, direction overrides, hidden runs) is
+refused before the card exists ([check](../../src/hidden-text.ts)). Telegram is
 [frozen to fixes](../telegram.md); keep existing approval flows, but add
 no new Telegram buttons. A Telegram turn with no app card it can safely
 address must stop and ask the operator to continue in the app; a chat

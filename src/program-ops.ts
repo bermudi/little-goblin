@@ -122,7 +122,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 				});
 				return { kind: "program", program };
 			} catch (err) {
-				if (err instanceof ProgramRuleError) return { kind: "error", message: err.message };
+				if (err instanceof ProgramRuleError || err instanceof ProgramProposalError) return { kind: "error", message: err.message };
 				throw err;
 			}
 		},

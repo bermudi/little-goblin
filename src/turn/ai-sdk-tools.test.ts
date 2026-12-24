@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { asSchema } from "ai";
 import { z } from "zod";
 import { defineTool } from "../tool.ts";
 import {
@@ -206,3 +207,52 @@ describe("mergeFrozenDeclarations", () => {
 		expect(merged.web_search?.type).toBe("provider");
 	});
 });
+
+describe("a tool list frozen from an earlier turn", () => {
+	const live = (seen: unknown[]) =>
+		toToolSet({
+			draw: defineTool({
+				description: "Draw a picture.",
+				input: z.object({ size: z.number().max(10) }),
+				execute: (input) => {
+					seen.push(input);
+					return "drawn";
+				},
+				toModelOutput: () => ({ type: "text", value: "shown as a picture" }),
+			}),
+		});
+
+	async function merged(seen: unknown[]) {
+		const current = live(seen);
+		const frozen = await persistableToolSet({
+			draw: defineTool({
+				description: "Draw a picture.",
+				input: z.object({ size: z.number() }),
+				execute: () => "unused",
+			}),
+		});
+		if (!("json" in frozen)) throw new Error("tool set was not persisted");
+		return mergeFrozenDeclarations(frozen.json, current).draw!;
+	}
+
+	test("still runs the live tool and reads its result the live way", async () => {
+		const seen: unknown[] = [];
+		const draw = await merged(seen);
+		if (!("execute" in draw) || draw.execute === undefined) throw new Error("no execute");
+		expect(await draw.execute({ size: 3 }, { toolCallId: "c1", messages: [], context: {} })).toBe("drawn");
+		expect(seen).toEqual([{ size: 3 }]);
+		if (!("toModelOutput" in draw) || draw.toModelOutput === undefined) throw new Error("no toModelOutput");
+		expect(await draw.toModelOutput({ toolCallId: "c1", input: { size: 3 }, output: "drawn" })).toEqual({
+			type: "text",
+			value: "shown as a picture",
+		});
+	});
+
+	test("still refuses input the live tool would refuse", async () => {
+		const draw = await merged([]);
+		const validate = asSchema(draw.inputSchema).validate;
+		expect((await validate?.({ size: 99 }))?.success).toBe(false);
+		expect((await validate?.({ size: 3 }))?.success).toBe(true);
+	});
+});
+

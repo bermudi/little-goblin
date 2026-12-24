@@ -176,3 +176,20 @@ describe("app turn stream endings", () => {
 		expect(order).toEqual(["follow-up", "done"]);
 	});
 });
+
+describe("what a tool result may carry to the app", () => {
+	test("the provider's private data on a tool result is left out", async () => {
+		const writer = appSseWriter("app/result-meta", 0);
+		const text = new Response(writer.body).text();
+		writer.write({
+			type: "tool-output-available",
+			toolCallId: "c1",
+			output: "ok",
+			resultProviderMetadata: { openai: { itemId: "private-item" } },
+		} as never);
+		writer.finish({ kind: "completed" });
+		const sent = await text;
+		expect(sent).toContain('"output":"ok"');
+		expect(sent).not.toContain("private-item");
+	});
+});

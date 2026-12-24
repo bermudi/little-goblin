@@ -106,6 +106,21 @@ describe("app config", () => {
 		}
 	});
 
+	test("the shown thinking level is always one the model offers", async () => {
+		const { http, call, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			configRef.current = { ...configRef.current, thinking: "off" };
+			const view = (await (await call("/api/app/config")).json()) as {
+				thinking: string;
+				thinkingLevels: string[];
+			};
+			expect(view.thinkingLevels).not.toContain("off");
+			expect(view.thinkingLevels).toContain(view.thinking);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("config GET carries the providers' model catalogs", async () => {
 		const { http, call } = setup({ token: APP_TOKEN_NAME });
 		try {

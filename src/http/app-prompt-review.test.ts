@@ -214,3 +214,21 @@ test("prompt review binds disclosure checks to the file descriptor snapshot", as
 		h.http.stop();
 	}
 });
+
+test("a hash that is not a full digest is refused, and one untrusted file means not all are trusted", async () => {
+	const h = setup();
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		const listed = (await (await h.call("/api/app/prompt-inputs")).json()) as { allTrusted: boolean };
+		expect(listed.allTrusted).toBe(false);
+		const short = await h.call("/api/app/prompt-inputs/trust", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ key: paths.soul(), sha256: "abc" }),
+		});
+		expect(short.status).toBe(400);
+	} finally {
+		h.http.stop();
+	}
+});

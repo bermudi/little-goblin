@@ -621,4 +621,12 @@ describe("search — what reaches each service and the model", () => {
 		const { hits } = await bindSearch({ kind: "ddg" }, fakeAuth)({ query: "q", count: 3, baseUrl: base });
 		expect(hits[0]?.title).toBe("Write &lt;b&gt; \u2014 it\u2019s &amp; done");
 	});
+
+	test("an entity that names half a character stays as written", async () => {
+		const page = '<a class="result__a" href="https://example.com/a">a &#xD800; b &#57343; c &#x1F600;</a>';
+		const base = serve(() => new Response(page));
+		const { hits } = await bindSearch({ kind: "ddg" }, fakeAuth)({ query: "q", count: 3, baseUrl: base });
+		expect(hits[0]?.title).toBe("a &#xD800; b &#57343; c \u{1F600}");
+		expect(hits[0]?.title.isWellFormed()).toBe(true);
+	});
 });

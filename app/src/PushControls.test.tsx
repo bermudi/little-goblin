@@ -278,6 +278,48 @@ describe("PushControls", () => {
 		expect(container.textContent).toContain("off");
 	});
 
+	const offStatus = (input: RequestInfo | URL) =>
+		new URL(String(input), "http://localhost").pathname === "/api/app/push"
+			? Promise.resolve(json({ configured: true, subscriptions: [] }))
+			: Promise.resolve(json({ error: "push is down" }, 500));
+	const enableButton = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Enable on this device");
+
+	test("a refused permission is said and nothing is subscribed", async () => {
+		const browser = installBrowser();
+		let answer = "denied";
+		Object.assign(Reflect.get(globalThis, "Notification") as object, { requestPermission: () => Promise.resolve(answer) });
+		globalThis.fetch = offStatus as unknown as typeof fetch;
+		mount();
+		await flush();
+		await click(enableButton());
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe("Notifications are blocked for this browser.");
+		expect(browser.calls).toEqual([]);
+		answer = "granted";
+		await click(enableButton());
+		await flush();
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("push is down");
+	});
+
+	test("a browser that blocks notifications reads as blocked", async () => {
+		installBrowser();
+		Object.assign(Reflect.get(globalThis, "Notification") as object, { permission: "denied" });
+		globalThis.fetch = offStatus as unknown as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Notifications: blocked");
+	});
+
+	test("an Android app whose notifications are switched off in the system reads as blocked", async () => {
+		const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinPush: {
+			status: () => Promise.resolve({ available: true, allowed: false, installationId }),
+		} } });
+		globalThis.fetch = (() => Promise.resolve(json({ configured: true, registered: true }))) as unknown as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Notifications: blocked");
+	});
+
 	test("Android uses the native permission and registration controls instead of Web Push", async () => {
 		const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
 		const token = "fixture:android";

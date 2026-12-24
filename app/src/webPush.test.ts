@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { syncWebPush } from "./webPush.ts";
+import { disableWebPush, enableWebPush, syncWebPush } from "./webPush.ts";
 
 const realFetch = globalThis.fetch;
 const realNavigator = globalThis.navigator;
@@ -14,7 +14,7 @@ afterEach(() => {
 	}
 });
 
-function browser(opts: { permission?: string; subscribed?: boolean; otherServerKey?: boolean } = {}) {
+function browser(opts: { permission?: string; subscribed?: boolean; otherServerKey?: boolean; refuses?: Error; serverDown?: () => boolean } = {}) {
 	let endpoint = opts.subscribed === false ? null : "https://push.example.test/registrations/rotated";
 	let stale = opts.otherServerKey === true;
 	const sent: { method: string; path: string; body: unknown }[] = [];
@@ -31,6 +31,7 @@ function browser(opts: { permission?: string; subscribed?: boolean; otherServerK
 		pushManager: {
 			getSubscription: () => Promise.resolve(endpoint === null ? null : subscription()),
 			subscribe: () => {
+				if (opts.refuses !== undefined) return Promise.reject(opts.refuses);
 				if (stale && endpoint !== null)
 					return Promise.reject(new DOMException("different key", "InvalidStateError"));
 				stale = false;
@@ -41,7 +42,7 @@ function browser(opts: { permission?: string; subscribed?: boolean; otherServerK
 	};
 	const notification = { permission: opts.permission ?? "granted" };
 	for (const [name, value] of [
-		["navigator", { serviceWorker: { getRegistration: () => Promise.resolve(registration) } }],
+		["navigator", { serviceWorker: { getRegistration: () => Promise.resolve(registration), register: () => Promise.resolve(registration), ready: Promise.resolve(registration) } }],
 		["window", { PushManager: {}, Notification: notification, location: { pathname: "/app/" } }],
 		["Notification", notification],
 	] as const)
@@ -54,7 +55,8 @@ function browser(opts: { permission?: string; subscribed?: boolean; otherServerK
 			path,
 			body: typeof init?.body === "string" ? JSON.parse(init.body) : null,
 		});
-		const body = path.endsWith("public-key") ? { publicKey: "cHVibGljLWtleQ" } : { endpointHash: "h" };
+		if (opts.serverDown?.() === true) return Promise.resolve(new Response("{}", { status: 503 }));
+		const body = path.endsWith("public-key") ? { publicKey: "cHVibGljLWtleQ" } : { endpointHash: "h", removed: true };
 		return Promise.resolve(new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } }));
 	}) as typeof fetch;
 	return sent;
@@ -76,6 +78,33 @@ describe("web push on app open", () => {
 		const sent = browser({ otherServerKey: true });
 		await syncWebPush(null);
 		expect(registered(sent)).toEqual(["https://push.example.test/registrations/fresh"]);
+	});
+
+	test("turning alerts off right after turning them on leaves them off", async () => {
+		const sent = browser({ subscribed: false });
+		const on = enableWebPush(null);
+		const off = disableWebPush(null);
+		await Promise.all([on, off]);
+		expect(sent.filter((request) => request.path === "/api/app/push/subscription").map((request) => request.method)).toEqual(["POST", "DELETE"]);
+	});
+
+	test("one failed change does not stop the next one", async () => {
+		let down = true;
+		const sent = browser({ serverDown: () => down });
+		await expect(enableWebPush(null)).rejects.toThrow();
+		down = false;
+		await syncWebPush(null);
+		expect(registered(sent)).toEqual(["https://push.example.test/registrations/rotated"]);
+	});
+
+	test("a browser that fails to subscribe for another reason keeps the subscription it has", async () => {
+		const sent = browser({ refuses: new DOMException("push service unreachable", "AbortError") });
+		await expect(syncWebPush(null)).rejects.toThrow("push service unreachable");
+		expect(registered(sent)).toEqual([]);
+		await disableWebPush(null);
+		expect(sent.filter((request) => request.method === "DELETE").map((request) => request.body)).toEqual([
+			{ endpoint: "https://push.example.test/registrations/rotated" },
+		]);
 	});
 
 	test("asks the server nothing when this browser never turned alerts on", async () => {

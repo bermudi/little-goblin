@@ -24,6 +24,7 @@ import type {
 // page, #163). Counters live in the footer, not the lead.
 
 const PAGE = 20;
+const MAX_PAGE = 100;
 const FACTS_SHOWN = 8;
 const SLOW_POLL_MS = 10_000;
 // While a retry drains, the page follows it closely.
@@ -266,6 +267,8 @@ export function MemoryView({
 	const [forgetErr, setForgetErr] = useState<string | null>(null);
 	const listSeq = useRef(0);
 	const latestFilter = useRef<SavesFilter>({ query: "", token });
+	const loadedRows = useRef<{ filter: SavesFilter | null; count: number }>({ filter: null, count: 0 });
+	loadedRows.current = { filter: loadedFilter, count: items.length };
 	const seenCompleted = useRef<number | null>(null);
 	const confirm = useConfirm();
 	const live = useLiveStoreOrNull();
@@ -322,9 +325,12 @@ export function MemoryView({
 		if (seq !== listSeq.current) return;
 		setListLoading(true);
 		const { query, token } = filter;
+		const held = loadedRows.current;
+		const limit =
+			!append && held.filter === filter ? Math.min(Math.max(held.count, PAGE), MAX_PAGE) : PAGE;
 		void listMemorySaves(
 			token,
-			query === "" ? { limit: PAGE, offset } : { q: query, limit: PAGE, offset },
+			query === "" ? { limit, offset } : { q: query, limit, offset },
 		).then(
 			(r) => {
 				if (seq !== listSeq.current) return;

@@ -460,10 +460,12 @@ export function ChatView({
   placeholder,
   jumpTo,
   onJumped,
+  deleted = false,
   now = Date.now(),
 }: {
   token: string | null;
   conversationId: string;
+  deleted?: boolean | undefined;
   shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
   onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
@@ -585,6 +587,7 @@ export function ChatView({
         placeholder={placeholder}
         jumpTo={jumpTo}
         onJumped={onJumped}
+        deleted={deleted}
         now={now}
       />
     </NoteConversationContext>
@@ -621,6 +624,7 @@ function Chat({
   placeholder,
   jumpTo,
   onJumped,
+  deleted,
   now,
 }: {
   token: string | null;
@@ -656,6 +660,7 @@ function Chat({
   placeholder?: string | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
+  deleted: boolean;
   now: number;
 }) {
   // The transport only reconnects; sends go through postChat. token
@@ -1939,7 +1944,7 @@ function Chat({
                 </div>
               </div>
             )}
-            {pendingReadFailed !== null && (
+            {pendingReadFailed !== null && !deleted && (
               <LoadFailed what="your queued messages" reason={pendingReadFailed} onRetry={refreshPending} />
             )}
             {waitingItems.length > 0 && (
@@ -1981,12 +1986,17 @@ function Chat({
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
-        {showBehind && (
+        {deleted && (
+          <p className="chat-behind" role="status">
+            This chat was deleted. Copy your text to another chat.
+          </p>
+        )}
+        {showBehind && !deleted && (
           <p className="chat-behind" role="status">
             Reconnecting. This chat may be behind.
           </p>
         )}
-        {readFailures > 1 && !behind && (
+        {readFailures > 1 && !behind && !deleted && (
           <p className="chat-behind" role="status">
             Couldn't load the latest messages. This chat may be out of date.{" "}
             <button type="button" onClick={refreshTranscript}>

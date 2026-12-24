@@ -52,6 +52,7 @@ describe("app live feed", () => {
 	let installed: string[];
 	let phone: boolean;
 	let failArchive: boolean;
+	let goneChats: Set<string>;
 	let parentRunning: boolean;
 	let chatEvents: ReadableStreamDefaultController<Uint8Array> | null;
 	const realFetch = globalThis.fetch;
@@ -111,6 +112,7 @@ describe("app live feed", () => {
 		installed = [];
 		phone = false;
 		failArchive = false;
+		goneChats = new Set();
 		parentRunning = false;
 		chatEvents = null;
 		bodies.clear();
@@ -168,6 +170,8 @@ describe("app live feed", () => {
 			}
 			if (path.startsWith("/api/app/conversations/")) {
 				const rest = path.slice("/api/app/conversations/".length);
+				if (goneChats.has(rest.split("/")[0]!))
+					return Promise.resolve(Response.json({ error: "no such conversation" }, { status: 404 }));
 				if (rest.endsWith("/stream")) return Promise.resolve(new Response(null, { status: 204 }));
 				if (rest.endsWith("/events"))
 					return Promise.resolve(
@@ -554,6 +558,24 @@ describe("app live feed", () => {
 			"the disclosure gone",
 		);
 	});
+
+	test("the open chat deleted elsewhere says so and stops reconnecting", async () => {
+		await mount();
+		await emit({ conversations: "v1" });
+		await click(rows().find((r) => r.getAttribute("href") === "/app/c/one"));
+		await waitFor(() => win.location.pathname === "/app/c/one", "the chat open");
+
+		goneChats.add("one");
+		chatEvents!.close();
+		bump("/api/app/conversations", convList([]));
+		await announce("/api/app/conversations", "conversations");
+		await waitFor(
+			() => container.textContent?.includes("This chat was deleted.") === true,
+			"the deleted line",
+		);
+		await act(() => pause(3500));
+		expect(container.textContent).not.toContain("Reconnecting");
+	}, 20000);
 
 	test(
 		"C5: a background refetch keeps a row error; own actions still land while the feed is down",

@@ -168,9 +168,13 @@ function draftRefusal(proposed: string, skill: string): string | null {
 		: `Can't install ${skill}: its SKILL.md is broken (${problem}). Fix it, then try again.`;
 }
 
-function hiddenRefusal(proposed: string, skill: string): string | null {
-	for (const entry of readdirSync(proposed, { recursive: true, withFileTypes: true })) {
-		const path = join(entry.parentPath, entry.name);
+function hiddenRefusal(proposed: string, skill: string, dir = proposed): string | null {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			const inside = hiddenRefusal(proposed, skill, path);
+			if (inside !== null) return inside;
+		}
 		const bytes = entry.isFile() ? readFileSync(path) : null;
 		const found = hiddenCharacter(entry.name) ??
 			(bytes === null || bytes.includes(0) ? null : hiddenCharacter(bytes.toString("utf8").replace(/^\uFEFF/, "")));

@@ -3199,3 +3199,63 @@ describe("what lists, search and summaries show", () => {
 		store.close();
 	});
 });
+
+describe("what a copy of a chat carries", () => {
+	test("a bot's chat copies into the same bot, outside long-term memory", () => {
+		const store = openStore(tmpDb("goblin-fork-bot-"));
+		const bot = store.bots.create(
+			{ id: "garden", name: "Garden", instructions: "", folder: "/bots/garden", model: null, thinking: null, createdAt: new Date(0) },
+			{ model: "test/m", thinking: "low" },
+		);
+		const main = bot.mainConversationId;
+		store.append(main, [msg("only the bot knows")]);
+		store.setCompaction(main, {
+			boundarySeq: 1,
+			summary: "fold",
+			tokensBefore: 1,
+			model: "m",
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const fork = store.forkToApp(main, "bot-fork", "/w", "copy");
+		expect(store.bots.membership(fork.id)?.botId).toBe("garden");
+		expect([...store.memoryEligibility(fork.id).eligibleSeqs]).toEqual([]);
+		expect(store.memoryEligibility(fork.id).summaryEligible).toBe(false);
+		store.close();
+	});
+
+	test("trust travels with the copy: history, summary and a later mark", () => {
+		const store = openStore(tmpDb("goblin-fork-trust-"));
+		const sources = openSources(store.db);
+		const src = store.resolve({ kind: "dm", chatId: 8 }, "/w");
+		store.append(src.id, [msg("one")]);
+		store.setCompaction(src.id, {
+			boundarySeq: 1,
+			summary: "fold",
+			tokensBefore: 1,
+			model: "m",
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		sources.recordReviewed("prompt", `compaction:${src.id}:1`, "fold");
+		store.append(src.id, [msg("two")]);
+		sources.markConversation(src.id, ["web"]);
+		const branch = store.forkToApp(src.id, "before-mark", "/w", null, undefined, { throughSeq: 1 });
+		expect(sources.isMarked(branch.id)).toBe(false);
+		expect(sources.lookup("prompt", `compaction:${branch.id}:1`, "fold").trust).toBe("trusted");
+		store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [src.id]);
+		const legacy = store.forkToApp(src.id, "legacy-copy", "/w", "copy");
+		expect(sources.historyTrusted(legacy.id, 1)).toBe(false);
+		store.close();
+	});
+
+	test("a fixed folder and a project's memory opt-out come along", () => {
+		const store = openStore(tmpDb("goblin-fork-folder-"));
+		const src = store.resolve({ kind: "dm", chatId: 9 }, "/w");
+		store.setMeta(src.id, { memoryExcluded: true, memoryExcludedByProject: true });
+		store.db.run("UPDATE conversations SET fixed_workdir = '/kept/folder' WHERE id = ?", [src.id]);
+		const fork = store.forkToApp(src.id, "folder-copy", "/w", "copy");
+		expect(store.db.query("SELECT cwd, fixed_workdir FROM conversations WHERE id = ?").get(fork.id))
+			.toEqual({ cwd: "/kept/folder", fixed_workdir: "/kept/folder" });
+		expect(fork.memoryExcludedByProject).toBe(true);
+		store.close();
+	});
+});

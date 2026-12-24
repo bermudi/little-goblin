@@ -348,3 +348,16 @@ describe("listCalls", () => {
 		} as const;
 	}
 });
+
+describe("what a stored window leaves in and out", () => {
+	test("a tool the model was not told about is not listed", () => {
+		const base = defineTool({ description: "d", input: z.object({}), execute: async () => "ok" });
+		const tools: Tools = { seen: base, hidden: { ...base, declared: false } };
+		expect(serializeToolDefs(tools).map((tool) => tool.name)).toEqual(["seen"]);
+	});
+
+	test("text that only mentions a data address stays as written", () => {
+		const data = "the page had data:image/png;base64,AAAA inside";
+		expect(stubBinary([{ type: "tool-result", data }])).toEqual([{ type: "tool-result", data }]);
+	});
+});

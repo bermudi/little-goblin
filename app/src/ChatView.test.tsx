@@ -6434,6 +6434,32 @@ describe("ChatView jump to a found message", () => {
     expect(server.asked).toEqual([]);
   });
 
+  test("a found file sent by a stopped turn marks the turn that holds it", async () => {
+    const stopped: UIMessage = {
+      id: "s-stopped",
+      role: "system",
+      metadata: {
+        unlanded: {
+          kind: "aborted",
+          runId: "r1",
+          reply: [{ type: "tool-send_file", toolCallId: "t1", state: "output-available", input: {}, output: {} }],
+        },
+      },
+      parts: [{ type: "text", text: "the turn was stopped" }],
+    };
+    const media: UIMessage = {
+      id: "a-media",
+      role: "assistant",
+      metadata: { sentMedia: { replyId: "s-stopped", toolCallId: "t1" } },
+      parts: [{ type: "text", text: "Here is the report" }],
+    };
+    const { render } = await mount([row("u1"), stopped, media]);
+    await render("a-media", 1);
+    await settle(() => dom.container.textContent?.includes("Here is the report") === true);
+    await settle(() => found() === "s-stopped");
+    expect(line()).toBe("");
+  });
+
   test("a message that no longer exists opens the chat with one line", async () => {
     const { render } = await mount(stored);
     await render("rewound-away", 1);

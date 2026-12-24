@@ -1832,7 +1832,7 @@ function Chat({
                   if (unlanded.reply !== null) {
                     const at = messageCreatedAt(m);
                     el = (
-                      <div className="msg assistant unlanded">
+                      <div className="msg assistant unlanded" data-message-id={m.id}>
                         <MessageParts
                           parts={unlanded.reply}
                           sentMedia={placedMedia.byReply.get(m.id)}
@@ -1857,7 +1857,7 @@ function Chat({
                     );
                   } else {
                     el = (
-                      <div className="msg system">
+                      <div className="msg system" data-message-id={m.id}>
                         {note}
                         {retryRow}
                       </div>

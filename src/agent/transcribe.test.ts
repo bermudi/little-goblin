@@ -3,6 +3,8 @@ import { readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+	checkBootMedia,
+	makeTranscriber,
 	transcribeAudio,
 	transcribeChain,
 	transcribeSegmented,
@@ -11,7 +13,9 @@ import {
 	type SpeechEngine,
 } from "./transcribe.ts";
 import { tmpDir } from "../testkit.ts";
-import { transcriptionSchema } from "../config-schema.ts";
+import { configSchema, transcriptionSchema } from "../config-schema.ts";
+import type { AuthStore } from "../auth.ts";
+import type { ConfigRef } from "../config.ts";
 
 test("transcription chain is local only when every configured engine is Whistle", () => {
 	const local = transcriptionSchema.parse({ kind: "whistle" });
@@ -612,5 +616,181 @@ describe("transcribeChain", () => {
 	test("no engines configured answers null", async () => {
 		const f = join(tmpDir("goblin-tr-"), "v.ogg");
 		expect(await transcribeChain([], file(f))).toBeNull();
+	});
+});
+
+const noKeys: AuthStore = {
+	resolve: async (name) => {
+		throw new Error(`no such secret: ${name}`);
+	},
+	has: () => false,
+	names: () => [],
+};
+
+const appConfig = (extra: Record<string, unknown>) =>
+	configSchema.parse({
+		providers: { claude: { kind: "claude-code", auth: "claude-code" } },
+		model: "claude/claude-sonnet-4-5",
+		operators: [],
+		telegram: { enabled: false },
+		...extra,
+	});
+
+describe("a configured transcription chain", () => {
+	test("segments reach the transcript in the order they were spoken", async () => {
+		const src = join(tmpDir("goblin-tr-"), "long.ogg");
+		genAudio(src, 25);
+		const engine: SpeechEngine = {
+			id: "whistle",
+			limits: { maxSeconds: 10 },
+			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
+			transcribe: async (part) => ({ text: part.filename.replace(/^.*\//, "") }),
+		};
+		expect(await transcribeAudio(engine, file(src))).toBe(
+			"seg_0000.wav seg_0001.wav seg_0002.wav",
+		);
+	}, 30_000);
+
+	test("with no transcription configured a voice note has no transcript", async () => {
+		const transcribe = makeTranscriber({
+			configRef: { current: appConfig({}), ttsDown: false },
+			auth: noKeys,
+		});
+		expect(await transcribe(file("/nowhere/v.ogg"))).toBeNull();
+	});
+
+	test("the sound of a video is transcribed without its picture", async () => {
+		const src = join(tmpDir("goblin-tr-"), "note.mp4");
+		const made = Bun.spawnSync([
+			"ffmpeg",
+			"-hide_banner",
+			"-loglevel",
+			"error",
+			"-f",
+			"lavfi",
+			"-i",
+			"testsrc=size=64x64:duration=2",
+			"-f",
+			"lavfi",
+			"-i",
+			"sine=duration=2",
+			"-shortest",
+			src,
+		]);
+		expect(made.exitCode).toBe(0);
+		const sent: Uint8Array[] = [];
+		const engine: SpeechEngine = {
+			...keepEngine("heard"),
+			transcribe: async (part) => {
+				sent.push(readFileSync(part.path));
+				return { text: "heard" };
+			},
+		};
+		expect(await transcribeAudio(engine, file(src), { maxBytes: 1 })).toBe("heard");
+		expect(sent).toHaveLength(1);
+		expect(Buffer.from(sent[0]!).includes("theora")).toBe(false);
+		expect(oggCodec(sent[0]!)).toBe("opus");
+	});
+
+	test("half-written audio from a failed ffmpeg is never transcribed", async () => {
+		const bin = tmpDir("goblin-ffmpeg-");
+		writeFileSync(
+			join(bin, "ffmpeg"),
+			`#!/bin/sh\nfor out; do :; done\n: > "\${out%/*}/seg_0000.wav"\necho 'disk full' >&2\nexit 1\n`,
+			{ mode: 0o755 },
+		);
+		let calls = 0;
+		const engine: SpeechEngine = {
+			...keepEngine("unused"),
+			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
+			transcribe: async () => {
+				calls += 1;
+				return { text: "half a note" };
+			},
+		};
+		const path = process.env.PATH;
+		process.env.PATH = bin;
+		try {
+			await expect(transcribeAudio(engine, file(join(bin, "v.ogg")))).rejects.toThrow("disk full");
+		} finally {
+			process.env.PATH = path;
+		}
+		expect(calls).toBe(0);
+	});
+
+	test("a fallback from config is tried, and every failure is named", async () => {
+		const src = join(tmpDir("goblin-tr-"), "v.ogg");
+		genAudio(src, 1);
+		const transcribe = makeTranscriber({
+			configRef: {
+				current: appConfig({
+					transcription: {
+						kind: "groq",
+						auth: "first-key",
+						fallbacks: [{ kind: "openai", auth: "second-key" }],
+					},
+				}),
+				ttsDown: false,
+			},
+			auth: noKeys,
+		});
+		await expect(transcribe(file(src))).rejects.toThrow(
+			/groq\/.*first-key \| openai\/.*second-key/,
+		);
+	});
+
+	test("one engine's runaway error cannot flood the combined failure", async () => {
+		const src = join(tmpDir("goblin-tr-"), "v.ogg");
+		genAudio(src, 1);
+		const noisy = (id: string): SpeechEngine => ({
+			...keepEngine("unused"),
+			id,
+			transcribe: async () => {
+				throw new Error("x".repeat(10_000));
+			},
+		});
+		const failure = await transcribeChain([noisy("a"), noisy("b")], file(src)).catch(
+			(err: unknown) => String(err),
+		);
+		expect(failure).toContain("b: xxx");
+		expect(failure?.length).toBeLessThan(600);
+	});
+});
+
+async function bootedWith(
+	ffmpegStub: string | null,
+	extra: Record<string, unknown>,
+): Promise<ConfigRef> {
+	const bin = tmpDir("goblin-ffmpeg-");
+	if (ffmpegStub !== null) {
+		writeFileSync(join(bin, "ffmpeg"), `#!/bin/sh\n${ffmpegStub}\n`, { mode: 0o755 });
+	}
+	const config = appConfig(extra);
+	const configRef: ConfigRef = { current: config, ttsDown: false };
+	const path = process.env.PATH;
+	process.env.PATH = bin;
+	try {
+		await checkBootMedia(config, configRef, noKeys);
+	} finally {
+		process.env.PATH = path;
+	}
+	return configRef;
+}
+
+describe("checkBootMedia", () => {
+	test("voice replies are switched off for the run when ffmpeg is missing", async () => {
+		expect((await bootedWith(null, {})).ttsDown).toBe(true);
+		expect((await bootedWith("exit 127", {})).ttsDown).toBe(true);
+	});
+
+	test("a cloud voice also needs ffmpeg's opus encoder; the default voice does not", async () => {
+		const noOpus = "echo ' A..... aac'";
+		expect((await bootedWith(noOpus, {})).ttsDown).toBe(false);
+		expect((await bootedWith(noOpus, { tts: { kind: "openrouter", model: "m/speak" } })).ttsDown).toBe(
+			true,
+		);
+		expect(
+			(await bootedWith("echo libopus", { tts: { kind: "openrouter", model: "m/speak" } })).ttsDown,
+		).toBe(false);
 	});
 });

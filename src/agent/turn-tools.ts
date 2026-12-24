@@ -195,6 +195,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const reminderOwner = (): string => conv.programRunId == null
 			? conv.id
 			: programRunChat({ store, config: () => configRef.current }, conv.programRunId);
+		const botOf = (id: string): string | null => {
+			const direct = store.bots.membership(id);
+			const parent = direct === null ? store.get(id)?.parentId ?? null : null;
+			const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
+			return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
+		};
 		const mailbox = deps.mailbox;
 		const tools = makeTools({
 			watch: {
@@ -206,6 +212,11 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,
+				onlyOwnMade: () => {
+					if (conv.programRunId == null) return false;
+					const bot = botOf(conv.id);
+					return bot !== null && botOf(reminderOwner()) !== bot;
+				},
 				...watchHandover,
 			},
 			post: { posts: deps.posts, conversationId: conv.id },
@@ -350,12 +361,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				historyTrusted: (conversationId, seq) =>
 					sources.historyTrusted(conversationId, seq),
 				isExcluded: () => store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,
-				botIdFor: (id) => {
-					const direct = store.bots.membership(id);
-					const parent = direct === null ? store.get(id)?.parentId ?? null : null;
-					const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
-					return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
-				},
+				botIdFor: botOf,
 			},
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {

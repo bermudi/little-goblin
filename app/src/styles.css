@@ -1177,6 +1177,10 @@ header:has(> .header-title-editor) .header-tools > :not(.goblin-panel-toggle) {
 .chatlist-search {
 	margin: 0.15rem 1rem 0.55rem;
 }
+.chatlist-screen > .rail-archived {
+	width: auto;
+	margin-inline: 0.5rem;
+}
 .chatlist-screen > .rail-you {
 	margin: auto 1rem 0;
 	padding: 0.75rem;

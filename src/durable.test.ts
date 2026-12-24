@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import {
 	chmodSync,
 	closeSync,
@@ -18,6 +19,7 @@ import { join } from "node:path";
 import {
 	durableCopyFile,
 	durableWriteBytes,
+	durableWriteBytesExclusive,
 	durableWriteBytesInDirectory,
 	durableWriteFile,
 } from "./durable.ts";
@@ -230,5 +232,78 @@ describe("durableCopyFile", () => {
 		expect(lstatSync(link).isSymbolicLink()).toBe(true);
 		expect(lstatSync(join(dir, "middle")).isSymbolicLink()).toBe(true);
 		expect(readdirSync(managed)).toEqual(["state"]);
+	});
+});
+
+describe("a write that cannot finish", () => {
+	const bytes = (text: string) => new TextEncoder().encode(text);
+
+	test("a create-only write keeps the file already there and leaves no tmp file", () => {
+		const dir = useDir();
+		const path = join(dir, "report.pdf");
+		durableWriteBytesExclusive(path, bytes("first"));
+		expect(readdirSync(dir)).toEqual(["report.pdf"]);
+		expect(() => durableWriteBytesExclusive(path, bytes("second"))).toThrow("EEXIST");
+		expect(readFileSync(path, "utf8")).toBe("first");
+		expect(readdirSync(dir)).toEqual(["report.pdf"]);
+	});
+
+	test("a name that is not one plain file name is refused", () => {
+		const dir = useDir();
+		mkdirSync(join(dir, "inner"));
+		for (const leaf of ["", ".", "..", "../escape", "inner/deeper"]) {
+			expect(() => durableWriteBytesInDirectory(join(dir, "inner"), leaf, bytes("x")))
+				.toThrow("invalid directory-relative leaf");
+		}
+		expect(readdirSync(dir)).toEqual(["inner"]);
+	});
+
+	test("a copy that fails to read or to land leaves no tmp file", () => {
+		const dir = useDir();
+		mkdirSync(join(dir, "folder"));
+		writeFileSync(join(dir, "source"), "data");
+		expect(() => durableCopyFile(join(dir, "folder"), join(dir, "copy"))).toThrow("EISDIR");
+		expect(() => durableCopyFile(join(dir, "source"), join(dir, "folder"))).toThrow();
+		expect(readdirSync(dir).sort()).toEqual(["folder", "source"]);
+	});
+
+	test("a full disk keeps the old file, and short writes are finished", () => {
+		const dir = useDir();
+		const path = join(dir, "state.json");
+		writeFileSync(path, "old");
+		const real = fs.writeSync;
+		const full = spyOn(fs, "writeSync").mockImplementation((() => {
+			throw new Error("ENOSPC");
+		}) as typeof fs.writeSync);
+		try {
+			expect(() => durableWriteFile(path, "new contents")).toThrow("ENOSPC");
+		} finally {
+			full.mockRestore();
+		}
+		expect(readFileSync(path, "utf8")).toBe("old");
+		expect(readdirSync(dir)).toEqual(["state.json"]);
+		const short = spyOn(fs, "writeSync").mockImplementation(((fd: number, buf: Buffer, off: number) =>
+			real(fd, buf, off, Math.min(3, buf.length - off))) as typeof fs.writeSync);
+		try {
+			durableWriteFile(path, "new contents");
+		} finally {
+			short.mockRestore();
+		}
+		expect(readFileSync(path, "utf8")).toBe("new contents");
+	});
+
+	test("a directory that cannot be synced is an error, not a silent success", () => {
+		const dir = useDir();
+		const real = fs.fsyncSync;
+		let calls = 0;
+		const failing = spyOn(fs, "fsyncSync").mockImplementation((fd) => {
+			if (++calls === 1) return real(fd);
+			throw Object.assign(new Error("EIO"), { code: "EIO" });
+		});
+		try {
+			expect(() => durableWriteFile(join(dir, "state.json"), "new")).toThrow("durability unknown");
+		} finally {
+			failing.mockRestore();
+		}
 	});
 });

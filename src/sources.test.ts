@@ -236,3 +236,17 @@ describe("source records", () => {
 		}
 	});
 });
+
+test("a long origin is cut without splitting an emoji", () => {
+	const db = database();
+	try {
+		const sources = openSources(db);
+		sources.markConversation("clean", [`${"x".repeat(484)}🙂${"y".repeat(100)}`]);
+		const [origin = ""] = sources.originsOf("clean");
+		expect(origin.isWellFormed()).toBe(true);
+		expect(origin.length).toBeLessThanOrEqual(500);
+		expect(origin).toEndWith("[truncated]");
+	} finally {
+		db.close();
+	}
+});

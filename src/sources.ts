@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
+import { headOf } from "./text-head.ts";
 
 const trustSchema = z.enum(["trusted", "untrusted"]);
 const originsSchema = z.array(z.string().min(1).max(500)).max(100);
@@ -23,7 +24,7 @@ export function sha256(bytes: Uint8Array | string): string {
 
 function boundedOrigins(origins: readonly string[]): string[] {
 	const normalized = [...new Set(origins.map((origin) =>
-		origin.length <= 500 ? origin : `${origin.slice(0, 485)}…[truncated]`,
+		origin.length <= 500 ? origin : `${headOf(origin, 485)}…[truncated]`,
 	))];
 	if (normalized.length <= 100) return originsSchema.parse(normalized);
 	return originsSchema.parse([...normalized.slice(0, 99), ORIGIN_OVERFLOW]);

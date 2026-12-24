@@ -355,6 +355,7 @@ test("a card keeps polling while the operator holds the desktop, even after its 
 	expect(desktopNeedsPolling(view({ controller: "agent" }))).toBe(false);
 	expect(desktopNeedsPolling(view({ child: { id: CHILD, status: "needs-input" } }))).toBe(true);
 	expect(desktopNeedsPolling(view({ controller: "agent", child: null }))).toBe(true);
+	expect(desktopNeedsPolling(view({ child: { id: CHILD, status: "queued" } }))).toBe(true);
 });
 
 function PaneHarness({ children }: { children: ReactNode }) {
@@ -637,4 +638,33 @@ test("a settled submitted and saved card stays in the chat", async () => {
 	} finally {
 		db.close();
 	}
+});
+
+test("a refused Take control says why, and the next try starts clean", async () => {
+	let refuse = true;
+	serve((call) => {
+		if (call.url.endsWith("/ticket")) return Response.json({ error: "no live view" }, { status: 503 });
+		if (call.url.endsWith("/control") && refuse) return Response.json({ error: "Someone else holds this desktop." }, { status: 409 });
+		return Response.json(view({ controller: call.url.endsWith("/control") ? "operator" : "agent", child: { id: CHILD, status: "running" } }));
+	});
+	await mount(<DesktopPane target={{ desktop: "shop", child: CHILD }} token={null} variant="column" onClose={() => {}} />);
+	const take = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Take control of the browser"));
+	await settle(() => take()?.disabled === false);
+	await act(async () => take()?.click());
+	await settle(() => container.querySelector(".desktop-pane-error") !== null);
+	expect(container.querySelector(".desktop-pane-error")?.textContent).toContain("Someone else holds this desktop.");
+	refuse = false;
+	await act(async () => take()?.click());
+	await settle(() => container.querySelector(".desktop-pane-error") === null);
+	expect(container.querySelector(".desktop-pane-error")).toBeNull();
+});
+
+test("a desktop that cannot be read says why and offers no Take control", async () => {
+	serve((call) => call.url.endsWith("/ticket")
+		? Response.json({ error: "no live view" }, { status: 503 })
+		: Response.json({ error: "No such desktop." }, { status: 404 }));
+	await mount(<DesktopPane target={{ desktop: "shop", child: null }} token={null} variant="column" onClose={() => {}} />);
+	await settle(() => container.querySelector(".desktop-pane-error") !== null);
+	expect(container.querySelector(".desktop-pane-error")?.textContent).toContain("No such desktop.");
+	expect([...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.includes("Take control"))?.disabled).toBe(true);
 });

@@ -170,7 +170,7 @@ describe("app turn stream endings", () => {
 			await release.promise;
 			order.push("follow-up");
 		});
-		const done = sink.onDone({ kind: "completed" }).then(() => order.push("done"));
+		const done = Promise.resolve(sink.onDone({ kind: "completed" })).then(() => order.push("done"));
 		release.resolve();
 		await done;
 		expect(order).toEqual(["follow-up", "done"]);

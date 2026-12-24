@@ -329,7 +329,7 @@ describe("app channel token gate", () => {
 			"/api/app/conversations",
 			{
 				auth: { resolve: () => Promise.reject(new Error("no such record")) },
-				configRef: { current: {} as Config },
+				configRef: { current: {} as Config, ttsDown: false },
 			},
 			"missing-record",
 		);
@@ -341,7 +341,7 @@ describe("app channel token gate", () => {
 			appAuth(
 				new Request("http://x/api/app/conversations", { headers: { authorization } }),
 				"/api/app/conversations",
-				{ auth: { resolve: () => Promise.resolve("fake-token") }, configRef: { current: {} as Config } },
+				{ auth: { resolve: () => Promise.resolve("fake-token") }, configRef: { current: {} as Config, ttsDown: false } },
 				"record",
 			);
 		expect(await ask("Bearer fake-token")).toBeNull();

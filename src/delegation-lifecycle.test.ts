@@ -2004,7 +2004,7 @@ describe("delegation notices and verbs under pressure", () => {
 		const configRef = { current: parseConfig({ providers: { t: { kind: "codex" } }, model: "t/m", operators: [1], delegation: config }), ttsDown: false };
 		const h = harness();
 		const owner = startDelegationLifecycle(h.deps);
-		const build = makeDelegateDeps({ config, configRef, lifecycle: owner, pin: () => ({ chatId: 1, threadId: null }) });
+		const build = makeDelegateDeps({ config, configRef, lifecycle: owner, pin: () => ({ address: { chatId: 1, threadId: null } }) });
 		const conv = {} as Parameters<typeof build>[0];
 		expect(build(conv, "/w")).toBeDefined();
 

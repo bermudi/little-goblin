@@ -411,7 +411,7 @@ describe("desktop live view limits and failures", () => {
 		const gone = Promise.withResolvers<void>();
 		const { message, close } = made.streams.websocket;
 		made.streams.websocket.message = (ws, data) => {
-			void message(ws, data);
+			void message?.(ws, data);
 			received.resolve();
 		};
 		made.streams.websocket.close = (ws, code, reason) => {

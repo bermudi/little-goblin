@@ -487,7 +487,12 @@ describe("app attention", () => {
 					state: "open", documentUrl: "https://example.test/login", createdAt: "2026-10-21T00:01:00.000Z",
 				}],
 			} as never,
-			operator: { delegations: { list: () => [delegation(1, "running"), delegation(2, "needs_input"), delegation(3, "done")] } },
+			operator: {
+				delegations: {
+					list: () => [delegation(1, "running"), delegation(2, "needs_input"), delegation(3, "done")],
+					active: () => [],
+				},
+			},
 		});
 		expect(body.items.map((item) => item.id)).toEqual(["delegation-input:2", "browser-signin:s1"]);
 		expect(body.items[1]).toMatchObject({

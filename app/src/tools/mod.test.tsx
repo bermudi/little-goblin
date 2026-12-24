@@ -235,6 +235,21 @@ describe("ToolRun", () => {
     expect(html).toContain("2 lines");
   });
 
+  test("read_file names a one-line file in the singular", () => {
+    const html = renderToStaticMarkup(
+      <ToolRun
+        part={part({
+          type: "tool-read_file",
+          state: "output-available",
+          input: { path: "src/x.ts" },
+          output: { content: "1\ta\n", lines: 1, shown: 1 },
+        })}
+      />,
+    );
+    expect(html).toContain("1 line");
+    expect(html).not.toContain("1 lines");
+  });
+
   test("edit_file renders diff counts on the diff hues", () => {
     const html = renderToStaticMarkup(
       <ToolRun

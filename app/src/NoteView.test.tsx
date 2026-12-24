@@ -293,6 +293,48 @@ describe("main branch regressions", () => {
 		expect(stored.body.trim()).toBe("milk and eggs");
 	});
 
+	const button = (label: string): HTMLButtonElement =>
+		[...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+
+	const failOnce = (matches: (init: RequestInit | undefined) => boolean) => {
+		const pageFetch = globalThis.fetch;
+		let failed = false;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (!failed && matches(init)) {
+					failed = true;
+					return Promise.resolve(jsonResponse({ error: "database busy" }, 500));
+				}
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+	};
+
+	test("a failed refresh stops saying so once a later refresh works", async () => {
+		await mount(async () => {});
+		failOnce((init) => init?.method === undefined);
+		const focus = async () => {
+			await act(async () => {
+				win.dispatchEvent(new win.Event("focus"));
+			});
+			await settle();
+		};
+		await focus();
+		expect(alertText()).toContain("Couldn't refresh");
+		await focus();
+		expect(alertText()).toBeNull();
+	});
+
+	test("a failed pin stops saying so once the retry works", async () => {
+		await mount(async () => {});
+		failOnce((init) => init?.method === "PATCH");
+		await click(button("Pin"));
+		expect(alertText()).toContain("Couldn't pin the note");
+		await click(button("Pin"));
+		expect(alertText()).toBeNull();
+	});
+
 	test("an edit and immediate retype of discarded text re-arms durable capture and save", async () => {
 		const discard = createRef<(() => void) | null>();
 		await mount(async () => {}, discard);

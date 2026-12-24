@@ -471,6 +471,7 @@ export function NoteView({
 			void getNote(token, noteId).then(
 				({ data }) => {
 					if (!live) return;
+					setOpError((shown) => (shown?.startsWith("Couldn't refresh:") === true ? null : shown));
 					adoptRemote(data);
 				},
 				(err: unknown) => {
@@ -521,6 +522,7 @@ export function NoteView({
 		verb: string,
 	) => {
 		setBusy(true);
+		setOpError(null);
 		void patchNote(token, note.id, patch).then(
 			({ data }) => {
 				setBusy(false);
@@ -559,6 +561,7 @@ export function NoteView({
 		// Title writes ride the editor's own save loop — one lane for
 		// title AND body, so a title PATCH can never overtake or land
 		// under an in-flight body write on the same rev.
+		setOpError(null);
 		titleSavingRef.current = true;
 		titleSentFieldRef.current = titleDraftRef.current;
 		const settle = (ok: boolean, err?: unknown) => {
@@ -592,6 +595,7 @@ export function NoteView({
 			}))
 		)
 			return;
+		setOpError(null);
 		void deleteNote(token, note.id).then(
 			() => {
 				onChanged?.();
@@ -615,6 +619,7 @@ export function NoteView({
 		}
 		chatBusyRef.current = true;
 		setChatBusy(true);
+		setOpError(null);
 		try {
 			const h = editorRef.current;
 			if (h === null) {

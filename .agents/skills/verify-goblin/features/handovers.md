@@ -5,6 +5,11 @@ account. Create a side chat, send a message, then wait for its reply. Open the
 chat title menu, choose **Convert to bot**, select all of the prefilled name
 and type `Drafts`. There should be only one bot besides Little Goblin.
 
+A received handover card is outside content, so with the rule-of-two gate
+on, the receiving chat cannot send a handover back. Steps 3 and 4 need
+`"ruleOfTwo": { "enforce": false }` in the throwaway `goblin.json5`, then
+`bun run try restart handovers` (the port changes).
+
 1. In Little Goblin, send `[handover Drafts|Draft a follow-up for the invoice question.]`.
    Its transcript shows `Handover · Little Goblin → Drafts` with the request.
 2. Open Drafts. Its main chat shows the same card before `Received the

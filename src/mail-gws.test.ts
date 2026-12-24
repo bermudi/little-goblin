@@ -69,6 +69,39 @@ describe("gws mail reader", () => {
 		await expect(poll(slow, "from:test", "100")).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
 		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.id)).toEqual(["m1"]);
 	});
+	test("a fired mail or a late one never moves the position past mail still to fire", async () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `m${i}`);
+		const { run } = fakeGws({
+			history: () => ({
+				history: [...ids, "late"].map((id, i) => ({ id: String(101 + i), messagesAdded: [{ message: { id } }] })),
+				historyId: "200",
+			}),
+			list: () => ({ messages: [...ids].reverse().map((id) => ({ id })) }),
+		});
+		const capped = await poll(run, "from:test", "100");
+		expect(capped.hits.map((hit) => hit.id)).toEqual(ids.slice(0, 10));
+		expect(capped.historyId).toBe("110");
+
+		const { run: gone } = fakeGws({
+			history: () => ({
+				history: ["old", "next"].map((id, i) => ({ id: String(110 + i), messagesAdded: [{ message: { id } }] })),
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "next" }] }),
+		});
+		expect((await poll(gone, "from:test", mailCheckpoint("100", ["old"]))).historyId).toBe("120");
+	});
+
+	test("an encoded subject is readable, and output cut off early is a passing failure", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: () => ({ id: "m1", threadId: "t", payload: { headers: [{ name: "Subject", value: "=?UTF-8?Q?Reuni=C3=B3n?=" }] } }),
+		});
+		expect((await poll(run, "from:test", "100")).hits[0]?.subject).toBe("Reunión");
+		const cut: GwsRunner = async () => ({ code: 0, stdout: '{"historyId":', stderr: "", truncated: true });
+		await expect(makeGwsReader(cut).profileHistoryId()).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
+	});
 	test("classifies API status and malformed data errors", async () => {
 		for (const [code, kind] of [[404, "missing"], [429, "transient"], [503, "transient"], [403, "fatal"]] as const) {
 			const run: GwsRunner = async () => ({

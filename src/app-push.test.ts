@@ -261,6 +261,24 @@ describe("app push owner", () => {
 		expect(sends).toBe(1);
 	});
 
+	const second = { ...SUBSCRIPTION, endpoint: "https://push.example.test/registrations/endpoint-2" };
+
+	test("a device removed while earlier devices are being rung is not rung", async () => {
+		const calls: string[] = [];
+		const { store, push } = fixture({
+			send: (subscription) => {
+				calls.push(subscription.endpoint);
+				push.unregister(subscription.endpoint === SUBSCRIPTION.endpoint ? second.endpoint : SUBSCRIPTION.endpoint);
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		await push.register(second, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(calls).toHaveLength(1);
+	});
+
 	test("a turn that saved no reply still rings, and says the model returned nothing", async () => {
 		const bodies: string[] = [];
 		const { store, push } = fixture({

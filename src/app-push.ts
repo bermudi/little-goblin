@@ -153,6 +153,10 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			user_agent = excluded.user_agent,
 			updated_at = excluded.updated_at`,
 	);
+	const qSubscription = db.query<SubscriptionRow, [string]>(
+		`SELECT endpoint_hash, endpoint, p256dh, auth, expiration_time, user_agent, created_at, updated_at
+		 FROM app_push_subscriptions WHERE endpoint_hash = ?`,
+	);
 	const qDelete = db.query("DELETE FROM app_push_subscriptions WHERE endpoint_hash = ?");
 	const qDelivered = db.query<{ n: number }, [string, string]>(
 		"SELECT COUNT(*) AS n FROM app_push_deliveries WHERE notification_key = ? AND endpoint_hash = ?",
@@ -370,7 +374,9 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			return;
 		}
 		const payload = JSON.stringify(message);
-		for (const row of pending) {
+		for (const { endpoint_hash: hash } of pending) {
+			const row = qSubscription.get(hash);
+			if (row === null) continue;
 			try {
 				await send(subscriptionFor(row), payload, {
 					vapidDetails: {

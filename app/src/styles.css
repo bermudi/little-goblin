@@ -4934,6 +4934,7 @@ button.pathchip:hover svg {
    toast. The neutral skin is scoped :not(.danger) so a destructive
    confirm keeps the shared .danger look declared further down. */
 .confirm-sheet {
+	height: fit-content;
 	max-width: 26rem;
 }
 .confirm-body {

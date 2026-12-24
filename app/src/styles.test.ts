@@ -436,3 +436,10 @@ describe("a model row in Settings on a phone", () => {
 		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
 	});
 });
+
+describe("the confirm question", () => {
+	test("its sheet is as tall as the question, not stretched by the dialog's full inset", () => {
+		const rule = /(?:^|\n)\.confirm-sheet \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/height:\s*fit-content/);
+	});
+});

@@ -1323,6 +1323,22 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(reloads).toBe(1);
 	});
 
+	test("a reload waits while an uploaded voice note is still being sent", async () => {
+		let reloads = 0;
+		const sending = Promise.withResolvers<boolean>();
+		await mountRecorder();
+		await act(async () => root?.render(<ComposerHarness onSend={() => sending.promise} />));
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		whenNothingHeld(() => void reloads++);
+		await afterReloadDelay();
+		expect(reloads).toBe(0);
+		await act(async () => sending.resolve(true));
+		await afterReloadDelay();
+		expect(reloads).toBe(1);
+	});
+
 	test("a reload waits for every upload", async () => {
 		let reloads = 0;
 		await mount();

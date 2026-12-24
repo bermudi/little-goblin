@@ -2043,6 +2043,23 @@ describe("operator control and the live view", () => {
 		);
 	});
 
+	test.each([
+		["is handed back", async (desktops: Desktops, _store: ReturnType<typeof openDesktops>, name: string) => desktops.release(name, OPERATOR)],
+		["runs out", async (_desktops: Desktops, store: ReturnType<typeof openDesktops>, name: string) => store.put({ ...store.get(name)!, leaseExpiresAt: 1 })],
+	])("a frame taken while the operator drove cannot be acted on once control %s", async (_how, end) => {
+		const engine = fakeEngine({ varyFrames: true });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.takeControl(name);
+		const during = await desktops.screenshot(name);
+
+		await end(desktops, store, name);
+		await desktops.claim(name, CHILD);
+
+		await expect(desktops.act(name, CHILD, during.id, CLICK)).rejects.toThrow(/stale/);
+		const after = await desktops.screenshot(name);
+		await desktops.act(name, CHILD, after.id, CLICK);
+	});
+
 	test("takeControl calls liftLock before taking the lease, and a liftLock failure does not block it", async () => {
 		const engine = fakeEngine();
 		const calls: string[] = [];

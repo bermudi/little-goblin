@@ -2033,6 +2033,24 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(textareaValue()).toBe("newer words");
 	});
 
+	for (const [name, added] of [
+		["a quote", { quote: { text: "quoted words", speaker: null, n: 1 } }],
+		["a shared item", { shared: { text: "shared words", subject: null, files: [], n: 1 } }],
+	] as const) {
+		test(`a cancelled message is not restored over ${name} added since`, async () => {
+			root = createRoot(container);
+			await act(async () => root?.render(<ComposerHarness {...added} onSend={() => {}} />));
+			await answered();
+			await act(async () => root?.render(
+				<ComposerHarness {...added} onSend={() => {}} draftRestore={{ messages: [[{ type: "text", text: "cancelled words" }]] }} />,
+			));
+			await answered();
+			const stored = win.localStorage.getItem("goblin.composer-draft.v1:test");
+			expect(stored).toContain(name === "a quote" ? "quoted words" : "shared words");
+			expect(stored).not.toContain("cancelled words");
+		});
+	}
+
 	test("a quote is sent trimmed and keeps where it came from", async () => {
 		root = createRoot(container);
 		await act(async () => root?.render(

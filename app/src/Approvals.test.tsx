@@ -905,3 +905,51 @@ test("an action decision the server refuses says why and can be tried again", as
 	expect(container.querySelector('[role="alert"]')?.textContent).toContain("the chat is gone");
 	expect(plainButton("Approve").disabled).toBe(false);
 });
+
+test("the error from a failed decision goes away when the next try works", async () => {
+	let posts = 0;
+	globalThis.fetch = Object.assign(
+		async () => ++posts === 1
+			? Response.json({ error: "gateway timeout" }, { status: 504 })
+			: Response.json({ status: "declined", message: "Declined." }),
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={ACTION} />));
+	await act(async () => cardButton("Decline")?.click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("gateway timeout");
+	await act(async () => cardButton("Decline")?.click());
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("a failed reload does not claim there is nothing to approve", async () => {
+	let reads = 0;
+	globalThis.fetch = Object.assign(
+		async () => ++reads === 1
+			? Response.json({ programs: [], mail: [] })
+			: Response.json({ error: "approvals unavailable" }, { status: 500 }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />, store)));
+	expect(container.textContent).toContain("No pending approvals.");
+	await act(async () => store.refresh("approvals"));
+	expect(container.textContent).toContain("Couldn't load approvals.");
+	expect(container.textContent).not.toContain("No pending approvals.");
+});
+
+test("an update says when nothing changes, and a removed schedule reads as none", async () => {
+	let changes: NonNullable<AppProgramProposal["changes"]> = [];
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ programs: [{ ...PROPOSAL, kind: "update", targetId: 3, changes }], mail: [] }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />, store)));
+	expect(container.textContent).toContain("No fields change");
+	changes = [{ field: "cron", label: "Schedule", before: "0 9 * * *", after: "none", lines: null }];
+	await act(async () => store.refresh("approvals"));
+	expect(container.querySelector(".approval-changes")?.textContent).toContain("→ none");
+});

@@ -5,7 +5,7 @@
 > renames the Rolling chat to Little Goblin's main chat. Where the two
 > records differ, the newer one holds.
 
-Operator rulings, 2026-11-24 (#924). [Bots](../../GLOSSARY.md#bot) are not
+Operator rulings, 2026-11-24 (#924). [Bots](../../GLOSSARY.md) are not
 built. The [loop rule](../../AGENTS.md#goblin-is-a-loop-with-tools-and-connectors-thats-it)
 still outranks this record: code gives bots chats, memory, messages and
 limits; skills and instructions say how a bot does its work.

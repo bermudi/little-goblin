@@ -17,7 +17,7 @@ not return; it controlled the operator's desk, not delegated runs.
 | `delegate` | Run a named external harness (codex, opencode, claude, pi, devin) | The operator only | A named terminal on Goblin's private hc core |
 
 > **Amended (operator, 2026-11-24, not built):** Goblin will also message
-> [bots](../GLOSSARY.md#bot), which outlive a run and keep their own memory
+> [bots](../GLOSSARY.md), which outlive a run and keep their own memory
 > ([decision](decisions/one-assistant.md)).
 
 There is no third tool. The routing rule the model gets is one sentence:
@@ -78,10 +78,10 @@ model catalog**.
 
 ### Public child
 
-A [public child](../GLOSSARY.md#public-child) is an agent child with a
+A [public child](../GLOSSARY.md) is an agent child with a
 fixed prompt and only public search and fetch. Trusted server code starts
 it for one brief the operator approved; the `agent` tool cannot. Its
-access comes from a stored [public grant](../GLOSSARY.md#public-grant),
+access comes from a stored [public grant](../GLOSSARY.md),
 not from a type name. See
 [access contexts in code](decisions/rule-of-two.md#access-contexts-in-code-1105-shared-access-layer).
 

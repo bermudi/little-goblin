@@ -232,15 +232,15 @@ restart, and keeping the clock on disk is not worth new saved state
 (operator, 2026-12-16, PR #1171).
 
 The server's mailbox generation (UIDVALIDITY) and last scanned UID are
-the fast path. The per-mailbox [seen record](../GLOSSARY.md#seen-record)
+the fast path. The per-mailbox [seen record](../GLOSSARY.md)
 tracks handled identities for about 90 days. It uses `Message-ID` with a
 hash of From, Date, Subject and size so the scanner can identify mail
 without an ID and distinguish different messages with the same ID. It
 stores hashes and local handling times only. If the generation changes,
-Goblin tells the operator in the [Rolling chat](../GLOSSARY.md#rolling-chat),
+Goblin tells the operator in the [Rolling chat](../GLOSSARY.md),
 rescans the whole inbox and skips seen identities.
 
-A mailbox [watch](../GLOSSARY.md#watch) is one-shot. A read-only inbox
+A mailbox [watch](../GLOSSARY.md) is one-shot. A read-only inbox
 open at creation takes the generation and the next unique message ID
 (UIDNEXT) as the start of the watch. Before saving the watch, Goblin
 catches the seen record up to that position, processing older active
@@ -260,7 +260,7 @@ move if catch-up takes longer than a second. Test watches saved by
 older builds without the catch-up snapshot keep the stricter
 later-second check after reset.
 
-The watch and its [wake](../GLOSSARY.md#wake) commit
+The watch and its [wake](../GLOSSARY.md) commit
 together before the scanner records that the mail was handled. A crash
 between them can repeat the scan but not the wake. Preserve the mailbox
 journal and cursor alongside the database if moving a running setup.
@@ -281,5 +281,5 @@ The address, login and IMAP host identify the inbox account. A change
 to the port, TLS mode or local password record does not reset watches,
 message references or the seen record. Removing the mailbox config
 pauses its watches. If a different account is configured, Goblin tells the
-operator in the [Rolling chat](../GLOSSARY.md#rolling-chat) and cancels
+operator in the [Rolling chat](../GLOSSARY.md) and cancels
 watches from the old account instead of applying them to the new inbox.

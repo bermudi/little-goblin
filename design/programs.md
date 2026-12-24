@@ -93,7 +93,7 @@ Rulings:
   the follow-up check — a fire is self-contained, never a follow-up. A
   program born in the app's Rolling chat fires into the newest roll and
   never starts one ([wakes](app.md#rolling-chat-ruling-2026-11-21-840)).
-- **Deleting a [roll](../GLOSSARY.md#roll) of the Rolling chat keeps what the
+- **Deleting a [roll](../GLOSSARY.md) of the Rolling chat keeps what the
   operator set** (operator, 2026-12-23, #1235). Only the messages go. In the
   delete transaction, the roll's programs, repeating reminders, one-time
   reminders, watches, waiting program and bot requests, and fired watches

@@ -282,7 +282,7 @@ too (below).
 **Chips sit in the text (ruling 2026-11-25, #942; replaces "text only" of
 2026-10-20).** A file, a note or a skill added to a message is a chip at the
 cursor, cut, pasted and deleted like one character. A [quote
-chip](../GLOSSARY.md#quote-chip) works the same way (ruling 2026-11-26,
+chip](../GLOSSARY.md) works the same way (ruling 2026-11-26,
 #954). Click its text to see the quote and go to its source. Its comment
 box starts closed and only opens from the pencil on the chip (operator,
 2026-12-01, #950). On send, the chip becomes the #182 text
@@ -510,15 +510,15 @@ Projects no longer exist in the app. Old chats keep their links and now
 show as side chats or on Archive. See the
 [retirement decision](decisions/bots-and-side-chats.md).
 
-## [Rolling chat](../GLOSSARY.md#rolling-chat) (ruling 2026-11-21, #840)
+## [Rolling chat](../GLOSSARY.md) (ruling 2026-11-21, #840)
 
 > **Amended (operator, 2026-11-27; built in #978):** the Rolling chat becomes
-> [Little Goblin](../GLOSSARY.md#little-goblin)'s main chat, and loose chats
+> [Little Goblin](../GLOSSARY.md)'s main chat, and loose chats
 > become its side chats ([decision](decisions/bots-and-side-chats.md)).
 
 The chat list keeps all existing chats and adds one Rolling chat entry. The
 DM's quiet-gap routing rule is shared in `src/rolling.ts` (`routeLane`). Each
-[roll](../GLOSSARY.md#roll) is an ordinary `app/` conversation tracked in
+[roll](../GLOSSARY.md) is an ordinary `app/` conversation tracked in
 `app_rolls`, but it is hidden from the ordinary chat list. The gap reuses
 `telegram.dmGapMinutes`. A roll starts a fresh conversation; it does not
 rewrite the previous conversation's events or prompt prefix. The client shows
@@ -1001,12 +1001,12 @@ app's tag.
 
 **Desktop.** No glyph gutter. Three columns:
 - Left list: search and New side chat on top; then Little Goblin,
-  [Active](../GLOSSARY.md#active) and Bots (see [Home
+  [Active](../GLOSSARY.md) and Bots (see [Home
   screen](#home-screen-rulings-2026-11-23-919)). A **You** control at the
   bottom opens a menu with Settings and Archive. The sidebar toggle still
   hides the whole list.
 - Centre: the chat, unchanged.
-- Right: the [Goblin panel](../GLOSSARY.md#goblin-panel), beside chat pages
+- Right: the [Goblin panel](../GLOSSARY.md), beside chat pages
   only. Non-chat pages keep the full pane width (#168). The panel can be
   hidden; open or hidden is a per-device preference in localStorage, like
   the chat width. An open desktop pane (below) takes its place.
@@ -1017,7 +1017,7 @@ app's tag.
   (a running turn, queued input or a compaction: `runtime.busyConversations()`)
   plus delegations that are starting, running or need input. Under
   `prefers-reduced-motion` the ring stands still.
-- [Needs you](../GLOSSARY.md#needs-you): the Attention items, newest first like
+- [Needs you](../GLOSSARY.md): the Attention items, newest first like
   the sidebar (operator, 2026-12-10, #1089). "See all" opens the Attention
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
@@ -1033,7 +1033,7 @@ app's tag.
   "Running" and "Earlier" group the rows. A mark shows running (a spinner),
   needs input, or failed (red); words under the name say the same. A short time
   sits at the right. A program row opens Programs.
-- The avatar opens [Goblin's profile](../GLOSSARY.md#goblins-profile): the
+- The avatar opens [Goblin's profile](../GLOSSARY.md): the
   Status, Memory, Skills and Log pages under one header that links them.
 - No Computer tab: a desktop shows from its Browser card instead (#863).
 
@@ -1081,9 +1081,9 @@ is now the home screen, and the avatar means only the agent.
 
 - **Order.** The Little Goblin row (always first), its side chats when open,
   Active, Bots.
-- **[Active](../GLOSSARY.md#active)** holds items that need the operator
+- **[Active](../GLOSSARY.md)** holds items that need the operator
   and do not belong to a listed chat. It shows only when there is an item.
-- **[Needs you](../GLOSSARY.md#needs-you)** (amber `!`). The second line is
+- **[Needs you](../GLOSSARY.md)** (amber `!`). The second line is
   what waits. It stays until answered; opening the chat does not clear it. An
   approval or delegation question without a chat is a row of its own and opens
   its target. A memory problem is not a row: it has no answer to give, it
@@ -1115,7 +1115,7 @@ is now the home screen, and the avatar means only the agent.
   2026-11-26): a subagent has no place without its parent.
 - **The Little Goblin row** shows the mark of any of its rolls (the newest 50)
   and opens the roll that has it, otherwise the newest.
-- **[Side chats](../GLOSSARY.md#side-chat) (2026-11-27, #978).** Every chat
+- **[Side chats](../GLOSSARY.md) (2026-11-27, #978).** Every chat
   outside the main chat and other bots is a side chat of Little Goblin.
   Side chats show under their bot's row only while the row is open. Marked side chats come first, by mark and
   then newest; then pinned chats; then the rest, newest first.
@@ -1152,8 +1152,8 @@ moment before the open one marks it read.
 
 A chat whose last reply asked the operator something looked like any other
 new reply, and opening it cleared the mark. Goblin now asks with the `ask`
-tool, and an [open question](../GLOSSARY.md#open-question) marks its chat
-as [needs you](../GLOSSARY.md#needs-you) until it is closed.
+tool, and an [open question](../GLOSSARY.md) marks its chat
+as [needs you](../GLOSSARY.md) until it is closed.
 
 - **The model decides.** Code shows, keeps and closes questions. When a
   question is worth asking this way is Goblin's call, tuned by the operator
@@ -1161,7 +1161,7 @@ as [needs you](../GLOSSARY.md#needs-you) until it is closed.
   does, not when to use it, as for `post`.
 - **The tool.** `ask` has three actions. `open {question, options?}` adds a
   question to this chat, with up to four buttons. `list` shows the open
-  questions of this chat; in a [roll](../GLOSSARY.md#roll), those of every
+  questions of this chat; in a [roll](../GLOSSARY.md), those of every
   roll. `close {id}` closes one from the same set. App turns only, never a
   subagent, never a guest.
 - **The card.** The question shows at the end of the reply that asked it,
@@ -1546,7 +1546,7 @@ Missing delivery evidence is not permission to try again. See the
 
 Pin is the rail's anchor action, archive's complement: a pinned conversation
 floats above the activity stream in Chats (while it has a mark it is in
-[Active](../GLOSSARY.md#active) instead, #919), so a slow thread the operator always
+[Active](../GLOSSARY.md) instead, #919), so a slow thread the operator always
 wants reachable stops sinking. Pinning changes a row's group, never its
 position inside it; **pins survive activity** (the exact opposite of
 archive's auto-unarchive), and **archiving clears the pin** — a row hidden

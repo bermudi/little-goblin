@@ -1,8 +1,8 @@
 # Feed posts — goblin design
 
-Issue #845. A [post](../GLOSSARY.md#post) is a short note Goblin writes
+Issue #845. A [post](../GLOSSARY.md) is a short note Goblin writes
 to the operator with the `post` tool. Posts show in the Activity tab of
-the [Goblin panel](../GLOSSARY.md#goblin-panel).
+the [Goblin panel](../GLOSSARY.md).
 
 ## Rulings this lands
 
@@ -57,7 +57,7 @@ the [Goblin panel](../GLOSSARY.md#goblin-panel).
   delegations and program runs) and sort by time with them, under the
   running rows. A post row shows its full text with line breaks, "Post"
   below, and its age at the right. It opens its source chat; a post from a
-  [roll](../GLOSSARY.md#roll) opens the Rolling chat. A post with no app
+  [roll](../GLOSSARY.md) opens the Rolling chat. A post with no app
   source (Telegram, a deleted chat) is not a button.
 - **See all.** The Activity tab shows eight rows. When it hides any, its
   footer shows "See all" beside "All delegations". "See all" opens the

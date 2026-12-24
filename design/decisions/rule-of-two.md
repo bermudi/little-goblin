@@ -10,7 +10,7 @@ session: process untrusted input, access private data or sensitive systems,
 and change state or send data out. If a task needs all three in the same
 context, it needs supervision. The [operator's direction on #1012][direction]
 (2026-12-01):
-code enforces the rule; [System One](../../GLOSSARY.md#system-one) watches and
+code enforces the rule; [System One](../../GLOSSARY.md) watches and
 may tighten it but never loosen it. Every personal Goblin turn starts on
 the private side of the rule. [`buildSystemPrompt`](../../src/agent/prompt.ts)
 loads `USER.md`, `AGENTS.md` and, for a configured bot with a memory file,
@@ -47,7 +47,7 @@ requires a separate tap to create the bot. Proposed skills have their own
 `data-approval` marker. These checks govern their owners, not arbitrary
 host effects. The skill install decision does not make a writable host
 skills folder a security boundary. [`delegate`](../../src/agent/tools/delegate.ts)
-states [the ask-first rule](../../GLOSSARY.md#ask-first-harness) in its
+states [the ask-first rule](../../GLOSSARY.md) in its
 prompt but launches without checking for a tap.
 
 ## Decision
@@ -308,7 +308,7 @@ scratch shell. Refuse shell commands whose effects cannot be reviewed.
 ### Operator approval and waiting
 
 Put the approval card in the app chat that owns the request, visible from
-[Needs you](../../GLOSSARY.md#needs-you). The card shows the proposed effect,
+[Needs you](../../GLOSSARY.md). The card shows the proposed effect,
 target, relevant data or command, and why a tap is needed, with outside
 material displayed as evidence, never instructions. Text that a card
 cannot show (invisible tag characters, direction overrides, hidden runs) is
@@ -385,7 +385,7 @@ applies the [2026-12-02 and 2026-12-12 rulings][build-rulings] and the
 
 ### Marked chats
 
-A [marked chat](../../GLOSSARY.md#marked-chat) has let untrusted content
+A [marked chat](../../GLOSSARY.md) has let untrusted content
 into its model view. The conversation row stores the mark: the seq at
 which it was set and the origins that set it. The mark is set before the
 bytes reach the model (see "Enforce it at the boundary"). It is cleared
@@ -401,7 +401,7 @@ chose this over refusing host `bash` on a clean chat.
 
 ### Source records
 
-A [source record](../../GLOSSARY.md#source-record) says where a piece of
+A [source record](../../GLOSSARY.md) says where a piece of
 content came from. One table holds them, keyed by kind and content:
 
 | Kind | Key | Written when |
@@ -462,7 +462,7 @@ the conversation and time that wrote it.
 
 ### Action requests
 
-An [action request](../../GLOSSARY.md#action-request) is one exact effect
+An [action request](../../GLOSSARY.md) is one exact effect
 waiting for the operator. The gate writes it when a marked chat (or a
 browser child, below) calls an action. The tool call returns
 `{ pending: "<request id>" }`, and the turn ends with a short status
@@ -500,16 +500,16 @@ result, decline or expiry in the owning chat.
 
 ### Access contexts in code (#1105 shared access layer)
 
-Code works out a conversation's [access context](../../GLOSSARY.md#access-context)
+Code works out a conversation's [access context](../../GLOSSARY.md)
 (the table above) from stored state for that conversation id, at every
 point of action. An unmarked chat is private action and a
-[marked chat](../../GLOSSARY.md#marked-chat) is private analysis, with
-the same behaviour as before. A [public grant](../../GLOSSARY.md#public-grant)
+[marked chat](../../GLOSSARY.md) is private analysis, with
+the same behaviour as before. A [public grant](../../GLOSSARY.md)
 row makes a conversation public work and wins over a mark. A revoked
 grant keeps the conversation public and inactive; it never falls back to
 a private context.
 
-The [public child](../../GLOSSARY.md#public-child) is the only public
+The [public child](../../GLOSSARY.md) is the only public
 context today. Trusted server code starts it with
 `AgentChildren.spawnPublic(parent, brief)`, which takes the brief the
 operator already approved, byte for byte. The operator-facing path is
@@ -522,7 +522,7 @@ steer, branch, queued work or a notice.
 
 - **Start.** One transaction creates the child, writes the brief, and
   writes the grant with the brief's SHA-256, its row number and the
-  parent's [epoch](../../GLOSSARY.md#epoch). The child is an ordinary
+  parent's [epoch](../../GLOSSARY.md). The child is an ordinary
   agent child: the same runtime, queue, `agents.maxRunning` cap, journal
   and stop.
 - **One brief, one run.** A queued child is released only while its
@@ -665,7 +665,7 @@ form is on. The browser gets a second, code-only channel:
 ### Sign-in card
 
 The browser child calls `request_login` instead of typing credentials.
-The call files a [sign-in card](../../GLOSSARY.md#sign-in-card) in the
+The call files a [sign-in card](../../GLOSSARY.md) in the
 chat that owns the Browser card and ends the child's turn.
 
 1. **Match.** Trusted code reads the page URL over the code-only channel

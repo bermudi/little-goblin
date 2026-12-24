@@ -117,10 +117,29 @@ describe("FCM HTTP adapter", () => {
 			{ "@type": "type.googleapis.com/google.rpc.BadRequest", fieldViolations: [{ field: "message.data" }] },
 		] } }, { status: 400 });
 		expect(await send()).toBe("retry");
+		response = Response.json({ error: { details: [
+			{ "@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", errorCode: "SENDER_ID_MISMATCH" },
+		] } }, { status: 400 });
+		expect(await send()).toBe("retry");
 		response = new Response(null, { status: 503 });
 		expect(await send()).toBe("retry");
 		response = new Response(null, { status: 403 });
 		expect(await send()).toBe("retry");
+	});
+
+	test("a bearer FCM rejects is replaced on the next send", async () => {
+		const { createFcmSender } = await import("./fcm.ts");
+		let exchanges = 0;
+		const fcm = createFcmSender(auth(), fakeFetch((url, init) => {
+			if (url === OAUTH) return Response.json({ access_token: `bearer-${++exchanges}`, expires_in: 3600 });
+			return new Headers(init?.headers).get("authorization") === "Bearer bearer-1"
+				? new Response(null, { status: 401 })
+				: Response.json({ name: "sent" });
+		}), () => now);
+		const send = () => fcm.send(() => "fixture:registration", message, 3600);
+		expect(await send()).toBe("retry");
+		expect(await send()).toBe("sent");
+		expect(exchanges).toBe(2);
 	});
 
 	test("no configured key means no auth resolution and no Google requests", async () => {

@@ -5,6 +5,7 @@ import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
+import { makeReminders } from "./reminders.ts";
 import { ensureWatchesSchema, makeWatches } from "./watches.ts";
 import type { Config } from "./config-schema.ts";
 
@@ -240,6 +241,47 @@ describe("watches store", () => {
 			});
 			store.deleteConversation(conv.id);
 			expect(watches.get(watch.id)).toBeNull();
+		} finally {
+			store.close();
+		}
+	});
+
+	test("an old database gains the handover column and keeps the roots up to the wake", () => {
+		const store = openStore(":memory:");
+		try {
+			const conv = store.resolve({ kind: "dm", chatId: 17 }, "/tmp");
+			store.db.run("ALTER TABLE watches DROP COLUMN handover_roots_json");
+			ensureWatchesSchema(store.db);
+			const watches = makeWatches(store.db, () => new Date("2026-11-21T00:00:00.000Z"));
+			const at = "2026-11-21T01:00:00.000Z";
+			const row = watches.add({
+				conversationId: conv.id, target: { kind: "time", at }, reason: "report back", baseline: { at },
+				handoverRoots: ["watch:1"],
+			});
+			watches.fire(row.id, openWakeStore(store.db), { conversationId: conv.id, text: "[watch fired]", facts: { after: at }, origin: "watch" });
+			const facts = store.db.query<{ facts_json: string }, []>("SELECT facts_json FROM work_events").get()?.facts_json;
+			expect(JSON.parse(facts ?? "null")).toEqual({ observation: { after: at }, handoverRoots: ["watch:1"] });
+		} finally {
+			store.close();
+		}
+	});
+
+	test("repeating reminders use the same limit, and a fired watch cannot be cancelled", () => {
+		const store = openStore(":memory:");
+		try {
+			const first = store.rollApp(appConfig);
+			const now = () => new Date("2026-11-21T00:00:00.000Z");
+			const watches = makeWatches(store.db, now);
+			const reminders = makeReminders(store.db, watches, now);
+			const at = "2026-11-21T17:00:00.000Z";
+			const add = () => watches.add({ conversationId: first.id, target: { kind: "time", at }, reason: "call Ana", baseline: { at } });
+			reminders.add({ conversationId: first.id, cron: "0 8 * * *", text: "pills", from: null, until: null, everyDays: null, everyWeeks: null });
+			const rows = Array.from({ length: 31 }, add);
+			expect(add).toThrow("32 active watches");
+			const fired = rows[0]!;
+			watches.fire(fired.id, openWakeStore(store.db), { conversationId: first.id, text: "[watch fired]", facts: {}, origin: "watch" });
+			expect(watches.cancel(fired.id, first.id)).toBe(false);
+			expect(watches.get(fired.id)?.state).toBe("fired");
 		} finally {
 			store.close();
 		}

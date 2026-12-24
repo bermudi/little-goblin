@@ -7,6 +7,7 @@ import {
 	readdirSync,
 	rmSync,
 	statSync,
+	truncateSync,
 	writeFileSync,
 	readFileSync,
 } from "node:fs";
@@ -27,7 +28,12 @@ import { appAddress } from "../conversation-address.ts";
 import { handleOperatorRoute, makeOperatorSeams } from "./operator.ts";
 import { memoryStatusResponse } from "./operator-memory.ts";
 import type { OperatorActor, OperatorDeps } from "./operator-deps.ts";
-import type { MemoryForgetThreadResponse, MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
+import type {
+	MemoryForgetThreadResponse,
+	MemorySavesResponse,
+	MemoryStatusResponse,
+	OperatorStatusResponse,
+} from "./operator-wire.ts";
 
 const ACTOR: OperatorActor = { via: "app" };
 
@@ -415,6 +421,35 @@ describe("state viewer routes", () => {
 		expect(atCap.status).toBe(200);
 	});
 
+	test("log takes blank filters as none, filters by text and caps the page", async () => {
+		mkdirSync(join(home, "state"), { recursive: true });
+		writeFileSync(
+			join(home, "state/goblin.log"),
+			[
+				JSON.stringify({ ts: "t1", level: "info", msg: "apple" }),
+				JSON.stringify({ ts: "t2", level: "error", msg: "pear" }),
+				"",
+			].join("\n"),
+		);
+		const blank = await getWithQuery("log", "level=&q=");
+		expect(blank.status).toBe(200);
+		expect(((await blank.json()) as { lines: unknown[] }).lines).toHaveLength(2);
+		const some = (await (await getWithQuery("log", "q=apple")).json()) as { lines: Array<{ msg: string }> };
+		expect(some.lines.map((l) => l.msg)).toEqual(["apple"]);
+		expect((await getWithQuery("log", "limit=1001")).status).toBe(400);
+		expect((await getWithQuery("log", "limit=1000")).status).toBe(200);
+	});
+
+	test("an attachment that is hidden or too large is refused, not served", async () => {
+		const dir = join(home, "workspace/attachments");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ".hidden"), "x");
+		writeFileSync(join(dir, "huge.bin"), "");
+		truncateSync(join(dir, "huge.bin"), 32 * 1024 * 1024 + 1);
+		expect((await getWithQuery("attachments/file", "name=.hidden")).status).toBe(400);
+		expect((await getWithQuery("attachments/file", "name=huge.bin")).status).toBe(413);
+	});
+
 	test("attachments serves bytes with a content type", async () => {
 		mkdirSync(join(home, "workspace/attachments"), { recursive: true });
 		writeFileSync(join(home, "workspace/attachments/pic.png"), "PNG");
@@ -531,6 +566,33 @@ describe("the seams the server wires into the operator routes", () => {
 		} finally {
 			store.close();
 		}
+	});
+});
+
+describe("status route", () => {
+	test("reports uptime in seconds and counts what is on, not only what exists", async () => {
+		const d = deps();
+		d.service = {
+			version: "v",
+			startedAt: new Date(Date.now() - 90_000).toISOString(),
+			restartHints: () => ["restart to apply http"],
+		};
+		d.programs = {
+			list: () => [{ enabled: true }, { enabled: false }],
+		} as unknown as NonNullable<OperatorDeps["programs"]>;
+		d.delegations = {
+			list: () => [{}, {}, {}],
+			active: () => [{}],
+		} as unknown as NonNullable<OperatorDeps["delegations"]>;
+		d.memoryParkedForgets = () => 2;
+		const res = await handleOperatorRoute(d, ACTOR, new Request("http://x/status"), "status", new URL("http://x/status"));
+		const body = (await res?.json()) as OperatorStatusResponse;
+		expect(body.uptimeSec).toBeGreaterThanOrEqual(90);
+		expect(body.uptimeSec).toBeLessThan(600);
+		expect(body.programs).toEqual({ total: 2, enabled: 1 });
+		expect(body.delegations).toEqual({ total: 3, active: 1 });
+		expect(body.restartHints).toEqual(["restart to apply http"]);
+		expect(body.memory.deleting).toBe(2);
 	});
 });
 

@@ -452,7 +452,7 @@ describe("sandboxes lifecycle", () => {
 		expect(engine.containers.has(name)).toBe(false);
 		// The row survives the removal — it carries the image and the
 		// network intent the next call's recreate restores.
-		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: true });
+		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: false });
 	});
 
 	test("network off is fail-closed: a failed disconnect removes the container", async () => {
@@ -465,9 +465,7 @@ describe("sandboxes lifecycle", () => {
 		engine.flags.failDisconnect = true;
 		await expect(sandboxes.setNetwork(conv, false)).rejects.toThrow(/network disconnect failed/);
 		expect(engine.containers.has(name)).toBe(false);
-		// The row survives the removal — the failed toggle never wrote
-		// network=off, so intent is still on.
-		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: true });
+		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: false });
 	});
 
 	test("a failed cleanup removal after a failed create does not hide the network error", async () => {
@@ -496,10 +494,10 @@ describe("sandboxes lifecycle", () => {
 			/after disconnect could not be inspected/,
 		);
 		expect(engine.containers.has(name)).toBe(false);
-		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: true });
+		expect(store.get(conv)).toMatchObject({ container: name, image: IMAGE, network: false });
 	});
 
-	test("a fail-closed removal keeps the row — the next call recreates its image and network intent", async () => {
+	test("a fail-closed removal keeps the row — the next call recreates its image with the network off", async () => {
 		const CUSTOM = "docker.io/library/debian:stable-slim";
 		const conv = "dm:keep-row";
 		const name = containerNameFor(conv, PREFIX);
@@ -521,23 +519,21 @@ describe("sandboxes lifecycle", () => {
 		engine.flags.failDisconnect = true;
 		await expect(sandboxes.setNetwork(conv, false)).rejects.toThrow(/network disconnect failed/);
 		expect(engine.containers.has(name)).toBe(false);
-		expect(store.get(conv)).toMatchObject({ image: CUSTOM, network: true });
+		expect(store.get(conv)).toMatchObject({ image: CUSTOM, network: false });
 		// The next call recreates FROM the row — not from config defaults.
 		engine.flags.failDisconnect = false;
 		const out = await sandboxes.exec(conv, "true", execOpts);
 		expect(out.note).toContain("recreated");
 		const c = engine.containers.get(name)!;
 		expect(c.image).toBe(CUSTOM);
-		expect(c.networks.has(NETWORK)).toBe(true);
+		expect(c.networks.has(NETWORK)).toBe(false);
 	});
 
 	test("a sandbox recreated with its network still on says so", async () => {
 		const engine = fakeEngine();
 		const { sandboxes } = rig(engine);
 		await sandboxes.setNetwork(CONV, true);
-		engine.flags.failDisconnect = true;
-		await expect(sandboxes.setNetwork(CONV, false)).rejects.toThrow(/container was removed/);
-		engine.flags.failDisconnect = false;
+		engine.containers.delete(containerNameFor(CONV, PREFIX));
 
 		const out = await sandboxes.exec(CONV, "true", execOpts);
 
@@ -619,7 +615,7 @@ describe("sandboxes lifecycle", () => {
 		expect(disconnect).toBeGreaterThanOrEqual(0);
 		expect(rm).toBeGreaterThan(disconnect);
 		expect(engine.containers.has(name)).toBe(false);
-		expect(store.get(conv)).toMatchObject({ image: IMAGE, network: true });
+		expect(store.get(conv)).toMatchObject({ image: IMAGE, network: false });
 	});
 
 	test("network off is fail-closed: a failed initial inspect removes the container", async () => {
@@ -1604,5 +1600,133 @@ describe("a sandbox keeps what it was asked", () => {
 		await Promise.all([sandboxes.exec(CONV, "true", execOpts), sandboxes.exec("dm:2", "true", execOpts)]);
 
 		expect(engine.calls.filter((c) => c[0] === "rm")).toHaveLength(1);
+	});
+});
+
+describe("an asked-for network off outlives whatever goes wrong", () => {
+	const conv = "dm:stays-off";
+	const name = containerNameFor(conv, PREFIX);
+	const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+	function restarted(engine: ReturnType<typeof fakeEngine>, store: ReturnType<typeof openSandboxes>) {
+		return makeSandboxes({
+			podman: engine.podman,
+			store,
+			config: () => sandboxConfigSchema.parse({}),
+			containerPrefix: PREFIX,
+			networkName: NETWORK,
+		});
+	}
+
+	async function online(engine: ReturnType<typeof fakeEngine>) {
+		const { sandboxes, store } = rig(engine);
+		await sandboxes.setNetwork(conv, true);
+		return { sandboxes, store };
+	}
+
+	test("a crash right after the disconnect does not reconnect on the next call", async () => {
+		const engine = fakeEngine();
+		const { sandboxes, store } = await online(engine);
+		const inspect = engine.podman.inspect.bind(engine.podman);
+		const crashed = new Promise<void>((resolve) => {
+			engine.flags.onDisconnect = () => {
+				engine.podman.inspect = () => {
+					resolve();
+					return never();
+				};
+			};
+		});
+		void sandboxes.setNetwork(conv, false);
+		await crashed;
+		engine.podman.inspect = inspect;
+		engine.flags.onDisconnect = undefined;
+
+		await restarted(engine, store).exec(conv, "true", execOpts);
+
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+	});
+
+	test("a crash while the unconfirmed sandbox is being removed leaves it to come back offline", async () => {
+		const engine = fakeEngine();
+		const { sandboxes, store } = await online(engine);
+		engine.flags.failDisconnect = true;
+		const removing = new Promise<void>((resolve) => {
+			engine.flags.onRm = () => {
+				resolve();
+				return never();
+			};
+		});
+		void sandboxes.setNetwork(conv, false);
+		await removing;
+		engine.flags.failDisconnect = false;
+		engine.flags.onRm = undefined;
+
+		await restarted(engine, store).exec(conv, "true", execOpts);
+
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+	});
+
+	test("a stopped sandbox is not reconnected on the way to being turned off", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = await online(engine);
+		const container = engine.containers.get(name)!;
+		container.running = false;
+		container.networks.clear();
+		const before = engine.calls.length;
+
+		await sandboxes.setNetwork(conv, false);
+
+		expect(engine.calls.slice(before).filter((a) => a[0] === "network" && a[1] === "connect")).toEqual([]);
+		expect(container.networks.size).toBe(0);
+	});
+
+	test("an off that fails while the stopped sandbox is being started is still remembered", async () => {
+		const engine = fakeEngine();
+		const { sandboxes, store } = await online(engine);
+		engine.containers.get(name)!.running = false;
+		const start = engine.podman.start.bind(engine.podman);
+		engine.podman.start = async () => {
+			throw new Error("start wedged");
+		};
+		await expect(sandboxes.setNetwork(conv, false)).rejects.toThrow("start wedged");
+		engine.podman.start = start;
+
+		await sandboxes.exec(conv, "true", execOpts);
+
+		expect(store.get(conv)!.network).toBe(false);
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+	});
+
+	test("a sandbox found with no record and unable to go offline comes back offline", async () => {
+		const engine = fakeEngine({ containers: [{ name, networks: [NETWORK] }] });
+		const { sandboxes } = rig(engine);
+		engine.flags.failDisconnect = true;
+		await expect(sandboxes.setNetwork(conv, false)).rejects.toThrow(/container was removed/);
+		engine.flags.failDisconnect = false;
+
+		await sandboxes.exec(conv, "true", execOpts);
+
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+	});
+
+	test("a reset whose fresh sandbox cannot go offline comes back offline", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = await online(engine);
+		engine.flags.failDisconnect = true;
+		await expect(sandboxes.reset(conv)).rejects.toThrow(/network disconnect failed/);
+		engine.flags.failDisconnect = false;
+
+		await sandboxes.exec(conv, "true", execOpts);
+
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+	});
+
+	test("the failure says the sandbox comes back offline", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = await online(engine);
+		engine.flags.failDisconnect = true;
+		await expect(sandboxes.setNetwork(conv, false)).rejects.toThrow(
+			"the next call recreates it with the network off",
+		);
 	});
 });

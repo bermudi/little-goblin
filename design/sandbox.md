@@ -46,7 +46,9 @@ artifacts accept regular files only; exports must not allow symlink or
 directory swaps to redirect a host write outside the workspace.
 
 If network-off cannot be confirmed, the container is removed rather than
-used. Reset must establish that its replacement is available before
+used. Off is recorded as soon as it is asked for, so a failure or a crash
+part way leaves the next container offline, as desktops do (ruling
+2026-12-24). A reset asks for off too. Reset must establish that its replacement is available before
 destroying the existing container. A dispatched mutation must reconcile
 even after cancellation. A timed-out or aborted execution restarts the
 container because stopping the client alone does not stop its command;

@@ -253,6 +253,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 	async function ensureLocked(
 		conv: string,
 		signal?: AbortSignal,
+		offAsked = false,
 	): Promise<{ container: string; note?: string }> {
 		signal?.throwIfAborted();
 		const name = nameFor(conv);
@@ -269,7 +270,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 					conversationId: conv,
 					container: name,
 					image: ins.image,
-					network: ins.networks.includes(networkName),
+					network: !offAsked && ins.networks.includes(networkName),
 					createdAt: at,
 					lastUsedAt: at,
 				};
@@ -629,7 +630,9 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			opts?.abortSignal?.throwIfAborted();
 			const out = await lane(conv, async () => {
 				store.touch(conv, now());
-				const ready = await ensureLocked(conv, opts?.abortSignal);
+				opts?.abortSignal?.throwIfAborted();
+				if (!enabled) store.setNetwork(conv, false);
+				const ready = await ensureLocked(conv, opts?.abortSignal, !enabled);
 				opts?.abortSignal?.throwIfAborted();
 				await applyNetwork(ready.container, enabled, conv, opts?.abortSignal);
 				// The toggle already dispatched and verified — the row
@@ -669,6 +672,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				// incumbent survives.
 				const prepared = await prepareContainer(target, conv, opts?.abortSignal);
 				opts?.abortSignal?.throwIfAborted();
+				store.setNetwork(conv, false);
 				if (ins.state !== "missing") {
 					await podman.rm(name, conv);
 					bumpGeneration(conv);

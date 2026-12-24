@@ -282,3 +282,51 @@ describe("prefix split request identity", () => {
 		}
 	});
 });
+
+function summaryRig(label: string, chatId: number) {
+	useHome(label);
+	const store = openStore(tmpDb(label));
+	const sources = openSources(store.db);
+	const conv = store.resolve({ kind: "dm", chatId }, "/w");
+	store.append(conv.id, [
+		{ id: "u1", role: "user" as const, parts: [{ type: "text" as const, text: "what do I drink" }] },
+		{ id: "a1", role: "assistant" as const, parts: [{ type: "text" as const, text: "tea" }] },
+	], { anchorSeq: 1 });
+	const fake = generateModel(() => textResult("summary"));
+	const sent = () => JSON.stringify(fake.generateCalls[0]?.prompt ?? []);
+	const summarize = async () => {
+		const current = store.get(conv.id)!;
+		const summarizer = makePrefixSummarizer({
+			conv: current,
+			step: {
+				modelRef: "fake/fake-1",
+				model: fake.model,
+				system: "Frozen system.",
+				inputModalities: undefined,
+				carries: () => false,
+				keepProviderExecuted: false,
+			},
+			store,
+			tools: {},
+			sources,
+			foldCeiling: () => null,
+			assertAuthority: () => {},
+		});
+		await summarizer.call([{ role: "user", text: "summarise" }], new AbortController().signal);
+	};
+	return { store, sources, conv, sent, summarize };
+}
+
+describe("the compaction summary request", () => {
+	test("keeps the recalls the chat already sent after memory is turned off", async () => {
+		const r = summaryRig("goblin-prefix-recall-", 76);
+		try {
+			r.store.memoryContexts.save(r.conv.id, 1, "RECALLED-oolong-7f", ["doc-1"]);
+			r.store.setMeta(r.conv.id, { memoryExcluded: true });
+			await r.summarize();
+			expect(r.sent()).toContain("RECALLED-oolong-7f");
+		} finally {
+			r.store.close();
+		}
+	});
+});

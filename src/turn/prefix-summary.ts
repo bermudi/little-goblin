@@ -4,7 +4,6 @@ import type { MediaPosition } from "../agent/attachments.ts";
 import { keptTailInstruction, type PrefixSummarizer } from "../agent/compaction.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
-import type { MemoryTurnDeps } from "../memory/mod.ts";
 import type { Message } from "../message.ts";
 import type { PromptMessage } from "../prompt-message.ts";
 import { mergeFrozenDeclarations, omitFunctionToolsFromRequest, toolSetDeclarations } from "./ai-sdk-tools.ts";
@@ -45,7 +44,6 @@ export function makePrefixSummarizer(input: {
 	tools: ToolSet;
 	sources: SourceStore;
 	hydratedModelOutputTools?: readonly string[];
-	memory?: MemoryTurnDeps;
 	foldCeiling(): number | null;
 	assertAuthority(): void;
 }): PrefixSummarizer {
@@ -60,7 +58,6 @@ export function makePrefixFlush(input: {
 	sources: SourceStore;
 	noteExecutor: NonNullable<ToolSet[string]["execute"]>;
 	hydratedModelOutputTools?: readonly string[];
-	memory?: MemoryTurnDeps;
 	foldCeiling(): number | null;
 	assertAuthority(): void;
 }): ((keptExcerpt: string | null, hasPreviousSummary: boolean, signal: AbortSignal) => Promise<number>) | null {
@@ -108,7 +105,6 @@ function makePrefixRequest(
 		tools: ToolSet;
 		sources: SourceStore;
 		hydratedModelOutputTools?: readonly string[];
-		memory?: MemoryTurnDeps;
 		foldCeiling(): number | null;
 		assertAuthority(): void;
 	},
@@ -165,10 +161,7 @@ function makePrefixRequest(
 		const stored = foldDeclarations(storedToolChanges(toolHistory, conv.id).map(({ change }) => change));
 		return { ...view, pendingToolChange: diffDeclarations(stored, await toolSetDeclarations(tools)) };
 	};
-	const prior =
-		input.memory === undefined || conv.memoryExcluded
-			? []
-			: input.memory.contexts.load(conv.id);
+	const prior = store.memoryContexts.load(conv.id);
 	return {
 		async prepare() {
 			input.assertAuthority();

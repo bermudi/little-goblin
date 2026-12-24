@@ -837,7 +837,6 @@ export class Runtime {
 					...(lastTurn.hydratedModelOutputTools !== undefined
 						? { hydratedModelOutputTools: lastTurn.hydratedModelOutputTools }
 						: {}),
-					...(this.deps.memory !== undefined ? { memory: this.deps.memory } : {}),
 					foldCeiling: () => this.lanes.pendingFloor(target.id, activeFloor),
 					assertAuthority: () => {
 						signal.throwIfAborted();

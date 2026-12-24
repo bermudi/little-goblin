@@ -5,7 +5,6 @@ import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
 import type { makePrefixFlush, PrefixStep } from "./prefix-summary.ts";
 import type { ClaudeStep } from "../agent/claude-code/mod.ts";
-import type { MemoryTurnDeps } from "../memory/mod.ts";
 import type { SourceStore } from "../sources.ts";
 
 export interface CompactionSeam {
@@ -27,7 +26,6 @@ export interface CompactionSeam {
 			tools: Parameters<typeof makePrefixFlush>[0]["tools"];
 			sources: SourceStore;
 			hydratedModelOutputTools?: readonly string[];
-			memory?: MemoryTurnDeps;
 			foldCeiling(): number | null;
 			assertAuthority(): void;
 		},

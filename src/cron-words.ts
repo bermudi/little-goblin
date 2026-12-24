@@ -50,7 +50,9 @@ export function cronWords(cron: string): string | null {
 		if (at === null || month === undefined || dow !== "*") return null;
 		const span = /^(\d+)-(\d+)$/.exec(dom);
 		if (span) return `${month} ${span[1]} to ${span[2]}, ${at}`;
-		return num.test(dom) ? `Every year on ${month} ${Number(dom)}, ${at}` : null;
+		if (!num.test(dom)) return null;
+		const every = month === "Feb" && Number(dom) === 29 ? "Every leap year" : "Every year";
+		return `${every} on ${month} ${Number(dom)}, ${at}`;
 	}
 
 	const every = /^\*\/(\d+)$/;

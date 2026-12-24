@@ -89,3 +89,33 @@ describe("sniffImageBytes — rows stored top-down", () => {
 		expect(sniffImageBytes(bmp)).toMatchObject({ width: 640, height: 480 });
 	});
 });
+
+describe("sniffImageBytes — bytes that only look close", () => {
+	const jpegSegment = (marker: number, payload: number[]) => [
+		0xff,
+		marker,
+		((payload.length + 2) >> 8) & 0xff,
+		(payload.length + 2) & 0xff,
+		...payload,
+	];
+	const frame = jpegSegment(0xc0, [8, 0, 30, 0, 40, 3, 1, 0x22, 0]);
+
+	test("a jpeg's size comes from its frame, not from a table or an embedded thumbnail", () => {
+		const table = jpegSegment(0xc4, [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+		const thumbnail = jpegSegment(0xe1, [...jpegSegment(0xc0, [8, 0, 5, 0, 6, 3, 1, 0x22, 0])]);
+		const jpeg = Buffer.from([0xff, 0xd8, ...table, ...thumbnail, ...frame]);
+		expect(sniffImageBytes(jpeg)).toMatchObject({ width: 40, height: 30 });
+	});
+
+	test("a sound file in the same container is not an image", () => {
+		const wav = Buffer.alloc(32);
+		wav.write("RIFF", 0, "latin1");
+		wav.write("WAVE", 8, "latin1");
+		expect(sniffImageBytes(wav)).toBeNull();
+	});
+
+	test("a file cut off right after its magic bytes does not crash the reader", () => {
+		expect(sniffImageBytes(Buffer.from("BM"))).toBeNull();
+		expect(sniffImageBytes(Buffer.from("GIF8"))).toBeNull();
+	});
+});

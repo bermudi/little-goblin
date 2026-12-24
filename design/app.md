@@ -115,6 +115,12 @@ assetlinks verification cannot pass on a tailnet-only domain. PWA and APK
 are one channel in two shells with separate notification registrations.
 The APK is in `apk/`; [apk/README.md](../apk/README.md) has the build and the link setup.
 
+**Android Back.** Back closes an open sheet, menu or dialog first. Then it
+goes to the previous page. With no earlier page it goes to the chats screen,
+and only from there does it leave the app. The WebView does not send Back to
+the page, so the shell asks the page through `window.goblinBack` and uses
+WebView history when the page does not take it.
+
 **Offline shell (ruling 2026-11-03, operator ask).** The service worker
 precaches the app shell only — the static `/app/` file list stamped per
 build as `goblin-shell-<hash>` (`app/sw-precache.ts`, injected at

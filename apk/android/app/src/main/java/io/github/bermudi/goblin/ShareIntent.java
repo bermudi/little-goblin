@@ -13,4 +13,8 @@ final class ShareIntent {
     static boolean isNew(String action, int flags, boolean restored) {
         return isShare(action) && !restored && (flags & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) == 0;
     }
+
+    static String noun(String mediaType) {
+        return mediaType != null && mediaType.startsWith("image/") ? "photo" : "file";
+    }
 }

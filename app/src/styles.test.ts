@@ -436,3 +436,19 @@ describe("a model row in Settings on a phone", () => {
 		expect(rule).toMatch(/overflow-wrap:\s*anywhere/);
 	});
 });
+
+describe("the confirm question", () => {
+	test("its sheet is as tall as the question, not stretched by the dialog's full inset", () => {
+		const rule = /(?:^|\n)\.confirm-sheet \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		expect(rule).toMatch(/height:\s*fit-content/);
+	});
+});
+
+describe("a phone on its side with the keyboard open", () => {
+	test("the chat drops its header so the message box and Send stay on screen", () => {
+		const block = /@media \(max-height: 240px\) \{([\s\S]*?)\n\}/.exec(css)?.[1] ?? "";
+		expect(block).toMatch(/main > header:has\(\+ \.chat\),[^{]*\{\s*display:\s*none/);
+		expect(block).toMatch(/\.chat > \.transcript \{\s*padding-block:\s*0/);
+		expect(block).toMatch(/\.chat > \.composer \{\s*margin-block:\s*0/);
+	});
+});

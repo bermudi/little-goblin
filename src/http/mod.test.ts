@@ -94,6 +94,19 @@ function setup(
 }
 
 describe("http door", () => {
+	test("settings answers are never kept by a cache", async () => {
+		const { http, get } = setup();
+		try {
+			const res = await get("/api/status", false);
+			expect(res.status).toBe(401);
+			const authed = await get("/api/identity");
+			expect(authed.status).toBe(200);
+			expect(authed.headers.get("cache-control")).toBe("no-store");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a chat member who is not an operator cannot open Settings", async () => {
 		useHome("goblin-http-");
 		const http = startHttp({
@@ -1860,3 +1873,10 @@ describe("runtime busy endpoint", () => {
 		expect(isLoopback(undefined)).toBe(false);
 	});
 });
+
+test.each(["/app/c/x/memory", "/app/b/x/window", "/app/n/x/window", "/app/n/x/new"])(
+	"%s is not a page of the app",
+	(path) => {
+		expect(parseAppPath(path)).toBeNull();
+	},
+);

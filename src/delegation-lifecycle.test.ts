@@ -1721,6 +1721,26 @@ describe("delegation notices and verbs under pressure", () => {
 		}
 	};
 
+	test("a failed start stays a failed start when closing its terminal also fails", async () => {
+		const h = harness();
+		h.deps.hc.start = async () => {
+			throw new Error("harness missing");
+		};
+		h.deps.hc.read = async () => {
+			throw new Error("no screen");
+		};
+		h.deps.hc.kill = async () => {
+			throw new Error("close failed");
+		};
+		const owner = startDelegationLifecycle(h.deps);
+
+		const out = await owner.launch(launchInput);
+		await owner.stopTicker();
+
+		expect(out.kind).toBe("failed");
+		expect(h.store.get(1)!.status).toBe("failed");
+	});
+
 	test("a store runs one watcher at a time", async () => {
 		const h = harness();
 		const first = startDelegationLifecycle(h.deps);

@@ -12,7 +12,7 @@ const permissionSchema = z.object({ camera: z.string() });
 export function useCamera(onPhoto: (photo: File) => void) {
 	const input = useRef<HTMLInputElement>(null);
 	const [denied, setDenied] = useState(false);
-	const available = typeof window !== "undefined" && window.Capacitor !== undefined;
+	const available = typeof window !== "undefined" && window.Capacitor?.Plugins?.GoblinCamera !== undefined;
 
 	useEffect(() => {
 		const node = input.current;

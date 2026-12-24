@@ -411,6 +411,11 @@ definite 400 `can't parse entities` rejection retries that chunk once
 unformatted — it stays raw for the rest of the turn; any other send
 failure keeps the existing uncertainty handling.
 
+**A reply never makes Telegram load an outside address.** A rich message
+fetches the media its Markdown or HTML names, with no tap. A reply that embeds
+remote media is therefore sent as plain HTML, where the image is a link, with
+the link preview off ([plain replies](decisions/rule-of-two.md)).
+
 **Guest answers edit into rich (ruling 2026-10-13).** `editMessageText`'s
 `text_or_rich_message` accepts an `InputRichMessage` (`{markdown}`) with
 `inline_message_id` — the placeholder is updated in place, never replaced by

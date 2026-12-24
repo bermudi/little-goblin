@@ -86,6 +86,18 @@ check_verdict() {
 	printf '%s' "$verdict"
 }
 
+# The one fence (agent/tools/web.ts's fenceUntrusted, mirrored):
+# neutralize any `</mail` in $1/out case-insensitively so a payload
+# cannot close its own fence early; the verdict line and the standing
+# note ride after the close.
+print_fenced() {
+	verdict="$(check_verdict "$1")"
+	if ! safe="$(sed 's|</[mM][aA][iI][lL]|<\\/mail|g' "$1/out")"; then
+		fail "could not fence the message"
+	fi
+	printf '<mail>\n%s\n</mail>\n%s\n%s\n' "$safe" "$verdict" "$standing_note"
+}
+
 cmd_search() {
 	tmpdir="$(mktemp -d)" || fail "could not create a temp dir"
 	trap 'rm -rf "$tmpdir"' EXIT INT TERM
@@ -101,14 +113,15 @@ cmd_search() {
 		return 0
 	fi
 	if ! lines="$(jq -r '
+		def line: tostring | gsub("[\\s\\p{Cc}]+"; " ");
 		if has("messages") then
 			(.messages // [])
 			| if length == 0 then empty
 			  else to_entries[]
-			  | "\(.key + 1). \(.value.id) · \(.value.from // "(no sender)") · \(.value.subject // "(no subject)") · \(.value.date // "")"
-			    + (if ((.value.snippet // "") | gsub("\\s+"; " ")) == ""
+			  | "\(.key + 1). \(.value.id | line) · \(.value.from // "(no sender)" | line) · \(.value.subject // "(no subject)" | line) · \(.value.date // "" | line)"
+			    + (if (.value.snippet // "" | line) == ""
 			       then ""
-			       else "\n   \((.value.snippet // "") | gsub("\\s+"; " "))" end)
+			       else "\n   \(.value.snippet | line)" end)
 			  end
 		else error("triage response has no messages key") end
 	' "$tmpdir/out" 2>/dev/null)"; then
@@ -117,7 +130,8 @@ cmd_search() {
 	if [ -z "$lines" ]; then
 		echo "No matches."
 	else
-		printf '%s\n' "$lines"
+		printf '%s\n' "$lines" >"$tmpdir/out"
+		print_fenced "$tmpdir"
 	fi
 }
 
@@ -131,15 +145,7 @@ cmd_read() {
 		cat "$tmpdir/err" >&2
 		exit "$code"
 	fi
-	verdict="$(check_verdict "$tmpdir")"
-	# The one fence (agent/tools/web.ts's fenceUntrusted, mirrored):
-	# neutralize any `</mail` in the body case-insensitively so a
-	# payload cannot close its own fence early; the verdict line and
-	# the standing note ride after the close.
-	if ! safe="$(sed 's|</[mM][aA][iI][lL]|<\\/mail|g' "$tmpdir/out")"; then
-		fail "could not fence the message"
-	fi
-	printf '<mail>\n%s\n</mail>\n%s\n%s\n' "$safe" "$verdict" "$standing_note"
+	print_fenced "$tmpdir"
 }
 
 [ $# -ge 1 ] || usage

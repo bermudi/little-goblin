@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { ConfigRef } from "../../config.ts";
 import { ConfigValidationError, parseConfig } from "../../config.ts";
 import { thinkingLevels } from "../../config-schema.ts";
+import { hiddenTextRefusal } from "../../hidden-text.ts";
 import type { BotProposals } from "../../bot-proposals.ts";
 import { defineTool } from "../../tool.ts";
 
@@ -29,6 +30,8 @@ export const botTool = (deps: BotToolDeps) =>
 			const parsed = inputSchema.safeParse(raw);
 			if (!parsed.success) return { error: `invalid arguments — ${parsed.error.issues[0]?.message ?? "bad input"}` };
 			const input = parsed.data;
+			const hidden = hiddenTextRefusal(input.name, input.instructions);
+			if (hidden !== null) return { error: hidden };
 			let model: string | null = null;
 			if (input.model !== undefined) {
 				try {

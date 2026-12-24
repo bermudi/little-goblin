@@ -5,6 +5,7 @@ import { STATUS_TAIL_MARK } from "../agent/tts.ts";
 import { log } from "../log.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { isNotModifiedError, isPremiumGateError } from "./delivery-errors.ts";
+import { embedsRemoteMedia } from "./rich-text.ts";
 import {
 	disableMessageEffects,
 	isPrivateDmAddress,
@@ -109,6 +110,7 @@ export function makeRichDelivery(
 		}
 		lastDraftBody = body;
 		lastDraftSentAt = Date.now();
+		if (embedsRemoteMedia(body)) return;
 		const method = body === "" ? "sendMessageDraft" : "sendRichMessageDraft";
 		ctx.enqueue(async () => {
 			if (!ctx.mayDeliver() || !ctx.richMode()) return;
@@ -157,6 +159,11 @@ export function makeRichDelivery(
 			return true;
 		}
 		const md = reasoningBlock(RICH_LIMIT - body.length) + body;
+		if (embedsRemoteMedia(md)) {
+			log.info("rich reply embeds remote media — sent as plain text", { conversation: conv.id });
+			ctx.setRichMode(false);
+			return false;
+		}
 		if (md.length > RICH_LIMIT) {
 			log.warn("rich reply over cap — plain chunks from here", {
 				conversation: conv.id,
@@ -239,7 +246,7 @@ export function makeRichDelivery(
 
 	async function stampSuperseded(): Promise<boolean> {
 		const body = ctx.rendered();
-		if (body === "" || !draftLanded) return false;
+		if (body === "" || !draftLanded || embedsRemoteMedia(body)) return false;
 		const marked = `${body}${STATUS_TAIL_MARK}⏹ superseded`;
 		ctx.enqueue(async () => {
 			try {

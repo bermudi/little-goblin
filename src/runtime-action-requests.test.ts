@@ -247,6 +247,19 @@ describe("runtime action requests", () => {
 		}
 	});
 
+	test("a request with characters the card cannot show is not filed", async () => {
+		const r = rig();
+		const path = join(tmpDir("goblin-action-target-"), "not-written.txt");
+		try {
+			await submitTool(r, { path, content: `not yet${String.fromCodePoint(0xe0041, 0xe0042)}` });
+			expect(pending(r)).toHaveLength(0);
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("cannot show");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("the same filing key returns the same request id and keeps one row", () => {
 		const r = rig();
 		try {

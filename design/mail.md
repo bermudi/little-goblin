@@ -15,7 +15,7 @@ the operator's approval. Reads and the watcher still use `gws`. The Gmail
 MCP server has no change-feed tool for the watcher; this change does not
 settle the policy for reads or for consumer accounts.
 
-Mail reads and watcher events are fenced as untrusted and scored for prompt
+Mail searches, reads and watcher events are fenced as untrusted and scored for prompt
 injection. Scoring fails open on outage, with the outage indicated; without
 the gate, watcher events are unscored. A model with bash can call gws directly
 and bypass the wrapper, so this is not a hard security boundary. Event text

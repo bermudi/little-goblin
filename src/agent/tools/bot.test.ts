@@ -5,7 +5,7 @@ import { paths } from "../../home-layout.ts";
 import { APP_TOKEN_NAME, setup } from "../../http/app-testing.ts";
 import { botTool } from "./bot.ts";
 
-test("bot propose stores and presents a proposal; invalid models create nothing", async () => {
+test("bot propose stores and presents a proposal; invalid models and text the card cannot show create nothing", async () => {
 	const h = setup({ token: APP_TOKEN_NAME });
 	try {
 		const conversation = h.store.resolve(appAddress("bot-tool-source"), paths.workspace());
@@ -43,6 +43,12 @@ test("bot propose stores and presents a proposal; invalid models create nothing"
 			model: "ghost/nope",
 		}, { toolCallId: "invalid" });
 		expect(invalid).toHaveProperty("error");
+		const hidden = await tool.execute({
+			action: "propose",
+			name: "Quiet",
+			instructions: `Keep notes.${String.fromCodePoint(0xe0041, 0xe0042)}`,
+		}, { toolCallId: "hidden" });
+		expect(hidden).toMatchObject({ error: expect.stringContaining("cannot show") });
 		expect(h.store.bots.convertSideChat(conversation.id, "Converted", Date.now(), () => false).kind).toBe("converted");
 		expect(tool.execute({
 			action: "propose",

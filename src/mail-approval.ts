@@ -4,6 +4,7 @@
 // and stamp their own UI.
 
 import { randomUUID } from "node:crypto";
+import { hiddenTextRefusal } from "./hidden-text.ts";
 import { AmbiguousSendError, domainOf } from './mail.ts';
 import type { MailDraft, MailPoller } from './mail.ts';
 import type { MailboxSender } from "./mailbox.ts";
@@ -309,6 +310,8 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		address: MailDraftAddress,
 	): Promise<{ queued: number; status: string } | { error: string }> => {
 		const { mailbox, replaces, ...draft } = input;
+		const hidden = hiddenTextRefusal(draft.subject, draft.body, ...draft.to, ...(draft.cc ?? []));
+		if (hidden !== null) return { error: hidden };
 		let sender: QueueDraft["sender"];
 		if (mailbox === true) {
 			if (!("target" in address) || appConversationOf(address.target) === null) {

@@ -4,6 +4,19 @@ type Rich = NonNullable<Message["rich_message"]>;
 type Block = Rich["blocks"][number];
 type Inline = Extract<Block, { type: "paragraph" }>["text"];
 
+const MEDIA_TAG = /<\s*(?:img|video|audio|source)\b/i;
+const EMBED_TARGET = /\]\((?!\s*<?tg:\/\/)/;
+
+export function embedsRemoteMedia(markdown: string): boolean {
+	if (MEDIA_TAG.test(markdown)) return true;
+	const image = markdown.indexOf("![");
+	return image >= 0 && (markdown.includes("]:") || EMBED_TARGET.test(markdown.slice(image)));
+}
+
+export function remoteMediaPreview(markdown: string): { link_preview_options?: { is_disabled: true } } {
+	return embedsRemoteMedia(markdown) ? { link_preview_options: { is_disabled: true } } : {};
+}
+
 export function messageText(msg: Partial<Pick<Message, "text" | "caption" | "rich_message">>): string {
 	return msg.text ?? msg.caption ?? (msg.rich_message === undefined ? "" : richText(msg.rich_message));
 }

@@ -20,6 +20,7 @@
 
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { hiddenTextRefusal } from "./hidden-text.ts";
 import { log } from "./log.ts";
 import type { CreateProgram, Program, ProgramAddress, ProgramPatch, ProgramRunMode } from "./programs.ts";
 import { telegramActor, telegramAddressOf, telegramTarget, validTarget } from './targets.ts';
@@ -356,6 +357,11 @@ function rowToProposal(row: unknown): ProgramProposal {
 	};
 }
 
+function refuseHidden(text: Pick<ProgramPatchRequest, "name" | "charter" | "mailFilter">): void {
+	const refusal = hiddenTextRefusal(text.name, text.charter, text.mailFilter);
+	if (refusal !== null) throw new ProgramProposalError(refusal);
+}
+
 export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): ProgramProposals {
 	db.exec(`CREATE TABLE IF NOT EXISTS program_proposals (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -559,6 +565,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 	return {
 		proposeCreate(draft, address, now = new Date(), replaces) {
 			const validated = draftSchema.parse(draft);
+			refuseHidden(validated);
 			const destination = proposalTarget(address);
 			if (!validTarget(destination)) {
 				throw new Error(`invalid proposal destination "${destination}"`);
@@ -581,6 +588,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 			return proposal;
 		},
 		proposeUpdate(targetId, patch, address, now = new Date()) {
+			refuseHidden(patch);
 			const { id, superseded } = proposeUpdateTxn.immediate(targetId, patch, address, now);
 			const proposal = rowToProposal(qGet.get(id));
 			log.info("program proposal staged", {

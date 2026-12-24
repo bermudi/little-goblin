@@ -13,6 +13,7 @@ import { appIdOf } from "./conversation-address.ts";
 import type { FcmMessage, FcmSender } from "./fcm.ts";
 import type { AppAndroidPushRegistration, AppAndroidPushStatus } from "./http/app-wire.ts";
 import { log } from "./log.ts";
+import { EMPTY_ANSWER_TEXT, isEmptyAnswerNotice } from "./turn/empty-answer.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 
 export const APP_PUSH_VAPID = "app-push-vapid";
@@ -236,6 +237,13 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		return vapidSchema.parse(parsed);
 	}
 
+	function unansweredNotice(conversationId: string): { seq: number } | null {
+		const notice = deps.store.lastEntry(conversationId, "system");
+		if (notice === null || !isEmptyAnswerNotice(notice.message)) return null;
+		const reply = deps.store.lastEntry(conversationId, "assistant");
+		return notice.seq > (reply?.seq ?? 0) ? notice : null;
+	}
+
 	function notificationKey(conv: Conversation, done: TurnDone): string | null {
 		const prior = doneKeys.get(done);
 		if (prior !== undefined) return prior;
@@ -245,7 +253,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		} else if (done.kind === "error") {
 			key = `error:${conv.id}:${deps.store.lastSeq(conv.id) ?? 0}:${randomUUID()}`;
 		} else {
-			const assistant = deps.store.lastEntry(conv.id, "assistant");
+			const assistant = unansweredNotice(conv.id) ?? deps.store.lastEntry(conv.id, "assistant");
 			key = `completed:${conv.id}:${assistant?.seq ?? deps.store.lastSeq(conv.id) ?? 0}`;
 		}
 		doneKeys.set(done, key);
@@ -266,7 +274,9 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		const key = notificationKey(conv, done);
 		if (key === null) return;
 		const body =
-			origin === "foreground"
+			done.kind === "completed" && unansweredNotice(conv.id) !== null
+				? EMPTY_ANSWER_TEXT
+				: origin === "foreground"
 				? done.kind === "completed"
 					? "Your reply is ready"
 					: "Your reply failed"

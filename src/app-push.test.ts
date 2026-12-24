@@ -1,8 +1,10 @@
 import { describe, expect, test } from "bun:test";
 import type { SendResult } from "web-push";
+import { z } from "zod";
 import { APP_PUSH_VAPID, openAppPush } from "./app-push.ts";
 import { openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
+import { EMPTY_ANSWER_TEXT } from "./turn/empty-answer.ts";
 import type { TurnDone } from "./turn/sink.ts";
 import { openTestStore } from "./testkit.ts";
 
@@ -11,6 +13,8 @@ const SUBSCRIPTION = {
 	expirationTime: null,
 	keys: { p256dh: "browser-p256dh", auth: "browser-auth" },
 };
+
+const payloadSchema = z.object({ body: z.string() });
 
 const OK: SendResult = { statusCode: 201, body: "", headers: {} };
 
@@ -255,6 +259,32 @@ describe("app push owner", () => {
 		await push.notifyDone(conv, done);
 		await push.notifyDone(conv, done);
 		expect(sends).toBe(1);
+	});
+
+	test("a turn that saved no reply still rings, and says the model returned nothing", async () => {
+		const bodies: string[] = [];
+		const { store, push } = fixture({
+			send: (_subscription, payload) => {
+				bodies.push(payloadSchema.parse(JSON.parse(payload)).body);
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store);
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" }, "foreground");
+
+		store.append(conv.id, [{ id: "u2", role: "user", parts: [{ type: "text", text: "and this" }] }]);
+		store.append(conv.id, [
+			{
+				id: "n1",
+				role: "system",
+				parts: [{ type: "text", text: EMPTY_ANSWER_TEXT }],
+				metadata: { goblinNotice: "empty-answer" },
+			},
+		]);
+		await push.notifyDone(conv, { kind: "completed" }, "foreground");
+
+		expect(bodies).toEqual(["Your reply is ready", EMPTY_ANSWER_TEXT]);
 	});
 
 	test("old delivery records are pruned and the newest stay", async () => {

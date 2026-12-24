@@ -140,6 +140,8 @@ The VAPID pair is generated lazily and lives only in `auth.jsonl`;
 subscriptions and sent markers live in SQLite; API state exposes endpoint
 hashes, never endpoints or subscription keys. Payloads are generic
 (title/body + `/app/c/<id>`) and contain no reply text or authority.
+A turn whose model returned nothing rings with the chat's own line for
+that, not with "Your reply is ready".
 Background app turns notify on terminal success or failure, except agent
 children, which never ring the operator (design/agents.md → Visibility);
 fenced turns stay silent. A foreground app reply notifies at turn end only

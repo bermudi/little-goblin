@@ -108,7 +108,7 @@ export function SendToSheet({
 								{flatTitle(conversation.title) ?? "new conversation"}
 							</button>
 						))}
-						{recent.length === 0 && <p className="empty">No matching chats.</p>}
+						{recent.length === 0 && <p className="empty">{query.trim() === "" ? "No side chats yet." : "No matching chats."}</p>}
 					</section>
 				</div>
 			</DrawerContent>

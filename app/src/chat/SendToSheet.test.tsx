@@ -101,6 +101,11 @@ describe("SendToSheet", () => {
 		expect(preview?.querySelector("span")?.textContent).toBe("1 file");
 	});
 
+	test("with no side chats and no search it says there are none, not that nothing matched", async () => {
+		await mount([], [], undefined, []);
+		expect(container.querySelector(".send-to-recent .empty")?.textContent).toBe("No side chats yet.");
+	});
+
 	test("search filters side chats by title and picks the matching target", async () => {
 		const picked: ShareTarget[] = [];
 		await mount(picked, []);

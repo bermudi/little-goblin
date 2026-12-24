@@ -1,6 +1,7 @@
 # Code enforces the Rule of Two
 
-**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105); off switch 2026-12-19 (#1172). Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105); off switch 2026-12-19 (#1172). The gate, action requests and the off switch
+are in the code; #1012 tracks the rest.
 
 ## Context
 

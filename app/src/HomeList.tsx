@@ -220,8 +220,7 @@ function AskBotBox({ draft, setDraft, submit: send, onSent, cancel }: BotRequest
 		setPending(true);
 		setError(null);
 		try {
-			await send(value);
-			onSent();
+			if (await send(value)) onSent();
 		} catch (cause) {
 			setError(cause instanceof Error ? cause.message : "Couldn't send. Try again.");
 		} finally {

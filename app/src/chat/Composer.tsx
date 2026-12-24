@@ -37,6 +37,24 @@ import type {
 	AppModelSettings,
 } from "../../../src/http/app-wire.ts";
 
+const openBoxes = new Map<string, (chips: Chip[]) => void>();
+
+function keepForLater(scope: string, chips: Chip[]): void {
+	const open = openBoxes.get(scope);
+	if (open !== undefined) {
+		open(chips);
+		return;
+	}
+	try {
+		saveComposerDraft(scope, joinDrafts(loadComposerDraft(scope) ?? emptyDraft(), {
+			items: chips.map((chip) => ({ type: "chip", chip })),
+			shelf: [],
+		}));
+	} catch (error) {
+		console.warn("Couldn't keep an attachment in the draft of a closed composer", error);
+	}
+}
+
 // Always present — on an empty conversation too. The draft is local;
 // staged attachments arrive from above so they outlive this instance.
 // onSend's result says whether the send was accepted — `false` keeps
@@ -389,9 +407,13 @@ export function Composer({
 		}
 	};
 	const insertChips = (chips: Chip[]) => {
-		const existing = boxRef.current?.getDraft();
+		if (boxRef.current === null) {
+			keepForLater(draftScope, chips);
+			return;
+		}
+		const existing = boxRef.current.getDraft();
 		const incoming = chips.filter((chip) => {
-			if (chip.kind !== "file" || chip.state !== "ready" || existing === undefined) return true;
+			if (chip.kind !== "file" || chip.state !== "ready") return true;
 			return (
 				!existing.items.some(
 					(item) =>
@@ -404,6 +426,15 @@ export function Composer({
 		});
 		if (incoming.length > 0) runBox(() => boxRef.current?.insertChips(incoming));
 	};
+	const insertChipsLatest = useRef(insertChips);
+	insertChipsLatest.current = insertChips;
+	useEffect(() => {
+		const insert = (chips: Chip[]) => insertChipsLatest.current(chips);
+		openBoxes.set(draftScope, insert);
+		return () => {
+			if (openBoxes.get(draftScope) === insert) openBoxes.delete(draftScope);
+		};
+	}, [draftScope]);
 	const {
 		fileInput,
 		micError,

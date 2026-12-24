@@ -67,6 +67,7 @@ describe("home screen", () => {
 	let botRequestResponse: Promise<Response> | null;
 	let botSaveGate: Promise<void> | null;
 	let reads: { id: string; body: unknown; settle: (ok: boolean) => Promise<void> }[];
+	let intercept: (method: string, path: string) => Response | Promise<Response> | null;
 	const realFetch = globalThis.fetch;
 
 	const installGlobal = (name: string, value: unknown) => {
@@ -78,6 +79,8 @@ describe("home screen", () => {
 		const method = init?.method ?? "GET";
 		const path = url.split("?")[0]!;
 		if (method === "POST") posts.push(path);
+		const taken = intercept(method, path);
+		if (taken !== null) return taken;
 		if (
 			typeof init?.body === "string" &&
 			new Headers(init.headers).get("content-type") !== "application/json"
@@ -227,6 +230,7 @@ describe("home screen", () => {
 		botRequestResponse = null;
 		botSaveGate = null;
 		reads = [];
+		intercept = () => null;
 		goblinLive.feed = null;
 		for (const [name, value] of [
 			["window", win],
@@ -925,10 +929,14 @@ describe("home screen", () => {
 
 	test("T32: a token that dies while the list is on screen shows the way back in", async () => {
 		conversations = [conv("one", { newReply: 2 })];
+		win.sessionStorage.setItem("goblin.appToken", "old-token");
 		await open("/app/");
 		tokenDead = true;
 		await publish();
 		expect(container.querySelector(".gate")?.textContent).toContain("The stored token stopped working.");
+		await click(".gate button");
+		expect(container.querySelector(".gate input")).not.toBeNull();
+		expect(win.sessionStorage.getItem("goblin.appToken")).toBeNull();
 	});
 
 	test("T25: an approval without a chat is a row that opens its page and posts nothing", async () => {
@@ -1054,6 +1062,7 @@ describe("home screen", () => {
 		root = createRoot(container);
 		await act(async () => root?.render(<App />));
 		await waitFor(() => container.querySelector(".gate input") !== null, "the token box");
+		expect(container.querySelector('.gate [role="alert"]')).toBeNull();
 		const input = container.querySelector<HTMLInputElement>(".gate input")!;
 		await act(async () => {
 			input.focus();
@@ -1089,5 +1098,209 @@ describe("home screen", () => {
 		globalThis.fetch = answer;
 		await act(async () => retry()?.click());
 		await waitFor(() => container.querySelector(".rail-body, .chatlist-screen") !== null, "the app");
+	});
+
+	const buttonNamed = async (selector: string, text: string) => {
+		const element = [...container.querySelectorAll(selector)].find((item) => item.textContent?.trim() === text);
+		if (element === undefined) throw new Error(`no "${text}" at ${selector}`);
+		await act(async () => {
+			element.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		await quiet();
+	};
+	const holdRequest = (method: string, path: string) => {
+		const gate = Promise.withResolvers<Response>();
+		intercept = (m, p) => m === method && p === path ? gate.promise : null;
+		return async (response: Response) => {
+			await act(async () => gate.resolve(response));
+			await quiet();
+		};
+	};
+	const headerTitle = () => container.querySelector("main > header .header-title")?.textContent;
+
+	test("a link to a chat that answers late leaves the page you moved to alone", async () => {
+		const answer = holdRequest("GET", "/api/app/conversations/ghost");
+		await open("/app/c/ghost");
+		await goTo("/app/archive");
+		await answer(Response.json({ id: "app/ghost", title: "Ghost" }));
+		expect(win.location.pathname).toBe("/app/archive");
+		expect(headerTitle()).toBe("Archive");
+	});
+
+	test("a link that fails to load keeps its address so a reload tries again", async () => {
+		intercept = (_method, path) =>
+			path === "/api/app/conversations/ghost" ? Response.json({ error: "boom" }, { status: 500 }) : null;
+		await open("/app/c/ghost");
+		expect(win.location.pathname).toBe("/app/c/ghost");
+	});
+
+	test("a delete that fails brings the chat back and says so", async () => {
+		conversations = [conv("one", { archivedAt: "2026-11-01T00:00:00Z" })];
+		intercept = (method) => method === "DELETE" ? Response.json({ error: "database busy" }, { status: 500 }) : null;
+		await open("/app/archive");
+		await click('main [aria-label="Delete one"]');
+		await click(".confirm-ok");
+		await click(".undo-close");
+		expect(container.querySelector('main [aria-label="Delete one"]')).not.toBeNull();
+		expect(container.querySelector('.app-rail [role="alert"]')?.textContent).toContain('Couldn\'t delete "one"');
+	});
+
+	test("the Archive page lists the last archived chat first", async () => {
+		conversations = [
+			conv("one", { archivedAt: "2026-11-01T00:00:00Z" }),
+			conv("two", { archivedAt: "2026-11-05T00:00:00Z" }),
+			conv("three", { archivedAt: "2026-11-03T00:00:00Z" }),
+		];
+		await open("/app/archive");
+		expect([...container.querySelectorAll("main .archive-table a.dt-main")].map((link) => link.getAttribute("href")))
+			.toEqual(["/app/c/two", "/app/c/three", "/app/c/one"]);
+	});
+
+	test("an archived chat offers no note pins", async () => {
+		conversations = [conv("live"), conv("old", { archivedAt: "2026-11-01T00:00:00Z" })];
+		await open("/app/c/live");
+		expect(container.querySelector('form.composer [aria-label="Notes"]')).not.toBeNull();
+		await goTo("/app/c/old");
+		expect(container.querySelector('form.composer [aria-label="Notes"]')).toBeNull();
+	});
+
+	test("the panel shows each bot its own notes and programs", async () => {
+		conversations = [conv("workshop"), conv("plain")];
+		bots = [workshopBot()];
+		const note = (id: string, title: string, botId: string | null) => ({
+			id, title, botId, projectId: null, rev: 1, stateRev: 1, pinnedAt: null, archivedAt: null,
+			updatedAt: "2026-11-01T00:00:00Z", preview: "",
+		});
+		const program = (id: number, name: string, target: string) => ({
+			id, name, target, charter: "", cron: null, maxLatenessMinutes: null, hasHook: false,
+			mailFilter: null, enabled: true, lastRun: null, nextRun: null, lastSkippedAt: null, lastSkipReason: null,
+		});
+		intercept = (_method, path) => {
+			if (path === "/api/app/notes") {
+				return Response.json({ truncated: false, notes: [note("n-shared", "Shared note", null), note("n-bot", "Bot note", "bot-1")] });
+			}
+			if (path === "/api/app/programs") {
+				return Response.json({ programs: [program(1, "Bot run", "app/workshop"), program(2, "Plain run", "app/plain")] });
+			}
+			return null;
+		};
+		const panel = async (tab: string) => {
+			await buttonNamed(".goblin-column [role=tab]", tab);
+			return container.querySelector(".goblin-column")?.textContent ?? "";
+		};
+		await open("/app/c/plain");
+		expect(await panel("Library")).toContain("Shared note");
+		expect(await panel("Library")).not.toContain("Bot note");
+		expect(await panel("Scheduled")).toContain("Plain run");
+		expect(await panel("Scheduled")).not.toContain("Bot run");
+		await goTo("/app/c/workshop");
+		expect(await panel("Library")).toContain("Bot note");
+		expect(await panel("Scheduled")).toContain("Bot run");
+		expect(await panel("Scheduled")).not.toContain("Plain run");
+	});
+
+	const contextWithTurns = {
+		model: "codex/gpt-5", input: null, output: null, cacheRead: null, cacheWrite: null, cacheHitRate: null,
+		avgCacheHitRate: null, limit: null, pct: null, modelLimit: null, turns: 1, segments: null,
+	};
+	const idleChat = (path: string) => {
+		if (path.endsWith("/context")) return Response.json(contextWithTurns);
+		if (path.endsWith("/messages")) {
+			return Response.json({
+				messages: [{ id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] }],
+				start: 0, olderCursor: null, ratings: [], rateableMessageIds: [], compactions: [],
+			});
+		}
+		if (!path.endsWith("/events")) return null;
+		return new Response('data: {"type":"state","live":false}\n\n', { headers: { "content-type": "text/event-stream" } });
+	};
+	const openContextMenu = async () => {
+		await waitFor(() => container.querySelector(".ctx-gauge > .ctx-btn") !== null, "the context gauge");
+		await click(".ctx-gauge > .ctx-btn");
+	};
+	const newConversationButton = () =>
+		[...container.querySelectorAll<HTMLButtonElement>(".ctx-act")].find((b) => b.textContent === "New conversation");
+
+	test("a bot chat that still works offers no new conversation", async () => {
+		conversations = [conv("workshop", { busy: true })];
+		bots = [workshopBot()];
+		intercept = (_method, path) => idleChat(path);
+		await open("/app/c/workshop");
+		await openContextMenu();
+		expect(newConversationButton()?.disabled).toBe(true);
+		await publish({ conversations: [conv("workshop")] });
+		expect(newConversationButton()?.disabled).toBe(false);
+	});
+
+	test("a bot's new conversation that answers late does not pull you back", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		const roll = Promise.withResolvers<Response>();
+		intercept = (_method, path) => path === "/api/app/bots/bot-1/roll" ? roll.promise : idleChat(path);
+		await open("/app/c/workshop");
+		await openContextMenu();
+		await buttonNamed(".ctx-act", "New conversation");
+		expect(posts).toContain("/api/app/bots/bot-1/roll");
+		await goTo("/app/archive");
+		await act(async () => roll.resolve(Response.json({ conversationId: "app/fresh", rolled: true })));
+		await quiet();
+		expect(win.location.pathname).toBe("/app/archive");
+		expect(headerTitle()).toBe("Archive");
+	});
+
+	test("moving a bot back that answers late does not pull you from where you went", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot({ canMoveBack: true })];
+		const moved = Promise.withResolvers<Response>();
+		intercept = (_method, path) => path === "/api/app/bots/bot-1/move-back" ? moved.promise : null;
+		await open("/app/b/bot-1");
+		await click(".bot-settings .danger");
+		expect(posts).toContain("/api/app/bots/bot-1/move-back");
+		await goTo("/app/archive");
+		await act(async () => moved.resolve(Response.json({ conversationId: "app/workshop" })));
+		await quiet();
+		expect(win.location.pathname).toBe("/app/archive");
+	});
+
+	test("a bot request typed while the last one sends is not cleared", async () => {
+		const accepted = Promise.withResolvers<Response>();
+		botRequestResponse = accepted.promise;
+		await open("/app/");
+		const input = () => container.querySelector<HTMLInputElement>(".bot-ask-box input");
+		await click('.rail-bots-label [aria-label="New bot"]');
+		await typeInto(".bot-ask-box input", win.HTMLInputElement.prototype, "Keep stock");
+		await click('.bot-ask-box button[type="submit"]');
+		await click('.bot-ask-cancel');
+		await click('.rail-bots-label [aria-label="New bot"]');
+		await typeInto(".bot-ask-box input", win.HTMLInputElement.prototype, "Keep bees");
+		await act(async () => accepted.resolve(Response.json({ submitted: true, conversationId: "app/main", rolled: false }, { status: 202 })));
+		await quiet();
+		if (input() === null) await click('.rail-bots-label [aria-label="New bot"]');
+		expect(input()?.value).toBe("Keep bees");
+	});
+
+	test("Little Goblin opens on the latest conversation after you leave an earlier one", async () => {
+		chain = [conv("newest"), conv("older")];
+		await open("/app/rolling");
+		await buttonNamed(".rolling-history-bar button", "↑ Previous conversation");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Back to latest");
+		await goTo("/app/archive");
+		await goTo("/app/rolling");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).not.toContain("Back to latest");
+	});
+
+	test("on a phone, picking a chat in the Goblin sheet closes the sheet", async () => {
+		phone = true;
+		conversations = [conv("one"), conv("helper", { parentId: "app/one", busy: true, title: "Helper job" })];
+		await open("/app/c/one");
+		await click("main > header .goblin-panel-toggle");
+		const row = [...container.querySelectorAll('[role="dialog"] .goblin-panel-rows button')]
+			.find((item) => item.textContent?.includes("Helper job"));
+		await act(async () => {
+			row?.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		await quiet();
+		expect(win.location.pathname).toBe("/app/c/helper");
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
 	});
 });

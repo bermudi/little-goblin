@@ -33,7 +33,7 @@ const refFor = (path: string) => ({
 
 interface Deferred {
 	promise: Promise<Response>;
-	settle: { ok: (ref: { path: string }) => void; fail: () => void };
+	settle: { ok: (ref: { path: string; mediaType?: string; filename?: string; size?: number }) => void; fail: () => void };
 }
 
 const jsonResponse = (body: unknown, status = 200): Response =>
@@ -1004,6 +1004,58 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			expect(container.querySelectorAll(".goblin-chip").length).toBe(0);
 		},
 	);
+
+	test.each([false, true])("a voice note sent as you leave the chat waits in that chat's draft (back before it uploaded: %s)", async (backEarly) => {
+		class FakeMediaRecorder {
+			static isTypeSupported() {
+				return true;
+			}
+			mimeType = "audio/ogg;codecs=opus";
+			ondataavailable: ((event: { data: Blob }) => void) | null = null;
+			onstop: (() => void) | null = null;
+			start() {}
+			stop() {
+				this.ondataavailable?.({ data: new Blob(["voice"], { type: this.mimeType }) });
+				this.onstop?.();
+			}
+		}
+		installGlobal("MediaRecorder", FakeMediaRecorder);
+		installGlobal("requestAnimationFrame", win.requestAnimationFrame.bind(win));
+		Object.defineProperty(win.navigator, "mediaDevices", {
+			value: { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) },
+		});
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<ComposerHarness onSend={(parts) => { sent.push(parts); }} />);
+		});
+		for (const label of ["Record a voice note", "Stop and send"]) {
+			await act(async () => {
+				container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
+			});
+		}
+		const comeBack = async () => {
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(<ComposerHarness onSend={(parts) => { sent.push(parts); }} />);
+			});
+		};
+		await act(async () => {
+			root?.unmount();
+			root = null;
+		});
+		if (backEarly) await comeBack();
+		await act(async () => {
+			uploads[0]?.settle.ok({
+				path: "attachments/voice",
+				mediaType: "audio/ogg;codecs=opus",
+				filename: "voice-note.ogg",
+				size: 5,
+			});
+		});
+		expect(sent).toEqual([]);
+		if (!backEarly) await comeBack();
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
+	});
 
 	test("unmounting mid-recording stops the recorder and releases the mic", async () => {
 		// The recorder is click-to-start and its stop affordances unmount

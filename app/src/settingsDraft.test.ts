@@ -1158,3 +1158,57 @@ describe("opaque round-trip", () => {
 		});
 	});
 });
+
+describe("what a save must not change by itself", () => {
+	const roundTrip = (config: Config) => {
+		const { draft, providers } = draftFromConfig(config);
+		return bodyFromDraft(draft, providers, authDefaults);
+	};
+
+	test("a hand-set search mode, edge voices and conversation gap survive", () => {
+		const config = baseConfig();
+		config.providers["dex"] = { kind: "codex", webSearch: "off" };
+		config.tts = { kind: "edge", voice: "en-GB-SoniaNeural", voices: ["es-ES-ElviraNeural"] };
+		config.telegram.dmGapMinutes = 90;
+		const body = roundTrip(config);
+		expect(body.providers?.["dex"]).toEqual({ kind: "codex", webSearch: "off" });
+		expect(body.tts).toMatchObject({ voices: ["es-ES-ElviraNeural"] });
+		expect(body.telegram?.dmGapMinutes).toBe(90);
+	});
+
+	test("a local-only fetch chain with a key is still sent, and a keyless one is cleared", () => {
+		const { draft, providers } = draftFromConfig(baseConfig());
+		const sent = (auth: string) =>
+			bodyFromDraft({ ...draft, fetch: [{ kind: "local", auth }] }, providers, authDefaults).fetch;
+		expect(sent("")).toBe("");
+		expect(sent("SOME_KEY")).not.toBe("");
+	});
+
+	test("a claude-code service with no key named uses the subscription record, not its own name", () => {
+		const { draft } = draftFromConfig(baseConfig());
+		const body = bodyFromDraft(draft, [{ id: 1, name: "claude", kind: "claude-code", baseUrl: "", auth: " " }], authDefaults);
+		expect(body.providers?.["claude"]).toEqual({ kind: "claude-code", auth: authDefaults.claudeCode });
+	});
+
+	test("a block switched on with nothing to edit is left for the switch to restore", () => {
+		const { draft, providers } = draftFromConfig(baseConfig());
+		draft.capabilities = capabilityFlags(["vision"]);
+		const body = bodyFromDraft(draft, providers, authDefaults, capabilityFlags());
+		expect(body.vision).toBeUndefined();
+		expect(body.image).toBe("");
+		expect(body.capabilities).toEqual({ vision: true });
+	});
+
+	test("the switches show what the server says is on, not which blocks are present", () => {
+		const caps = Object.fromEntries(
+			CAPABILITY_NAMES.map((name) => [name, { state: name === "guest" ? "on" : "off" }]),
+		) as unknown as Parameters<typeof draftFromConfig>[1];
+		expect(draftFromConfig(baseConfig(), caps).draft.capabilities).toEqual(capabilityFlags(["guest"]));
+	});
+
+	test("a responses service needs a base url, and a removed service in the fallbacks blocks", () => {
+		const { draft, providers } = draftFromConfig(baseConfig());
+		expect(validateDraft(draft, [...providers, { id: 99, name: "r", kind: "responses", baseUrl: "", auth: "" }])).toContain("needs a base url");
+		expect(validateDraft({ ...draft, modelFallbacks: ["gone/model"] }, providers)).toContain("Model fallbacks still uses");
+	});
+});

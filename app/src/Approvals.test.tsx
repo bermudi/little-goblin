@@ -735,3 +735,55 @@ test("a mail draft shows when it expires in local words, not a raw UTC time", as
 	expect(pill).not.toContain("T18:21");
 	expect(pill).toBe(`expires ${ts(expiresAt)}`);
 });
+
+test("a failed approvals refresh keeps the cards on screen and says why", async () => {
+	let down = false;
+	globalThis.fetch = Object.assign(
+		async () =>
+			down
+				? Response.json({ error: "server restarting" }, { status: 503 })
+				: Response.json({ programs: [PROPOSAL], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () =>
+		root?.render(withLive(<><Page /><ApprovalCard token={null} kind="program" id={7} /></>, store)),
+	);
+	const cards = [...container.querySelectorAll(".approval-card")];
+	expect(cards).toHaveLength(2);
+	down = true;
+	await act(async () => store.refresh("approvals"));
+	const after = [...container.querySelectorAll(".approval-card")];
+	expect(after).toHaveLength(2);
+	expect(after[0] === cards[0]).toBe(true);
+	expect(after[1] === cards[1]).toBe(true);
+	expect(container.textContent).toContain("Server restarting");
+});
+
+test("deciding an action in the panel keeps the keyboard on its card after the list drops it", async () => {
+	let decided = false;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [ACTION], serverTimeZone: "UTC" });
+			}
+			if (init?.method === "POST") {
+				decided = true;
+				return Response.json({ status: "done" });
+			}
+			return Response.json({});
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />, store)));
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => store.refresh("approvals"));
+	const card: unknown = container.querySelector(".approval-card");
+	const focused: unknown = win.document.activeElement;
+	expect(cardButton("Approve")).toBeUndefined();
+	expect(focused === card).toBe(true);
+});

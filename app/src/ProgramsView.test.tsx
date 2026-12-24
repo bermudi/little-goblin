@@ -753,3 +753,31 @@ test("disabling a hook or deleting its program retires the URL still on offer, a
 	await act(async () => (container.querySelector(".confirm-ok") as HTMLElement).click());
 	await waitFor(() => offered().length === 0, "second URL retired");
 });
+
+test("saving an edit sends only what you changed, over the program as it is now", async () => {
+	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+	const items = [program({ id: 1, name: "Sweep", charter: "first instructions", target: "app/chat-01" })];
+	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC", patches);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, store)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	items[0] = { ...items[0]!, charter: "approved instructions" };
+	await act(async () => store.refresh("programs"));
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	await act(async () => button("Edit").click());
+	const area = container.querySelector(".program-editor textarea") as HTMLTextAreaElement;
+	expect(area.value).toBe("approved instructions");
+	items[0] = { ...items[0]!, charter: "changed while the editor was open" };
+	await act(async () => store.refresh("programs"));
+	const name = container.querySelector(".program-editor input") as HTMLInputElement;
+	await act(async () => {
+		name.focus();
+		Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(name, "Renamed");
+		name.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		name.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "d" }) as unknown as Event);
+	});
+	await act(async () => button("Save changes").click());
+	expect(patches).toEqual([{ id: 1, body: { name: "Renamed" } }]);
+});

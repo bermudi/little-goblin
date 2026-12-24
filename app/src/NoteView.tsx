@@ -337,6 +337,13 @@ export function NoteView({
 		return standing !== null && theirs.stateRev < standing.stateRev;
 	};
 
+	const takeUneditedTitle = (theirs: AppNote): void => {
+		const draft = titleDraftRef.current;
+		if (draft !== noteRef.current?.title && draft !== conflictRef.current?.title) return;
+		titleDraftRef.current = theirs.title;
+		setTitleDraft(theirs.title);
+	};
+
 	// Raise the conflict bar: the editor's own conflict() keeps its
 	// autosave blocked and echoes through onConflict — which mirrors
 	// conflict state/ref without re-entering the handle.
@@ -358,7 +365,7 @@ export function NoteView({
 	// keeps its text behind the conflict bar, and a dirty draft that
 	// trim-matches the acked title syncs — leftover whitespace isn't
 	// an unsaved edit.
-	const adoptRemote = (data: AppNote, own = false): void => {
+	const adoptRemote = (data: AppNote, own = false, keepTitle = false): void => {
 		const cur = noteRef.current;
 		if (cur !== null && data.id === cur.id) {
 			if (data.stateRev < cur.stateRev) return;
@@ -388,6 +395,7 @@ export function NoteView({
 				data.archivedAt !== cur.archivedAt ||
 				(titleDirty && data.title !== cur.title && draft.trim() !== data.title));
 		if (!own && diverged && (bodyDirty || titleDirty)) {
+			if (!keepTitle) takeUneditedTitle(data);
 			noteRef.current = data;
 			setNote(data);
 			raiseConflict(data);
@@ -463,6 +471,7 @@ export function NoteView({
 			void getNote(token, noteId).then(
 				({ data }) => {
 					if (!live) return;
+					setOpError((shown) => (shown?.startsWith("Couldn't refresh:") === true ? null : shown));
 					adoptRemote(data);
 				},
 				(err: unknown) => {
@@ -513,6 +522,7 @@ export function NoteView({
 		verb: string,
 	) => {
 		setBusy(true);
+		setOpError(null);
 		void patchNote(token, note.id, patch).then(
 			({ data }) => {
 				setBusy(false);
@@ -524,6 +534,21 @@ export function NoteView({
 				setOpError(`Couldn't ${verb}: ${err instanceof Error ? err.message : String(err)}`);
 			},
 		);
+	};
+
+	const archive = async (): Promise<void> => {
+		setBusy(true);
+		setOpError(null);
+		while (titleSavingRef.current && titleFlightRef.current !== null) {
+			await titleFlightRef.current;
+		}
+		const h = editorRef.current;
+		if (h !== null && conflictRef.current === null && h.dirty() && !(await h.flushAndWait())) {
+			setBusy(false);
+			setOpError("Couldn't save pending edits — resolve or retry before archiving.");
+			return;
+		}
+		flag({ archived: true }, "archive the note");
 	};
 
 	const saveTitle = () => {
@@ -551,6 +576,7 @@ export function NoteView({
 		// Title writes ride the editor's own save loop — one lane for
 		// title AND body, so a title PATCH can never overtake or land
 		// under an in-flight body write on the same rev.
+		setOpError(null);
 		titleSavingRef.current = true;
 		titleSentFieldRef.current = titleDraftRef.current;
 		const settle = (ok: boolean, err?: unknown) => {
@@ -584,6 +610,7 @@ export function NoteView({
 			}))
 		)
 			return;
+		setOpError(null);
 		void deleteNote(token, note.id).then(
 			() => {
 				onChanged?.();
@@ -607,6 +634,7 @@ export function NoteView({
 		}
 		chatBusyRef.current = true;
 		setChatBusy(true);
+		setOpError(null);
 		try {
 			const h = editorRef.current;
 			if (h === null) {
@@ -730,7 +758,10 @@ export function NoteView({
 					type="button"
 					className="ghost"
 					disabled={busy || rewriteBusy || chatBusy}
-					onClick={() => flag({ archived: !archived }, "archive the note")}
+					onClick={() => {
+						if (archived) flag({ archived: false }, "unarchive the note");
+						else void archive();
+					}}
 				>
 					{archived ? "Unarchive" : "Archive"}
 				</button>
@@ -774,7 +805,7 @@ export function NoteView({
 							// focus refresh — a delayed or already-adopted ack is
 							// ignored, edits that landed mid-flight get the bar.
 							onRestored={(n) => {
-								adoptRemote(n);
+								adoptRemote(n, false, true);
 								onChanged?.();
 							}}
 							// The restore 409 carries the live note — the same
@@ -820,6 +851,7 @@ export function NoteView({
 							// Same fence as raiseConflict — a late 409 must
 							// not roll a newer bar (or accepted state) back.
 							if (staleConflict(theirs)) return;
+							takeUneditedTitle(theirs);
 							conflictRef.current = theirs;
 							setConflict(theirs);
 						}}

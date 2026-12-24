@@ -434,4 +434,35 @@ describe("MemoryView", () => {
 		expect(container.textContent).toContain("first-page");
 		expect(container.textContent).toContain("second-page");
 	});
+
+	test("forgetting a row after Load more keeps the loaded pages on screen", async () => {
+		let docs = Array.from({ length: 45 }, (_, i) => ({ ...DOC, id: `doc-${i}`, conversationName: `chat ${i}` }));
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status")) return Promise.resolve(json(STATUS));
+			if (url.pathname.endsWith("/memory/saves")) {
+				const offset = Number(url.searchParams.get("offset"));
+				const limit = Number(url.searchParams.get("limit"));
+				return Promise.resolve(saves(docs.slice(offset, offset + limit), docs.length));
+			}
+			if (init?.method === "DELETE") {
+				docs = docs.filter((d) => d.id !== "doc-30");
+				return Promise.resolve(json({ ok: true, cancelled: 1, redacted: 1 }));
+			}
+			return Promise.resolve(json(DETAIL));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await click(more());
+		const rows = () => [...container.querySelectorAll(".mem-saves .dt-row .dt-main")].map((el) => el.textContent);
+		expect(rows()).toHaveLength(40);
+		await click(container.querySelectorAll(".mem-saves .dt-row")[30]);
+		await act(async () => {});
+		await click(container.querySelector(".mem-expand .danger"));
+		await click(container.querySelector(".confirm-ok"));
+		await act(async () => {});
+		expect(rows()).toHaveLength(40);
+		expect(rows()).not.toContain("chat 30");
+		expect(rows()).toContain("chat 40");
+	});
 });

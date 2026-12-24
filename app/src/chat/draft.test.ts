@@ -124,6 +124,21 @@ describe("isEmptyDraft / sameDraft / draftText", () => {
 	});
 });
 
+describe("what counts as a changed draft", () => {
+	test("a new transcript, note title or quote comment is a change", () => {
+		const one = (item: Chip): Draft => ({ items: [{ type: "chip", chip: item }], shelf: [] });
+		const quote: Chip = { kind: "quote", id: "q", text: "x", speaker: null };
+		expect(sameDraft(one(pdfChip()), one(pdfChip({ transcript: "words" })))).toBe(false);
+		expect(sameDraft(one(noteChip), one({ ...noteChip, title: "Renamed" }))).toBe(false);
+		expect(sameDraft(one(quote), one({ ...quote, comment: "why?" }))).toBe(false);
+	});
+
+	test("empty text between two chips leaves no item behind", () => {
+		const kept = normalizeDraft({ items: [{ type: "chip", chip: noteChip }, { type: "text", text: "" }, { type: "chip", chip: skillChip }], shelf: [] });
+		expect(kept.items).toHaveLength(2);
+	});
+});
+
 describe("draftToParts", () => {
 	test("trims the ends, keeps inner whitespace, flags chips, appends unmentioned shelf images", () => {
 		const parts = draftToParts(

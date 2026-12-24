@@ -5777,6 +5777,84 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).toContain("hi there");
   });
 
+  const serveChat = (
+    history: UIMessage[],
+    post: () => Response = () => jsonResponse({ submitted: true }, 202),
+  ) => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: history, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url === "/api/app/chat") return post();
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+  };
+
+  test("a Retry the server refuses says so and brings the reply back", async () => {
+    serveChat([userMsg("u1", "ask"), assistantMsg("a1", "old answer")], () =>
+      jsonResponse({ error: "model is offline" }, 500),
+    );
+    await mountChat();
+    const retry = dom.container.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+    await act(async () => retry?.click());
+    await settle(() => dom.container.querySelector('[role="alert"]') !== null);
+    expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain("model is offline");
+    await settle(() => dom.container.textContent?.includes("old answer") === true);
+    expect(dom.container.textContent).toContain("old answer");
+  });
+
+  test("sending from the box asks for notification permission once it is still undecided", async () => {
+    let asked = 0;
+    const before = Object.getOwnPropertyDescriptor(globalThis, "Notification");
+    Reflect.set(globalThis, "Notification", {
+      permission: "default",
+      requestPermission: () => {
+        asked++;
+        return Promise.resolve("default");
+      },
+    });
+    try {
+      serveChat([]);
+      await mountChat();
+      await setText(dom.container.querySelector<HTMLElement>(".message-box-wrap")!, "hello");
+      expect(asked).toBe(0);
+      await act(async () => {
+        dom.container
+          .querySelector("form.composer")!
+          .dispatchEvent(new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      expect(asked).toBe(1);
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(globalThis, "Notification");
+      else Object.defineProperty(globalThis, "Notification", before);
+    }
+  });
+
+  test("a send the server queues leaves the transcript, even when this view thought it was idle", async () => {
+    let posts = 0;
+    serveChat([userMsg("u1", "earlier")], () => {
+      posts++;
+      return jsonResponse({ submitted: true, pendingId: "p1" }, 202);
+    });
+    await mountChat();
+    await setText(dom.container.querySelector<HTMLElement>(".message-box-wrap")!, "queued words");
+    await act(async () => {
+      dom.container
+        .querySelector("form.composer")!
+        .dispatchEvent(new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    await settle(() => posts === 1);
+    await settle(() => dom.container.querySelectorAll(".msg.user").length === 1);
+    const users = [...dom.container.querySelectorAll(".msg.user")].map((el) => el.textContent);
+    expect(users).toHaveLength(1);
+    expect(users[0]).toContain("earlier");
+  });
+
   test("an edit with nothing after it skips the confirm", async () => {
     let afterEdit: unknown = null;
     const chatPosts: { editMessageId?: string; message?: UIMessage }[] = [];

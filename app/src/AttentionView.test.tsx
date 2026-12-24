@@ -412,3 +412,24 @@ test("a card's age counts minutes and uses the singular", async () => {
 		"1 hour",
 	]);
 });
+
+test("an exchange that fails again at once can be retried again", async () => {
+	const seen = stubFetch({
+		"/api/app/attention": {
+			items: [memoryItem("HTTP 401", 3)],
+			unavailable: [],
+		} satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+		"/api/app/memory/status": { retry: null },
+	});
+	await mount();
+	const retry = () =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === "Try again" || b.textContent === "Requeueing…")!;
+	await act(async () => retry().click());
+	await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	expect(retry().textContent).toBe("Try again");
+	expect(retry().disabled).toBe(false);
+	await act(async () => retry().click());
+	expect(seen.filter((r) => r.method === "POST")).toHaveLength(2);
+});

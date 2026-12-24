@@ -1021,8 +1021,9 @@ app's tag.
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
-- Three tabs. Activity: busy conversations, delegations, program runs and
-  [feed posts](posts.md) (#845). Scheduled: programs. Library: notes and
+- Four tabs. Activity: busy conversations, delegations, program runs and
+  [feed posts](posts.md) (#845). Scheduled: programs. Memory: recent
+  memories, or a bot's `MEMORY.md` (#1005). Library: notes and
   files. Each tab ends with a link to its full page. Activity shows eight
   rows; when it hides any, "See all" opens the Activity page
   (`/app/activity`), which lists every row and pages through older posts

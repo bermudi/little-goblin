@@ -31,12 +31,15 @@ export interface CommandMemoryDeps {
 	settleTiming?: { pollMs: number; budgetMs: number };
 }
 
+export type OwnedCommand = "/skill" | "/learn" | "/curator";
+
 export interface CommandDeps {
 	api: Api;
 	configRef: ConfigRef;
 	store: ConversationStore;
 	runtime: Runtime;
 	botUsername: string;
+	runOwned(command: OwnedCommand, conv: Conversation, text: string): Promise<unknown>;
 	memory?: CommandMemoryDeps;
 }
 
@@ -84,6 +87,14 @@ function reply(deps: CommandDeps, conv: Conversation, text: string): void {
 	});
 }
 
+function runOwned(deps: CommandDeps, conv: Conversation, command: OwnedCommand, text: string): boolean {
+	void deps.runOwned(command, conv, text).catch((err: unknown) => {
+		log.error(`${command} failed`, err, { conversation: conv.id });
+		reply(deps, conv, `command failed: ${err instanceof Error ? err.message : String(err)}`);
+	});
+	return true;
+}
+
 const forgetListingsByDb = new WeakMap<Database, ForgetListings>();
 function listingsFor(db: Database): ForgetListings {
 	let listings = forgetListingsByDb.get(db);
@@ -103,6 +114,15 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 	const { command: cmd, arg } = parsed;
 
 	switch (cmd) {
+		case "/skill":
+			return runOwned(deps, conv, "/skill", text);
+
+		case "/learn":
+			return runOwned(deps, conv, "/learn", text);
+
+		case "/curator":
+			return runOwned(deps, conv, "/curator", text);
+
 		case "/start": {
 			reply(
 				deps,

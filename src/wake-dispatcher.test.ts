@@ -9,6 +9,8 @@ import { foldSummary } from "./testkit/fake-summary.ts";
 import { describe, expect, spyOn, test as bunTest } from "bun:test";
 import { defineTool, type Tools } from "./tool.ts";
 import type { Message } from "./message.ts";
+import { appAddress } from "./conversation-address.ts";
+import { HANDOVER_WORK_PART } from "./handover-message.ts";
 import { z } from "zod";
 import { openStore } from "./conversation.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
@@ -1251,3 +1253,112 @@ describe(`wake dispatcher — ${engineName(make)}`, () => {
 	});
 });
 }
+
+describe("wake delivery edges", () => {
+	function edge(
+		opts: {
+			submit?: (trigger: Message) => boolean;
+			deferStart?: boolean;
+			now?: () => number;
+			wrapWakes?: (wakes: WakeStore) => WakeStore;
+		} = {},
+	) {
+		const store = openStore(tmpDb("goblin-wd-edge-"));
+		const conv = store.resolve(appAddress("wake-edge"), "/w");
+		const journal = openTurnJournal(store.db);
+		const wakes = opts.wrapWakes?.(openWakeStore(store.db)) ?? openWakeStore(store.db);
+		const marked: string[] = [];
+		const submitted: { conversationId: string; trigger: Message; markedFirst: boolean }[] = [];
+		const runtime = {
+			accepting: () => true,
+			isAdmitted: () => false,
+			markOutside: (conversationId: string) => marked.push(conversationId),
+			submitPersisted: (to: { id: string }, trigger: Message) => {
+				submitted.push({ conversationId: to.id, trigger, markedFirst: marked.includes(to.id) });
+				return opts.submit?.(trigger) ?? true;
+			},
+		} as unknown as Runtime;
+		const dispatcher = makeWakeDispatcher({
+			store,
+			wakes,
+			journal,
+			runtime,
+			sinkFor: () => new HeadlessSink(),
+			backoff: { baseMs: 1_000, capMs: 3_000 },
+			...(opts.now ? { now: opts.now } : {}),
+			...(opts.deferStart ? { deferStart: true } : {}),
+		});
+		const input = (sourceKey: string, conversationId = conv.id, kind = "poll", facts: unknown = {}) => ({
+			sourceKey,
+			conversationId,
+			kind,
+			text: sourceKey,
+			facts,
+			origin: "test",
+		});
+		return { store, conv, wakes, dispatcher, submitted, input };
+	}
+
+	bunTest("work recorded before boot finishes is delivered when the dispatcher starts, not before", () => {
+		const r = edge({ deferStart: true });
+		r.dispatcher.record(r.input("poll:1"));
+		expect(r.submitted).toEqual([]);
+		const stop = r.dispatcher.start();
+		expect(r.submitted).toHaveLength(1);
+		stop();
+		r.store.close();
+	});
+
+	bunTest("a wake marks its chat before the turn, and runs the trigger as history holds it", () => {
+		const r = edge();
+		r.dispatcher.record(r.input("poll:1"));
+		expect(r.submitted[0]!.markedFirst).toBe(true);
+		expect(r.submitted[0]!.trigger).toEqual(r.store.history(r.conv.id).at(-1)!);
+		r.store.close();
+	});
+
+	bunTest("one wake that cannot be appended does not hold back the others", () => {
+		let broken = 0;
+		const r = edge({
+			wrapWakes: (wakes) => ({
+				...wakes,
+				commit: (wakeId, append) => {
+					if (wakeId === broken) throw new Error("database is locked");
+					return wakes.commit(wakeId, append);
+				},
+			}),
+		});
+		const other = r.store.resolve(appAddress("wake-edge-2"), "/w");
+		broken = r.wakes.record(r.input("poll:1")).wakeId;
+		r.dispatcher.record(r.input("poll:2", other.id));
+		expect(r.submitted.map((s) => s.conversationId)).toEqual([other.id]);
+		r.store.close();
+	});
+
+	bunTest("a delivery that keeps failing waits longer each time, up to the cap", () => {
+		let clock = 1_000_000;
+		const r = edge({
+			now: () => clock,
+			submit: () => {
+				throw new Error("settings unreadable");
+			},
+		});
+		const { wakeId } = r.dispatcher.record(r.input("poll:1"));
+		const waits: number[] = [];
+		for (let attempt = 0; attempt < 4; attempt++) {
+			const next = Date.parse(r.wakes.get(wakeId)!.nextAttemptAt!);
+			waits.push(next - clock);
+			clock = next + 1;
+			r.dispatcher.pump();
+		}
+		expect(waits).toEqual([1_000, 2_000, 3_000, 3_000]);
+		r.store.close();
+	});
+
+	bunTest("a watch on handed-over work carries that work into the turn", () => {
+		const r = edge();
+		r.dispatcher.record(r.input("watch:1", r.conv.id, "watch", { handoverRoots: ["root-1"] }));
+		expect(r.submitted[0]!.trigger.parts).toContainEqual({ type: HANDOVER_WORK_PART, data: ["root-1"] });
+		r.store.close();
+	});
+});

@@ -241,7 +241,7 @@ export function FilesView({ token }: { token: string | null }) {
 
 	const needle = q.trim().toLowerCase();
 	const shown = att.files
-		.filter((f) => needle === "" || f.name.toLowerCase().includes(needle))
+		.filter((f) => needle === "" || shownName(f.name).toLowerCase().includes(needle))
 		.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 	return (
 		<div className="ops" ref={page}>

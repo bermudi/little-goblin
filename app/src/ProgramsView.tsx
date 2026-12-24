@@ -1,7 +1,7 @@
 // The Programs page (design/app.md → Non-chat page layout, #183): a summary
 // strip, pending approvals with their evidence open, programs as a table.
 // Opening a program replaces the list with its detail and a back link.
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { ChatName } from "./ChatName.tsx";
 import { Field, FieldLabel } from "@ui-sdk/react/field";
 import {
@@ -354,6 +354,20 @@ function ProgramDetail({
 	const [runMode, setRunMode] = useState(program.runMode);
 	const appTarget = program.target.startsWith("app/");
 	const confirm = useConfirm();
+	const opened = useRef(program);
+
+	const toggleEditor = () => {
+		if (!editing) {
+			opened.current = program;
+			setName(program.name);
+			setCharter(program.charter);
+			setCron(program.cron ?? "");
+			setMaxLateness(program.maxLatenessMinutes === null ? "" : String(program.maxLatenessMinutes));
+			setMailFilter(program.mailFilter ?? "");
+			setRunMode(program.runMode);
+		}
+		setEditing(!editing);
+	};
 
 	const run = async (action: () => Promise<AppProgramMutationResponse>) => {
 		setBusy(true);
@@ -379,16 +393,29 @@ function ProgramDetail({
 			setErr("max lateness must be a positive whole number of minutes");
 			return;
 		}
-		await run(() =>
-			updateProgram(token, program.id, {
-				name: name.trim(),
-				charter,
-				cron: cron.trim() === "" ? null : cron.trim(),
-				maxLatenessMinutes: parsed,
-				mailFilter: mailFilter.trim() === "" ? null : mailFilter.trim(),
-				...(appTarget ? { runMode } : {}),
-			}),
-		);
+		const from = opened.current;
+		const next = {
+			name: name.trim(),
+			charter,
+			cron: cron.trim() === "" ? null : cron.trim(),
+			maxLatenessMinutes: parsed,
+			mailFilter: mailFilter.trim() === "" ? null : mailFilter.trim(),
+		};
+		const patch = {
+			...(next.name === from.name ? {} : { name: next.name }),
+			...(next.charter === from.charter ? {} : { charter: next.charter }),
+			...(next.cron === from.cron ? {} : { cron: next.cron }),
+			...(next.maxLatenessMinutes === from.maxLatenessMinutes
+				? {}
+				: { maxLatenessMinutes: next.maxLatenessMinutes }),
+			...(next.mailFilter === from.mailFilter ? {} : { mailFilter: next.mailFilter }),
+			...(appTarget && runMode !== from.runMode ? { runMode } : {}),
+		};
+		await run(async () => {
+			const out = await updateProgram(token, program.id, patch);
+			if (out.status !== "error") opened.current = { ...opened.current, ...patch };
+			return out;
+		});
 	};
 
 	const remove = async () => {
@@ -458,7 +485,7 @@ function ProgramDetail({
 				>
 					{program.enabled ? "Disable" : "Enable"}
 				</button>
-				<button type="button" disabled={busy} onClick={() => setEditing((v) => !v)}>
+				<button type="button" disabled={busy} onClick={toggleEditor}>
 					{editing ? "Close editor" : "Edit"}
 				</button>
 				<button

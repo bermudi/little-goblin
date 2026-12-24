@@ -26,6 +26,7 @@ import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
 import { makeAsks } from "./asks.ts";
+import { openClaudeSessions } from "./claude-sessions.ts";
 import { openSources } from "./sources.ts";
 import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
@@ -3001,6 +3002,128 @@ describe("settings and rows the store keeps", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		expect(store.db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
 		expect(store.db.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()?.timeout).toBeGreaterThan(0);
+		store.close();
+	});
+});
+
+describe("what an edit and a delete must not leave behind", () => {
+	const user = (id: string, text: string): Message => ({ id, role: "user", parts: [{ type: "text", text }] });
+	const asst = (id: string, text: string): Message => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+	const TARGET = "a".repeat(64);
+	const session = (conversationId: string) => ({
+		conversationId,
+		modelRef: "claude/x",
+		sessionId: "s1",
+		headUuid: "u1",
+		seenSeq: 1,
+		replySeq: 2,
+	});
+	const retention = (conversationId: string) => ({
+		target: TARGET,
+		document: {
+			id: `exchange/${conversationId}/1/a1`,
+			conversationId,
+			sourceIds: ["q1", "a1"],
+			timestamp: "2026-12-01T10:00:00Z",
+			content: "Operator: hello\nGoblin: hi",
+		},
+	});
+
+	function exchange(store: ConversationStore, name: string) {
+		const conv = store.resolve(appAddress(name), "/w");
+		store.append(conv.id, [user("q1", "hello")]);
+		store.append(conv.id, [asst("a1", "hi")], { anchorSeq: 1, memory: retention(conv.id) });
+		return conv;
+	}
+
+	test("a chat kept out of memory sends nothing to it, even when the caller asks", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("private"), "/w");
+		store.setMeta(conv.id, { memoryExcluded: true });
+		store.append(conv.id, [user("q1", "hello")]);
+		store.append(conv.id, [asst("a1", "hi")], { anchorSeq: 1, memory: retention(conv.id) });
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(0);
+		store.close();
+	});
+
+	test("memory is queued only together with the reply it describes, in that chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("own"), "/w");
+		const other = store.resolve(appAddress("other"), "/w");
+		expect(() => store.append(conv.id, [user("q1", "hello")], { memory: retention(conv.id) })).toThrow(
+			/must accompany/,
+		);
+		expect(() => store.append(other.id, [asst("a1", "hi")], { memory: retention(conv.id) })).toThrow(
+			/must accompany/,
+		);
+		expect(store.history(conv.id)).toEqual([]);
+		expect(store.history(other.id)).toEqual([]);
+		store.close();
+	});
+
+	test("an edit takes back the queued memory and the native session of what it replaced", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "edited");
+		const sessions = openClaudeSessions(store.db);
+		sessions.put(session(conv.id));
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(1);
+		store.editUserMessage(conv.id, "q1", user("q1b", "hello again"));
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(0);
+		expect(sessions.get(conv.id, "claude/x")).toBeNull();
+		store.close();
+	});
+
+	test("a message edited in a chat kept out of memory stays out of it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "private-edit");
+		store.setMeta(conv.id, { memoryExcluded: true });
+		const edit = store.editUserMessage(conv.id, "q1", user("q1b", "a secret"));
+		expect([...store.memoryEligibility(conv.id).eligibleSeqs]).not.toContain(edit?.seq);
+		store.close();
+	});
+
+	test("an edited message carries when and where it was sent", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "stamped");
+		store.editUserMessage(conv.id, "q1", user("q1b", "hello again"));
+		expect(store.history(conv.id)[0]?.parts.map((part) => part.type)).toEqual(["text", "data-context"]);
+		store.close();
+	});
+
+	test("a handover card cannot be rewritten", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("handed"), "/w");
+		const card: Message = {
+			id: "h1",
+			role: "user",
+			parts: [{ type: "data-handover", data: { direction: "sent", from: "A", to: "B", request: "plan it" } }],
+		};
+		store.append(conv.id, [card]);
+		expect(store.editUserMessage(conv.id, "h1", user("h2", "something else"))).toBeNull();
+		expect(store.history(conv.id).map((message) => message.id)).toEqual(["h1"]);
+		store.close();
+	});
+
+	test("a question only the operator can close survives an edit of the chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "paused");
+		const asks = makeAsks(store.db, () => new Date("2030-01-01T00:00:00Z"));
+		asks.openRequired({ conversationId: conv.id, question: "Continue the handovers?" });
+		store.editUserMessage(conv.id, "q1", user("q1b", "hello again"));
+		expect(asks.listOpen(conv.id).map((ask) => ask.question)).toEqual(["Continue the handovers?"]);
+		store.close();
+	});
+
+	test("a deleted chat leaves no queued memory, no saved recall and no native session", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "gone");
+		const sessions = openClaudeSessions(store.db);
+		sessions.put(session(conv.id));
+		store.memoryContexts.save(conv.id, 1, "recalled", ["doc-1"]);
+		store.deleteConversation(conv.id);
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(0);
+		expect(store.memoryContexts.load(conv.id)).toEqual([]);
+		expect(sessions.get(conv.id, "claude/x")).toBeNull();
 		store.close();
 	});
 });

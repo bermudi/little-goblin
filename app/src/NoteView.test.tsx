@@ -548,6 +548,43 @@ describe("main branch regressions", () => {
 		expect(stored.body.trim()).toBe("milk and eggs");
 	});
 
+	test("Keep mine after your own restore keeps the title you saw", async () => {
+		const restoring = Promise.withResolvers<void>();
+		const served = globalThis.fetch;
+		const seen = stored.title;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url.endsWith("/versions/2/restore")) {
+					stored = { ...stored, title: "Old", body: "old body", rev: stored.rev + 1, stateRev: stored.stateRev + 1 };
+					const reply = jsonResponse(stored);
+					return restoring.promise.then(() => reply);
+				}
+				if (url.endsWith("/versions/2"))
+					return Promise.resolve(jsonResponse({ rev: 2, source: "app", title: "Old", body: "old body", conversation: null, at: "2026-11-07T16:04:34.783Z", bytes: 12 }));
+				if (url.endsWith("/versions"))
+					return Promise.resolve(jsonResponse({ versions: [{ rev: 2, source: "app", conversation: null, at: "2026-11-07T16:04:34.783Z", bytes: 12 }] }));
+				return served(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await mount(async () => {});
+		const press = async (name: string) => {
+			await click([...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith(name))!);
+			await settle();
+		};
+		await press("Versions");
+		await press("rev 2");
+		await press("Restore");
+		await editBody("milk and eggs");
+		restoring.resolve();
+		await settle();
+		expect(titleField().value).toBe(seen);
+		await keepMine();
+		expect(stored.title).toBe(seen);
+		expect(stored.body.trim()).toBe("milk and eggs");
+	});
+
 	const button = (label: string): HTMLButtonElement =>
 		[...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
 

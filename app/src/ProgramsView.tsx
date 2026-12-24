@@ -415,7 +415,7 @@ function ProgramDetail({
 		};
 		await run(async () => {
 			const out = await updateProgram(token, program.id, patch);
-			if (out.status !== "error") opened.current = { ...opened.current, ...patch };
+			if (out.status === "updated") opened.current = { ...opened.current, ...patch };
 			return out;
 		});
 	};

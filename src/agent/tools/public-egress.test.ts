@@ -453,3 +453,69 @@ describe("real pinned request (loopback only)", () => {
 		if (decoded.ok) expect(decoded.body).toEqual(payload);
 	});
 });
+
+describe("guardedGet refusals a caller depends on", () => {
+	const reachable: PublicEgressDeps = {
+		blockedHosts: [],
+		resolve: async () => [{ address: "93.184.216.34", family: 4 }],
+	};
+
+	test("a user name with no password is still a credential", () => {
+		expect(checkPublicUrl("https://admin@example.com/", []).ok).toBe(false);
+	});
+
+	test("an error page is a failure, not the page", async () => {
+		for (const status of [404, 500]) {
+			const result = await guardedGet("https://example.com/", {
+				...reachable,
+				request: async () => ({ ...okResponse("error page body"), status }),
+			});
+			expect(result).toMatchObject({ ok: false, kind: "http" });
+		}
+	});
+
+	test("the port and the query reach the hop", async () => {
+		const hops: PinnedHop[] = [];
+		const request = async (hop: PinnedHop) => {
+			hops.push(hop);
+			return okResponse();
+		};
+		await guardedGet("http://example.com/search?q=a%20b&n=2", { ...reachable, request });
+		await guardedGet("https://example.com/", { ...reachable, request });
+		expect(hops.map((hop) => [hop.port, hop.path])).toEqual([[80, "/search?q=a%20b&n=2"], [443, "/"]]);
+	});
+
+	test("an already cancelled lookup resolves no name", async () => {
+		let resolves = 0;
+		const result = await guardedGet(
+			"https://example.com/",
+			{ ...reachable, resolve: async () => { resolves++; return []; } },
+			AbortSignal.abort(),
+		);
+		expect(result).toMatchObject({ ok: false, kind: "cancelled" });
+		expect(resolves).toBe(0);
+	});
+
+	test("a name server that never answers times the lookup out", async () => {
+		const result = await guardedGet("https://example.com/", {
+			blockedHosts: [],
+			hopTimeoutMs: 20,
+			totalTimeoutMs: 20,
+			resolve: () => new Promise(() => {}),
+		});
+		expect(result).toMatchObject({ ok: false, kind: "timeout" });
+	});
+
+	test("the real request stops reading at the size cap", async () => {
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch: () => new Response("x".repeat(100_000)),
+		});
+		servers.push(server);
+		const url = new URL(`http://pinned.invalid:${server.port!}/`);
+		await expect(
+			pinnedRequest({ url, host: "pinned.invalid", address: "127.0.0.1", family: 4, port: server.port!, protocol: "http:", path: "/", maxBytes: 1000 }),
+		).rejects.toThrow("too large");
+	});
+});

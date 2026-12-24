@@ -329,7 +329,9 @@ export function pinnedRequest(hop: PinnedHop): Promise<HopResponse> {
 					const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
 					seen += buf.byteLength;
 					if (seen > maxBytes) {
-						req.destroy(new TooLargeError());
+						const tooLarge = new TooLargeError();
+						fail(tooLarge);
+						req.destroy(tooLarge);
 						return;
 					}
 					chunks.push(buf);

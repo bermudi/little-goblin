@@ -669,6 +669,8 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		});
 		await settle();
 		expect(container.querySelector('[role="alert"]')?.textContent).toBe(alert);
+		await chooseFromAddMenu("Take a photo");
+		expect(container.querySelector('[role="alert"]')).toBeNull();
 	});
 
 	test("a browser keeps its own file picker and adds no camera item", async () => {
@@ -1196,6 +1198,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 
 	const voiceRef = { path: "attachments/voice", mediaType: "audio/ogg", filename: "voice-note.ogg", size: 5 };
 	let stopped = 0;
+	let stopByItself = () => {};
 	const mountRecorder = async (grant: () => Promise<unknown> = async () => ({ getTracks: () => [{ stop: () => void stopped++ }] })) => {
 		stopped = 0;
 		class FakeMediaRecorder {
@@ -1208,6 +1211,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			state = "inactive";
 			start() {
 				this.state = "recording";
+				stopByItself = () => this.stop();
 			}
 			stop() {
 				this.state = "inactive";
@@ -1242,6 +1246,54 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => uploads[0]?.settle.ok(voiceRef));
 		expect(sent).toEqual([]);
 		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
+	});
+
+	const buttonNamed = (label: string) => [...container.querySelectorAll("button")].filter((button) => button.textContent === label);
+
+	test("a recording that the device stops by itself waits in the message box and is not sent", async () => {
+		await mountRecorder();
+		await press("Record a voice note");
+		await act(async () => stopByItself());
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		expect(sent).toEqual([]);
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
+	});
+
+	test("a cancelled recording is never uploaded", async () => {
+		await mountRecorder();
+		await press("Record a voice note");
+		await act(async () => buttonNamed("Cancel")[0]?.click());
+		expect(stopped).toBe(1);
+		expect(container.querySelector(".rec-dot")).toBeNull();
+		expect(uploads).toHaveLength(0);
+		expect(sent).toEqual([]);
+	});
+
+	test("a voice note finished while a reply is running waits in the message box", async () => {
+		await mountRecorder();
+		await act(async () => root?.render(<ComposerHarness busy onSend={(parts) => { sent.push(parts); }} />));
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		expect(sent).toEqual([]);
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
+	});
+
+	test("every voice note that failed to upload stays in its own chat until it is discarded", async () => {
+		await mountRecorder();
+		for (const attempt of [0, 1]) {
+			await press("Record a voice note");
+			await press("Stop and send");
+			await act(async () => uploads[attempt]?.settle.fail());
+		}
+		expect(buttonNamed("Try again")).toHaveLength(2);
+		await act(async () => root?.render(<ComposerHarness draftScope="other-chat" onSend={() => {}} />));
+		expect(buttonNamed("Try again")).toHaveLength(0);
+		await act(async () => root?.render(<ComposerHarness onSend={() => {}} />));
+		await act(async () => buttonNamed("Discard")[0]?.click());
+		expect(buttonNamed("Try again")).toHaveLength(1);
+		await act(async () => buttonNamed("Discard")[0]?.click());
+		expect(buttonNamed("Try again")).toHaveLength(0);
 	});
 
 	test("a microphone granted after the app was left does not start recording", async () => {

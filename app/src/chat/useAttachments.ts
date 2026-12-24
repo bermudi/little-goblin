@@ -35,7 +35,7 @@ export function useAttachments({
 	const [recording, setRecording] = useState(false);
 	const [recSec, setRecSec] = useState(0);
 	const recorder = useRef<MediaRecorder | null>(null);
-	const recEnd = useRef<"send" | "keep" | "discard">("send");
+	const recEnd = useRef<"send" | "keep" | "discard">("keep");
 	const scopeRef = useRef(scope);
 	scopeRef.current = scope;
 	useEffect(() => {
@@ -131,7 +131,7 @@ export function useAttachments({
 				}
 				release();
 			};
-			recEnd.current = "send";
+			recEnd.current = "keep";
 			recStart.current = Date.now();
 			setRecSec(0);
 			r.start(250);

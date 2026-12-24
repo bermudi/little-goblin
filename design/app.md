@@ -631,8 +631,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   fresh id and draws as a plain system message; either way exactly one
   record shows, immediately and after reload. The record draws as the
   reply the operator watched, marked Stopped / Failed / Interrupted, with
-  the model-facing text in a closed fold and no actions; a tool part
-  with no result reads "no result recorded", never a running shimmer.
+  the model-facing text in a closed fold; a tool part with no result
+  reads "no result recorded", never a running shimmer. Its one action is
+  Retry, below (Editing a prompt & branching).
   Stop answers after the turn settled (`settled` in the response, false
   only past the 5 s bound) and the client refreshes then.
 - **Conversation subscription (#678 PR1/PR2).** The `/events` subscription
@@ -923,6 +924,14 @@ box cannot show ride into the replacement unchanged.
 
 Retry is an edit with the same text: the same rewind, so the reply it
 replaces is deleted, not kept above the new one (operator, 2026-11-21).
+
+**Retry sits on what the newest message got (ruling 2026-12-24).** That
+is its reply, or the Stopped, Failed or Interrupted record of a turn that
+ended without one, because Retry always runs the newest message again. The
+record's button is always shown, not only on hover: it is the way on from a
+dead end. An older answer above such a record has no Retry: there it read
+as "redo this answer", and it did not. A message with neither a reply nor a
+record has no Retry; Edit, then **Save and resend**, does the same.
 
 After a Retry or Edit commits its rewind, the conversation event stream
 sends `rewound` with the cut message id and its replacement id. Other open

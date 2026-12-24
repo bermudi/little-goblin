@@ -1443,11 +1443,16 @@ function Chat({
     () => displayed.filter((m) => !placedMedia.hidden.has(m)),
     [displayed, placedMedia],
   );
-  // The retry affordance belongs to the newest answer — anything older
-  // gets copy/read only.
   const lastAssistantId = messages.findLast(
     (m) => m.role === "assistant" && !placedMedia.hidden.has(m),
   )?.id;
+  const newest = displayed.findLast(
+    (m) => m.role === "user" || (m.role === "assistant" ? !placedMedia.hidden.has(m) : unlandedMeta(m) !== null),
+  );
+  const retryId = busy || newest === undefined || newest.role === "user" ||
+    isHandoverCard(displayed.findLast((m) => m.role === "user")?.parts ?? [])
+    ? undefined
+    : newest.id;
   const liveReplyId = busy && replyStarted(displayed, turn.settledTailId ?? undefined)
     ? lastAssistantId
     : undefined;
@@ -1485,6 +1490,19 @@ function Chat({
     marksByIndex.set(mark.afterIndex, list);
   }
   const liveMark = viewMarks[viewMarks.length - 1];
+
+  const retry = () => {
+    setLiveCtx(null);
+    setSendFailure(null);
+    const lastUser = messages.findLast((item) => item.role === "user");
+    if (lastUser === undefined) return;
+    follow.followReply(lastUser.id);
+    setMessages(messages.slice(0, messages.indexOf(lastUser) + 1));
+    void trackSend(postChat({ retry: true })).catch((err: unknown) => {
+      refreshTranscript();
+      setSendFailure(sendFailureText(err, "retry failed"));
+    });
+  };
 
   const beginEdit = (m: UIMessage) => {
     if (busy) return;
@@ -1762,6 +1780,13 @@ function Chat({
                   // reply: the streamed reply renders as the card the
                   // operator watched, the model-facing text stays a
                   // foldable note, and there is nothing to act on.
+                  const retryRow = m.id === retryId && (
+                    <div className="msg-actions record-actions">
+                      <button type="button" onClick={retry} aria-label="Retry">
+                        ↻ Retry
+                      </button>
+                    </div>
+                  );
                   const label =
                     unlanded.kind === "aborted"
                       ? "Stopped"
@@ -1812,10 +1837,16 @@ function Chat({
                           )}
                         </div>
                         {note}
+                        {retryRow}
                       </div>
                     );
                   } else {
-                    el = <div className="msg system">{note}</div>;
+                    el = (
+                      <div className="msg system">
+                        {note}
+                        {retryRow}
+                      </div>
+                    );
                   }
                 }
               } else {
@@ -1857,22 +1888,8 @@ function Chat({
                     />
                     <ActionBar
                       message={m}
-                      isLastAssistant={m.id === lastAssistantId &&
-                        !isHandoverCard(displayed.findLast((message) => message.role === "user")?.parts ?? [])}
                       busy={busy}
-                      onRetry={() => {
-                        setLiveCtx(null);
-                        setSendFailure(null);
-                        const lastUserIndex = messages.map((item) => item.role).lastIndexOf("user");
-                        if (lastUserIndex < 0) return;
-                        // oxlint-disable-next-line typescript/no-non-null-assertion -- lastUserIndex is a found index (checked >= 0 just above), so it is in bounds
-                        follow.followReply(messages[lastUserIndex]!.id);
-                        setMessages(messages.slice(0, lastUserIndex + 1));
-                        void trackSend(postChat({ retry: true })).catch((err: unknown) => {
-                          refreshTranscript();
-                          setSendFailure(sendFailureText(err, "retry failed"));
-                        });
-                      }}
+                      onRetry={m.id === retryId ? retry : null}
                       token={token}
                       rateable={rateableIds.has(m.id)}
                       rating={ratings[m.id]?.rating ?? null}

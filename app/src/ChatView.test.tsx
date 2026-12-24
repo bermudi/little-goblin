@@ -5808,6 +5808,58 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).toContain("old answer");
   });
 
+  const record = (kind: "aborted" | "failed", reply: UIMessage["parts"] | null): UIMessage => ({
+    id: "r2",
+    role: "system",
+    parts: [{ type: "text", text: "The previous turn did not finish." }],
+    metadata: {
+      unlanded: {
+        kind,
+        ...(kind === "failed" ? { failure: "The provider is overloaded." } : {}),
+        runId: "run-2",
+        ...(reply === null ? {} : { reply }),
+      },
+    },
+  });
+  const retries = () => [...dom.container.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]')];
+  const asked = [userMsg("u1", "ask"), assistantMsg("a1", "old answer"), userMsg("u2", "newer ask")];
+
+  for (const [name, kind, reply] of [
+    ["a stopped turn", "aborted", [{ type: "text", text: "half a reply" }]],
+    ["a turn stopped before any words", "aborted", null],
+    ["a failed turn", "failed", null],
+  ] as const)
+    test(`Retry sits on the record of ${name}, not under the older answer`, async () => {
+      let posted = "";
+      serveChat([...asked, record(kind, reply === null ? null : [...reply])], () => {
+        posted = "retry";
+        return jsonResponse({ submitted: true }, 202);
+      });
+      await mountChat();
+      expect(retries()).toHaveLength(1);
+      const holder = retries()[0]!.closest(".msg")!;
+      expect(holder.textContent).toContain(
+        kind === "failed" ? "The provider is overloaded." : reply === null ? "Turn stopped — record" : "Stopped",
+      );
+      expect(holder.textContent).not.toContain("old answer");
+      await act(async () => retries()[0]!.click());
+      await settle(() => posted === "retry");
+    });
+
+  test("an answer after a stopped turn takes Retry back", async () => {
+    serveChat([...asked, record("aborted", null), assistantMsg("a2", "newest answer")]);
+    await mountChat();
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]!.closest(".msg")!.textContent).toContain("newest answer");
+  });
+
+  test("an unanswered message puts no Retry under the older answer", async () => {
+    serveChat(asked);
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("newer ask") === true);
+    expect(retries()).toHaveLength(0);
+  });
+
   test("sending from the box asks for notification permission once it is still undecided", async () => {
     let asked = 0;
     const before = Object.getOwnPropertyDescriptor(globalThis, "Notification");

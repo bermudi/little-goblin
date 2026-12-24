@@ -1938,6 +1938,9 @@ h6.md-h {
 .msg-actions:has(.msg-err) {
 	opacity: 1;
 }
+.msg-actions.record-actions {
+	opacity: 1;
+}
 .msg-actions button {
 	font-size: 11px;
 	white-space: nowrap;

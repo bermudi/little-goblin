@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fakeMailboxAddress, fixtureCa, fixturePassword, fixturePorts, fixturePortsSchema, makeFakeMailbox, prepareFakeMailbox } from "../.agents/skills/verify-goblin/scripts/fake-mailbox.ts";
 import type { MailboxConfig } from "./config-schema.ts";
+import { inboxIdentity, matchesMailboxFilter, senderIdentity } from "./mailbox.ts";
 import { makeImapMailbox } from "./mailbox-imap.ts";
 import { makeSmtpMailbox } from "./mailbox-smtp.ts";
 import { tmpDir, waitUntil } from "./testkit.ts";
@@ -218,3 +219,18 @@ test("a mail with no envelope does not block the headers of the mail around it",
 		inbox.close();
 	`);
 }));
+
+test("a changed server or password record is a different sender or inbox, and filters ignore case", () => {
+	const base = {
+		address: "goblin@example.test", login: "goblin", passwordAuth: "mailbox",
+		imap: { host: "IMAP.example.test", port: 993, security: "tls" as const },
+		smtp: { host: "smtp.example.test", port: 465, security: "tls" as const },
+	};
+	expect(senderIdentity({ ...base, smtp: { ...base.smtp, host: "smtp.other.test" } })).not.toBe(senderIdentity(base));
+	expect(senderIdentity({ ...base, passwordAuth: "other" })).not.toBe(senderIdentity(base));
+	expect(inboxIdentity({ ...base, imap: { ...base.imap, host: "imap.other.test" } })).not.toBe(inboxIdentity(base));
+	expect(inboxIdentity({ ...base, imap: { ...base.imap, host: "imap.example.test" } })).toBe(inboxIdentity(base));
+	const headers = { uid: 1, identity: "", arrivedAt: "", from: "Ana <ana@example.test>", to: "", cc: "", subject: "Your Report", date: "" };
+	expect(matchesMailboxFilter({ from: "ANA@", subject: "report" }, headers)).toBe(true);
+	expect(matchesMailboxFilter({ from: "ben@" }, headers)).toBe(false);
+});

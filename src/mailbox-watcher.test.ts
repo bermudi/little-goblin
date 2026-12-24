@@ -34,6 +34,8 @@ function fixture(
 	let configured = true;
 	let holdCatchUp: (() => Promise<void>) | undefined;
 	let holdWatchScan: (() => Promise<void>) | undefined;
+	let listingForWatch: (() => void) | undefined;
+	let reportsUidNext = true;
 	const scans: number[] = [];
 	const notices: string[] = [];
 	let reader: MailboxReader = {
@@ -63,12 +65,13 @@ function fixture(
 			const generation = messages;
 			const inbox: Inbox = {
 				validity,
-				uidNext: Math.max(0, ...generation.map((item) => item.uid)) + 1,
+				uidNext: reportsUidNext ? Math.max(0, ...generation.map((item) => item.uid)) + 1 : null,
 				closed,
 				close() { resolve(); if (active === connection) active = null; },
 				async uids({ after = 0 }) {
 					scans.push(after);
 					if (arrival !== undefined) await holdWatchScan?.();
+					else listingForWatch?.();
 					return generation.filter((m) => m.uid > after).map((m) => m.uid);
 				},
 				async headers(uids) {
@@ -126,6 +129,9 @@ function fixture(
 		},
 		changeAccount() { reader = { ...reader, address: "replacement@example.test", id: mailboxHash("replacement") }; },
 		disable() { configured = false; },
+		reader: () => reader,
+		onWatchListing(run: () => void) { listingForWatch = run; },
+		omitUidNext() { reportsUidNext = false; },
 		holdCatchUp(hold: () => Promise<void>) { holdCatchUp = hold; },
 		holdWatchScan(hold: () => Promise<void>) { holdWatchScan = hold; },
 		advance(elapsedMs: number) { now += elapsedMs; },
@@ -475,6 +481,112 @@ test("cancelling a watch during scoring wins over the pending wake", async () =>
 		resume.reject(new System1Error("transport"));
 		await waitUntil(() => f.seen().cursor()?.uid === 1, "mail handled");
 		expect(f.wakes.pending()).toEqual([]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("mail that lands while a new watch is catching up still wakes that watch", async () => {
+	const f = fixture();
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.scans.length > 0, "initial scan");
+		f.onWatchListing(() => f.add(1, "report", "lands during catch-up", true));
+		expect(await f.register(owner, "report")).toMatchObject({ state: "active" });
+		await waitUntil(() => f.wakes.pending().length === 1, "the late mail wakes the new watch");
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("an inbox that cannot say where new mail starts gets no watch", async () => {
+	const f = fixture();
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.scans.length > 0, "initial scan");
+		f.omitUidNext();
+		expect(await f.register(owner, "report")).toMatchObject({ error: expect.stringContaining("retry") });
+		expect(f.watches.active()).toEqual([]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a watch keeps its handover, and a watch with no saved position fires only for later mail", async () => {
+	const f = fixture();
+	const legacy = f.watch("report");
+	const owner = f.start();
+	try {
+		f.add(1, "report", "from before the watch", true, "2026-12-09T00:00:00.000Z");
+		await waitUntil(() => f.seen().cursor()?.uid === 1, "old mail scanned");
+		expect(f.watches.get(legacy)?.state).toBe("active");
+		f.add(2, "report", "after the watch");
+		await waitUntil(() => f.watches.get(legacy)?.state === "fired", "later mail fires");
+		const { conversationId } = f.watches.get(legacy)!;
+		await owner.addWatch(f.reader(), { conversationId, filter: {}, reason: "report back", handoverRoots: ["watch:1"] });
+		expect(f.store.db.query("SELECT handover_roots_json AS roots FROM mailbox_watches WHERE state = 'active'").all()).toEqual([{ roots: '["watch:1"]' }]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("mail scored while the account changes wakes nothing", async () => {
+	const entered = Promise.withResolvers<void>();
+	const resume = Promise.withResolvers<never>();
+	const f = fixture(60_000, { decide() { entered.resolve(); return resume.promise; } });
+	f.watch("report");
+	const owner = f.start();
+	try {
+		f.add(1, "report", "race");
+		await entered.promise;
+		f.changeAccount();
+		owner.refresh();
+		resume.reject(new System1Error("transport"));
+		await waitUntil(() => f.notices.length === 1, "old watches cancelled");
+		expect(f.wakes.pending()).toEqual([]);
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a long outage keeps retrying at a bounded pace, and the next account gets its own notice", async () => {
+	const f = fixture(60_000, undefined, 20);
+	f.online(false);
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.attempts() >= 25, "steady reconnect attempts", 2_000);
+		expect(f.notices).toHaveLength(1);
+		f.changeAccount();
+		owner.refresh();
+		await waitUntil(() => f.notices.length === 2, "notice for the new account", 2_000);
+		expect(f.notices[1]).toContain("replacement@example.test");
+	} finally {
+		await owner.stop();
+		f.store.close();
+	}
+});
+
+test("a settings reload keeps the connection, and stopping abandons a watch that is still connecting", async () => {
+	const f = fixture();
+	const owner = f.start();
+	try {
+		await waitUntil(() => f.scans.length > 0, "initial scan");
+		const connected = f.attempts();
+		owner.refresh();
+		f.add(1, "report", "after reload");
+		await waitUntil(() => f.seen().cursor()?.uid === 1, "mail scanned");
+		expect(f.attempts()).toBe(connected);
+		const hang = f.hangOpen();
+		const registration = f.register(owner, "report");
+		await hang.started;
+		await owner.stop();
+		expect(await registration).toEqual({ error: "mailbox watch was cancelled or the account changed" });
+		expect(f.watches.active()).toEqual([]);
 	} finally {
 		await owner.stop();
 		f.store.close();

@@ -1099,3 +1099,61 @@ describe("mail outage notice routing", () => {
 		]);
 	});
 });
+
+describe("mail outage notices", () => {
+	test("a notice that did not arrive is sent again, and a long error is cut short", async () => {
+		const h = harness();
+		const p = mailProgram(h);
+		h.programs.setMailHistory(p.id, "100", 0);
+		h.historyImpl = async () => { throw new Error("x".repeat(400)); };
+		const sent: string[] = [];
+		let delivers = false;
+		const w = startMailWatcher({
+			programs: h.programs,
+			reader: () => h.reader,
+			fire: async () => {},
+			notify: async (_program, text) => {
+				if (!delivers) throw new Error("chat unreachable");
+				sent.push(text);
+			},
+			now: () => NOW,
+		}, 60_000);
+		watchers.push(w);
+		await w.tick();
+		delivers = true;
+		await w.tick();
+		await w.tick();
+		expect(sent).toHaveLength(1);
+		expect(sent[0]).toContain(`(${"x".repeat(150)})`);
+	});
+
+	test("a failure after a good first baseline is told again", async () => {
+		const h = harness();
+		mailProgram(h);
+		let broken = true;
+		h.reader!.profileHistoryId = async () => {
+			if (broken) throw new Error("gmail: HTTP 500");
+			return "100";
+		};
+		h.historyImpl = async () => { throw new Error("gmail: HTTP 500"); };
+		const w = start(h);
+		await w.tick();
+		broken = false;
+		await w.tick();
+		await w.tick();
+		expect(h.notices).toHaveLength(2);
+	});
+
+	test("a program deleted while its mail is being read raises no outage notice", async () => {
+		const h = harness();
+		const p = mailProgram(h);
+		h.programs.setMailHistory(p.id, "100", 0);
+		h.pollImpl = async () => {
+			h.programs.remove(p.id);
+			return { hits: [hit("m1")], historyId: "120" };
+		};
+		await start(h).tick();
+		expect(h.notices).toEqual([]);
+		expect(h.fired).toEqual([]);
+	});
+});

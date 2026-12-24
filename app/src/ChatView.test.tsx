@@ -4827,6 +4827,47 @@ describe("ChatView edit and branch", () => {
     });
   };
 
+  test("a file dropped on a message being edited joins that edit, and one dropped elsewhere the new message", async () => {
+    let uploads = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [userMsg("u-drop", "first ask")], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/attachments") {
+          uploads += 1;
+          return jsonResponse({ ref: { path: `attachments/${uploads}.pdf`, mediaType: "application/pdf", filename: `drop-${uploads}.pdf`, size: 3 } });
+        }
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!.click());
+    const drop = async (target: Element) => {
+      const event = new dom.win.Event("drop", { bubbles: true, cancelable: true }) as unknown as Event;
+      Object.defineProperty(event, "dataTransfer", {
+        value: { types: ["Files"], files: [new File(["abc"], "drop.pdf", { type: "application/pdf" })] },
+      });
+      await act(async () => {
+        target.dispatchEvent(event);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    const chips = (label: string) => [...dom.container.querySelectorAll(`.message-box[aria-label="${label}"] .goblin-chip-name`)].map((el) => el.textContent);
+    await drop(dom.container.querySelector(".msg-edit")!);
+    expect(uploads).toBe(1);
+    expect(chips("Edit message")).toEqual(["drop-1.pdf"]);
+    expect(chips("Message draft")).toEqual([]);
+    await drop(dom.container.querySelector("form.composer")!);
+    expect(uploads).toBe(2);
+    expect(chips("Edit message")).toEqual(["drop-1.pdf"]);
+    expect(chips("Message draft")).toEqual(["drop-2.pdf"]);
+  });
+
   test("leaving an edit puts focus back on that message's Edit button", async () => {
     const original = userMsg("u-focus", "first ask");
     globalThis.fetch = Object.assign(

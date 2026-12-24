@@ -171,3 +171,38 @@ test("a queued message withdrawn before its turn tells the open app to reload", 
 		store.close();
 	}
 });
+
+test("a reply to a message sent while memory was off stays out of memory across an overflow", async () => {
+	const { store, conv } = open();
+	const script = sdkScript();
+	const runtime = new Runtime({
+		store,
+		engines: script.engines,
+		buildStep: () => script.step(),
+		compaction: {
+			...seam,
+			summarize: async (_conv, _system, prompt) => {
+				store.setMeta(conv.id, { memoryExcluded: false });
+				return foldSummary("the folded era", prompt);
+			},
+		},
+	});
+	runtime.mount({ makeTools: () => ({}) });
+	seed(store, conv.id);
+	store.setMeta(conv.id, { memoryExcluded: true });
+	script.script(
+		{
+			kind: "fail",
+			parts: [],
+			error: { status: 400, message: "This model's maximum context length is 1000 tokens. However, your messages resulted in 1300 tokens." },
+		},
+		{ kind: "reply", parts: [{ type: "text", text: "the answer" }] },
+	);
+	expect((await say(runtime, store.get(conv.id)!, store, "keep this to yourself")).kind).toBe("completed");
+	expect(store.get(conv.id)!.memoryExcluded).toBe(false);
+	const reply = store.historyDetail(conv.id).at(-1)!;
+	expect(reply.message.role).toBe("assistant");
+	expect(store.memoryEligibility(conv.id).eligibleSeqs.has(reply.seq)).toBe(false);
+	await runtime.shutdown();
+	store.close();
+});

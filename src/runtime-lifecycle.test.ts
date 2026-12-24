@@ -6,6 +6,7 @@ import type { Message } from "./message.ts";
 import { Reviewer } from "./reviewer.ts";
 import { type ConversationEvent } from "./runtime-lanes.ts";
 import { Runtime, type RuntimeDeps, userMessage } from "./runtime.ts";
+import { foldSummary } from "./testkit/fake-summary.ts";
 import { deferred, RecordingSink, sleep, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
 import type { ScriptedModel } from "./testkit/turn-script.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
@@ -399,5 +400,95 @@ describe("a message steered into a running turn", () => {
 			await runtime.shutdown();
 			store.close();
 		}
+	});
+});
+
+describe("a reply that was cut off", () => {
+	function journaled(deps: Partial<RuntimeDeps> = {}) {
+		useHome("goblin-runtime-lifecycle-");
+		const store = openStore(tmpDb("goblin-runtime-lifecycle-"));
+		const conv = store.resolve(appAddress("cut-off"), "/w");
+		const script = sdkScript();
+		const journal = openTurnJournal(store.db);
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			buildStep: () => script.step(),
+			turnJournal: journal,
+			...deps,
+		});
+		runtime.mount({ makeTools: () => ({}) });
+		const status = () =>
+			store.db.query<{ status: string }, []>("SELECT status FROM turn_runs").all().map((row) => row.status);
+		const recorded = () =>
+			store
+				.history(conv.id)
+				.filter((message) => message.role === "system")
+				.flatMap((message) => message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])))
+				.join("\n");
+		return { store, conv, script, runtime, status, recorded };
+	}
+
+	test("by a restart is left for the next start to report", async () => {
+		const r = journaled();
+		const model = hold(r.script, "half");
+		r.runtime.submit(r.conv, say("work"), new RecordingSink());
+		await model.entered;
+		const down = r.runtime.shutdown();
+		model.release();
+		await down;
+		expect(r.status()).toEqual(["running"]);
+		expect(r.recorded()).toBe("");
+		r.store.close();
+	});
+
+	test("by Stop is recorded as stopped, not as a restart", async () => {
+		const r = journaled();
+		const model = hold(r.script, "half");
+		r.runtime.submit(r.conv, say("work"), new RecordingSink());
+		await model.entered;
+		const stopped = r.runtime.stop(r.conv.id);
+		model.release();
+		await stopped.active;
+		await waitUntil(() => !r.runtime.busy(r.conv.id), "lane drains");
+		expect(r.status()).toEqual(["fenced"]);
+		expect(r.recorded()).toContain("was stopped");
+		expect(r.recorded()).not.toContain("shutting down");
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
+	test("by a restart during a fold is left for the next start to report", async () => {
+		const folding = deferred<void>();
+		const fold = deferred<void>();
+		const r = journaled({
+			compaction: {
+				modelRef: () => "m",
+				contextWindow: () => 1000,
+				summarize: async (_conv, _system, prompt) => {
+					folding.resolve();
+					await fold.promise;
+					return foldSummary("older talk", prompt);
+				},
+			},
+		});
+		for (let i = 0; i < 3; i++) {
+			r.store.append(r.conv.id, [say(`older question ${i} ${"x".repeat(2_000)}`)]);
+			r.store.append(r.conv.id, [
+				{ id: `old-${i}`, role: "assistant", parts: [{ type: "text", text: "y".repeat(2_000) }] },
+			]);
+		}
+		r.script.script({
+			kind: "fail",
+			parts: [],
+			error: { status: 400, message: "This model's maximum context length is 1000 tokens. However, your messages resulted in 1300 tokens." },
+		});
+		r.runtime.submit(r.conv, say("work"), new RecordingSink());
+		await folding.promise;
+		const down = r.runtime.shutdown();
+		fold.resolve();
+		await down;
+		expect(r.status()).toEqual(["running"]);
+		r.store.close();
 	});
 });

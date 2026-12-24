@@ -606,3 +606,128 @@ describe("codexSessionId", () => {
 		);
 	});
 });
+
+describe("codexModel — replay state belongs to one model and one account", () => {
+	const answered = (path: string, modelId: string) => {
+		const backend = fakeBackend([
+			() => sse([created, ...reasoningItem("rs_1", "thinking", "CIPHER-OWNED", 0), ...textItem("msg_1", "a", 1), completed()]),
+			() => sse([created, ...textItem("msg_2", "b"), completed()]),
+		]);
+		return { backend, model: codexModel(modelId, path, backend.fetch, {}) };
+	};
+	test("neither another account nor another model is sent the cipher", async () => {
+		const path = authFile();
+		const first = answered(path, "gpt-6-luna");
+		const turn = await generateText({ model: first.model, prompt: "go", maxRetries: 0 });
+		for (const [account, modelId] of [["acct-2", "gpt-6-luna"], ["acct-1", "gpt-6.1-terra"]] as const) {
+			writeFileSync(path, JSON.stringify({ tokens: { access_token: ACCESS, account_id: account } }));
+			const backend = fakeBackend([() => sse([created, ...textItem("msg_3", "c"), completed()])]);
+			await generateText({
+				model: codexModel(modelId, path, backend.fetch, {}),
+				messages: [{ role: "user", content: "go" }, ...turn.response.messages, { role: "user", content: "more" }],
+				maxRetries: 0,
+			});
+			expect(JSON.stringify(backend.sent[0]!.body), modelId).not.toContain("CIPHER-OWNED");
+		}
+	});
+
+	test("a reply that was only unusable reasoning leaves no empty assistant item", async () => {
+		const backend = fakeBackend([() => sse([created, ...textItem("msg_1", "ok"), completed()])]);
+		const { stream } = await codexModel("gpt-6-luna", authFile(), backend.fetch, {}).doStream({
+			prompt: [
+				{ role: "user", content: [{ type: "text", text: "q" }] },
+				{ role: "assistant", content: [{ type: "reasoning", text: "old thought" }] },
+				{ role: "user", content: [{ type: "text", text: "again" }] },
+			],
+		});
+		await drain(stream);
+		expect(inputOf(backend.sent[0]!).map((item) => item.role)).toEqual(["user", "user"]);
+	});
+
+	test("a summary part without its own cipher replays with its sibling", async () => {
+		const backend = fakeBackend([
+			() => sse([created, ...reasoningItem("rs_1", "x", "C", 0), completed()]),
+			() => sse([created, ...textItem("msg_2", "ok"), completed()]),
+		]);
+		const path = authFile();
+		const first = await codexModel("gpt-6-luna", path, backend.fetch, {}).doStream({ prompt: userPrompt("hi") });
+		const meta = (await drain(first.stream)).find((part) => part.type === "reasoning-end")?.providerMetadata?.codex;
+		const replayScope = (meta as { replayScope: string }).replayScope;
+		const second = await codexModel("gpt-6-luna", path, backend.fetch, {}).doStream({
+			prompt: [
+				{
+					role: "assistant",
+					content: [
+						{ type: "reasoning", text: "first summary", providerOptions: { codex: { itemId: "rs_1", replayScope } } },
+						{ type: "reasoning", text: "second summary", providerOptions: { codex: { itemId: "rs_1", replayScope, reasoningEncryptedContent: "C" } } },
+					],
+				},
+				{ role: "user", content: [{ type: "text", text: "more" }] },
+			],
+		});
+		await drain(second.stream);
+		const wire = JSON.stringify(backend.sent[1]!.body);
+		expect(wire).toContain("first summary");
+		expect(wire).toContain("second summary");
+	});
+
+	test("an unfinished reasoning item is stored without a null cipher", async () => {
+		const backend = fakeBackend([() => sse([created, ...reasoningItem("rs_1", "hmm", "C", 0), completed()])]);
+		const { stream } = await codexModel("gpt-6-luna", authFile(), backend.fetch, {}).doStream({ prompt: userPrompt("hi") });
+		const start = (await drain(stream)).find((part) => part.type === "reasoning-start");
+		expect(start?.providerMetadata?.codex).not.toHaveProperty("reasoningEncryptedContent");
+	});
+});
+
+describe("codexModel — edges of one request", () => {
+	test("the first non-empty turn state is the one echoed for the whole turn", async () => {
+		const backend = fakeBackend([
+			() => sse([created, ...textItem("m1", "a"), completed()], { "x-codex-turn-state": "" }),
+			() => sse([created, ...textItem("m2", "b"), completed()], { "x-codex-turn-state": "ts-second" }),
+			() => sse([created, ...textItem("m3", "c"), completed()], { "x-codex-turn-state": "ts-third" }),
+			() => sse([created, ...textItem("m4", "d"), completed()]),
+		]);
+		const model = codexModel("gpt-6-luna", authFile(), backend.fetch, {});
+		for (const prompt of ["1", "2", "3", "4"]) await generateText({ model, prompt, maxRetries: 0 });
+		expect(backend.sent.map((s) => s.headers.get("x-codex-turn-state"))).toEqual([null, null, "ts-second", "ts-second"]);
+	});
+
+	test("several system blocks stay separated in the instructions", async () => {
+		const backend = fakeBackend([() => sse([created, ...textItem("m1", "a"), completed()])]);
+		const { stream } = await codexModel("gpt-6-luna", authFile(), backend.fetch, {}).doStream({
+			prompt: [{ role: "system", content: "one" }, { role: "system", content: "two" }, ...userPrompt("q")],
+		});
+		await drain(stream);
+		expect(backend.sent[0]!.body.instructions).toBe("one\n\ntwo");
+	});
+
+	test("the tools marker is only honoured in system items, and a broken one fails loud", () => {
+		const user = JSON.stringify({ input: [{ role: "user", content: `${ADDITIONAL_TOOLS_PREFIX}[]` }] });
+		expect(rewriteAdditionalToolsRequestBody(user)).toBe(user);
+		const broken = JSON.stringify({ input: [{ role: "system", content: `${ADDITIONAL_TOOLS_PREFIX}not json` }] });
+		expect(() => rewriteAdditionalToolsRequestBody(broken)).toThrow("invalid additional-tools marker");
+	});
+
+	test("generate fails on an error event and keeps cipher-only reasoning", async () => {
+		const failing = fakeBackend([
+			() => sse([created, ...textItem("msg_0", "half"), { type: "error", sequence_number: 9, code: "server_error", message: "backend fell over" }]),
+		]);
+		await expect(
+			generateText({ model: codexModel("gpt-6-luna", authFile(), failing.fetch, {}), prompt: "q", maxRetries: 0 }),
+		).rejects.toThrow();
+		const silent = fakeBackend([
+			() =>
+				sse([
+					created,
+					{ type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: "rs_9", encrypted_content: null } },
+					{ type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: "rs_9", encrypted_content: "ONLY-CIPHER" } },
+					...textItem("msg_1", "answer", 1),
+					completed(),
+				]),
+		]);
+		const result = await generateText({ model: codexModel("gpt-6-luna", authFile(), silent.fetch, {}), prompt: "q", maxRetries: 0 });
+		expect(result.content.find((c) => c.type === "reasoning")?.providerMetadata?.codex).toMatchObject({
+			reasoningEncryptedContent: "ONLY-CIPHER",
+		});
+	});
+});

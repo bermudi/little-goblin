@@ -6,6 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { createHash } from "node:crypto";
 import { Database } from "bun:sqlite";
 import type { LanguageModelV4, LanguageModelV4StreamPart } from "@ai-sdk/provider";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
@@ -21,6 +22,7 @@ import {
 	cacheRouteFor,
 	callHashes,
 	carriesMedia,
+	hashCacheSettings,
 	observedModel,
 	resolveModel,
 	transportRetry,
@@ -1225,5 +1227,110 @@ describe("resolveModel — z.ai responses replays statelessly", () => {
 		expect(
 			wire.input.filter((i) => i.role === "assistant" && JSON.stringify(i.content).includes(PROSE)),
 		).toHaveLength(0);
+	});
+});
+
+describe("resolveModel — what each route must carry on the wire", () => {
+	const wired: Config = {
+		providers: {
+			router: { kind: "openrouter", auth: "router" },
+			zai_responses: { kind: "responses", baseUrl: "https://api.z.ai/api/v1", auth: "zai" },
+		},
+	} as unknown as Config;
+
+	async function withFetch<T>(respond: (body: string) => Response, run: () => Promise<T>): Promise<T> {
+		const original = globalThis.fetch;
+		globalThis.fetch = (async (_url: unknown, init?: { body?: unknown }) =>
+			respond(String(init?.body ?? "{}"))) as unknown as typeof fetch;
+		try {
+			return await run();
+		} finally {
+			globalThis.fetch = original;
+		}
+	}
+
+	test("OpenRouter gets one opaque session id per conversation", async () => {
+		const sessions: unknown[] = [];
+		await withFetch(
+			(body) => {
+				sessions.push((JSON.parse(body) as { session_id?: unknown }).session_id);
+				return new Response("{}", { status: 400, headers: { "content-type": "application/json" } });
+			},
+			async () => {
+				for (const conversationId of ["dm:1", "dm:1", "dm:2"]) {
+					const model = await resolveModel(wired, fixtureAuth("fixture-key"), "router/some/model", {
+						conversationId,
+					});
+					await expect(generateText({ model, prompt: "hi", maxRetries: 0 })).rejects.toThrow();
+				}
+			},
+		);
+		expect(typeof sessions[0]).toBe("string");
+		expect(sessions[1]).toBe(sessions[0]);
+		expect(sessions[2]).not.toBe(sessions[0]);
+		expect(String(sessions[0])).not.toContain("dm:1");
+	});
+
+	test("z.ai reasoning text reaches the reply through the resolved model", async () => {
+		const frames = [
+			{ type: "response.output_item.added", output_index: 0, item: { type: "reasoning", id: "rs_1", summary: [], content: [] } },
+			{ type: "response.content_part.added", output_index: 0, item_id: "rs_1", content_index: 0, part: { type: "reasoning_text", text: "" } },
+			{ type: "response.reasoning_text.delta", output_index: 0, item_id: "rs_1", content_index: 0, delta: "weighing it" },
+			{ type: "response.reasoning_text.done", output_index: 0, item_id: "rs_1", content_index: 0, text: "weighing it" },
+			{ type: "response.output_item.done", output_index: 0, item: { type: "reasoning", id: "rs_1", summary: [], content: [] } },
+			{ type: "response.completed", response: { id: "resp_1", usage: { input_tokens: 1, output_tokens: 1 } } },
+		];
+		const body = frames.map((f) => `event: ${f.type}\ndata: ${JSON.stringify(f)}\n\n`).join("") + "data: [DONE]\n\n";
+		const thought = await withFetch(
+			() => new Response(body, { headers: { "content-type": "text/event-stream" } }),
+			async () => {
+				const model = await resolveModel(wired, fixtureAuth("fixture-key"), "zai_responses/glm-5.3");
+				const { stream } = await (model as LanguageModelV4).doStream({
+					prompt: [{ role: "user", content: [{ type: "text", text: "hi" }] }],
+				});
+				let text = "";
+				for await (const part of stream) if (part.type === "reasoning-delta") text += part.delta;
+				return text;
+			},
+		);
+		expect(thought).toBe("weighing it");
+	});
+});
+
+describe("cache identity is stable across releases", () => {
+	test("the settings and route hashes pruning profiles key on keep their bytes", () => {
+		expect(
+			hashCacheSettings({ providerOptions: { codex: { reasoningEffort: "high" } }, toolChoice: { type: "auto" } }),
+		).toBe(createHash("sha256")
+			.update('{"providerOptions":{"codex":{"reasoningEffort":"high"}},"temperature":null,"topP":null,"topK":null,"toolChoice":{"type":"auto"},"responseFormat":null}')
+			.digest("hex"));
+	});
+});
+
+describe("observedModel — a stream that dies while being read", () => {
+	test("is recorded as failed, and the reader sees the error", async () => {
+		const db = new Database(":memory:");
+		const observation = openCacheObservation(db);
+		const base = scriptedModel([[]]).model as LanguageModelV4;
+		const dying: LanguageModelV4 = {
+			...base,
+			specificationVersion: "v4",
+			provider: "fake",
+			modelId: "dying",
+			doStream: async () => ({
+				stream: new ReadableStream<LanguageModelV4StreamPart>({
+					pull() {
+						throw new Error("socket hang up");
+					},
+				}),
+			}),
+		};
+		const wrapped = observedModel(dying, { conversation: "conv-1", observation }) as LanguageModelV4;
+		const { stream } = await wrapped.doStream({ prompt: [] });
+		await expect(stream.getReader().read()).rejects.toThrow("socket hang up");
+		expect(
+			db.query<{ status: string }, []>("SELECT status FROM model_cache_calls").all(),
+		).toEqual([{ status: "failed" }]);
+		db.close();
 	});
 });

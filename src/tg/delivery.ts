@@ -19,6 +19,7 @@ import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { rateCallbackData } from "./rate-button.ts";
 import { SPEAK_CALLBACK } from "./speak-button.ts";
 import { isObject } from "../narrow.ts";
+import { remoteMediaPreview } from "./rich-text.ts";
 
 const EDIT_INTERVAL_MS = 1_000;
 const DRAFT_TTL_MS = 20_000;
@@ -421,6 +422,7 @@ export function makeDeliverySink(
 						api.sendMessage(conv.chatId, text, {
 							...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
 							...(formatted ? { parse_mode: "HTML" as const } : {}),
+							...remoteMediaPreview(rendered()),
 							...(idx === 0 && replyTo !== undefined
 								? { reply_parameters: { message_id: replyTo } }
 								: {}),
@@ -493,7 +495,7 @@ export function makeDeliverySink(
 									conv.chatId,
 									mid,
 									out,
-									formatted ? { parse_mode: "HTML" as const } : {},
+									{ ...(formatted ? { parse_mode: "HTML" as const } : {}), ...remoteMediaPreview(rendered()) },
 								),
 								"editMessageText",
 							);
@@ -502,7 +504,7 @@ export function makeDeliverySink(
 							if (formatted && isParseEntitiesError(err)) {
 								c.plain = true;
 								await withTimeout(
-									api.editMessageText(conv.chatId, mid, fallback),
+									api.editMessageText(conv.chatId, mid, fallback, remoteMediaPreview(rendered())),
 									"editMessageText",
 								);
 								c.shown = fallback;
@@ -633,7 +635,7 @@ export function makeDeliverySink(
 						conv.chatId,
 						mid,
 						marked,
-						formatted ? { parse_mode: "HTML" as const } : {},
+						{ ...(formatted ? { parse_mode: "HTML" as const } : {}), ...remoteMediaPreview(marked) },
 					),
 					"editMessageText",
 				);

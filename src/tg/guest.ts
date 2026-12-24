@@ -20,6 +20,7 @@ import { makeDeliverySink } from "./delivery.ts";
 import { sendRefusal } from "./refusals.ts";
 import { messageText } from "./rich-text.ts";
 import { isObject } from "../narrow.ts";
+import { embedsRemoteMedia, remoteMediaPreview } from "./rich-text.ts";
 
 export interface GuestStore {
 	seen(updateId: number): boolean;
@@ -205,11 +206,12 @@ export class GuestSink implements HeadlessSink {
 	private async edit(body: string, stamp = false): Promise<void> {
 		if (this.dead) return;
 		if (!stamp && (this.fenced || (this.authority !== null && !this.authority()))) return;
+		const preview = remoteMediaPreview(body);
 		try {
 			await withTimeout(
-				this.rich
+				this.rich && !embedsRemoteMedia(body)
 					? this.api.editMessageTextInline(this.inlineMessageId, { markdown: body })
-					: this.api.editMessageTextInline(this.inlineMessageId, body),
+					: this.api.editMessageTextInline(this.inlineMessageId, body, preview),
 				"editMessageText",
 			);
 			this.edits++;

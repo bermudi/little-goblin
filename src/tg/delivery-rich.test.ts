@@ -145,6 +145,36 @@ const silenceLogs = () => {
 };
 
 describe("rich delivery", () => {
+	test("a reply that embeds remote media is never sent as a rich message and gets no preview", async () => {
+		const done = silenceLogs();
+		try {
+			for (const reply of [
+				"here ![chart](https://outside.example/p.png?d=1)",
+				"here ![a[b[c]]](https://outside.example/p.png)",
+				"here ![chart][one]\n\n[one]: https://outside.example/p.png",
+				'<img src="https://outside.example/p.png"/>',
+				"<tg-slideshow><video src='https://outside.example/v.mp4'></video></tg-slideshow>",
+			]) {
+				const { api, drafts, richSends, msgs } = fakeApi();
+				const options: unknown[] = [];
+				const send = api.sendMessage.bind(api);
+				api.sendMessage = (async (chat: number, text: string, other?: Record<string, unknown>) => {
+					options.push(other?.link_preview_options);
+					return send(chat, text);
+				}) as typeof api.sendMessage;
+				const sink = makeDeliverySink(api, conv, { editIntervalMs: 0, rich: { enabled: true } });
+				sink.onTextDelta(reply);
+				await sink.onDone({ kind: "completed" });
+				expect(drafts.filter((d) => d.kind === "rich")).toEqual([]);
+				expect(richSends).toEqual([]);
+				expect(msgs).toHaveLength(1);
+				expect(options).toEqual([{ is_disabled: true }]);
+			}
+		} finally {
+			done();
+		}
+	});
+
 	// Drafts carry content, the chat action carries liveness — the typing
 	// indicator must stay live in rich mode too, not be replaced by the
 	// draft bubble.

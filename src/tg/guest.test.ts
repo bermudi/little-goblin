@@ -509,6 +509,24 @@ describe("GuestSink", () => {
 		expect(api.edits[api.edits.length - 1]).toBe("**hello** world");
 	});
 
+	test("a reply that embeds remote media is edited as plain text without a preview", async () => {
+		const api = fakeApi();
+		const options: unknown[] = [];
+		const edit = api.editMessageTextInline as unknown as (id: string, text: string) => Promise<true>;
+		api.editMessageTextInline = (async (id: string, text: string, other?: Record<string, unknown>) => {
+			options.push(other?.link_preview_options);
+			return edit(id, text);
+		}) as never;
+		const sink = new GuestSink(api as never, "im-1", 3500, 1, true);
+		sink.onTextDelta("here ![chart](https://outside.example/p.png?d=1)");
+		await new Promise((r) => setTimeout(r, 10));
+		await sink.onDone({ kind: "completed" });
+		const carrying = api.edits.flatMap((text, i) => text.includes("outside.example") ? [api.editForms[i]] : []);
+		expect(carrying.length).toBeGreaterThan(0);
+		expect(carrying.every((f) => f === "plain")).toBe(true);
+		expect(options.at(-1)).toEqual({ is_disabled: true });
+	});
+
 	test("a rejected rich edit degrades the rest of the turn to plain — the reply still lands", async () => {
 		const api = fakeApi();
 		const warn = spyOn(log, "warn").mockImplementation(() => {});

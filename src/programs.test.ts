@@ -296,6 +296,18 @@ describe("nextFire", () => {
 		});
 	});
 
+	test.each([
+		["America/Havana", "0 0 * * *", "2026-10-31T06:00:00Z", "2026-11-01T04:00:00.000Z"],
+		["America/Havana", "0 */6 * * *", "2026-10-31T23:00:00Z", "2026-11-01T04:00:00.000Z"],
+		["America/Havana", "30 0 1 11 *", "2026-10-31T06:00:00Z", "2026-11-01T04:30:00.000Z"],
+		["Atlantic/Azores", "0 0 * * *", "2026-10-24T06:00:00Z", "2026-10-25T00:00:00.000Z"],
+		["America/Nuuk", "0 22 * * *", "2026-03-28T01:00:00Z", "2026-03-29T00:00:00.000Z"],
+	])("%s: %s does not skip the run just before the clocks change", (zone, cron, from, next) => {
+		inZone(zone, () => {
+			expect(nextFire(cron, new Date(from)).toISOString()).toBe(next);
+		});
+	});
+
 	test("rejects a garbage expression with cron-parser's message", () => {
 		expect(() => nextFire("not a cron", NOW)).toThrow("invalid cron");
 		expect(() => nextFire("61 * * * *", NOW)).toThrow("invalid cron");

@@ -245,7 +245,7 @@ describe("commands", () => {
 					return [new Uint8Array([1])];
 				},
 			};
-			const deps: CommandDeps = { api, configRef, store, runtime, botUsername: "goblin" };
+			const deps: CommandDeps = { api, configRef, store, runtime, botUsername: "goblin", runOwned: async () => {} };
 			const turn = (c: Conversation, text: string) => {
 				const sink = makeConversationDeliverySink(api, c, sinkDeps);
 				const done = deferred<TurnDone>();

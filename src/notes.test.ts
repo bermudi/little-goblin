@@ -722,3 +722,40 @@ describe("corrupt stored columns", () => {
 		store.close();
 	});
 });
+
+describe("what a person sees of a note", () => {
+	test("a long edit history pages fifty at a time, without repeating or losing one", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "log", body: "0" });
+		for (let i = 1; i <= 55; i++) notes.write(n.id, { body: String(i) }, "agent");
+		const first = notes.listEdits(n.id);
+		expect(first.edits).toHaveLength(50);
+		const rest = notes.listEdits(n.id, first.before ?? undefined);
+		expect(rest.before).toBeNull();
+		expect([...first.edits, ...rest.edits].map((edit) => edit.rev)).toEqual(
+			Array.from({ length: 56 }, (_, i) => 56 - i),
+		);
+	});
+
+	test("a version's size is counted in bytes, the same in the list and alone", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "žluť 😀" });
+		notes.write(n.id, { body: "plain" }, "agent");
+		expect(notes.listVersions(n.id)[0]?.bytes).toBe(11);
+		expect(notes.getVersion(n.id, 1)?.bytes).toBe(11);
+	});
+
+	test("a new note's name loses the blanks around it", () => {
+		const { notes } = setup();
+		expect(notes.create({ title: "  Groceries \n" }).title).toBe("Groceries");
+	});
+
+	test("a note moved out of an old project shows in its new owner's list", () => {
+		const { notes, store } = setup();
+		const project = seedLegacyProject(store.db, { name: "Trip" });
+		const old = seedLegacyProjectNote(store.db, { projectId: project.id, title: "trip notes" });
+		notes.batch([notes.get(old.id)!], { action: "move", owner: { botId: null } });
+		expect(notes.list({ owner: { botId: null } }).map((s) => s.id)).toEqual([old.id]);
+		expect(notes.get(old.id)?.projectId).toBeNull();
+	});
+});

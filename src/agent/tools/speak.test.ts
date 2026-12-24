@@ -18,6 +18,27 @@ describe("speak", () => {
 		expect(makeTools({ cwd: "/tmp" }).speak).toBeUndefined();
 	});
 
+	test("only text files are read aloud, and a .txt is spoken as written", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-speak-"));
+		dirs.push(dir);
+		writeFileSync(join(dir, "note.txt"), "# not a heading **here**");
+		writeFileSync(join(dir, "data.csv"), "a,b");
+		const inputs: string[] = [];
+		const tool = speakTool(
+			dir,
+			async (text) => {
+				inputs.push(text);
+				return [];
+			},
+			async () => {},
+		);
+		expect(await tool.execute!({ path: "data.csv" }, opts)).toMatchObject({
+			error: expect.stringContaining("plain-text or Markdown"),
+		});
+		await tool.execute!({ path: "note.txt" }, opts);
+		expect(inputs).toEqual(["# not a heading **here**"]);
+	});
+
 	test("synthesizes a text file directly and delivers every chunk", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "goblin-speak-"));
 		dirs.push(dir);

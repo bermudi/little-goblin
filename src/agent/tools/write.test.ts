@@ -7,6 +7,18 @@ import { tmpDir } from "../../testkit.ts";
 const opts = { toolCallId: "t1", messages: [], context: {} };
 
 describe("write_file", () => {
+	test("makes missing folders, counts bytes, and records what it wrote", async () => {
+		const dir = tmpDir("goblin-write-");
+		const recorded: [string, string][] = [];
+		const out = await writeFileTool(dir, undefined, (abs, content) => recorded.push([abs, content])).execute!(
+			{ path: "a/b/f.txt", content: "né" },
+			opts,
+		);
+		expect(out).toEqual({ path: join(dir, "a/b/f.txt"), bytes: 3 });
+		expect(recorded).toEqual([[join(dir, "a/b/f.txt"), "né"]]);
+	});
+
+
 	test("creates a new file with the requested content", async () => {
 		const dir = tmpDir("goblin-write-");
 		const out = (await writeFileTool(dir).execute!(

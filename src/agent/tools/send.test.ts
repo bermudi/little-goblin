@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { makeTools } from "./mod.ts";
-import { sendFileInputSchema, sendFileTool, DeliveryUncertainError } from "./send.ts";
+import { sendFileInputSchema, sendFileTool, DeliveryUncertainError, MAX_SEND_BYTES } from "./send.ts";
 import type { OutgoingFile } from "./send.ts";
 
 const dirs: string[] = [];
@@ -105,4 +106,35 @@ describe("send_file input rule", () => {
 		).toBe(false);
 		expect(sendFileInputSchema.safeParse({}).success).toBe(false);
 	});
+});
+
+test.each([
+	["a pipe", (file: string) => execFileSync("mkfifo", [file]), "special file"],
+	["a file over the channel's limit", (file: string) => {
+		writeFileSync(file, "");
+		truncateSync(file, MAX_SEND_BYTES + 1);
+	}, "file too large"],
+])("%s is refused before anything is delivered", async (_name, make, message) => {
+	const dir = mkdtempSync(join(tmpdir(), "goblin-send-"));
+	make(join(dir, "thing.bin"));
+	let delivered = 0;
+	const tool = sendFileTool(dir, async () => {
+		delivered++;
+	});
+	const out = await tool.execute!({ path: "thing.bin" }, { toolCallId: "t1", messages: [], context: {} });
+	expect(out).toMatchObject({ error: expect.stringContaining(message) });
+	expect(delivered).toBe(0);
+	rmSync(dir, { recursive: true, force: true });
+});
+
+test("a name typed composed finds a file saved decomposed", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "goblin-send-"));
+	writeFileSync(join(dir, "cafe\u0301.txt"), "x");
+	const sent: string[] = [];
+	const tool = sendFileTool(dir, async (file) => {
+		sent.push(file.filename);
+	});
+	await tool.execute!({ path: "caf\u00e9.txt" }, { toolCallId: "t1", messages: [], context: {} });
+	expect(sent).toEqual(["cafe\u0301.txt"]);
+	rmSync(dir, { recursive: true, force: true });
 });

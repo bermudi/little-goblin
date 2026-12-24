@@ -146,3 +146,12 @@ describe("transcribe", () => {
 		expect(out.error).toContain("whisper down");
 	});
 });
+
+test("where the audio goes is declared from the configured engine", () => {
+	const dir = mkdtempSync(join(tmpdir(), "goblin-transcribe-"));
+	const engine = async () => "words";
+	expect(transcribeTool(dir, engine, () => true).policyContext?.({})).toEqual({ destination: "local" });
+	expect(transcribeTool(dir, engine, () => false).policyContext?.({})).toEqual({ destination: "remote" });
+	expect(transcribeTool(dir, engine).policyContext?.({})).toEqual({ destination: "remote" });
+	rmSync(dir, { recursive: true, force: true });
+});

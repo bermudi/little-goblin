@@ -48,7 +48,8 @@ const actionRule = (
 	fallback: ToolRule = FAIL_CLOSED,
 ) => (input: unknown): ToolRule => {
 	const parsed = actionInput.safeParse(input);
-	return parsed.success ? (actions[parsed.data.action] ?? fallback) : FAIL_CLOSED;
+	if (!parsed.success) return FAIL_CLOSED;
+	return Object.hasOwn(actions, parsed.data.action) ? actions[parsed.data.action]! : fallback;
 };
 const sourceLookup: ToolRule = { read: "lookup", acts: false };
 const untrustedRead: ToolRule = { read: "untrusted", acts: false };

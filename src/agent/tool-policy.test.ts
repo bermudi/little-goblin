@@ -255,3 +255,11 @@ test("every action value in each multi-action policy has a bounded classificatio
 		expect(policyOf("ask").rule({ action })).toEqual({ read: "none", acts: true });
 	}
 });
+
+test("an action named like a built-in property is treated as unknown", () => {
+	for (const tool of ["note", "mail", "mailbox", "sandbox", "delegate", "desktop", "ask", "handover", "history_search", "agent", "bot"]) {
+		for (const action of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
+			expect(policyOf(tool).rule({ action }), `${tool}.${action}`).toEqual({ read: "untrusted", acts: true });
+		}
+	}
+});

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, truncateSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { defineTool, isHosted, type Tools } from "../../tool.ts";
@@ -480,6 +480,67 @@ return "detached";`,
 	await new Promise((r) => setTimeout(r, 200));
 	expect(ran).toBe(8);
 	expect(out.calls).toHaveLength(8);
+});
+
+test("aborting the turn reaches the nested call that is running", async () => {
+	const stop = new AbortController();
+	const reached = Promise.withResolvers<boolean>();
+	const tools = composed({
+		bash: defineTool({
+			description: "test tool",
+			input: z.object({}).loose(),
+			execute: (_args, { abortSignal }) =>
+				new Promise((resolve) => {
+					abortSignal?.addEventListener("abort", () => {
+						reached.resolve(true);
+						resolve("aborted");
+					});
+					stop.abort();
+				}),
+		}),
+	});
+	const out = await exec(scriptToolOf(tools), { code: `await tools.bash({});` }, { signal: stop.signal });
+	expect(await reached.promise).toBe(true);
+	expect(out.error).toBe("aborted");
+});
+
+test("the 1 MiB argument cap counts bytes, not characters", async () => {
+	let ran = 0;
+	const tools = composed({ bash: counter(() => ++ran) });
+	const out = await exec(scriptToolOf(tools), { code: `await tools.bash({ text: "é".repeat(600000) });` });
+	expect(out.text).toContain("exceed the 1 MiB");
+	expect(ran).toBe(0);
+});
+
+test("output that is not text is counted as discarded, never silently dropped", async () => {
+	const tools = composed({ bash: counter(() => "ok") });
+	const out = await exec(scriptToolOf(tools), {
+		code: `image({ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }); return "kept";`,
+	});
+	expect(out.text).toContain("1 non-text output item discarded");
+	expect(out.text).toContain("kept");
+});
+
+test.each([
+	["by count", 40, 10, 33],
+	["by size", 4, 100 * 1024 * 1024, 3],
+])("the script cache is swept %s and keeps the file just saved", async (_name, files, size, left) => {
+	const dir = join(home, "state", "scriptcache");
+	mkdirSync(dir, { recursive: true });
+	const ahead = Date.now() / 1000 + 3_600;
+	for (let i = 0; i < files; i++) {
+		const file = join(dir, `old-${i}.txt`);
+		writeFileSync(file, "");
+		truncateSync(file, size);
+		utimesSync(file, ahead + i, ahead + i);
+	}
+	const tools = composed({ bash: counter(() => "ok") });
+	const out = await exec(scriptToolOf(tools), { code: `return "z".repeat(20000);` });
+	const saved = readdirSync(dir).filter((name) => !name.startsWith("old-"));
+	expect(saved).toHaveLength(1);
+	expect(out.text).toContain(saved[0] ?? "nothing");
+	expect(readdirSync(dir).length).toBeLessThanOrEqual(left);
+	expect(existsSync(join(dir, `old-${files - 1}.txt`))).toBe(true);
 });
 
 test("a script that blows the heap cap fails inside the script as out of memory", async () => {

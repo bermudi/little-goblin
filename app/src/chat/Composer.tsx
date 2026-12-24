@@ -603,7 +603,9 @@ export function Composer({
 					Microphone {micError} —{" "}
 					{window.Capacitor === undefined
 						? "check the browser's permission for this page."
-						: "allow it in Android Settings, under Apps, Goblin, Permissions."}
+						: window.Capacitor.Plugins?.GoblinCamera === undefined
+							? "install the newest app to record voice notes."
+							: "allow it in Android Settings, under Apps, Goblin, Permissions."}
 				</div>
 			)}
 			{camera.input}

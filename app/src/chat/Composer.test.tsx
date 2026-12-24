@@ -633,7 +633,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 
 	test("in the Android app the add menu takes a photo and attaches it", async () => {
 		phoneWidth = true;
-		Reflect.set(win, "Capacitor", { Plugins: {} });
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinCamera: {} } });
 		await mount();
 		const input = cameraInput();
 		expect(input?.getAttribute("capture")).toBe("environment");
@@ -673,6 +673,15 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 
 	test("a browser keeps its own file picker and adds no camera item", async () => {
 		phoneWidth = true;
+		await mount();
+		expect(cameraInput()).toBeNull();
+		await click(container.querySelector('button[aria-label="Add"]'));
+		expect(win.document.body.textContent).not.toContain("Take a photo");
+	});
+
+	test("an Android app built before the camera offers no photo to take", async () => {
+		phoneWidth = true;
+		Reflect.set(win, "Capacitor", { Plugins: {} });
 		await mount();
 		expect(cameraInput()).toBeNull();
 		await click(container.querySelector('button[aria-label="Add"]'));
@@ -881,7 +890,8 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 
 	test.each([
 		{ shell: "browser", capacitor: undefined, expected: "check the browser's permission for this page." },
-		{ shell: "Android app", capacitor: {}, expected: "allow it in Android Settings, under Apps, Goblin, Permissions." },
+		{ shell: "Android app", capacitor: { Plugins: { GoblinCamera: {} } }, expected: "allow it in Android Settings, under Apps, Goblin, Permissions." },
+		{ shell: "older Android app", capacitor: { Plugins: {} }, expected: "install the newest app to record voice notes." },
 	])("a refused microphone in the $shell says where to allow it", async ({ capacitor, expected }) => {
 		Reflect.set(win, "Capacitor", capacitor);
 		installGlobal("MediaRecorder", class {});

@@ -140,7 +140,9 @@ editor have the same action. It is a plain `capture` file input, so the
 app's own camera takes the picture and it uploads like any attached file.
 Android asks for the camera once. A refusal is said in the composer, with
 where to allow it, like the microphone line. Phone browsers get no extra
-item: their file picker already offers the camera.
+item: their file picker already offers the camera. An installed app built
+before this gets no "Take a photo", and a refused microphone there says to
+install the newest app: that app asks Android for neither.
 
 **Never lose a recording (ruling 2026-12-24).** Three things could destroy
 a voice note.

@@ -16,6 +16,7 @@ import { beforeFirst } from "../../src/before-first.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
+import { downloadInApp } from "./download.ts";
 import { Markdown } from "./markdown.tsx";
 import { bytes, takeFocus } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
@@ -481,7 +482,14 @@ function DownloadLink({ blob, name }: { blob: Blob; name: string }) {
 	const url = useMemo(() => URL.createObjectURL(blob), [blob]);
 	useEffect(() => () => URL.revokeObjectURL(url), [url]);
 	return (
-		<a className="doc-download" href={url} download={name}>
+		<a
+			className="doc-download"
+			href={url}
+			download={name}
+			onClick={(event) => {
+				if (downloadInApp(name, () => Promise.resolve(blob))) event.preventDefault();
+			}}
+		>
 			download {name}
 		</a>
 	);

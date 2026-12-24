@@ -27,6 +27,7 @@ import { androidPushBridge, startAndroidPushSync } from "./androidPush.ts";
 import { syncWebPush } from "./webPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { startAndroidBack } from "./androidBack.ts";
+import { NoticeRegion } from "./notice.tsx";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
 import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
@@ -108,6 +109,7 @@ export function App() {
 		<>
 			{telegramDoor() ? <TelegramDoor /> : <AppShell />}
 			<HookUrlReveals />
+			<NoticeRegion />
 		</>
 	);
 }

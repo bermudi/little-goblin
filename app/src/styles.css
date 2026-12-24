@@ -6694,6 +6694,10 @@ select.ui-input option {
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
+.notice-message {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
 .undo-action {
 	font-weight: 600;
 	color: var(--app-accent);

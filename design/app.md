@@ -115,6 +115,15 @@ assetlinks verification cannot pass on a tailnet-only domain. PWA and APK
 are one channel in two shells with separate notification registrations.
 The APK is in `apk/`; [apk/README.md](../apk/README.md) has the build and the link setup.
 
+**Downloads in the Android app (ruling 2026-12-24).** The WebView ignores a
+page's download links, so every Download button hands the bytes to a native
+bridge in pieces and the app saves them to the phone's Downloads. The page
+says "Saving…", then the name the file got, or why it failed. The page does
+the server request, so the native side never sees the app token or a URL. It
+takes only a file name from the page, makes it safe, and never writes outside
+Downloads. Two files of one name are both kept. A failed save removes the
+half file. Browsers keep their own downloads.
+
 **Android Back.** Back closes an open sheet, menu or dialog first. Then it
 goes to the previous page. With no earlier page it goes to the chats screen,
 and only from there does it leave the app. The WebView does not send Back to

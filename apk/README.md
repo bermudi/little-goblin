@@ -63,6 +63,11 @@ notifications. Tap a turn alert to open its conversation. If you change
 the server address, enable alerts again on the new server. Installed web
 apps still use the browser's separate notification controls.
 
+## Downloads
+
+**Download** in the app saves the file to the phone's Downloads folder.
+Android 9 and older ask for the storage permission the first time.
+
 ## Change the server address
 
 Touch and hold the Goblin icon. Tap **Change server address**.

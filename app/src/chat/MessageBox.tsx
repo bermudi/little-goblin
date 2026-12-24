@@ -20,7 +20,8 @@ import { history, redo, undo } from "@milkdown/kit/prose/history";
 import { inlineChipLabel } from "../../../src/inline-parts.ts";
 import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
-import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { downloadInApp } from "../download.ts";
 import { isButtonElement, isElement, matchesOf } from "../domTarget.ts";
 import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
 import { chipKey, normalizeDraft, parseChip, sameDraft } from './draft.ts';
@@ -985,6 +986,7 @@ export function ChipDetails({
 		if (chip.kind !== "file" || chip.state !== "ready") return;
 		const { path, filename } = chip.ref;
 		setOpenError(null);
+		if (!openImage && downloadInApp(filename, () => fetchAttachment(token, path))) return;
 		void fetchAttachmentUrl(token, path).then(
 			(u) => {
 				const a = document.createElement("a");

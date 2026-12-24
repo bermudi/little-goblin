@@ -39,6 +39,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GoblinSharePlugin.class);
+        registerPlugin(GoblinFilesPlugin.class);
         super.onCreate(savedInstanceState);
         if (launchUrl == null) {
             if (isNewShare(getIntent(), savedInstanceState)) {

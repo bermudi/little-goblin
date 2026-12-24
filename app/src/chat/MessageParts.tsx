@@ -27,7 +27,8 @@ import { computerSpawnOf, DesktopCard } from "./DesktopCard.tsx";
 import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
-import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { downloadInApp } from "../download.ts";
 import { isObject } from "../../../src/narrow.ts";
 import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
@@ -311,6 +312,7 @@ function AttachmentRefChip({
           className="attachment-name link"
           onClick={() => {
             setDlError(null);
+            if (downloadInApp(ref.filename, () => fetchAttachment(token, path))) return;
             void fetchAttachmentUrl(token, path).then(
               (u) => {
                 const a = document.createElement("a");

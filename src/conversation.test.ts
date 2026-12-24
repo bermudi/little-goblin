@@ -3127,3 +3127,75 @@ describe("what an edit and a delete must not leave behind", () => {
 		store.close();
 	});
 });
+
+describe("what lists, search and summaries show", () => {
+	const user = (id: string, text: string): Message => ({ id, role: "user", parts: [{ type: "text", text }] });
+	const asst = (id: string, text: string): Message => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+
+	test("a search kept to app chats never returns a telegram chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const app = store.resolve(appAddress("mine"), "/w");
+		const phone = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(app.id, [user("q1", "the walrus plan")]);
+		store.append(phone.id, [user("q2", "the walrus phone")]);
+		expect(store.searchHistory("walrus", 10, { channelPrefix: "app/%" }).map((hit) => hit.conversationId)).toEqual([
+			app.id,
+		]);
+		expect(store.searchHistory("walrus", 10)).toHaveLength(2);
+		store.close();
+	});
+
+	test("a message that only repeats the question ranks after the ones that answer it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("ranked"), "/w");
+		store.append(conv.id, [user("q1", "walrus walrus walrus")]);
+		store.append(conv.id, [asst("a1", "the walrus lives at the north end of the long quiet harbour")]);
+		const hits = store.searchHistory("walrus", 2, { demote: (hit) => hit.role === "user" });
+		expect(hits.map((hit) => hit.role)).toEqual(["assistant", "user"]);
+		store.close();
+	});
+
+	test("a program run's own chat is not listed with the chats", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const chat = store.resolve(appAddress("listed"), "/w");
+		const run = store.resolve(appAddress("run"), "/w");
+		store.db.run("UPDATE conversations SET program_run_id = 1 WHERE id = ?", [run.id]);
+		expect(store.listAppConversations().map((row) => row.id)).toEqual([chat.id]);
+		store.close();
+	});
+
+	test("editing an earlier message keeps the handover cards that came after it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("cards"), "/w");
+		store.append(conv.id, [user("q1", "plan the trip")]);
+		store.append(conv.id, [
+			{
+				id: "h1",
+				role: "assistant",
+				parts: [{ type: "data-handover", data: { direction: "sent", from: "A", to: "B", request: "book it" } }],
+			},
+			{ id: "h2", role: "assistant", parts: [{ type: "data-handover-stop", data: { askId: 1, question: "More?" } }] },
+			asst("a1", "asked B"),
+		]);
+		store.editUserMessage(conv.id, "q1", user("q1b", "plan the other trip"));
+		expect(store.history(conv.id).map((message) => message.id)).toEqual(["h1", "h2", "q1b"]);
+		store.close();
+	});
+
+	test("a summary that folds a late answer kept out of memory stays out of it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("late"), "/w");
+		store.append(conv.id, [user("q1", "first")]);
+		store.append(conv.id, [user("q2", "second")]);
+		store.append(conv.id, [asst("a1", "a private answer")], { anchorSeq: 1, exclude: true });
+		store.setCompaction(conv.id, {
+			boundarySeq: 1,
+			summary: "folded",
+			tokensBefore: 10,
+			model: "m",
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		expect(store.getCompaction(conv.id)?.summaryEligible).toBe(false);
+		store.close();
+	});
+});

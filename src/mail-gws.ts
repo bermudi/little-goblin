@@ -199,7 +199,7 @@ const errorEnvelopeSchema = z.object({
 	}),
 });
 
-function apiError(stdout: string): { code: string; reason?: string } {
+function apiError(stdout: string): { code: string; reason?: string | undefined } {
 	const none = { code: "" };
 	if (stdout.trim() === "") return none;
 	let raw: unknown;

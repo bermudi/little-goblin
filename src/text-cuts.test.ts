@@ -7,7 +7,7 @@ import { reviewPrompt } from "./reviewer.ts";
 import { titleDigest } from "./http/app-conversations.ts";
 import { checkState, projectRollText } from "./rolling.ts";
 import { makeT3, T3Error } from "./t3.ts";
-import type { Message } from "./conversation.ts";
+import type { Message } from "./message.ts";
 
 const headAt = (limit: number) => `${"a".repeat(limit - 1)}😀 rest`;
 const tailAt = (limit: number) => `start 😀${"a".repeat(limit - 1)}`;

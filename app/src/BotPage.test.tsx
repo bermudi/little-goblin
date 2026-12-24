@@ -1,0 +1,71 @@
+import { afterEach, beforeEach, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { Window } from "happy-dom";
+import type { AppBot } from "../../src/http/app-wire.ts";
+import { BotPage } from "./BotPage.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
+
+let win: Window;
+let container: HTMLElement;
+let root: Root | null = null;
+const realFetch = globalThis.fetch;
+const globals = new Map<string, PropertyDescriptor | undefined>();
+
+beforeEach(() => {
+	win = new Window({ url: "http://localhost/app/" });
+	const div = win.document.createElement("div");
+	win.document.body.appendChild(div);
+	container = div as unknown as HTMLElement;
+	for (const [name, value] of [
+		["window", win],
+		["document", win.document],
+		["navigator", win.navigator],
+		["IS_REACT_ACT_ENVIRONMENT", true],
+		...sdkDomGlobals(win),
+	] as const) {
+		if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, value);
+	}
+	globalThis.fetch = (async () =>
+		Response.json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] })) as unknown as typeof fetch;
+});
+
+afterEach(async () => {
+	await act(async () => root?.unmount());
+	root = null;
+	await win.happyDOM.close();
+	globalThis.fetch = realFetch;
+	for (const [name, descriptor] of globals) {
+		if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+		else Object.defineProperty(globalThis, name, descriptor);
+	}
+	globals.clear();
+});
+
+const bot: AppBot = {
+	id: "bot-1", name: "Workshop", mainConversationId: "app/workshop", instructions: "Old rules.",
+	folder: null, model: null, thinking: null, sideConversationIds: [], canMoveBack: false,
+};
+
+const show = (shown: AppBot) =>
+	act(async () => root?.render(
+		<BotPage token={null} bot={shown} tab="settings" working={0} onOpenMain={() => {}} onChanged={async () => {}}
+			onDirtyChange={() => {}} onBeforeMoveBack={async () => false} onMovedBack={() => {}} onTab={() => {}} />,
+	));
+
+test("a change made elsewhere keeps the words being typed and takes the rest", async () => {
+	root = createRoot(container);
+	await show(bot);
+	const rules = () => container.querySelector<HTMLTextAreaElement>("#bot-instructions")!;
+	await act(async () => {
+		const set = Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!;
+		rules().focus();
+		set.call(rules(), "New rules, not saved yet.");
+		rules().dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		rules().dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+	});
+	await show({ ...bot, name: "Repair shop" });
+	expect(rules().value).toBe("New rules, not saved yet.");
+	expect(container.querySelector<HTMLInputElement>("#bot-name")!.value).toBe("Repair shop");
+});

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppBot, AppBotMemory, AppBotPatch, AppConfigView } from "../../src/http/app-wire.ts";
 import { getBotMemory, getConfig, moveBotChatBack, patchBot, previewConfig } from "./api.ts";
@@ -37,8 +37,16 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	const [memoryAttempt, setMemoryAttempt] = useState(0);
 	const [configError, setConfigError] = useState<string | null>(null);
 	const [configAttempt, setConfigAttempt] = useState(0);
+	const served = useRef({ name, instructions, model, thinking });
 	useEffect(() => {
-		setDraft({ name, instructions, model, thinking });
+		const before = served.current;
+		served.current = { name, instructions, model, thinking };
+		setDraft((d) => ({
+			name: d.name === before.name ? name : d.name,
+			instructions: d.instructions === before.instructions ? instructions : d.instructions,
+			model: d.model === before.model ? model : d.model,
+			thinking: d.thinking === before.thinking ? thinking : d.thinking,
+		}));
 	}, [name, instructions, model, thinking]);
 	useEffect(() => {
 		let active = true;
@@ -105,7 +113,11 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		}
 		if (Object.keys(patch).length === 0) return;
 		setPending(true); setError(null);
-		try { await patchBot(token, bot.id, patch); await onChanged(); }
+		try {
+			await patchBot(token, bot.id, patch);
+			served.current = draft;
+			await onChanged();
+		}
 		catch (err) { setError(err instanceof Error ? err.message : String(err)); }
 		finally { setPending(false); }
 	};

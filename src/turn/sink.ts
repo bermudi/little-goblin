@@ -5,7 +5,7 @@ import type { ForcedKind } from "./state.ts";
 
 export type TurnDone =
 	| { kind: "completed"; forced?: ForcedKind; fallback?: FallbackNote }
-	| { kind: "fenced"; shutdown?: true }
+	| { kind: "fenced"; shutdown?: true; withdrawn?: true }
 	| { kind: "error"; message: string; modelCalls?: number; transient?: boolean };
 
 interface SinkCore {

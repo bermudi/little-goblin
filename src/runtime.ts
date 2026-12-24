@@ -897,7 +897,7 @@ export class Runtime {
 		return this.lanes.takeWithdrawn(convId).map(({ turn, reason }) => {
 			log.info("queued input withdrawn before its turn", { conversation: convId, reason });
 			this.deps.store.append(convId, [noticeMessage(reason)]);
-			return this.notifyDone(turn, { kind: "fenced" });
+			return this.notifyDone(turn, { kind: "fenced", withdrawn: true });
 		});
 	}
 

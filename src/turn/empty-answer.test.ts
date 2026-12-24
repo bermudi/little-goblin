@@ -153,6 +153,30 @@ describe("what counts as an answer", () => {
 		expect(await run([call("ask", { action: "list" }), EMPTY], () => ({ ask: tool({ asks: [] }) }))).toEqual([LINE]);
 	});
 
+	test("a mail draft or a program request that reached the operator answers, with no card in the history", async () => {
+		const cases: Array<[string, Record<string, string>, unknown]> = [
+			["mail", { action: "send" }, { queued: 4, status: "awaiting operator approval" }],
+			["program", { action: "create" }, { proposal: { id: 2, state: "pending" }, status: "pending approval" }],
+			["program", { action: "hook" }, { hook: "rotated", url_sent: true }],
+		];
+		for (const [toolName, input, result] of cases) {
+			expect(await run([call(toolName, input), EMPTY], () => ({ [toolName]: tool(result) })), toolName).toEqual([]);
+		}
+	});
+
+	test("a mail or program call that sent the operator nothing does not answer", async () => {
+		const cases: Array<[string, Record<string, string>, unknown]> = [
+			["mail", { action: "waiting" }, { drafts: [] }],
+			["mail", { action: "send" }, { error: "posting draft #4 failed" }],
+			["program", { action: "list" }, { programs: [] }],
+			["program", { action: "review" }, { proposal: { id: 2, state: "approved" }, status: "already approved" }],
+			["program", { action: "create" }, { proposal: { id: 2, state: "pending" }, error: "could not post the card" }],
+		];
+		for (const [toolName, input, result] of cases) {
+			expect(await run([call(toolName, input), EMPTY], () => ({ [toolName]: tool(result) })), toolName).toEqual([LINE]);
+		}
+	});
+
 	test("a card or file added to the chat during the turn answers", async () => {
 		for (const part of [
 			{ type: "data-attachment", data: { path: "/w/a", mediaType: "text/plain", filename: "a", size: 1 } },

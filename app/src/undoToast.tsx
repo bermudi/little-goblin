@@ -23,14 +23,20 @@ export function useUndoToast(): {
 	const [toaster] = useState(() => createToaster());
 	const current = useRef<{ id: string; action: UndoAction } | null>(null);
 	const seq = useRef(0);
+	const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const stopClock = useCallback(() => {
+		if (timer.current !== null) clearTimeout(timer.current);
+		timer.current = null;
+	}, []);
 
 	const take = useCallback((id?: string): UndoAction | null => {
 		const held = current.current;
 		if (held === null || (id !== undefined && held.id !== id)) return null;
 		current.current = null;
+		stopClock();
 		toaster.dismiss(held.id);
 		return held.action;
-	}, [toaster]);
+	}, [stopClock, toaster]);
 	const settle = useCallback(() => take()?.settle?.(), [take]);
 
 	const show = useCallback(
@@ -42,13 +48,14 @@ export function useUndoToast(): {
 			toaster.dismiss();
 			toaster(action.message, {
 				id,
-				duration: UNDO_MS,
+				duration: Infinity,
 				action: {
 					label: "Undo",
 					onAction: () => take(id)?.undo(),
 				},
 				onDismiss: () => take(id)?.settle?.(),
 			});
+			timer.current = setTimeout(() => take(id)?.settle?.(), UNDO_MS);
 		},
 		[settle, take, toaster],
 	);
@@ -60,9 +67,10 @@ export function useUndoToast(): {
 		return () => {
 			window.removeEventListener("pagehide", settle);
 			current.current = null;
+			stopClock();
 			toaster.dismiss();
 		};
-	}, [settle, toaster]);
+	}, [settle, stopClock, toaster]);
 
 	const view = (
 		<ToastRegion toaster={toaster} maxVisible={1} className="undo-region" aria-label="Notifications">

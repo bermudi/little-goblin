@@ -53,6 +53,8 @@ public class MainActivity extends BridgeActivity {
             finish();
         } else {
             getOnBackPressedDispatcher().addCallback(this, backCallback());
+            bridge.getWebView().getSettings().setUseWideViewPort(true);
+            bridge.getWebView().getSettings().setLoadWithOverviewMode(true);
             sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
             if (isShareIntent(getIntent())) {
                 if (isNewShare(getIntent(), savedInstanceState)) {

@@ -20,6 +20,7 @@ import {
 	patchConfig,
 	patchNote,
 	patchConversationConfig,
+	rawRequest,
 	requestBot,
 	appSegment,
 	stopConversation,
@@ -88,8 +89,8 @@ describe("token store", () => {
 	});
 
 	test("clearToken removes the persistent local copy too", () => {
-		win.localStorage.setItem("goblin.appToken", "legacy");
 		saveToken("tok-1");
+		win.localStorage.setItem("goblin.appToken", "legacy");
 		clearToken();
 		expect(win.localStorage.getItem("goblin.appToken")).toBeNull();
 		expect(win.sessionStorage.getItem("goblin.appToken")).toBeNull();
@@ -305,6 +306,43 @@ describe("operator surface", () => {
 	});
 });
 
+describe("requests", () => {
+	const fakeFetch = (handler: (req: Request) => Response | Promise<Response>) => {
+		const requests: Request[] = [];
+		globalThis.fetch = Object.assign(
+			async (input: string | URL | Request, init?: RequestInit) => {
+				const req = new Request(new URL(String(input), "http://localhost"), init);
+				requests.push(req);
+				return handler(req);
+			},
+			{ preconnect: originalFetch.preconnect },
+		);
+		return requests;
+	};
+
+	test("a note write names the revision it was made on", async () => {
+		const requests = fakeFetch(() => Response.json({ error: "down" }, { status: 503 }));
+		await patchNote("tok", "n-1", { body: "text" }, { ifMatch: 7 }).catch(() => null);
+		expect(requests[0]!.headers.get("if-match")).toBe('"7"');
+	});
+
+	test("a request the caller cancels is not reported as being offline", async () => {
+		const aborted = new DOMException("cancelled by the caller", "AbortError");
+		fakeFetch(() => Promise.reject(aborted));
+		const controller = new AbortController();
+		controller.abort();
+		const err = await rawRequest("tok", "/api/app/notes", { signal: controller.signal }).catch((e: unknown) => e);
+		expect(err).toBe(aborted);
+	});
+
+	test("a refused upload says the server's reason", async () => {
+		fakeFetch(() => Response.json({ error: "that file type is not accepted" }, { status: 415 }));
+		const err = await uploadAttachment("tok", new File(["x"], "x.bin")).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(ApiError);
+		expect((err as ApiError).message).toBe("that file type is not accepted");
+	});
+});
+
 describe("attachments", () => {
 	const fakeFetch = (handler: (req: Request) => Response | Promise<Response>) => {
 		const requests: Request[] = [];
@@ -434,6 +472,17 @@ describe("telegram door", () => {
 		expect(new URL(requests[0]!.url).pathname).toBe("/api/app/settings");
 		expect(requests[0]!.headers.get("authorization")).toBe("Bearer tok");
 		expect(requests[0]!.headers.get("x-init-data")).toBeNull();
+	});
+
+	test("only the /t/ tree is the telegram door, not every path that starts with a t", async () => {
+		mountAt("/tools");
+		const requests: Request[] = [];
+		globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+			requests.push(new Request(new URL(String(input), "http://localhost"), init));
+			return SETTINGS_OK();
+		}) as typeof fetch;
+		await getOperatorConfig("tok");
+		expect(new URL(requests[0]!.url).pathname).toBe("/api/app/settings");
 	});
 
 	test("chat routes rewrite too — they exist only on the app door, so a telegram-door mount fails loudly (404), not silently", async () => {

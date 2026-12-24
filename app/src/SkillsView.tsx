@@ -207,17 +207,18 @@ export function ProposalCard({
 		proposal.diff?.kind === "new",
 		proposal.fingerprint,
 	);
-	const [deciding, setDeciding] = useState(false);
+	const [decidingOn, setDecidingOn] = useState<{ draft: string | null } | null>(null);
+	const deciding = decidingOn !== null && decidingOn.draft === proposal.fingerprint;
 	const [err, setErr] = useState<string | null>(null);
 
 	const decide = (action: "install" | "discard") => {
 		if (deciding) return;
-		setDeciding(true);
+		setDecidingOn({ draft: proposal.fingerprint });
 		setErr(null);
 		decideSkill(token, proposal.name, action, proposal.fingerprint).then(
 			() => onDecided(),
 			(e: unknown) => {
-				setDeciding(false);
+				setDecidingOn(null);
 				setErr(describe(e));
 				onDecided();
 			},
@@ -346,7 +347,7 @@ function SkillDetail({
 	token: string | null;
 	onBack: () => void;
 }) {
-	const reader = useSkillFile(token, "skills", skill, true);
+	const reader = useSkillFile(token, "skills", skill, true, `${skill.updatedAt} ${skill.sizeBytes}`);
 	return (
 		<div className="ops skills-page">
 			<div className="ops-back">

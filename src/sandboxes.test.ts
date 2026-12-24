@@ -1430,3 +1430,179 @@ describe("warnIfStranded", () => {
 		}
 	});
 });
+
+describe("a sandbox keeps what it was asked", () => {
+	const name = containerNameFor(CONV, PREFIX);
+	const killed: BoundedProc = { stdout: "", stderr: "", exitCode: null, timedOut: true, truncated: false, killed: true };
+	const runs = (engine: ReturnType<typeof fakeEngine>) => engine.calls.filter((c) => c[0] === "run");
+	const staleRow = (store: ReturnType<typeof rig>["store"], conv: string) =>
+		store.put({
+			conversationId: conv,
+			container: containerNameFor(conv, PREFIX),
+			image: IMAGE,
+			network: false,
+			createdAt: 1,
+			lastUsedAt: 1,
+		});
+
+	test("it is created under the configured limits", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine, { memory: "3g", cpus: 3, pids: 333 });
+
+		await sandboxes.exec(CONV, "true", execOpts);
+
+		const run = runs(engine)[0]!;
+		for (const [flag, value] of [["--memory", "3g"], ["--cpus", "3"], ["--pids-limit", "333"]]) {
+			expect(run[run.indexOf(flag!) + 1]).toBe(value!);
+		}
+	});
+
+	test("a reset image and a closed network are what the next recreation uses", async () => {
+		const other = "docker.io/library/debian:stable-slim";
+		const engine = fakeEngine({ images: [other] });
+		const { sandboxes, store } = rig(engine);
+		await sandboxes.setNetwork(CONV, true);
+
+		await sandboxes.reset(CONV, other);
+
+		expect(store.get(CONV)).toMatchObject({ image: other, network: false });
+		engine.containers.delete(name);
+		await sandboxes.exec(CONV, "true", execOpts);
+		expect(engine.containers.get(name)!.image).toBe(other);
+		expect(engine.containers.get(name)!.networks.has(NETWORK)).toBe(false);
+	});
+
+	test("reset leaves a container it did not make alone", async () => {
+		const engine = fakeEngine({ containers: [{ name, labels: {} }] });
+		const { sandboxes } = rig(engine);
+
+		await expect(sandboxes.reset(CONV)).rejects.toThrow(/without the goblin.sandbox label/);
+
+		expect(engine.containers.has(name)).toBe(true);
+		expect(engine.calls.some((c) => c[0] === "rm")).toBe(false);
+	});
+
+	test("an adopted stopped container is started", async () => {
+		const engine = fakeEngine({ containers: [{ name, running: false }] });
+		const { sandboxes } = rig(engine);
+
+		const out = await sandboxes.exec(CONV, "true", execOpts);
+
+		expect(engine.containers.get(name)!.running).toBe(true);
+		expect(out.note).toContain("restarted");
+	});
+
+	test("the restart after a killed command takes a stray network off again", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+		engine.flags.execImpl = async () => {
+			engine.containers.get(name)!.networks.add(NETWORK);
+			return killed;
+		};
+
+		const out = await sandboxes.exec(CONV, "sleep 999", execOpts);
+
+		expect(engine.containers.get(name)!.networks.has(NETWORK)).toBe(false);
+		expect(out.note).toContain("created a new sandbox");
+		expect(out.note).toContain("outlived its deadline");
+	});
+
+	test.each([
+		["cut off", { truncated: true, exitCode: 0 }, /cap/],
+		["unreadable", { truncated: false, exitCode: 1 }, /could not read/],
+	])("an export returns no bytes when the file is %s", async (_what, over, message) => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+		await sandboxes.exec(CONV, "true", execOpts);
+		engine.containers.get(name)!.files.set("/work/a", new TextEncoder().encode("a"));
+		engine.flags.execBytesResult = { stdout: new TextEncoder().encode("a"), stderr: "", timedOut: false, killed: false, ...over };
+
+		await expect(sandboxes.catFile(CONV, "/work/a")).rejects.toThrow(message);
+	});
+
+	test("a network the engine did not connect is not reported as on", async () => {
+		const engine = fakeEngine();
+		const { sandboxes, store } = rig(engine);
+		await sandboxes.exec(CONV, "true", execOpts);
+		const connect = engine.podman.networkConnect;
+		engine.podman.networkConnect = async () => {};
+
+		await expect(sandboxes.setNetwork(CONV, true)).rejects.toThrow(/would not confirm network connect/);
+
+		expect(store.get(CONV)!.network).toBe(false);
+		engine.podman.networkConnect = connect;
+	});
+
+	test("two first commands at once make one container", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+
+		await Promise.all([sandboxes.exec(CONV, "true", execOpts), sandboxes.exec(CONV, "true", execOpts)]);
+
+		expect(runs(engine)).toHaveLength(1);
+	});
+
+	test("a command that arrives during a queued reset waits for it", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+		await sandboxes.exec(CONV, "true", execOpts);
+		const gate = Promise.withResolvers<void>();
+		const parked = Promise.withResolvers<void>();
+		engine.flags.onRm = async () => {
+			parked.resolve();
+			await gate.promise;
+		};
+		const first = sandboxes.exec(CONV, "true", execOpts);
+		const reset = sandboxes.reset(CONV);
+		await first;
+		await parked.promise;
+		const before = engine.execCalls.length;
+
+		const late = sandboxes.exec(CONV, "true", execOpts);
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		expect(engine.execCalls.length).toBe(before);
+
+		gate.resolve();
+		await Promise.all([reset, late]);
+		expect(runs(engine)).toHaveLength(2);
+	});
+
+	test("an owner who returns while the sweep is busy elsewhere keeps the sandbox", async () => {
+		const other = containerNameFor("dm:a", PREFIX);
+		const mine = containerNameFor("dm:b", PREFIX);
+		const engine = fakeEngine({ containers: [{ name: other }, { name: mine }] });
+		const { sandboxes, store } = rig(engine, { idleHours: 1 });
+		staleRow(store, "dm:a");
+		staleRow(store, "dm:b");
+		const gate = Promise.withResolvers<void>();
+		const parked = Promise.withResolvers<void>();
+		const removed: string[] = [];
+		engine.flags.onRm = async (target) => {
+			removed.push(target);
+			if (target !== other) return;
+			parked.resolve();
+			await gate.promise;
+		};
+		const caller = sandboxes.exec(CONV, "true", execOpts);
+		await parked.promise;
+
+		const owner = sandboxes.exec("dm:b", "true", execOpts);
+		await new Promise<void>((resolve) => setImmediate(resolve));
+		gate.resolve();
+		await Promise.all([caller, owner]);
+
+		expect(removed).toEqual([other]);
+		expect(store.get("dm:b")).not.toBeNull();
+	});
+
+	test("two calls at once remove an idle sandbox once", async () => {
+		const stale = containerNameFor("dm:a", PREFIX);
+		const engine = fakeEngine({ containers: [{ name: stale }] });
+		const { sandboxes, store } = rig(engine, { idleHours: 1 });
+		staleRow(store, "dm:a");
+
+		await Promise.all([sandboxes.exec(CONV, "true", execOpts), sandboxes.exec("dm:2", "true", execOpts)]);
+
+		expect(engine.calls.filter((c) => c[0] === "rm")).toHaveLength(1);
+	});
+});

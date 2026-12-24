@@ -44,8 +44,8 @@ is `app lane rolled` with `decidedBy: "manual"`.
 
 ## A custom bot's main chat
 
-From **New bot**, send `[bot Workshop|Instructions first edition.]` and
-approve the proposal. Open **Workshop** and send `First bot conversation`.
+Press **New bot**, type `[bot Workshop|Instructions first edition.]` under
+**Its job**, press **Send request** and approve the proposal. Open **Workshop** and send `First bot conversation`.
 The bot's page shows its folder; write `MEMORY.md` there before that first
 send if checking memory. Then change the instructions in **Bot page →
 Settings**, and edit `MEMORY.md` in that same throwaway folder.

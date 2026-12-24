@@ -125,6 +125,21 @@ describe("tts", () => {
 		expect(content.supplemental).toContain(url);
 	});
 
+	test("triple backticks on one line still send their command as text", () => {
+		expect(speechContent("```ls -la```")).toEqual({ spoken: "", supplemental: "```\nls -la\n```" });
+		const content = speechContent("Use ```alpha``` and then ```beta``` after.");
+		expect(content.spoken).toContain("and then");
+		expect(content.supplemental).toBe("```\nalpha\n```\n\n```\nbeta\n```");
+		expect(speechContent("````\nx\n````").supplemental).toBe("```\nx\n```");
+	});
+
+	test("a multiplication is not spoken as one long number", () => {
+		expect(speakable("2*3 is six, 3 * 4 is twelve and 2**10 is 1024.")).toBe(
+			"2*3 is six, 3 * 4 is twelve and 2**10 is 1024.",
+		);
+		expect(speakable("**Total**: *5* files, ~~old~~ 2 **new** 3")).toBe("Total: 5 files, old 2 new 3");
+	});
+
 	test("synthesizes every internal chunk as ogg/opus", async () => {
 		const calls: Array<{ text: string; outputFormat: string; voice: string; lang: string }> = [];
 		const synth = async (

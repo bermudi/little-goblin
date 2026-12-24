@@ -35,7 +35,7 @@ function edgeTimeoutMs(chars: number): number {
 	return Math.min(EDGE_TIMEOUT_BASE_MS + chars * EDGE_TIMEOUT_PER_CHAR_MS, EDGE_TIMEOUT_MAX_MS);
 }
 const LONG_URL = /https?:\/\/\S{61,}/g;
-const CODE_BLOCK = /```(?:[^\n]*)\n?([\s\S]*?)```/g;
+const CODE_BLOCK = /(`{3,})(?:[^\n`]*\n)?([\s\S]*?)\1/g;
 
 // ---------- voice cast ----------
 
@@ -424,7 +424,7 @@ function stripMarkdown(text: string): string {
 			// snake_case reads as two words, not one blended one; `_ital_`
 			// keeps dying in the symbol strip (underscores at word edges).
 			.replace(/(?<=\w)_(?=\w)/g, " ")
-			.replace(/[*_~`]/g, "")
+			.replace(/((?<=\d)\*{1,2}(?=\d)|(?<=\d )\*(?= \d))|[*_~`]/g, (_symbol, times?: string) => times ?? "")
 			.replace(/[ \t]+\n/g, "\n")
 			.replace(/\n{3,}/g, "\n\n")
 			.trim()
@@ -437,7 +437,7 @@ export function speechContent(text: string): { spoken: string; supplemental: str
 
 export function authoredSpeech(text: string): { spoken: string; supplemental: string | null } {
 	const extras: string[] = [];
-	let spoken = text.replace(CODE_BLOCK, (_match, code: string) => {
+	let spoken = text.replace(CODE_BLOCK, (_match, _fence: string, code: string) => {
 		const trimmed = code.trim();
 		if (trimmed !== "") extras.push(`\`\`\`\n${trimmed}\n\`\`\``);
 		return "";

@@ -496,3 +496,75 @@ describe("proposalFingerprint", () => {
 		expect(proposalFingerprint(dir, "s")).not.toBe(before);
 	});
 });
+
+describe("decideSkillProposal leaves operator state and working skills alone", () => {
+	const skillMd = (dirs: ReturnType<typeof fixture>, root: "proposedDir" | "skillsDir") =>
+		join(dirs[root], "smoke-test", "SKILL.md");
+
+	test("a linked draft or a linked live skill is never installed over", () => {
+		const linkedDraft = fixture();
+		const elsewhere = tmpDir("goblin-skilldec-elsewhere-");
+		writeFileSync(join(elsewhere, "SKILL.md"), draftMd("# elsewhere"));
+		rmSync(join(linkedDraft.proposedDir, "smoke-test"), { recursive: true });
+		symlinkSync(elsewhere, join(linkedDraft.proposedDir, "smoke-test"));
+		expect(decideSkillProposal(linkedDraft, "smoke-test", "install")).toMatchObject({
+			reason: "proposal dir is a symlink",
+		});
+
+		const linkedLive = fixture();
+		mkdirSync(linkedLive.skillsDir);
+		symlinkSync(elsewhere, join(linkedLive.skillsDir, "smoke-test"));
+		expect(decideSkillProposal(linkedLive, "smoke-test", "install")).toMatchObject({
+			reason: "live skill is a symlink",
+		});
+		expect(readlinkSync(join(linkedLive.skillsDir, "smoke-test"))).toBe(elsewhere);
+	});
+
+	test("if the new copy cannot move in, the live skill is put back", () => {
+		const dirs = fixture();
+		mkdirSync(join(dirs.skillsDir, "smoke-test"), { recursive: true });
+		writeFileSync(skillMd(dirs, "skillsDir"), draftMd("# live"));
+		const now = (): Date => {
+			rmSync(join(dirs.proposedDir, "smoke-test"), { recursive: true });
+			return new Date();
+		};
+		expect(() => decideSkillProposal({ ...dirs, now }, "smoke-test", "install")).toThrow("ENOENT");
+		expect(readFileSync(skillMd(dirs, "skillsDir"), "utf8")).toBe(draftMd("# live"));
+	});
+
+	test("a fault that is not about permissions is not dressed up as one", () => {
+		const dirs = fixture();
+		writeFileSync(dirs.skillsDir, "a file where the catalog should be");
+		expect(() => decideSkillProposal(dirs, "smoke-test", "install")).toThrow();
+	});
+
+	test("hidden characters in a file name are caught; a byte-order mark and binaries pass", () => {
+		const named = fixture();
+		writeFileSync(join(named.proposedDir, "smoke-test", "a\u202Eb.md"), "plain");
+		expect(decideSkillProposal(named, "smoke-test", "install")).toMatchObject({ ok: false });
+
+		const benign = fixture();
+		writeFileSync(join(benign.proposedDir, "smoke-test", "notes.md"), "\uFEFFplain words");
+		writeFileSync(
+			join(benign.proposedDir, "smoke-test", "logo.bin"),
+			Buffer.concat([Buffer.from([0, 1]), Buffer.from("\u202E")]),
+		);
+		expect(decideSkillProposal(benign, "smoke-test", "install")).toMatchObject({ ok: true });
+	});
+
+	test("a decision stands when the chat cannot be told about it", () => {
+		const dirs = fixture();
+		const store = {
+			append: (): void => {
+				throw new Error("disk full");
+			},
+		};
+		const decision = resolveSkillProposal(
+			{ ...dirs, forSkill: () => [row()], store },
+			"smoke-test",
+			"install",
+		);
+		expect(decision).toMatchObject({ ok: true });
+		expect(existsSync(skillMd(dirs, "skillsDir"))).toBe(true);
+	});
+});

@@ -59,6 +59,14 @@ describe("loadCatalog", () => {
 		);
 	});
 
+	test("a name outside the skill naming rule is skipped even when the folder agrees", () => {
+		const root = useRoot();
+		writeSkill(root, "My_Skill", "name: My_Skill\ndescription: d");
+		const catalog = loadCatalog(root);
+		expect(catalog.entries).toEqual([]);
+		expect(catalog.skipped.map((s) => s.dir)).toEqual(["My_Skill"]);
+	});
+
 	test("entries sort by name", () => {
 		const root = useRoot();
 		writeSkill(root, "zed", "name: zed\ndescription: last");

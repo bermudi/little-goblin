@@ -133,8 +133,15 @@ export function hostOf(url: string | null): string {
 	}
 }
 
+export function textLines(text: string): string[] {
+	if (text === "") return [];
+	const lines = text.split("\n");
+	if (lines.length > 1 && lines.at(-1) === "") lines.pop();
+	return lines;
+}
+
 export function countLines(text: string): number {
-	return text === "" ? 0 : text.split("\n").length;
+	return textLines(text).length;
 }
 
 export function clipHead(text: string, max: number): string {

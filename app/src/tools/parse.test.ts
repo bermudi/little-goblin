@@ -170,7 +170,8 @@ describe("small helpers", () => {
 	test("countLines counts newlines", () => {
 		expect(countLines("")).toBe(0);
 		expect(countLines("a")).toBe(1);
-		expect(countLines("a\nb\n")).toBe(3);
+		expect(countLines("a\nb\n")).toBe(2);
+		expect(countLines("a\n\n")).toBe(2);
 	});
 
 	test("clipHead keeps heads, clipTail keeps tails", () => {

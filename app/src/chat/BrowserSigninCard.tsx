@@ -100,8 +100,8 @@ export function BrowserSigninCard({
 			{card.state === "open" && !busy && (
 				<>
 					{card.candidates.some((candidate) => card.stage === "password" || candidate.hasTotp) && (
-						<Field>
-							<FieldLabel>{card.stage === "totp" ? "Saved one-time code" : "Saved Proton Pass login"}</FieldLabel>
+						<Field className="ui-field">
+							<FieldLabel className="ui-field-label">{card.stage === "totp" ? "Saved one-time code" : "Saved Proton Pass login"}</FieldLabel>
 							<div className="browser-signin-choices">
 								{card.candidates.filter((candidate) => card.stage === "password" || candidate.hasTotp).map((candidate) => (
 									<Button
@@ -120,9 +120,10 @@ export function BrowserSigninCard({
 						event.preventDefault();
 						void send({ action: "manual", username, password, saveToPass });
 					}}>
-						<Field name="username">
-							<FieldLabel>Username</FieldLabel>
+						<Field className="ui-field" name="username">
+							<FieldLabel className="ui-field-label">Username</FieldLabel>
 							<Input
+								className="ui-input"
 								ref={usernameInput}
 								autoComplete="username"
 								required
@@ -130,9 +131,10 @@ export function BrowserSigninCard({
 								onValueChange={setUsername}
 							/>
 						</Field>
-						<Field name="password">
-							<FieldLabel>Password</FieldLabel>
+						<Field className="ui-field" name="password">
+							<FieldLabel className="ui-field-label">Password</FieldLabel>
 							<Input
+								className="ui-input"
 								ref={passwordInput}
 								type="password"
 								autoComplete="current-password"

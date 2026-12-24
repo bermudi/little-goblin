@@ -157,6 +157,18 @@ test("a failed Pass save is shown on the card", async () => {
 	expect(text).toContain("Saving to Proton Pass failed.");
 });
 
+test("the manual sign-in fields use the app's field styles", async () => {
+	serve(() => Response.json(card()));
+	await mount(renderSignin());
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	const inputs = [...container.querySelectorAll(".browser-signin-form input[name], .browser-signin-form input[type='password']")];
+	expect(inputs.length).toBe(2);
+	for (const input of inputs) {
+		expect(input.classList.contains("ui-input")).toBe(true);
+		expect(input.closest(".ui-field")?.querySelector(".ui-field-label")?.textContent).not.toBeUndefined();
+	}
+});
+
 test("the private form resets when the card request changes", async () => {
 	let current = card({ id: "request-a", pageOrigin: "https://a.test" });
 	const calls = serve(() => Response.json(current));

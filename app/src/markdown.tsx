@@ -85,7 +85,9 @@ hljs.registerLanguage("yaml", yaml);
 // scheme (mailto:, data:, javascript:) or # anchor is excluded — those
 // are never file opens, so they stay literal too.
 const INLINE =
-	/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^\s*](?:[^\n]*?[^\s*])?)\*\*|\*([^\s*](?:[^\n]*?[^\s*])?)\*|(?<![\w*])_([^\s_](?:[^\n]*?[^\s_])?)_(?!\w)|~~([^\s~](?:[^\n]*?[^\s~])?)~~|(https?:\/\/[^\s<>"')\]]+)|\[([^\]\n]+)\]\((?![A-Za-z][\w+.-]*:|#)([^\s)]+)\)/g;
+	/\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|`([^`]+)`|\*\*([^\s*](?:[^\n]*?[^\s*])?)\*\*|\*([^\s*](?:[^\n]*?[^\s*])?)\*|(?<![\w*])_([^\s_](?:[^\n]*?[^\s_])?)_(?!\w)|~~([^\s~](?:[^\n]*?[^\s~])?)~~|(https?:\/\/(?:[^\s<>"'()\]。，、；：！？（）「」『』]|\([^\s<>"'()]*\))+)|\[([^\]\n]+)\]\((?![A-Za-z][\w+.-]*:|#)((?:[^\s()]|\([^\s()]*\))+)\)/g;
+
+const URL_TRAIL = /[.,:;!?*_~]+$/;
 
 // The file a link destination names, as a URI: the fragment selects a
 // part of the document, not a filesystem location, so it splits off
@@ -147,12 +149,17 @@ export function inline(
 		else if (m[5] !== undefined) out.push(<em key={i}>{tokenNodes(m[5])}</em>);
 		else if (m[6] !== undefined) out.push(<em key={i}>{tokenNodes(m[6])}</em>);
 		else if (m[7] !== undefined) out.push(<s key={i}>{tokenNodes(m[7])}</s>);
-		else if (m[8] !== undefined)
+		else if (m[8] !== undefined) {
+			const url = m[8].replace(URL_TRAIL, "");
 			out.push(
-				<a key={i} href={m[8]} target="_blank" rel="noreferrer">
-					{tokenNodes(m[8])}
+				<a key={i} href={url} target="_blank" rel="noreferrer">
+					{tokenNodes(url)}
 				</a>,
 			);
+			last = m.index + url.length;
+			i++;
+			continue;
+		}
 		else if (m[9] !== undefined && onFileLink !== undefined) {
 			const dest = fileDestination(matchGroup(m, 10));
 			if (dest === null) addText(m[0]);

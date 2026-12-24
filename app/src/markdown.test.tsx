@@ -311,4 +311,16 @@ describe("Markdown", () => {
 		const inner = renderToStaticMarkup(<Markdown text={"```\n    ```\nstill code\n```"} />);
 		expect(inner).not.toContain("<p>");
 	});
+
+	test("a link leaves the sentence's punctuation out and keeps paired parentheses", () => {
+		const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
+		const href = (text: string) => [...html(text).matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+		expect(href("See https://example.com/page.")).toEqual(["https://example.com/page"]);
+		expect(html("See https://example.com/page.")).toContain("</a>.</p>");
+		expect(href("(https://example.com/a), then https://example.com/b?x=1!")).toEqual(["https://example.com/a", "https://example.com/b?x=1"]);
+		expect(href("看 https://example.com/页。然后")).toEqual(["https://example.com/页"]);
+		expect(href("https://en.wikipedia.org/wiki/Foo_(bar)")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+		expect(href("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+		expect(html("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toContain(">w</a></p>");
+	});
 });

@@ -536,6 +536,21 @@ export function NoteView({
 		);
 	};
 
+	const archive = async (): Promise<void> => {
+		setBusy(true);
+		setOpError(null);
+		while (titleSavingRef.current && titleFlightRef.current !== null) {
+			await titleFlightRef.current;
+		}
+		const h = editorRef.current;
+		if (h !== null && conflictRef.current === null && h.dirty() && !(await h.flushAndWait())) {
+			setBusy(false);
+			setOpError("Couldn't save pending edits — resolve or retry before archiving.");
+			return;
+		}
+		flag({ archived: true }, "archive the note");
+	};
+
 	const saveTitle = () => {
 		const cur = noteRef.current;
 		// A standing conflict needs an explicit Keep mine — a blur must
@@ -743,7 +758,10 @@ export function NoteView({
 					type="button"
 					className="ghost"
 					disabled={busy || rewriteBusy || chatBusy}
-					onClick={() => flag({ archived: !archived }, "archive the note")}
+					onClick={() => {
+						if (archived) flag({ archived: false }, "unarchive the note");
+						else void archive();
+					}}
 				>
 					{archived ? "Unarchive" : "Archive"}
 				</button>

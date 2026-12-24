@@ -207,6 +207,29 @@ describe("main branch regressions", () => {
 		expect(container.querySelector(".ProseMirror")).not.toBeNull();
 	});
 
+	test("Archive right after typing saves the words first and raises no conflict", async () => {
+		const pageFetch = globalThis.fetch;
+		const order: string[] = [];
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				const sent = init?.method === "PATCH" ? (JSON.parse(String(init.body)) as { body?: string; archived?: boolean }) : null;
+				if (sent?.body !== undefined) order.push(sent.body.trim());
+				if (sent?.archived !== true) return pageFetch(input, init);
+				order.push("archive");
+				stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z", stateRev: stored.stateRev + 1 };
+				return Promise.resolve(jsonResponse(stored));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await mount(async () => {});
+		await editBody("milk and eggs");
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Archive")!);
+		await settle();
+		expect(order).toEqual(["milk and eggs", "archive"]);
+		expect(container.querySelector(".note-conflict")).toBeNull();
+		expect(container.textContent).toContain("Unarchive");
+	});
+
 	test("discard retires the owned durable draft and a late ack or unload cannot revive it", async () => {
 		const discard = createRef<(() => void) | null>();
 		const gate = Promise.withResolvers<void>();

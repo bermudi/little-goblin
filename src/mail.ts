@@ -95,11 +95,12 @@ function decodeWords(run: string): string {
 						"latin1",
 					);
 		const last = groups.at(-1);
-		if (last !== undefined && last.charset === charset.toLowerCase() && !last.charset.startsWith("iso-2022")) {
+		const label = charset.toLowerCase().replace(/\*.*$/, "");
+		if (last !== undefined && last.charset === label && !last.charset.startsWith("iso-2022")) {
 			last.raw += raw;
 			last.bytes.push(bytes);
 		} else {
-			groups.push({ charset: charset.toLowerCase(), raw, bytes: [bytes] });
+			groups.push({ charset: label, raw, bytes: [bytes] });
 		}
 	}
 	return groups

@@ -44,6 +44,10 @@ describe("decodeRfc2047", () => {
 		expect(decodeRfc2047("=?UTF-8?B?SsO8cmdlbg==?= <j@example.com>")).toBe("Jürgen <j@example.com>");
 	});
 
+	test("a charset with a language tag decodes like the bare charset", () => {
+		expect(decodeRfc2047("=?UTF-8*es?Q?Reuni=C3=B3n?= =?utf-8?Q?_ma=C3=B1ana?=")).toBe("Reunión mañana");
+	});
+
 	test("a letter split across two adjacent words is put back together", () => {
 		const bytes = Buffer.from("né");
 		const words = `=?UTF-8?B?${bytes.subarray(0, 2).toString("base64")}?= =?utf-8?B?${bytes.subarray(2).toString("base64")}?=`;

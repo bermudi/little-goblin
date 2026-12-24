@@ -684,6 +684,14 @@ describe("home screen", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 	});
 
+	test("the phone list does not say it is empty once Little Goblin has history", async () => {
+		phone = true;
+		chain = [conv("newest", { preview: "Booked the table" })];
+		await open("/app/");
+		expect(container.querySelector(".chatlist-screen")?.textContent).toContain("Booked the table");
+		expect(container.querySelector(".chatlist-screen .empty")).toBeNull();
+	});
+
 	test("the phone list is empty only before its first bot appears", async () => {
 		phone = true;
 		await open("/app/");

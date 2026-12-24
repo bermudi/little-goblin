@@ -531,6 +531,20 @@ describe("sandboxes lifecycle", () => {
 		expect(c.networks.has(NETWORK)).toBe(true);
 	});
 
+	test("a sandbox recreated with its network still on says so", async () => {
+		const engine = fakeEngine();
+		const { sandboxes } = rig(engine);
+		await sandboxes.setNetwork(CONV, true);
+		engine.flags.failDisconnect = true;
+		await expect(sandboxes.setNetwork(CONV, false)).rejects.toThrow(/container was removed/);
+		engine.flags.failDisconnect = false;
+
+		const out = await sandboxes.exec(CONV, "true", execOpts);
+
+		expect(engine.containers.get(containerNameFor(CONV, PREFIX))!.networks.has(NETWORK)).toBe(true);
+		expect(out.note).toContain("its network is ON");
+	});
+
 	test("a stale row whose container is already gone reaps clean", async () => {
 		// Rows kept after fail-closed removals point at nothing — podman's
 		// rm is idempotent on a missing name, so the sweep deletes the row

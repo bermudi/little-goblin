@@ -322,7 +322,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			// prior filesystem is gone.
 			await createContainer(name, row.image, row.network, conv, undefined, signal);
 			store.touch(conv, at);
-			const note = "sandbox container was gone — recreated fresh; its previous contents are lost";
+			const note = `sandbox container was gone — recreated fresh; its previous contents are lost${row.network ? "; its network is ON" : ""}`;
 			log.info("sandbox recreated", { conversation: conv, container: name });
 			return {
 				container: name,

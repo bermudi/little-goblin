@@ -1,5 +1,3 @@
-// Test support only — only *.test.ts files import this directory.
-//
 // Records one real model stream into a JSON cassette, then replays it
 // so the suite can check the code around a tool call without a model.
 // The request hash pins prompt + tools + toolChoice (providerOptions

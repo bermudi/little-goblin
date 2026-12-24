@@ -336,7 +336,8 @@ describe("notices that must not be lost, doubled or say too much", () => {
 		const r = rig();
 		const roll = r.store.rollApp(config);
 		r.store.resolve({ kind: "dm", chatId: 1 }, "/w");
-		const rolled = r.store.resolve({ kind: "rolling", chatId: 1, ordinal: 1 }, "/w");
+		const rolled = r.store.rollDm(1, "/w");
+		expect(rolled.id).toBe("dm:1:1");
 		r.store.setMeta(rolled.id, { memoryExcluded: true });
 		failedRun(r, telegramProgram(r, "secret errand").id);
 		r.deliver();

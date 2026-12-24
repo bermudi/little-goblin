@@ -15,6 +15,12 @@ describe("renderTelegramHtml", () => {
 		);
 	});
 
+	test("a heading drops its closing marks and keeps a # that belongs to a word", () => {
+		expect(renderTelegramHtml("## Title ##")).toBe("<b>Title</b>");
+		expect(renderTelegramHtml("### a ###  ")).toBe("<b>a</b>");
+		expect(renderTelegramHtml("# Learning C#")).toBe("<b>Learning C#</b>");
+	});
+
 	test("headings and blockquotes render", () => {
 		expect(renderTelegramHtml("## Title\n> quoted **b**\n> more\ntail")).toBe(
 			"<b>Title</b>\n<blockquote>quoted <b>b</b>\nmore</blockquote>\ntail",

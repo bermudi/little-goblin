@@ -390,3 +390,17 @@ test("clipped unlanded progress never cuts an emoji in half", () => {
 	});
 	expect(rendered!.text.isWellFormed()).toBe(true);
 });
+
+describe("unlanded-turn progress text", () => {
+	test("a long reply is recorded by its end, where the work stopped", () => {
+		const rendered = renderUnlandedTurnProgress({
+			runId: "r-1",
+			outcome: { kind: "aborted", cause: "stopped" },
+			calls: [],
+			partial: null,
+			reply: wireReply("m1", `OPENING ${"x".repeat(5000)} LAST-THING-SAID`),
+		});
+		expect(rendered?.text).toContain("LAST-THING-SAID");
+		expect(rendered?.text).not.toContain("OPENING");
+	});
+});

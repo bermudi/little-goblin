@@ -262,3 +262,20 @@ describe("content tool outputs", () => {
 		expect(estimateHistoryChars(messages)).toBe(8000 + "caption".length);
 	});
 });
+
+describe("the context meter", () => {
+	test("does not take a heading quoted in an earlier section for the later section", () => {
+		const system = [
+			"identity",
+			"## environment",
+			"the folder has a ## skills note",
+			"## AGENTS.md — your operating notes",
+			"notes",
+			"## skills",
+			"a skill",
+		].join("\n");
+		const quoted = system.replace("a ## skills note", "a\n## skills\nnote");
+		expect(splitSystemPrompt(quoted).skills).toBe("\n## skills\na skill".length);
+	});
+});
+

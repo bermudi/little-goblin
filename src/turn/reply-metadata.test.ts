@@ -92,4 +92,20 @@ describe("replyMetadata", () => {
 			from: [{ ref: "openai/failed", reason: "rate limit" }],
 		});
 	});
+
+	test("a reply that needed no fallback says nothing about one", () => {
+		const metadata = replyMetadata({
+			label: "a/model",
+			finishReason: "stop",
+			turnStartMs: 0,
+			now: 5,
+			firstTokenMs: null,
+			forcedCompletion: null,
+			usage: { input: 1, output: 1, cacheRead: null, cacheWrite: null, lastInput: 1, lastCacheRead: null },
+			promptChars: null,
+			quota: null,
+			fallbackMisses: [],
+		});
+		expect(metadata).not.toHaveProperty("fallback");
+	});
 });

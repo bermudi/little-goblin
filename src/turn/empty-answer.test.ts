@@ -3,7 +3,9 @@ import { z } from "zod";
 import { appAddress } from "../conversation-address.ts";
 import type { ToolPolicy } from "../agent/tool-policy.ts";
 import { openStore } from "../conversation.ts";
+import type { Conversation } from "../conversation-read.ts";
 import type { Message } from "../message.ts";
+import { emptyAnswerNotice } from "./empty-answer.ts";
 import { Runtime, userMessage } from "../runtime.ts";
 import { RecordingSink, tmpDb, waitUntil } from "../testkit.ts";
 import { claudeScript } from "../testkit/turn-script-claude.ts";
@@ -234,5 +236,36 @@ describe("what counts as an answer", () => {
 				sql,
 			).toEqual([]);
 		}
+	});
+});
+
+describe("an answer that only looks like one", () => {
+	const conv = { agentType: null, persona: null, programRunId: null } as unknown as Conversation;
+	const asked = { message: userMessage([{ type: "text", text: "hi" }]) };
+	const reply = (parts: Message["parts"]): Message => ({ id: "r", role: "assistant", parts });
+	const noticed = (input: Partial<Parameters<typeof emptyAnswerNotice>[0]>) =>
+		emptyAnswerNotice({ conv, members: [asked], replies: [null], added: [], ...input }) !== null;
+
+	test("blank space, an unfinished send and the operator's own file do not answer", () => {
+		expect(noticed({ replies: [reply([{ type: "text", text: " \n " }])] })).toBe(true);
+		expect(
+			noticed({
+				replies: [
+					reply([{ type: "tool-send_file", toolCallId: "c1", state: "input-available", input: {} }]),
+				],
+			}),
+		).toBe(true);
+		expect(
+			noticed({
+				added: [userMessage([{ type: "file", mediaType: "image/png", url: "file:///w/a.png" }])],
+			}),
+		).toBe(true);
+	});
+
+	test("a program chat is quiet only when nobody but the program spoke", () => {
+		const fromRun = { message: { ...asked.message, metadata: { goblinOrigin: "program" } } };
+		const inRun = { ...conv, programRunId: 1 };
+		expect(noticed({ conv: inRun, members: [fromRun] })).toBe(false);
+		expect(noticed({ conv: inRun, members: [fromRun, asked] })).toBe(true);
 	});
 });

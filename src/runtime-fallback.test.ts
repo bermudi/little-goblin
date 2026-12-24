@@ -656,3 +656,47 @@ describe("compaction during a fallback-served turn", () => {
 		}
 	});
 });
+
+describe("the edges of the fallback list", () => {
+	test("each of three models is tried once, then the turn ends naming all three", async () => {
+		const models = lanes({
+			"a/one": [overloaded()],
+			"b/two": [overloaded()],
+			"c/three": [overloaded()],
+		});
+		const r = rig({ model: "a/one", fallbacks: ["b/two", "c/three"], models });
+		try {
+			const { done } = await r.turn("hello");
+			expect(r.built).toEqual(["a/one", "b/two", "c/three"]);
+			expect(done.kind).toBe("error");
+			const message = (done as { message: string }).message;
+			for (const ref of ["a/one", "b/two", "c/three"]) expect(message).toContain(ref);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a reply that had started is never handed to another model", async () => {
+		const models = lanes({
+			"a/one": [
+				{
+					kind: "fail",
+					parts: [{ type: "text", text: "half an answer" }],
+					error: { message: "server_is_overloaded", status: 503 },
+				},
+				{ kind: "fail", parts: [], error: { message: "server_is_overloaded", status: 503 } },
+			],
+			"b/two": [reply("must not serve")],
+		});
+		const r = rig({ model: "a/one", fallbacks: ["b/two"], models });
+		try {
+			const { done } = await r.turn("hello");
+			expect(done.kind).toBe("error");
+			expect(r.built).toEqual(["a/one"]);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+});

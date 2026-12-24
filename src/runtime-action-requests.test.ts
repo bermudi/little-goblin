@@ -1059,4 +1059,123 @@ describe("runtime action requests", () => {
 			r.store.close();
 		}
 	});
+
+	test("an approved note edit expires when the note changed after filing", async () => {
+		let runs = 0;
+		const r = rig({
+			toolMaker: () => ({
+				note: defineTool({
+					description: "note",
+					input: z.object({ action: z.literal("edit"), id: z.string() }),
+					execute: () => { runs++; return { ok: true }; },
+				}),
+			}),
+		});
+		try {
+			(r.runtime as unknown as { deps: { noteRevision: (id: string) => number } }).deps.noteRevision = () => 4;
+			const request = requestFor(r, "note", { action: "edit", id: "groceries" }, { note: "groceries", rev: 3 });
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(r.actionRequests.get(request.id)?.reason).toBe("the target changed");
+			expect(runs).toBe(0);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("an approved artifact publishes the bytes it checked, not what the workspace holds afterwards", async () => {
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const path = join(workspace, "artifact-source-race.md");
+		writeFileSync(path, "reviewed bytes");
+		let approving = false;
+		const r = rig({
+			toolMaker: (conversationId) => {
+				const real = artifactTool({ conversation: conversationId, workspace });
+				if (isHosted(real) || real.approvalSnapshot === undefined) throw new Error("artifact tool has no snapshot");
+				const snapshot = real.approvalSnapshot;
+				return {
+					artifact: {
+						...real,
+						approvalSnapshot: async (input: Parameters<typeof snapshot>[0]) => {
+							const checked = await snapshot(input);
+							if (approving) writeFileSync(path, "swapped bytes");
+							return checked;
+						},
+					},
+				};
+			},
+		});
+		try {
+			await submitTool(r, { source: { target: "workspace", path }, title: "Report" }, "artifact-race", "artifact");
+			const request = pending(r)[0]!;
+			approving = true;
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+			const artifact = z.object({ artifact: z.object({ path: z.string() }) }).parse(r.actionRequests.get(request.id)?.outcome).artifact;
+			expect(readFileSync(artifact.path, "utf8")).toBe("reviewed bytes");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a request withdrawn while its target is checked does not run", async () => {
+		let runs = 0;
+		let withdraw = () => {};
+		const r = rig({
+			toolMaker: () => {
+				const base = defineTool({
+					description: "artifact",
+					input: z.object({ title: z.string() }),
+					execute: () => { runs++; return { ok: true }; },
+				});
+				return {
+					artifact: {
+						...base,
+						approvalSnapshot: async () => {
+							withdraw();
+							return { target: { kind: "artifact", sha256: "same" }, snapshot: "bytes" };
+						},
+						executeApprovedSnapshot: async () => { runs++; return { ok: true }; },
+					},
+				};
+			},
+		});
+		try {
+			const request = requestFor(r, "artifact", { title: "Report" }, { kind: "artifact", sha256: "same" });
+			withdraw = () => { r.actionRequests.expire(request.id, "the chat was deleted"); };
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("settled");
+			expect(runs).toBe(0);
+			expect(r.actionRequests.get(request.id)?.reason).toBe("the chat was deleted");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a huge approved result reaches the chat cut short and still readable", async () => {
+		const r = rig({
+			toolMaker: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => ({ text: `${"a".repeat(1_990)}😀${"b".repeat(5_000)}` }),
+				}),
+			}),
+		});
+		try {
+			{
+				const request = requestFor(r, "write_file", { path: "/tmp/huge", content: "x" });
+				expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+			}
+			const notices = r.store.history(r.conv.id).map((message) => JSON.stringify(message));
+			for (const notice of notices) {
+				expect(notice.length).toBeLessThan(2_600);
+				expect(notice).not.toMatch(/\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])/i);
+			}
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
 });

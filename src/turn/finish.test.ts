@@ -19,6 +19,7 @@ import { compactionSummaryId } from "../tags.ts";
 import { scriptedModel, textResult } from "../testkit/fake-model.ts";
 import { waitUntil } from "../testkit.ts";
 import { type LandDeps, landAttempt, retentionOpt, submitTurnReview } from "./finish.ts";
+import type { SourceStore } from "../sources.ts";
 import { endLive, type LiveChunks, openLive, type WireEnd, type WireMember } from "./stream.ts";
 
 let dirs: string[] = [];
@@ -652,6 +653,16 @@ describe("retentionOpt", () => {
 		expect(opt?.document.content).toContain("Operator: run it");
 		expect(opt?.document.content).toContain("Goblin: done");
 	});
+
+	test("the kept document is recorded as written by this chat, so recalling it knows its source", () => {
+		const written: unknown[] = [];
+		const sources = { recordWrite: (...args: unknown[]) => written.push(args) } as unknown as SourceStore;
+		const opt = retentionOpt(conv(), false, memDeps(), 3, src, reply, sources);
+		expect(written).toEqual([["memory", opt!.document.id, opt!.document.content, conv().id]]);
+		written.length = 0;
+		retentionOpt(conv(), false, memDeps({ suppressed: true }), 3, src, reply, sources);
+		expect(written).toEqual([]);
+	});
 });
 
 
@@ -752,6 +763,20 @@ describe("submitTurnReview", () => {
 		expect(h.state.remembered).toEqual([
 			{ operatorTexts: ["run it"], replyText: "done", toolDigest: [digest] },
 		]);
+	});
+
+	test("the reviewer gets the turn before this one as the earlier turn, not this one", () => {
+		const reviewer = reviewerStub();
+		const earlier: (PriorTurnContext | undefined)[] = [];
+		spyOn(reviewer, "considerTurn").mockImplementation((_snapshot, prior) => {
+			earlier.push(prior);
+			return Promise.resolve();
+		});
+		const h = reviewHarness({ reviewer });
+		h.submit();
+		h.submit();
+		expect(earlier).toEqual([undefined, h.state.remembered[0]]);
+		expect(earlier[1]).not.toBeUndefined();
 	});
 
 	test("a turn that wrote a skill never gates — the skip logs and the chain keeps the turn", async () => {

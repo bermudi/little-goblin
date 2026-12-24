@@ -5352,6 +5352,11 @@ button.pathchip:hover svg {
 	padding: 0.1rem 0.55rem;
 	color: var(--app-fg-muted);
 }
+a.pill {
+	display: inline-flex;
+	align-items: center;
+	text-decoration: none;
+}
 .pill.on,
 .pill.st-running {
 	color: var(--app-success);

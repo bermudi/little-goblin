@@ -1,13 +1,3 @@
-// The chat header's thread-sources sheet: everything this conversation
-// produced — its retained
-// exchanges and the skills generated from it — on the thread itself,
-// not in a global tab. Pending proposals decide right here (the same
-// skills/decide mechanics as the Telegram ✅/🚫 row and the Skills
-// page) — including an update parked on an installed skill, where
-// `pending` outlives the installed-wins state word; memories keep the
-// shared forget affordance. The sheet's floor is the bulk-forget row:
-// the thread's whole memory footprint, its skill-generation records,
-// or both at once.
 import { useEffect, useRef, useState } from "react";
 import type { MemoryDocListItem, MemoryForgetThreadResponse, ThreadSkillItem } from "../../src/http/operator-wire.ts";
 import {
@@ -35,18 +25,20 @@ function SkillRow({
 	skill,
 	token,
 	onDecided,
+	onOpenDraft,
 }: {
 	skill: ThreadSkillItem;
 	token: string | null;
 	onDecided: () => void;
+	onOpenDraft: (name: string) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
-	const decide = (action: "install" | "discard") => {
+	const discard = () => {
 		if (busy) return;
 		setBusy(true);
 		setErr(null);
-		decideSkill(token, skill.skill, action, skill.fingerprint).then(
+		decideSkill(token, skill.skill, "discard", skill.fingerprint).then(
 			() => onDecided(),
 			(e: unknown) => {
 				setBusy(false);
@@ -76,10 +68,18 @@ function SkillRow({
 					{/* A pending proposal on an installed skill is an update:
 					    the labels name it so "discard" can't read as removing the
 					    installed copy. */}
-					<button type="button" className="pill" disabled={busy} onClick={() => decide("install")}>
-						{skill.state === "installed" ? "Install update" : "Install"}
-					</button>
-					<button type="button" className="pill" disabled={busy} onClick={() => decide("discard")}>
+					<a
+						className="pill"
+						href="/app/skills"
+						onClick={(event) => {
+							if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+							event.preventDefault();
+							onOpenDraft(skill.skill);
+						}}
+					>
+						{skill.state === "installed" ? "Review update" : "Review"}
+					</a>
+					<button type="button" className="pill" disabled={busy} onClick={discard}>
 						{skill.state === "installed" ? "Discard update" : "Discard"}
 					</button>
 				</span>
@@ -94,11 +94,13 @@ export function ThreadSourcesSheet({
 	conversationId,
 	title,
 	onClose,
+	onOpenDraft,
 }: {
 	token: string | null;
 	conversationId: string;
 	title: string | null;
 	onClose: () => void;
+	onOpenDraft: (name: string) => void;
 }) {
 	const [skills, setSkills] = useState<ThreadSkillItem[] | null>(null);
 	const [skillsErr, setSkillsErr] = useState<string | null>(null);
@@ -308,6 +310,7 @@ export function ThreadSourcesSheet({
 											skill={s}
 											token={token}
 											onDecided={() => loadSkills()}
+											onOpenDraft={onOpenDraft}
 										/>
 									))}
 								</div>

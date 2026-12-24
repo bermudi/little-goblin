@@ -93,7 +93,9 @@ describe("ThreadSourcesSheet", () => {
 		installed = [];
 	});
 
+	const opened: string[] = [];
 	const mount = () => {
+		opened.length = 0;
 		root = createRoot(container);
 		act(() => {
 			root?.render(
@@ -102,6 +104,7 @@ describe("ThreadSourcesSheet", () => {
 					conversationId="app/1"
 					title="weather app"
 					onClose={() => {}}
+					onOpenDraft={(name) => opened.push(name)}
 				/>,
 			);
 		});
@@ -162,10 +165,9 @@ describe("ThreadSourcesSheet", () => {
 		const proposed = skillRows.find((r) => r.textContent?.includes("weather"))!;
 		const installed = skillRows.find((r) => r.textContent?.includes("open-source-check"))!;
 		expect(installed.querySelector("button")).toBeNull();
-		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"Install",
-			"Discard",
-		]);
+		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Discard"]);
+		expect(proposed.querySelector("a")?.textContent).toBe("Review");
+		expect(installed.querySelector("a")).toBeNull();
 
 		// Exchanges: this conversation's documents. The row reads as a
 		// human label — the raw id (thread + message uuid) stays in the
@@ -190,6 +192,27 @@ describe("ThreadSourcesSheet", () => {
 		// back empty.
 		expect(seen.some((s) => s.method === "DELETE")).toBe(true);
 		expect(container.textContent).toContain("Nothing retained.");
+	});
+
+	test("a proposed row links to the draft and installs nothing from the sheet", async () => {
+		const posted: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), "https://x");
+			if ((init?.method ?? "GET") !== "GET") posted.push(url.pathname);
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [], total: 0, limit: 20, offset: 0 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		const link = [...container.querySelectorAll("a")].find((a) => a.textContent === "Review");
+		expect(link?.getAttribute("href")).toBe("/app/skills");
+		await click(link);
+		expect(opened).toEqual(["weather"]);
+		expect(posted).toEqual([]);
+		expect(btn("Install")).toBeUndefined();
 	});
 
 	test("a proposed row's discard posts skills/decide and the list re-reads", async () => {
@@ -283,10 +306,8 @@ describe("ThreadSourcesSheet", () => {
 		// "discard" can't read as removing the installed copy.
 		expect(row.textContent).toContain("installed");
 		expect(row.textContent).toContain("update pending");
-		expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"Install update",
-			"Discard update",
-		]);
+		expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Discard update"]);
+		expect(row.querySelector("a")?.textContent).toBe("Review update");
 		// Discarding the update leaves the row installed — the decide
 		// buttons go away with the pending flag, the skill doesn't.
 		const discard = [...row.querySelectorAll("button")].find(

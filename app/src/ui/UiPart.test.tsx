@@ -548,13 +548,43 @@ describe("UiPart + MessageParts (happy-dom)", () => {
 		const aInput = container.querySelector<HTMLInputElement>('.ui-field input[type="number"]')!;
 		aInput.value = "750";
 		await clickEl([...container.querySelectorAll("[role='tab']")][1] ?? null);
-		const bInput = container.querySelector<HTMLInputElement>('.ui-field input[type="number"]')!;
+		const shown = () => container.querySelector("[role='tabpanel']:not([hidden])")!;
+		const bInput = shown().querySelector<HTMLInputElement>('.ui-field input[type="number"]')!;
 		expect(bInput).not.toBe(aInput);
 		expect(bInput.value).toBe("");
 		await act(async () => {
-			container.querySelector<HTMLButtonElement>(".ui-submit")!.click();
+			shown().querySelector<HTMLButtonElement>(".ui-submit")!.click();
 		});
 		expect(actions).toEqual(["[ui] Send B: amount="]);
+	});
+
+	test("what was typed in one tab's form is still there after a look at another tab", async () => {
+		const actions: string[] = [];
+		const input = {
+			root: "t",
+			elements: {
+				t: { type: "tabs", children: ["a", "b"] },
+				a: { type: "tab", props: { label: "A" }, children: ["fa"] },
+				b: { type: "tab", props: { label: "B" }, children: ["bx"] },
+				fa: { type: "form", props: { fields: [{ name: "amount", label: "Amount", kind: "number" }], submit: "Send" } },
+				bx: { type: "text", props: { md: "tab two body" } },
+			},
+		};
+		await mount(
+			<UiPart
+				part={uiPart({ state: "output-available", input, output: "shown" })}
+				onAction={(t) => actions.push(t)}
+			/>,
+		);
+		container.querySelector<HTMLInputElement>('.ui-field input[type="number"]')!.value = "750";
+		const tabs = () => [...container.querySelectorAll("[role='tab']")];
+		await clickEl(tabs()[1] ?? null);
+		await clickEl(tabs()[0] ?? null);
+		expect(container.querySelector<HTMLInputElement>('.ui-field input[type="number"]')!.value).toBe("750");
+		await act(async () => {
+			container.querySelector<HTMLButtonElement>(".ui-submit")!.click();
+		});
+		expect(actions).toEqual(["[ui] Send: amount=750"]);
 	});
 
 	test("a checkbox/textarea/date form submits true/false, text and raw date", async () => {

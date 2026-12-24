@@ -1,6 +1,6 @@
 import { ImapFlow } from 'imapflow';
 import type { FetchMessageObject, MessageAddressObject, MessageStructureObject } from 'imapflow';
-import { parseHtmlDocument } from "./linkedom.ts";
+import { breakBlocks, parseHtmlDocument } from "./linkedom.ts";
 import { z } from "zod";
 import type { MailboxConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
@@ -59,9 +59,7 @@ function textParts(node: MessageStructureObject): Array<{ part: string; type: st
 }
 
 function htmlText(body: string): string {
-	const spaced = body.replace(/\r?\n/g, " ")
-		.replace(/<br\b[^>]*>|<\/(?:p|div|tr|li|h[1-6]|table|blockquote)\s*>/gi, "$&\n")
-		.replace(/<\/t[dh]\s*>/gi, "$& ");
+	const spaced = breakBlocks(body.replace(/\r?\n/g, " "));
 	const document = parseHtmlDocument(`<html><body>${spaced}</body></html>`);
 	for (const node of document.querySelectorAll("script, style, template, head")) node.remove();
 	return (document.body.textContent ?? "").replace(/[^\S\n]+/g, " ").replace(/ ?\n ?/g, "\n").replace(/\n{3,}/g, "\n\n").trim();

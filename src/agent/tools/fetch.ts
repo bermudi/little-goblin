@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
+import { breakBlocks } from "../../linkedom.ts";
 import { defineTool, type ToolOutput } from "../../tool.ts";
 import type { JSONValue } from "../../message.ts";
 import type { AuthStore } from "../../auth.ts";
@@ -318,7 +319,7 @@ export function extractReadable(
 	type ParsedArticle = ReturnType<Readability["parse"]>;
 	let article: ParsedArticle = null;
 	try {
-		const dom = parseHTML(html);
+		const dom = parseHTML(breakBlocks(html));
 		article = new Readability(dom.document).parse();
 	} catch (err) {
 		log.warn("readability parse failed", err, {

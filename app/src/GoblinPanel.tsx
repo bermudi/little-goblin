@@ -1,3 +1,4 @@
+import { headOf } from "../../src/text-head.ts";
 import { useEffect, useId, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
@@ -261,7 +262,7 @@ export function activityRows(
 		return current;
 	};
 	const chatLabel = (conversation: AppConversationListItem, fallback: string): string =>
-		flatTitle(conversation.title) ?? (flatLine(conversation.preview).slice(0, 60) || fallback);
+		flatTitle(conversation.title) ?? (headOf(flatLine(conversation.preview), 60) || fallback);
 	const subagentItem = (conversation: AppConversationListItem): ActivityItem => ({
 		key: `subagent:${conversation.id}`,
 		at: at(conversation.updatedAt),

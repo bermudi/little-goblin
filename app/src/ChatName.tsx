@@ -1,3 +1,4 @@
+import { headOf } from "../../src/text-head.ts";
 import type { AppConversationList } from "../../src/http/app-wire.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { useLive } from "./useLive.tsx";
@@ -15,5 +16,5 @@ function chatName(list: AppConversationList | null, target: string): string {
 	if (bot !== undefined) return bot.name;
 	const chat = list.conversations.find((item) => item.id === target);
 	if (chat === undefined) return "another chat";
-	return flatTitle(chat.title) ?? (flatLine(chat.preview).slice(0, 60) || "an untitled chat");
+	return flatTitle(chat.title) ?? (headOf(flatLine(chat.preview), 60) || "an untitled chat");
 }

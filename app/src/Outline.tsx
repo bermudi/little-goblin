@@ -11,6 +11,7 @@
 // display:none is its own guarantee. Flat and hairline per the design
 // language — a background shift and 1px border, never a shadow.
 
+import { headOf } from "../../src/text-head.ts";
 import type { UIMessage } from "ai";
 import { cssVars } from "./cssVars.ts";
 import { hasInlineParts, proseOf } from "../../src/inline-parts.ts";
@@ -55,7 +56,7 @@ export function outlinePreview(replies: readonly UIMessage[]): string | null {
 		.join(" ")
 		.replace(/\s+/g, " ")
 		.trim();
-	return text === "" ? null : text.slice(0, PREVIEW_CHARS);
+	return text === "" ? null : headOf(text, PREVIEW_CHARS);
 }
 
 type Anchor = { id: string; title: string; preview: string | null };

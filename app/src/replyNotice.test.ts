@@ -58,3 +58,9 @@ describe("the reply notice while the app is in the background", () => {
 		expect(shown).toEqual([{ title: "goblin", body: "Done.", url: null }]);
 	});
 });
+
+test("a long reply never ends its notification with half an emoji", () => {
+	const seen = phone({ pageNotifications: true });
+	notifyDone("Errands", `${"a".repeat(139)}😀 and more`, "app:1", false);
+	expect(String(seen.at(-1)?.body).isWellFormed()).toBe(true);
+});

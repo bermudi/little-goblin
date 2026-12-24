@@ -1,3 +1,4 @@
+import { headOf } from "../../src/text-head.ts";
 import { androidPushBridge } from "./androidPush.ts";
 import { appSegment } from "./api.ts";
 
@@ -9,7 +10,7 @@ export function notifyDone(title: string, text: string, conversationId: string, 
     Notification.permission !== "granted"
   )
     return;
-  const body = text.replace(/\s+/g, " ").trim().slice(0, 140);
+  const body = headOf(text.replace(/\s+/g, " ").trim(), 140);
   const heading = title === "" ? "goblin" : `goblin — ${title}`;
   try {
     new Notification(heading, { body });

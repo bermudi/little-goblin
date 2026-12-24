@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { setLogFile } from "../../log.ts";
-import { extractors, fetchTool } from "./fetch.ts";
+import { extractors, extractReadable, fetchTool } from "./fetch.ts";
 
 const fakeAuth: AuthStore = {
 	resolve: async (name) => `key-for-${name}`,
@@ -972,4 +972,12 @@ describe("fetch tool — pdf", () => {
 		const refusal = await toModelOutput(tool, { error: "nope", kind: "binary" });
 		expect(refusal).toEqual({ type: "json", value: { error: "nope", kind: "binary" } });
 	});
+});
+
+test("a minified page keeps its paragraphs, list items and table cells apart", () => {
+	const para = "Goblins count the shiny coins every single evening before going to bed.";
+	const html = `<html><head><title>T</title></head><body><article><h1>Prices</h1><p>${para} ${para} ${para}</p><p>Second paragraph.</p><ul><li>Milk</li><li>Eggs</li></ul><table><tr><th>Item</th><th>Price</th></tr><tr><td>Bread</td><td>20</td></tr></table><p>line one<br>line two</p></article></body></html>`;
+	const { text } = extractReadable("https://example.com/a", html);
+	for (const glued of ["MilkEggs", "Bread20", "ItemPrice", "one" + "line", "paragraph.Milk"]) expect(text).not.toContain(glued);
+	expect(text).toContain("Milk\nEggs");
 });

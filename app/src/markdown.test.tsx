@@ -288,4 +288,57 @@ describe("Markdown", () => {
 		expect(html).toContain('<td class="md-nw">a1</td>');
 		expect(html).toMatch(/<th>note<\/th>/);
 	});
+
+	test("numbered items split by blank lines or code keep counting", () => {
+		const loose = renderToStaticMarkup(<Markdown text={"1. one\n\n2. two\n\n3. three"} />);
+		expect(loose.match(/<ol/g)).toHaveLength(1);
+		expect(loose.match(/<li/g)).toHaveLength(3);
+		const split = renderToStaticMarkup(<Markdown text={"1. one\n\n```\nx\n```\n\n2. two"} />);
+		expect(split).toContain('<ol class="md-list" start="2">');
+		const mixed = renderToStaticMarkup(<Markdown text={"- a\n\n1. b"} />);
+		expect(mixed).toContain("<ul");
+		expect(mixed).toContain("<ol");
+	});
+
+	test("an indented or tilde code fence is a code block", () => {
+		const nested = renderToStaticMarkup(<Markdown text={"1. Step\n\n   ```bash\n   npm i\n     --save\n   ```\n2. next"} />);
+		expect(nested).toContain('class="codeblock-lang">bash');
+		expect(nested).not.toContain("``");
+		expect(nested).not.toContain("   npm");
+		const tilde = renderToStaticMarkup(<Markdown text={"~~~notalang\n```\nx = 1\n~~~\nafter"} />);
+		expect(tilde).toContain('class="codeblock-lang">notalang');
+		expect(tilde).toContain("<p>after</p>");
+		const inner = renderToStaticMarkup(<Markdown text={"```\n    ```\nstill code\n```"} />);
+		expect(inner).not.toContain("<p>");
+	});
+
+	test("a link leaves the sentence's punctuation out and keeps paired parentheses", () => {
+		const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
+		const href = (text: string) => [...html(text).matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+		expect(href("See https://example.com/page.")).toEqual(["https://example.com/page"]);
+		expect(html("See https://example.com/page.")).toContain("</a>.</p>");
+		expect(href("(https://example.com/a), then https://example.com/b?x=1!")).toEqual(["https://example.com/a", "https://example.com/b?x=1"]);
+		expect(href("看 https://example.com/页。然后")).toEqual(["https://example.com/页"]);
+		expect(href("https://en.wikipedia.org/wiki/Foo_(bar)")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+		expect(href("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+		expect(html("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toContain(">w</a></p>");
+	});
+
+	test("a heading keeps the # that belongs to its last word", () => {
+		expect(renderToStaticMarkup(<Markdown text={"## Intro to C#"} />)).toContain(">Intro to C#</h3>");
+		expect(renderToStaticMarkup(<Markdown text={"## Closed ##"} />)).toContain(">Closed</h3>");
+	});
+
+	test("an escaped pipe stays inside its table cell", () => {
+		const html = renderToStaticMarkup(<Markdown text={"| cmd | n |\n|---|---|\n| `a \\| b` | 2 |\n| x \\|"} />);
+		expect(html).toContain("<code>a | b</code>");
+		expect(html.match(/<td/g)).toHaveLength(3);
+		expect(html).toContain(">x |</td>");
+	});
+
+	test("underscores inside a name in any script are not italics", () => {
+		const html = renderToStaticMarkup(<Markdown text={"мой_файл_тут and é_x_é, but _да_"} />);
+		expect(html).toContain("мой_файл_тут and é_x_é");
+		expect(html).toContain("<em>да</em>");
+	});
 });

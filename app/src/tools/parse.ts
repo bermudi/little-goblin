@@ -7,6 +7,7 @@ import { matchGroup } from "../../../src/match-group.ts";
 // back, never a throw.
 
 import { isObject } from "../../../src/narrow.ts";
+import { headOf, wholeBoundary } from "../../../src/text-head.ts";
 
 export interface SearchHit {
 	title: string;
@@ -33,7 +34,7 @@ function unescapeFence(text: string): string {
 // handles on the ddg path. Same entity table, mirrored.
 export function stripHtml(html: string): string {
 	return html
-		.replace(/<[^>]*>/g, "")
+		.replace(/<\/?(?:a|b|br|code|em|i|mark|p|span|strong|sub|sup|u)\b[^>]*>/gi, "")
 		.replace(/&amp;/g, "&")
 		.replace(/&lt;/g, "<")
 		.replace(/&gt;/g, ">")
@@ -138,17 +139,20 @@ export function countLines(text: string): number {
 
 export function clipHead(text: string, max: number): string {
 	if (text.length <= max) return text;
-	return `${text.slice(0, max)}\n[… ${text.length - max} more chars]`;
+	const head = headOf(text, max);
+	return `${head}\n[… ${text.length - head.length} more chars]`;
 }
 
 export function clipTail(text: string, max: number): string {
 	if (text.length <= max) return text;
-	return `[… ${text.length - max} earlier chars]\n${text.slice(text.length - max)}`;
+	const start = text.length - max;
+	const from = wholeBoundary(text, start) === start ? start : start + 1;
+	return `[… ${from} earlier chars]\n${text.slice(from)}`;
 }
 
 export function firstLine(text: string, max = 72): string {
 	const line = text.split("\n", 1)[0] ?? "";
-	return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
+	return line.length <= max ? line : `${headOf(line, max - 1)}…`;
 }
 
 export function fmtChars(n: number): string {
@@ -253,7 +257,7 @@ function prettyJson(value: unknown, max: number): string {
 	};
 
 	const quoted = (text: string): string =>
-		JSON.stringify(text.length > max ? text.slice(0, max + 1) : text) ?? '""';
+		JSON.stringify(headOf(text, max + 2)) ?? '""';
 
 	const resolve = (value: unknown, key: string): unknown => {
 		if (isObject(value)) {
@@ -311,7 +315,7 @@ function prettyJson(value: unknown, max: number): string {
 	};
 
 	write(resolve(value, ""), 0);
-	if (stopped) return `${parts.join("").slice(0, max)}${MORE}`;
+	if (stopped) return `${headOf(parts.join(""), max)}${MORE}`;
 	return parts.join("");
 }
 

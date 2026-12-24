@@ -694,6 +694,7 @@ export function tailLog(logFile: string, opts: LogTailOptions): LogTailResponse 
 	if (windowCut && rawLines.length > 0) rawLines.shift();
 
 	const q = opts.q?.toLowerCase() ?? null;
+	const qEscaped = q === null ? null : JSON.stringify(q).slice(1, -1);
 	const level = opts.level ?? null;
 	const matching: LogTailItem[] = [];
 	// Parse before the filters: an unreadable line is dropped content
@@ -715,7 +716,10 @@ export function tailLog(logFile: string, opts: LogTailOptions): LogTailResponse 
 			discarded++;
 			continue;
 		}
-		if (q !== null && !line.toLowerCase().includes(q)) continue;
+		if (q !== null && qEscaped !== null) {
+			const raw = line.toLowerCase();
+			if (!raw.includes(q) && !raw.includes(qEscaped)) continue;
+		}
 		const { ts, level: lv, msg, ...fields } = parsed;
 		if (level !== null && !(typeof lv === "string" && isLevel(lv) && LEVELS[lv] >= LEVELS[level]))
 			continue;

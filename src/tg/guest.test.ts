@@ -103,6 +103,14 @@ describe("summonMessage", () => {
 			text: '[replying to: "the long answer"]',
 		});
 	});
+	test("only the bot's own leading mention is dropped from the words", () => {
+		const said = (text: string) => summonMessage(msg({ from: user(9, "Guest"), text })).parts[0];
+		expect(said("@goblin_bot, hello")).toEqual({ type: "text", text: "hello" });
+		expect(said("@alice owes me 5, note that @goblin_bot")).toEqual({
+			type: "text",
+			text: "@alice owes me 5, note that @goblin_bot",
+		});
+	});
 	test("a quote with no sender identity keeps the plain shape", () => {
 		const m = msg({
 			from: user(9, "Guest"),

@@ -62,6 +62,7 @@ import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
 import { androidPushBridge } from "./androidPush.ts";
+import { notifyDone } from "./replyNotice.ts";
 import { nodeOf } from "./domTarget.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
@@ -162,24 +163,6 @@ function sendFailureText(error: unknown, fallback: string): string {
 
 // ---------- the chat ----------
 
-// A finished turn pings the OS only when the window isn't looking —
-// the notification carries the answer's first line. Permission is
-// requested once, from the send path's user gesture.
-function notifyDone(title: string, text: string) {
-  if (androidPushBridge() !== undefined) return;
-  if (document.visibilityState !== "hidden") return;
-  if (
-    typeof Notification === "undefined" ||
-    Notification.permission !== "granted"
-  )
-    return;
-  const body = text.replace(/\s+/g, " ").trim().slice(0, 140);
-  try {
-    new Notification(title === "" ? "goblin" : `goblin — ${title}`, { body });
-  } catch {
-    /* some browsers only allow notifications from a service worker */
-  }
-}
 function askNotifyPermission() {
   if (androidPushBridge() !== undefined) return;
   if (
@@ -745,6 +728,7 @@ function Chat({
   const eventsScope = useRef<AbortController | null>(null);
   const reopenEvents = useRef<((delayMs: number) => void) | null>(null);
   const [eventsUp, setEventsUp] = useState(true);
+  const sentHere = useRef(false);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
@@ -771,8 +755,12 @@ function Chat({
     });
     return {
       resumeStreamIsReplay: base.resumeStreamIsReplay,
-      sendMessages: (options) => base.sendMessages(options),
+      sendMessages: (options) => {
+        sentHere.current = true;
+        return base.sendMessages(options);
+      },
       reconnectToStream: async (options) => {
+        sentHere.current = false;
         if (nativePush && document.visibilityState === "hidden") return null;
         const { skipNetwork } = gate.beginReconnect();
         try {
@@ -833,7 +821,7 @@ function Chat({
       // waits for a real finish and the re-sync covers both.
       editBackup.current = null;
       // An aborted reader is not a finished reply — the bell belongs to the real finish.
-      if (!isAbort && !isError) notifyDone(title ?? "", messageText(message));
+      if (!isAbort && !isError) notifyDone(title ?? "", messageText(message), conversationId, sentHere.current);
       // Durable history is reconciled by the independent turn-end event.
     },
     onError: (err) => {

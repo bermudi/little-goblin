@@ -23,7 +23,8 @@ import type {
 } from "../../src/http/app-wire.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../../src/note-owner.ts";
 import { ArchiveView } from "./ArchiveView.tsx";
-import { startAndroidPushSync } from "./androidPush.ts";
+import { androidPushBridge, startAndroidPushSync } from "./androidPush.ts";
+import { syncWebPush } from "./webPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
@@ -159,6 +160,10 @@ function AppShell() {
 	useEffect(() => {
 		if (gate !== "passed") return;
 		return startAndroidPushSync(token);
+	}, [gate, token]);
+	useEffect(() => {
+		if (gate !== "passed" || androidPushBridge() !== undefined) return;
+		syncWebPush(token).catch(() => console.warn("Could not refresh the browser push subscription."));
 	}, [gate, token]);
 	useEffect(() => {
 		if (gate !== "probing") return;

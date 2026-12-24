@@ -21,6 +21,8 @@ test("common shapes read as plain words", () => {
 	expect(cronWords("0 9 15,L * *")).toBe("Monthly on day 15 and the last day, 09:00");
 	expect(cronWords("0 9 14 9 *")).toBe("Every year on Sep 14, 09:00");
 	expect(cronWords("0 8 22-26 12 *")).toBe("Dec 22 to 26, 08:00");
+	expect(cronWords("0 9 29 2 *")).toBe("Every leap year on Feb 29, 09:00");
+	expect(cronWords("0 9 28 2 *")).toBe("Every year on Feb 28, 09:00");
 });
 
 test("shapes it does not cover return null so the caller shows the raw cron", () => {

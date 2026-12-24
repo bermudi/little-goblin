@@ -47,12 +47,14 @@ describe("sanitizeTitle", () => {
 interface Sent {
 	model: string;
 	max_tokens?: number;
+	reasoning_effort?: string;
 	messages: { role: string; content: string }[];
 }
 
 async function titling(
 	config: Partial<Config>,
 	run: (titleFor: ReturnType<typeof makeTitleFor>) => Promise<void>,
+	purposes: (string | null)[] = [],
 ): Promise<Sent[]> {
 	const sent: Sent[] = [];
 	const server = Bun.serve({
@@ -70,8 +72,9 @@ async function titling(
 		},
 	});
 	const auth: AuthStore = { resolve: async () => "key", has: () => true, names: () => [] };
+	const endpoint = { kind: "openai-compatible", baseUrl: `http://127.0.0.1:${server.port}/v1`, auth: "local" };
 	const current = {
-		providers: { local: { kind: "openai-compatible", baseUrl: `http://127.0.0.1:${server.port}/v1`, auth: "local" } },
+		providers: { local: endpoint, zai: endpoint },
 		thinking: "off",
 		...config,
 	} as unknown as Config;
@@ -79,7 +82,7 @@ async function titling(
 		await run(makeTitleFor({
 			configRef: { current, ttsDown: false },
 			auth,
-			observation: { begin: () => undefined } as unknown as CacheObservation,
+			observation: { begin: (call: { purpose: string | null }) => { purposes.push(call.purpose); } } as unknown as CacheObservation,
 		}));
 	} finally {
 		await server.stop(true);
@@ -109,6 +112,20 @@ describe("makeTitleFor", () => {
 			expect(await titleFor("plan a trip")).toBeNull();
 		});
 		expect(sent).toEqual([]);
+	});
+
+	test("a title asks for the least thinking, and the call is counted as a titling call", async () => {
+		const purposes: (string | null)[] = [];
+		const sent = await titling(
+			{
+				titleModel: "zai/glm-5.3-flash",
+				thinking: "high",
+			},
+			async (titleFor) => { await titleFor("plan a trip"); },
+			purposes,
+		);
+		expect(purposes).toEqual(["topic-title"]);
+		expect(sent[0]).toMatchObject({ reasoning_effort: "low" });
 	});
 
 	test("a re-title tells the model which title not to repeat", async () => {

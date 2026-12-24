@@ -677,3 +677,20 @@ describe("outputTokensFor — the answer budget plus the rung's headroom", () =>
 		expect(outputTokensFor(cfg, "zai/glm-5.3", "max", 40_000)).toBe(65_536);
 	});
 });
+
+describe("thinkingOptions — a generic endpoint", () => {
+	test("a level the app does not offer for it is not sent", () => {
+		expect(thinkingLevelsFor("openai-compatible", "some-model", "https://example.com/v1")).not.toContain(
+			"minimal",
+		);
+		expect(thinkingOptions(cfg, "other/some-model", "minimal")).toEqual({
+			other: { reasoningEffort: "low" },
+		});
+		expect(thinkingOptions(cfg, "other/some-model", "off")).toEqual({
+			other: { reasoningEffort: "low" },
+		});
+		expect(thinkingOptions(cfg, "other/some-model", "max")).toEqual({
+			other: { reasoningEffort: "max" },
+		});
+	});
+});

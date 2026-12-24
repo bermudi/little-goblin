@@ -611,6 +611,63 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect((win.document.activeElement as unknown) === (add as unknown)).toBe(true);
 	});
 
+	const chooseFromAddMenu = async (label: string) => {
+		await click(container.querySelector('button[aria-label="Add"]'));
+		const item = [...win.document.querySelectorAll('[role="menuitem"]')].find(
+			(candidate) => candidate.textContent?.trim() === label,
+		);
+		await click(item === undefined ? null : (item as unknown as Element));
+	};
+	const cameraInput = () => container.querySelector<HTMLInputElement>('input[type="file"][capture]');
+
+	test("in the Android app the add menu takes a photo and attaches it", async () => {
+		phoneWidth = true;
+		Reflect.set(win, "Capacitor", { Plugins: {} });
+		await mount();
+		const input = cameraInput();
+		expect(input?.getAttribute("capture")).toBe("environment");
+		expect(input?.getAttribute("accept")).toBe("image/*");
+		let opened = 0;
+		input?.addEventListener("click", () => opened++);
+		await chooseFromAddMenu("Take a photo");
+		expect(opened).toBe(1);
+		const photo = new File(["jpeg"], "JPEG_1.jpg", { type: "image/jpeg" });
+		Object.defineProperty(input, "files", { configurable: true, value: [photo] });
+		await act(async () => {
+			input?.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		expect(uploads).toHaveLength(1);
+		await act(async () => uploads[0]?.settle.ok(refFor("/a/uuid-JPEG_1.jpg")));
+		await settle();
+		expect(container.querySelectorAll(".goblin-chip")).toHaveLength(1);
+	});
+
+	test.each([
+		{ camera: "prompt", alert: "Camera denied \u2014 allow it in Android Settings, under Apps, Goblin, Permissions." },
+		{ camera: "denied", alert: "Camera denied \u2014 allow it in Android Settings, under Apps, Goblin, Permissions." },
+		{ camera: "granted", alert: undefined },
+	])("a camera that closes with permission $camera", async ({ camera, alert }) => {
+		phoneWidth = true;
+		Reflect.set(win, "Capacitor", {
+			Plugins: { GoblinCamera: { checkPermissions: async () => ({ camera }) } },
+		});
+		await mount();
+		await chooseFromAddMenu("Take a photo");
+		await act(async () => {
+			cameraInput()?.dispatchEvent(new win.Event("cancel") as unknown as Event);
+		});
+		await settle();
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe(alert);
+	});
+
+	test("a browser keeps its own file picker and adds no camera item", async () => {
+		phoneWidth = true;
+		await mount();
+		expect(cameraInput()).toBeNull();
+		await click(container.querySelector('button[aria-label="Add"]'));
+		expect(win.document.body.textContent).not.toContain("Take a photo");
+	});
+
 	const chatNotes: NotesTarget = { kind: "chat", conversationId: "app/c1", rolling: false };
 	const settle = async (ms = 0) => {
 		await act(async () => {

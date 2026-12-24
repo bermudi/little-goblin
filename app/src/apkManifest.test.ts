@@ -36,6 +36,17 @@ describe("Android shell setup screen", () => {
 });
 
 describe("Android shell permissions", () => {
+	test("taking a photo: the app may look for a camera app, so it opens one and not the photo picker", () => {
+		const { document } = parseHTML(manifest);
+		const actions = [...document.querySelectorAll("queries intent action")].map((node) => node.getAttribute("android:name"));
+		expect(actions).toContain("android.media.action.IMAGE_CAPTURE");
+	});
+
+	test("taking a photo: the camera is asked for, and a phone without one can still install", () => {
+		expect(declaredPermissions()).toContain("android.permission.CAMERA");
+		expect(manifest).toMatch(/<uses-feature android:name="android\.hardware\.camera" android:required="false"\s*\/>/);
+	});
+
 	test("voice notes: the WebView can be granted the microphone", () => {
 		expect(declaredPermissions()).toEqual(
 			expect.arrayContaining(["android.permission.RECORD_AUDIO", "android.permission.MODIFY_AUDIO_SETTINGS"]),

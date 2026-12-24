@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
+import { Camera } from "lucide-react";
 import {
 	getBotConfig,
 	getConfig,
@@ -24,6 +25,7 @@ import type { QuoteSpeaker } from "./QuoteFab.tsx";
 import { MessageBox } from './MessageBox.tsx';
 import type { MessageBoxHandle } from './MessageBox.tsx';
 import { useAttachments } from "./useAttachments.ts";
+import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
@@ -453,6 +455,7 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		insertChips,
 	});
+	const camera = useCamera(pickFile);
 	const { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
 		busy,
 		onStop,
@@ -599,6 +602,8 @@ export function Composer({
 						: "allow it in Android Settings, under Apps, Goblin, Permissions."}
 				</div>
 			)}
+			{camera.input}
+			{camera.refusal}
 			{uploadErrors.map((message) => (
 				<div key={message} className="error" role="alert">
 					{message}
@@ -642,6 +647,7 @@ export function Composer({
 					<Menu
 						onAction={(value) => {
 							if (value === "file") fileInput.current?.click();
+							else if (value === "camera") camera.take();
 							else if (value === "skill") setSkillPickerOpen(true);
 							else if (value === "notes") openNotes(true);
 						}}
@@ -668,6 +674,7 @@ export function Composer({
 						</MenuTrigger>
 						<MenuContent className="title-menu">
 							<MenuItem value="file">Attach a file</MenuItem>
+							{camera.available && <MenuItem value="camera">Take a photo</MenuItem>}
 							{notesTarget !== undefined && (
 								<MenuItem value="notes">
 									{notes.pins.length === 0 ? "Notes" : `Notes · ${notes.pins.length} pinned`}
@@ -698,6 +705,11 @@ export function Composer({
 								<line x1="5" y1="12" x2="19" y2="12" />
 							</svg>
 						</button>
+						{camera.available && (
+							<button type="button" className="icon-btn" aria-label="Take a photo" title="Take a photo" onClick={camera.take}>
+								<Camera size={16} strokeWidth={1.75} aria-hidden="true" />
+							</button>
+						)}
 						{notesTarget !== undefined && (
 							<NotesPopover notes={notes} open={notesOpen} onOpenChange={openNotes}>
 								{notesPanel}

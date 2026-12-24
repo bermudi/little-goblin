@@ -40,6 +40,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GoblinSharePlugin.class);
         registerPlugin(GoblinFilesPlugin.class);
+        registerPlugin(GoblinCameraPlugin.class);
         super.onCreate(savedInstanceState);
         if (launchUrl == null) {
             if (isNewShare(getIntent(), savedInstanceState)) {

@@ -134,6 +134,14 @@ zooms; its Download button is the same one as everywhere else. A modified
 click on a chat photo still opens a browser tab. The Android app hides the
 reader's new-tab button for images, because a new tab there replaces the app.
 
+**Take a photo (ruling 2026-12-24).** In the Android app the add menu has
+"Take a photo" next to "Attach a file"; the wide layout and the message
+editor have the same action. It is a plain `capture` file input, so the
+app's own camera takes the picture and it uploads like any attached file.
+Android asks for the camera once. A refusal is said in the composer, with
+where to allow it, like the microphone line. Phone browsers get no extra
+item: their file picker already offers the camera.
+
 **Android Back.** Back closes an open sheet, menu or dialog first. Then it
 goes to the previous page. With no earlier page it goes to the chats screen,
 and only from there does it leave the app. The WebView does not send Back to

@@ -31,6 +31,7 @@ import type { Chip, Draft } from './chat/draft.ts';
 import { MessageBox } from './chat/MessageBox.tsx';
 import type { MessageBoxHandle } from './chat/MessageBox.tsx';
 import { useAttachments } from "./chat/useAttachments.ts";
+import { useCamera } from "./chat/useCamera.tsx";
 import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {
   ActionBar,
@@ -293,6 +294,7 @@ function EditMessageBox({
     insertChips,
     dropTarget,
   });
+  const camera = useCamera(pickFile);
   const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
   const currentUploadState = uploadState(editing.draft);
   const cancel = () => {
@@ -322,6 +324,8 @@ function EditMessageBox({
           event.target.value = "";
         }}
       />
+      {camera.input}
+      {camera.refusal}
       <MessageBox
         ref={boxRef}
         initial={editing.draft}
@@ -337,6 +341,11 @@ function EditMessageBox({
         <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
           File
         </button>
+        {camera.available && (
+          <button type="button" aria-label="Take a photo" onClick={camera.take}>
+            Photo
+          </button>
+        )}
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
           Skill
         </button>

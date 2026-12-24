@@ -228,7 +228,7 @@ describe("main branch regressions", () => {
 		await settle();
 	};
 	test("Enter that only finishes an input method word does not save the title", async () => {
-		await mount();
+		await mount(async () => {});
 		let saves = 0;
 		const pageFetch = globalThis.fetch;
 		globalThis.fetch = Object.assign(

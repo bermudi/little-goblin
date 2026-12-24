@@ -5,6 +5,7 @@
 import { z } from "zod";
 import { BoundaryError } from './boundary-error.ts';
 import type { BoundaryKind } from './boundary-error.ts';
+import { decodeHtmlEntities } from './html-entities.ts';
 import { compareHistoryIds, decodeRfc2047, HistoryExpiredError, readMailCheckpoint } from './mail.ts';
 import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
@@ -296,7 +297,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			from: header(body.payload, "From"),
 			subject: header(body.payload, "Subject"),
 			date: header(body.payload, "Date"),
-			snippet: str(body.snippet),
+			snippet: decodeHtmlEntities(str(body.snippet)),
 		};
 	}
 

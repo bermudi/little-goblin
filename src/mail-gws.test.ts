@@ -675,6 +675,22 @@ describe("gws mail reader", () => {
 		);
 	});
 
+	test("a snippet reads as written, not HTML-escaped as Gmail sends it", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: () => ({
+				id: "m1",
+				threadId: "t",
+				snippet: "We&#39;re &quot;open&quot; &amp; ready &lt;now&gt;. &amp;lt; stays",
+				payload: { headers: [] },
+			}),
+		});
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.snippet)).toEqual([
+			`We're "open" & ready <now>. &lt; stays`,
+		]);
+	});
+
 	test("profileHistoryId returns the baseline checkpoint", async () => {
 		const { run, calls } = fakeGws({ profile: () => ({ historyId: "999", messagesTotal: 1 }) });
 		expect(await makeGwsReader(run).profileHistoryId()).toBe("999");

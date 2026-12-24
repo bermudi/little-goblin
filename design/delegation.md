@@ -236,7 +236,7 @@ Rulings:
   operator's desk is T3 Code. Delegated terminals belong to Goblin's
   private hc core; this does not restore the removed operator-desk tool.
 
-- **`delegate` stays separate from `subagent`:** their controls differ,
+- **`delegate` stays separate from `agent`:** their controls differ,
   and a merged tool would hide the choice inside one schema instead of
   removing it.
 - **`delegate` is operator-named only (design/agents.md, 2026-11-16;

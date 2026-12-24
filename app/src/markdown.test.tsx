@@ -288,4 +288,15 @@ describe("Markdown", () => {
 		expect(html).toContain('<td class="md-nw">a1</td>');
 		expect(html).toMatch(/<th>note<\/th>/);
 	});
+
+	test("numbered items split by blank lines or code keep counting", () => {
+		const loose = renderToStaticMarkup(<Markdown text={"1. one\n\n2. two\n\n3. three"} />);
+		expect(loose.match(/<ol/g)).toHaveLength(1);
+		expect(loose.match(/<li/g)).toHaveLength(3);
+		const split = renderToStaticMarkup(<Markdown text={"1. one\n\n```\nx\n```\n\n2. two"} />);
+		expect(split).toContain('<ol class="md-list" start="2">');
+		const mixed = renderToStaticMarkup(<Markdown text={"- a\n\n1. b"} />);
+		expect(mixed).toContain("<ul");
+		expect(mixed).toContain("<ol");
+	});
 });

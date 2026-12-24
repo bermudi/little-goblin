@@ -503,6 +503,7 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 interface ListItem {
 	depth: number;
 	ordered: boolean;
+	start: number;
 	checked: boolean | null;
 	text: string;
 }
@@ -936,10 +937,15 @@ export function Markdown({
 				items.push({
 					depth: Math.floor(matchGroup(m, 1).length / 2),
 					ordered: /^\d/.test(matchGroup(m, 2)),
+					start: Number.parseInt(matchGroup(m, 2), 10),
 					checked: m[3] === undefined ? null : m[3].toLowerCase() === "x",
 					text: matchGroup(m, 4),
 				});
 				i++;
+				let ahead = i;
+				while (ahead < lines.length && lines[ahead]!.trim() === "") ahead++;
+				const next = ahead > i ? ITEM.exec(lines[ahead] ?? "") : null;
+				if (next !== null && (matchGroup(next, 1) !== "" || /^\d/.test(matchGroup(next, 2)) === items[0]!.ordered)) i = ahead;
 			}
 			/* oxlint-enable typescript/no-non-null-assertion */
 			blocks.push(
@@ -1001,7 +1007,12 @@ function ListTree({
 				{n.kids.length > 0 && render(n.kids)}
 			</li>
 		));
-		return ordered ? <ol className="md-list">{inner}</ol> : <ul className="md-list">{inner}</ul>;
+		const start = nodes[0]?.item.start ?? 1;
+		return ordered ? (
+			<ol className="md-list" start={start === 1 ? undefined : start}>{inner}</ol>
+		) : (
+			<ul className="md-list">{inner}</ul>
+		);
 	};
 	return <>{render(roots)}</>;
 }

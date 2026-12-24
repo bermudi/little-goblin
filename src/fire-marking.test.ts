@@ -6,6 +6,7 @@ import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { HANDOVER_PART, HANDOVER_WORK_PART } from "./handover-message.ts";
 import { paths } from "./home-layout.ts";
+import { flushProgramAlerts } from "./program-alerts.ts";
 import { openPrograms } from "./programs.ts";
 import { Runtime, userMessage } from "./runtime.ts";
 import { fireMail, fireScheduled, fireWebhook, type SchedulerDeps } from "./scheduler.ts";
@@ -390,6 +391,9 @@ describe("a fire waiting behind a busy turn needs its program still live", () =>
 					if (trigger === "schedule" && word === "paused") {
 						expect(rig.programs.runs.latest(program.id)?.status).toBe("interrupted");
 					}
+					const alerts: string[] = [];
+					flushProgramAlerts(rig.store.db, (text) => void alerts.push(text));
+					expect(alerts).toEqual([]);
 
 					rig.runtime.submit(pinned, userMessage([{ type: "text", text: "What happened?" }]), new HeadlessSink());
 					await waitUntil(() => !rig.runtime.busy(pinned.id), "lane drains again");

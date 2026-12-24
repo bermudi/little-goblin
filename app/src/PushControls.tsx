@@ -1,11 +1,5 @@
 import { useState } from "react";
-import {
-	getAndroidPushStatus,
-	getPushPublicKey,
-	getPushStatus,
-	registerPushSubscription,
-	unregisterPushSubscription,
-} from "./api.ts";
+import { getAndroidPushStatus, getPushStatus } from "./api.ts";
 import {
 	androidPushBridge,
 	androidPushState,
@@ -13,7 +7,8 @@ import {
 	enableAndroidPush,
 } from "./androidPush.ts";
 import { describe, LoadFailed, useLoad } from "./opsShared.tsx";
-import type { AppPushStatus, AppPushSubscriptionRequest } from "../../src/http/app-wire.ts";
+import { currentWebPush, disableWebPush, enableWebPush, webPushSupported } from "./webPush.ts";
+import type { AppPushStatus } from "../../src/http/app-wire.ts";
 
 interface PushState {
 	status: AppPushStatus;
@@ -30,67 +25,12 @@ async function endpointHash(endpoint: string): Promise<string | null> {
 	return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-function vapidBytes(publicKey: string): Uint8Array<ArrayBuffer> {
-	const base64 = publicKey.replace(/-/g, "+").replace(/_/g, "/");
-	const padded = `${base64}${"=".repeat((4 - (base64.length % 4)) % 4)}`;
-	const raw = atob(padded);
-	return Uint8Array.from(raw, (c) => c.charCodeAt(0));
-}
-
-function subscriptionBody(sub: PushSubscription): AppPushSubscriptionRequest {
-	const json = sub.toJSON();
-	if (
-		typeof json.endpoint !== "string" ||
-		typeof json.keys?.p256dh !== "string" ||
-		typeof json.keys.auth !== "string"
-	) {
-		throw new Error("browser returned an incomplete push subscription");
-	}
-	return {
-		endpoint: json.endpoint,
-		expirationTime: json.expirationTime ?? null,
-		keys: { p256dh: json.keys.p256dh, auth: json.keys.auth },
-	};
-}
-
-async function currentSubscription(): Promise<{
-	registration: ServiceWorkerRegistration | null;
-	subscription: PushSubscription | null;
-}> {
-	const registration = (await navigator.serviceWorker.getRegistration("/app/")) ?? null;
-	return {
-		registration,
-		subscription: (await registration?.pushManager.getSubscription()) ?? null,
-	};
-}
-
-async function subscribeWith(
-	registration: ServiceWorkerRegistration,
-	applicationServerKey: Uint8Array<ArrayBuffer>,
-): Promise<PushSubscription> {
-	const options = { userVisibleOnly: true, applicationServerKey };
-	try {
-		return await registration.pushManager.subscribe(options);
-	} catch (error) {
-		if (!(error instanceof DOMException) || error.name !== "InvalidStateError") throw error;
-		const stale = await registration.pushManager.getSubscription();
-		if (stale === null) throw error;
-		await stale.unsubscribe();
-		return registration.pushManager.subscribe(options);
-	}
-}
-
 async function loadPushState(token: string | null): Promise<PushState> {
-	const supported =
-		typeof navigator !== "undefined" &&
-		"serviceWorker" in navigator &&
-		typeof window !== "undefined" &&
-		"PushManager" in window &&
-		"Notification" in window;
+	const supported = webPushSupported();
 	const [status, local] = await Promise.all([
 		getPushStatus(token),
 		supported
-			? currentSubscription().then(({ subscription }) => subscription)
+			? currentWebPush().then(({ subscription }) => subscription)
 			: Promise.resolve(null),
 	]);
 	return {
@@ -188,11 +128,7 @@ function WebPushControls({ token }: { token: string | null }) {
 				setActErr("Notifications are blocked for this browser.");
 				return;
 			}
-			await navigator.serviceWorker.register("/app/sw.js", { scope: "/app/" });
-			const registration = await navigator.serviceWorker.ready;
-			const { publicKey } = await getPushPublicKey(token);
-			const subscription = await subscribeWith(registration, vapidBytes(publicKey));
-			await registerPushSubscription(token, subscriptionBody(subscription));
+			await enableWebPush(token);
 			reload();
 		} catch (e) {
 			setActErr(describe(e));
@@ -205,11 +141,7 @@ function WebPushControls({ token }: { token: string | null }) {
 		setBusy(true);
 		setActErr(null);
 		try {
-			const { subscription } = await currentSubscription();
-			if (subscription !== null) {
-				await unregisterPushSubscription(token, subscription.endpoint);
-				await subscription.unsubscribe();
-			}
+			await disableWebPush(token);
 			reload();
 		} catch (e) {
 			setActErr(describe(e));

@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { ensureBotsSchema } from "./bots.ts";
 import { isPrivateChatId, rollingDmOrdinal } from "./conversation-address.ts";
 import { CAUSAL_KEY_SQL, type Row } from "./conversation-queries.ts";
+import { ensureAppPushSchema } from "./app-push-schema.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
 import { log } from "./log.ts";
 import { ensureNotesSchema } from "./notes.ts";
@@ -359,42 +360,7 @@ export function ensureConversationSchema(db: Database): void {
 	db.run(
 		"CREATE INDEX IF NOT EXISTS app_pending_input_conversation_created ON app_pending_input(conversation, created_at, id)",
 	);
-	// Web Push subscriptions are endpoint-scoped operator devices. The
-	// endpoint and its keys are send credentials, so callers/log lines use
-	// endpoint_hash; only the sender boundary reads the raw row.
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_push_subscriptions (
-				endpoint_hash TEXT PRIMARY KEY,
-				endpoint TEXT NOT NULL,
-				p256dh TEXT NOT NULL,
-				auth TEXT NOT NULL,
-				expiration_time INTEGER,
-				user_agent TEXT,
-				created_at TEXT NOT NULL,
-				updated_at TEXT NOT NULL
-			)`);
-	// One row = one terminal app notification delivered to one endpoint.
-	// Claimed only after send success, so a transient push outage can be
-	// retried by the next merged sink callback while a delivered device is
-	// not rung twice.
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_push_deliveries (
-				notification_key TEXT NOT NULL,
-				endpoint_hash TEXT NOT NULL REFERENCES app_push_subscriptions(endpoint_hash) ON DELETE CASCADE,
-				sent_at TEXT NOT NULL,
-				PRIMARY KEY (notification_key, endpoint_hash)
-			)`);
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_android_push_devices (
-				installation_id TEXT PRIMARY KEY,
-				token TEXT NOT NULL UNIQUE
-			)`);
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_android_push_deliveries (
-				notification_key TEXT NOT NULL,
-				installation_id TEXT NOT NULL REFERENCES app_android_push_devices(installation_id) ON DELETE CASCADE,
-				PRIMARY KEY (notification_key, installation_id)
-			)`);
+	ensureAppPushSchema(db);
 	// One delivered Telegram bubble → the reply event it renders. The
 	// 🔊 button resolves the full reply text by chat+message id across
 	// restarts; every chunk of a split reply maps to the same seq.

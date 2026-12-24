@@ -6,6 +6,7 @@ import { log } from "../../log.ts";
 import type { SourceStore } from "../../sources.ts";
 import { SNIFF_HEAD, sniffImageBytes, type SniffedImage } from "../sniff.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
+import { shellQuote } from "./truncate.ts";
 
 const MAX_LINES = 2000;
 const MAX_BYTES = 64 * 1024;
@@ -258,7 +259,7 @@ export const readFileTool = (
 				return {
 					content:
 						`Line ${start + 1} alone is ${Buffer.byteLength(firstRaw, "utf8")} bytes — exceeds the ${MAX_BYTES / 1024}KB read_file cap. ` +
-						`Slice it with bash: sed -n '${start + 1}p' "${path}" | head -c ${MAX_BYTES}`,
+						`Slice it with bash: sed -n '${start + 1}p' ${shellQuote(abs)} | head -c ${MAX_BYTES}`,
 					lines: total,
 					shown: 0,
 				};

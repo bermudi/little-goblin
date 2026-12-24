@@ -55,6 +55,53 @@ describe("read_file", () => {
 		};
 		expect(unguarded.error).toBeUndefined();
 	});
+	test("the command suggested for a huge line reads that file, whatever its name holds", async () => {
+		const dir = tmpDir("goblin-read-");
+		const name = "price $5 `id` \"x\".json";
+		writeFileSync(join(dir, name), `{"a":"${"y".repeat(70_000)}"}\n`);
+		const out = (await readFileTool(dir).execute!({ path: name }, opts)) as { content: string };
+		const command = out.content.slice(out.content.indexOf("sed -n"));
+		expect(execFileSync("bash", ["-c", command], { cwd: dir }).toString()).toStartWith('{"a":"yyy');
+	});
+
+	test("cutting a long line never leaves half of a character pair", async () => {
+		const dir = tmpDir("goblin-read-");
+		writeFileSync(join(dir, "emoji.txt"), `${"a".repeat(1999)}\u{1F600}${"b".repeat(100)}\n`);
+		const out = (await readFileTool(dir).execute!({ path: "emoji.txt" }, opts)) as { content: string };
+		expect(out.content.isWellFormed()).toBe(true);
+	});
+
+	test("every page read, an empty file included, reports what its source says about it", async () => {
+		const dir = tmpDir("goblin-read-");
+		writeFileSync(join(dir, "empty.txt"), "");
+		writeFileSync(join(dir, "full.txt"), "words\n");
+		const sources = {
+			lookup: () => ({ trust: "trusted", origins: ["test"] }),
+		} as unknown as Parameters<typeof readFileTool>[4];
+		const reads: unknown[] = [];
+		const tool = readFileTool(dir, false, undefined, undefined, sources);
+		for (const path of ["empty.txt", "full.txt"]) {
+			await tool.execute!({ path }, { ...opts, noteRead: (read: unknown) => reads.push(read) } as typeof opts);
+		}
+		expect(reads).toEqual([
+			{ trust: "trusted", origins: ["test"] },
+			{ trust: "trusted", origins: ["test"] },
+		]);
+	});
+
+	test("a page the context guard refuses does not count as a read", async () => {
+		const dir = tmpDir("goblin-read-");
+		writeFileSync(join(dir, "SKILL.md"), Array.from({ length: 24 }, () => "x".repeat(2_000)).join("\n"));
+		const seen: string[] = [];
+		const fill = { used: 170_000, limit: 256_000 };
+		const tool = readFileTool(dir, false, (abs) => seen.push(abs), () => fill);
+		await tool.execute!({ path: "SKILL.md" }, opts);
+		expect(seen).toEqual([]);
+		fill.used = 1_000;
+		await tool.execute!({ path: "SKILL.md" }, opts);
+		expect(seen).toEqual([join(dir, "SKILL.md")]);
+	});
+
 	test("reads a file with line numbers", async () => {
 		const dir = tmpDir("goblin-read-");
 		writeFileSync(join(dir, "f.txt"), "one\ntwo\n");

@@ -76,7 +76,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		{ id: "n3", title: "Recipes", owner: "Global" },
 	];
 	let pinned: string[] = [];
-	let pinChanges: Record<string, { rev: number; actor: string; what: string; reason: string | null }[]> = {};
+	let pinChanges: Record<string, { rev: number; actor: string | null; what: string; reason: string | null }[]> = {};
 	let pinCalls: { noteId: string; pinned: boolean }[] = [];
 	let candidateUrls: string[] = [];
 	const noteMatches = (q: string | null) => q === null
@@ -695,7 +695,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	test("a pinned row says who edited it and lists each change on hover", async () => {
 		pinned = ["n1"];
 		pinChanges = { n1: [
-			{ rev: 2, actor: "Operator", what: "Edited the body", reason: "fix typo" },
+			{ rev: 2, actor: null, what: "Edited the body", reason: "fix typo" },
 			{ rev: 3, actor: "Scout", what: "Edited the title", reason: null },
 		] };
 		await mount(null, { notes: chatNotes });
@@ -704,7 +704,17 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await settle();
 		const meta = inDocument('[data-value="n1"] .notes-row-meta');
 		expect(meta?.textContent).toBe("Global · edited by Scout");
-		expect(meta?.getAttribute("title")).toBe("Operator · Edited the body (fix typo)\nScout · Edited the title");
+		expect(meta?.getAttribute("title")).toBe("You · Edited the body (fix typo)\nScout · Edited the title");
+	});
+
+	test("a pinned note you edited last says it was you", async () => {
+		pinned = ["n1"];
+		pinChanges = { n1: [{ rev: 2, actor: null, what: "Edited the body", reason: null }] };
+		await mount(null, { notes: chatNotes });
+		await settle();
+		await click(notesButton());
+		await settle();
+		expect(inDocument('[data-value="n1"] .notes-row-meta')?.textContent).toBe("Global · edited by you");
 	});
 
 	test("Enter with an empty notes search changes nothing", async () => {

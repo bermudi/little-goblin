@@ -191,13 +191,13 @@ function NoteRow({
 function changeHistory(pin: PinnedRow): string | undefined {
 	if (pin.changes.length === 0) return undefined;
 	return pin.changes
-		.map((edit) => `${edit.actor} · ${edit.what}${edit.reason === null ? "" : ` (${edit.reason})`}`)
+		.map((edit) => `${edit.actor ?? "You"} · ${edit.what}${edit.reason === null ? "" : ` (${edit.reason})`}`)
 		.join("\n");
 }
 
 function latestChange(pin: PinnedRow): string | null {
 	const last = pin.changes[pin.changes.length - 1];
-	return last === undefined ? null : `edited by ${last.actor}`;
+	return last === undefined ? null : `edited by ${last.actor ?? "you"}`;
 }
 
 export function NotesPanel({

@@ -77,31 +77,44 @@ export class AmbiguousSendError extends Error {
 // subjects and display names arrive in. Undecodable words survive
 // verbatim rather than vanishing.
 export function decodeRfc2047(value: string): string {
-	return value.replace(/(\?[bBqQ]\?[^?\s]*\?=)\s+(?==\?[^?\s]+\?[bBqQ]\?[^?]*\?=)/g, "$1").replace(
-		/=\?([^?\s]+)\?([bBqQ])\?([^?]*)\?=/g,
-		(match, charset: string, enc: string, text: string) => {
+	return value
+		.replace(/(\?[bBqQ]\?[^?\s]*\?=)\s+(?==\?[^?\s]+\?[bBqQ]\?[^?]*\?=)/g, "$1")
+		.replace(/(?:=\?[^?\s]+\?[bBqQ]\?[^?]*\?=)+/g, decodeWords);
+}
+
+function decodeWords(run: string): string {
+	const groups: { charset: string; raw: string; bytes: Buffer[] }[] = [];
+	for (const [raw, charset = "", enc = "", text = ""] of run.matchAll(/=\?([^?\s]+)\?([bBqQ])\?([^?]*)\?=/g)) {
+		const bytes =
+			enc.toLowerCase() === "b"
+				? Buffer.from(text, "base64")
+				: Buffer.from(
+						text
+							.replace(/_/g, " ")
+							.replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) => String.fromCharCode(Number.parseInt(hex, 16))),
+						"latin1",
+					);
+		const last = groups.at(-1);
+		if (last !== undefined && last.charset === charset.toLowerCase() && !last.charset.startsWith("iso-2022")) {
+			last.raw += raw;
+			last.bytes.push(bytes);
+		} else {
+			groups.push({ charset: charset.toLowerCase(), raw, bytes: [bytes] });
+		}
+	}
+	return groups
+		.map(({ charset, raw, bytes }) => {
 			try {
-				const bytes =
-					enc.toLowerCase() === "b"
-						? Buffer.from(text, "base64")
-						: Buffer.from(
-								text
-									.replace(/_/g, " ")
-									.replace(/=([0-9A-Fa-f]{2})/g, (_, hex: string) =>
-										String.fromCharCode(Number.parseInt(hex, 16)),
-									),
-								"latin1",
-							);
 				// Bun types narrow TextDecoder's label to its Encoding union;
 				// the runtime takes any WHATWG label and throws RangeError
 				// otherwise — the catch turns that into a verbatim word.
 				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- WHATWG label validated by the surrounding try/catch (RangeError falls back to verbatim)
-				return new TextDecoder(charset.toLowerCase() as "utf-8", { fatal: false }).decode(bytes);
+				return new TextDecoder(charset as "utf-8", { fatal: false }).decode(Buffer.concat(bytes));
 			} catch {
-				return match;
+				return raw;
 			}
-		},
-	);
+		})
+		.join("");
 }
 
 // Log fields carry the recipient domain, never the address or body.

@@ -784,6 +784,21 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(mic?.closest(".composer-bar")).not.toBeNull();
 	});
 
+	test.each([
+		{ shell: "browser", capacitor: undefined, expected: "check the browser's permission for this page." },
+		{ shell: "Android app", capacitor: {}, expected: "allow it in Android Settings, under Apps, Goblin, Permissions." },
+	])("a refused microphone in the $shell says where to allow it", async ({ capacitor, expected }) => {
+		Reflect.set(win, "Capacitor", capacitor);
+		installGlobal("MediaRecorder", class {});
+		Object.defineProperty(win.navigator, "mediaDevices", {
+			value: { getUserMedia: async () => { throw Object.assign(new Error("Permission denied"), { name: "NotAllowedError" }); } },
+		});
+		await mount();
+		await click(container.querySelector('button[aria-label="Record a voice note"]'));
+		await settle();
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe(`Microphone denied \u2014 ${expected}`);
+	});
+
 	test("desktop keeps separate add buttons and has no attach-a-note mode", async () => {
 		await mount();
 		const bar = container.querySelector(".composer-bar");

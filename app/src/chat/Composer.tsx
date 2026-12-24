@@ -562,7 +562,10 @@ export function Composer({
 			)}
 			{micError !== null && (
 				<div className="error" role="alert">
-					Microphone {micError} — check the browser's permission for this page.
+					Microphone {micError} —{" "}
+					{window.Capacitor === undefined
+						? "check the browser's permission for this page."
+						: "allow it in Android Settings, under Apps, Goblin, Permissions."}
 				</div>
 			)}
 			{uploadErrors.map((message) => (

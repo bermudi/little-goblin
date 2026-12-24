@@ -37,6 +37,15 @@ final class ServerAddress {
         prefs.edit().putString(KEY_SERVER_URL, url).commit();
     }
 
+    static boolean isSavedServer(Context context, String url) {
+        String server = saved(context);
+        if (url == null || server == null) {
+            return false;
+        }
+        String origin = originOf(server);
+        return origin != null && origin.equals(originOf(url));
+    }
+
     static String originOf(String url) {
         try {
             URI uri = new URI(url);

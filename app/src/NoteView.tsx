@@ -24,6 +24,7 @@ import type { NoteEditorHandle } from "./NoteEditor.tsx";
 import { discardNoteDraft, loadNoteDraft, rawNoteDraft } from './noteDraft.ts';
 import type { NoteDraft } from './noteDraft.ts';
 import NoteEdits from "./NoteEdits.tsx";
+import { downloadInApp } from "./download.ts";
 
 const Editor = lazy(() => import("./NoteEditor.tsx"));
 
@@ -180,6 +181,7 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 	};
 	const download = (text: string, ext: string) => {
 		if (typeof URL.createObjectURL !== "function") return;
+		if (downloadInApp(`goblin-note-draft-${noteId}.${ext}`, () => Promise.resolve(new Blob([text], { type: "text/plain" })))) return;
 		const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
 		const a = document.createElement("a");
 		a.href = url;

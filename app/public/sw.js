@@ -122,6 +122,20 @@ self.addEventListener("push", (event) => {
 	);
 });
 
+const OPEN_ANSWER_MS = 3000;
+
+function askToOpen(client, url) {
+	return new Promise((resolve) => {
+		const channel = new MessageChannel();
+		const timer = setTimeout(() => resolve(false), OPEN_ANSWER_MS);
+		channel.port1.onmessage = () => {
+			clearTimeout(timer);
+			resolve(true);
+		};
+		client.postMessage({ type: "open", url }, [channel.port2]);
+	});
+}
+
 self.addEventListener("notificationclick", (event) => {
 	event.notification.close();
 	const target = event.notification.data?.url ?? "/app/";
@@ -137,7 +151,8 @@ self.addEventListener("notificationclick", (event) => {
 					continue;
 				try {
 					await client.focus();
-					if (current.href !== targetUrl) await client.navigate(targetUrl);
+					if (current.href !== targetUrl && !(await askToOpen(client, targetUrl)))
+						await client.navigate(targetUrl);
 					return;
 				} catch (err) {
 					console.error("notification could not reuse an open window", err);

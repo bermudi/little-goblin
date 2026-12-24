@@ -24,6 +24,8 @@ import {
 	listSkills,
 } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
+import { downloadInApp } from "./download.ts";
+import { openPhoto } from "./photoViewer.tsx";
 import { bytes, describe, KV, LoadFailed, ts, useLoad, useReturnTo } from "./opsShared.tsx";
 
 function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
@@ -74,6 +76,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 	// late answers; fetching blocks a second click synchronously —
 	// url state lags a frame and would orphan the older fetch's URL.
 	const urlRef = useRef<string | null>(null);
+	const blobRef = useRef<Blob | null>(null);
 	const live = useRef(false);
 	const seq = useRef(0);
 	const fetching = useRef(false);
@@ -91,6 +94,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				if (!live.current || seq.current !== id) return;
 				const u = URL.createObjectURL(b);
 				urlRef.current = u;
+				blobRef.current = b;
 				setBusy(false);
 				setUrl(u);
 			},
@@ -139,12 +143,27 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				</>
 			)}
 			{url !== null && kind === "image" && (
-				<img className="attach-preview" src={url} alt={shownName(file.name)} />
+				<button
+					type="button"
+					className="attach-photo"
+					aria-label={`View ${shownName(file.name)}`}
+					onClick={(event) => openPhoto({ name: shownName(file.name), src: url }, event.currentTarget)}
+				>
+					<img className="attach-preview" src={url} alt={shownName(file.name)} />
+				</button>
 			)}
 			{url !== null && kind === "audio" && <audio className="attach-preview" src={url} controls />}
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}
 			{url !== null && (
-				<a className="attach-download" href={url} download={shownName(file.name)}>
+				<a
+					className="attach-download"
+					href={url}
+					download={shownName(file.name)}
+					onClick={(event) => {
+						const blob = blobRef.current;
+						if (blob !== null && downloadInApp(shownName(file.name), () => Promise.resolve(blob))) event.preventDefault();
+					}}
+				>
 					{kind === "other" ? "Download" : "Open raw"}
 				</a>
 			)}

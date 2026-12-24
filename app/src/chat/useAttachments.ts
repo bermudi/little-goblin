@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { UIMessage } from "ai";
 import { uploadAttachment } from "../api.ts";
+import { holdReload } from "../holds.ts";
+import { keepNote, useKeptNotes } from "./keptNotes.ts";
+import type { KeptNote } from "./keptNotes.ts";
 import { startUpload } from "./uploads.ts";
 import type { Chip } from "./draft.ts";
 
@@ -10,12 +13,14 @@ export function useAttachments({
 	onSend,
 	insertChips,
 	dropTarget,
+	scope = "",
 }: {
 	token: string | null;
 	busy: boolean;
 	onSend: (parts: UIMessage["parts"]) => void | boolean | Promise<boolean>;
 	insertChips: (chips: Chip[]) => void;
 	dropTarget?: ((target: EventTarget | null) => boolean) | undefined;
+	scope?: string;
 }) {
 	const fileInput = useRef<HTMLInputElement>(null);
 	// The mic's failure mode is silent by browser default (a denied
@@ -30,31 +35,36 @@ export function useAttachments({
 	const [recording, setRecording] = useState(false);
 	const [recSec, setRecSec] = useState(0);
 	const recorder = useRef<MediaRecorder | null>(null);
-	const recCancel = useRef(false);
+	const recEnd = useRef<"send" | "keep" | "discard">("send");
+	const scopeRef = useRef(scope);
+	scopeRef.current = scope;
 	useEffect(() => {
 		if (!recording) return;
 		const t = setInterval(() => setRecSec(Math.floor((Date.now() - recStart.current) / 1000)), 250);
 		return () => clearInterval(t);
 	}, [recording]);
 	const recStart = useRef(0);
-	// Leaving the view mid-recording must tear the capture down: the
-	// composer's stop affordances unmount with it, so the unmount itself
-	// stops the recorder — its onstop then releases the tracks and, with
-	// recCancel set, skips the send. recDead covers the getUserMedia
-	// window: a permission grant landing after unmount releases the
-	// fresh tracks immediately instead of opening a mic nobody owns.
 	const recDead = useRef(false);
 	const recAsking = useRef(false);
+	const keepRecording = useCallback(() => {
+		const r = recorder.current;
+		if (r === null || r.state === "inactive") return;
+		recEnd.current = "keep";
+		r.stop();
+	}, []);
 	useEffect(() => {
 		recDead.current = false;
-		return () => {
-			recDead.current = true;
-			recCancel.current = true;
-			const r = recorder.current;
-			recorder.current = null;
-			if (r !== null && r.state !== "inactive") r.stop();
+		const onVisibility = () => {
+			if (document.visibilityState === "hidden") keepRecording();
 		};
-	}, []);
+		document.addEventListener("visibilitychange", onVisibility);
+		return () => {
+			document.removeEventListener("visibilitychange", onVisibility);
+			recDead.current = true;
+			keepRecording();
+			recorder.current = null;
+		};
+	}, [keepRecording]);
 	// The recorder's onstop runs after render — read the live busy flag
 	// through a ref, not the prop captured when recording started.
 	const busyRef = useRef(busy);
@@ -67,15 +77,36 @@ export function useAttachments({
 		typeof navigator !== "undefined" &&
 		navigator.mediaDevices !== undefined &&
 		typeof MediaRecorder !== "undefined";
+	const upload = async (file: File, keep: boolean, keptFor: string) => {
+		const release = holdReload();
+		try {
+			let ref: Awaited<ReturnType<typeof uploadAttachment>>["ref"];
+			try {
+				({ ref } = await uploadAttachment(token, file));
+			} catch (e) {
+				keepNote(keptFor, file, e instanceof Error ? e.message : String(e));
+				return;
+			}
+			const chip: Chip = { kind: "file", state: "ready", ref: { ...ref, speech: true } };
+			if (keep || busyRef.current || recDead.current) {
+				insertChipsRef.current([chip]);
+				return;
+			}
+			const accepted = await onSendRef.current([{ type: "data-attachment", data: { ...ref, speech: true } }]);
+			if (accepted === false) insertChipsRef.current([chip]);
+		} finally {
+			release();
+		}
+	};
 	const startRecording = async () => {
 		if (recording || recAsking.current || !micSupported) return;
 		recAsking.current = true;
 		setMicError(null);
+		const release = holdReload();
+		let started = false;
 		try {
 			const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-			if (recDead.current) {
-				// Unmounted while the permission prompt was up — release the
-				// device we just received; nobody is recording into it.
+			if (recDead.current || document.visibilityState === "hidden") {
 				for (const t of stream.getTracks()) t.stop();
 				return;
 			}
@@ -87,42 +118,26 @@ export function useAttachments({
 			r.ondataavailable = (e) => {
 				if (e.data.size > 0) chunks.push(e.data);
 			};
+			const startedIn = scopeRef.current;
 			r.onstop = () => {
 				for (const t of stream.getTracks()) t.stop();
 				recorder.current = null;
 				setRecording(false);
-				if (recCancel.current || chunks.length === 0) return;
-				const type = r.mimeType || "audio/webm";
-				const ext = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "m4a" : "webm";
-				const file = new File(chunks, `voice-note.${ext}`, { type });
-				void (async () => {
-					try {
-						const { ref } = await uploadAttachment(token, file);
-						if (busyRef.current || recDead.current) {
-							insertChipsRef.current([{ kind: "file", state: "ready", ref: { ...ref, speech: true } }]);
-						} else {
-							void Promise.resolve(
-								onSendRef.current([{ type: "data-attachment", data: { ...ref, speech: true } }]),
-							).then((accepted) => {
-								if (accepted === false)
-									insertChipsRef.current([
-										{ kind: "file", state: "ready", ref: { ...ref, speech: true } },
-									]);
-							});
-						}
-					} catch (e) {
-						noteUploadError(
-							`The voice note failed to upload: ${e instanceof Error ? e.message : String(e)}`,
-						);
-					}
-				})();
+				if (recEnd.current !== "discard" && chunks.length > 0) {
+					const type = r.mimeType || "audio/webm";
+					const ext = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "m4a" : "webm";
+					const file = new File(chunks, `voice-note.${ext}`, { type });
+					void upload(file, recEnd.current === "keep", startedIn);
+				}
+				release();
 			};
-			recCancel.current = false;
+			recEnd.current = "send";
 			recStart.current = Date.now();
 			setRecSec(0);
 			r.start(250);
 			recorder.current = r;
 			setRecording(true);
+			started = true;
 		} catch (err) {
 			// Permission denied or no device — say so; every other composer
 			// failure surfaces, and a button that silently does nothing
@@ -132,10 +147,11 @@ export function useAttachments({
 			);
 		} finally {
 			recAsking.current = false;
+			if (!started) release();
 		}
 	};
 	const stopRecording = (cancel: boolean) => {
-		recCancel.current = cancel;
+		recEnd.current = cancel ? "discard" : "send";
 		recorder.current?.stop();
 	};
 
@@ -179,7 +195,15 @@ export function useAttachments({
 		};
 	}, [dropTarget, pickFile]);
 
+	const keptNotes = useKeptNotes(scope);
+	const retryNote = (note: KeptNote) => {
+		note.drop();
+		void upload(note.file, true, scope);
+	};
+
 	return {
+		keptNotes,
+		retryNote,
 		fileInput,
 		micError,
 		uploadErrors,

@@ -1022,6 +1022,28 @@ describe("mobile: chats screen and navigation", () => {
 		await waitFor(() => win.location.pathname === "/app/", "unknown-link normalization");
 	});
 
+	test("a notification link switches the chat inside the running app", async () => {
+		rollingChain = [roll("newest"), roll("older")];
+		rollingHistories.set("app/older", [
+			{ id: "older-message", role: "user", parts: [{ type: "text", text: "older roll text" }] } as AppMessageList["messages"][number],
+		]);
+		await mount();
+		const openLink = async (path: string) => {
+			let opened: boolean | undefined;
+			await act(async () => {
+				opened = window.goblinOpen?.(`${win.location.origin}${path}`);
+			});
+			await settle();
+			return opened;
+		};
+
+		expect(await openLink("/app/c/fixture")).toBe(true);
+		await waitFor(() => win.location.pathname === "/app/c/fixture", "linked chat");
+		expect(await openLink("/app/c/older")).toBe(true);
+		await waitFor(() => win.location.pathname === "/app/rolling", "rolling chat");
+		expect(container.querySelector(".transcript")?.textContent).toContain("older roll text");
+	});
+
 	test("a hidden run chat cold-loads by URL while an unknown id still normalizes home", async () => {
 		const runChat = { id: "app/run-chat", title: "fantasy check · 2026-12-20T09:00" };
 		hiddenConversations.set(runChat.id, runChat);

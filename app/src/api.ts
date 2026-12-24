@@ -114,6 +114,7 @@ import type {
 } from "../../src/http/operator-wire.ts";
 import { APP_LIVE_VERSION_HEADER } from "../../src/http/app-live-topics.ts";
 import { z } from "zod";
+import { holdReload } from "./holds.ts";
 
 // sessionStorage, not localStorage — /t/ and /app/ are one origin, so
 // nothing origin-scoped isolates this key from the mini app's scripts;
@@ -931,7 +932,12 @@ export async function uploadAttachment(
 ): Promise<AppAttachmentResponse> {
 	const form = new FormData();
 	form.append("file", file, file.name);
-	return request(token, "/api/app/attachments", { method: "POST", body: form });
+	const release = holdReload();
+	try {
+		return await request(token, "/api/app/attachments", { method: "POST", body: form });
+	} finally {
+		release();
+	}
 }
 
 // The app conversation ids are full "app/<id>" addresses — path segments

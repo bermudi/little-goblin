@@ -21,6 +21,7 @@ import type { NoteDraft } from './noteDraft.ts';
 import { formatState, runFormat } from './noteFormat.ts';
 import type { FormatAction, FormatState } from './noteFormat.ts';
 import { typedKeys } from "../../src/narrow.ts";
+import { downloadInApp } from "./download.ts";
 
 export interface NoteEditorHandle {
 	// A server-side content change landed (append, restore, another
@@ -345,6 +346,7 @@ const NoteEditor = forwardRef<
 			return;
 		}
 		if (raw === null || typeof URL.createObjectURL !== "function") return;
+		if (downloadInApp(`goblin-note-draft-${noteId}.txt`, () => Promise.resolve(new Blob([raw], { type: "text/plain" })))) return;
 		const url = URL.createObjectURL(new Blob([raw], { type: "text/plain" }));
 		const a = document.createElement("a");
 		a.href = url;

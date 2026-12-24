@@ -225,3 +225,46 @@ test("there is no Reminders section when there is nothing to remind", async () =
 	expect(container.querySelector(".reminders-table")).toBeNull();
 	expect([...container.querySelectorAll(".ops-h2")].some((h) => h.textContent?.startsWith("Reminders"))).toBe(false);
 });
+
+test("tomorrow is the first of the next month", () => {
+	const eve = Date.parse("2026-11-30T12:00:00Z");
+	expect(momentWords("2026-12-01T08:00:00Z", eve, ZONE)).toBe("Tomorrow at 08:00");
+});
+
+test("a Cancel pressed again while it runs is not sent twice, and its error goes on the next try", async () => {
+	const cancelled: number[] = [];
+	let answer: ((response: Response) => void) | undefined;
+	fakeServer([item({})], cancelled);
+	const served = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			if (init?.method !== "DELETE") return served(input, init);
+			cancelled.push(1);
+			return new Promise<Response>((resolve) => { answer = resolve; });
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => buttons()[0]?.click());
+	await act(async () => buttons()[0]?.click());
+	expect(cancelled).toHaveLength(1);
+	await act(async () => {
+		answer?.(Response.json({ error: "the clock is stopped" }, { status: 503 }));
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+	});
+	const alert = () => container.querySelector('.reminders-table [role="alert"]');
+	expect(alert()?.textContent).toContain("he clock is stopped");
+	await act(async () => buttons()[0]?.click());
+	expect(cancelled).toHaveLength(2);
+	expect(alert()).toBeNull();
+});
+
+test("a Cancel that lands after the keyboard moved elsewhere leaves it there", async () => {
+	fakeServer([item({}), item({ id: 2, text: "Take your pills" })], []);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	buttons()[1]?.focus();
+	await act(async () => buttons()[0]?.click());
+	expect(win.document.activeElement?.getAttribute("aria-label")).toBe("Cancel reminder: Take your pills");
+});

@@ -57,6 +57,7 @@
 
         <activity
             android:name=".SetupActivity"
+            android:theme="@style/AppTheme.Setup"
             android:label="@string/setup_title"
             android:exported="true"
             android:windowSoftInputMode="adjustResize|stateVisible">

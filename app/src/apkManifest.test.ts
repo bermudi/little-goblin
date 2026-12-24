@@ -24,6 +24,17 @@ describe("Android shell system bars", () => {
 	});
 });
 
+describe("Android shell setup screen", () => {
+	test("it follows the phone's dark mode, with no second title bar", () => {
+		const { document } = parseHTML(manifest);
+		const setup = [...document.querySelectorAll("activity")].find((node) => node.getAttribute("android:name") === ".SetupActivity");
+		expect(setup?.getAttribute("android:theme")).toBe("@style/AppTheme.Setup");
+		expect(read("../../apk/android/app/src/main/res/values/styles.xml")).toContain(
+			'<style name="AppTheme.Setup" parent="Theme.AppCompat.DayNight.NoActionBar">',
+		);
+	});
+});
+
 describe("Android shell permissions", () => {
 	test("voice notes: the WebView can be granted the microphone", () => {
 		expect(declaredPermissions()).toEqual(

@@ -537,6 +537,7 @@ describe("memory status", () => {
 				lastSaveAt: null,
 				blockedConversations: [],
 				blockedCauses: [],
+				outageSince: null,
 				retry: null,
 			});
 		} finally {

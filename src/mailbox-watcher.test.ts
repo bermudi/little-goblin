@@ -225,7 +225,7 @@ test.each(["at boot", "on refresh"] as const)("a different account %s cancels ol
 		await waitUntil(() => f.seen().cursor()?.uid === 1, "different inbox scanned");
 		expect(f.watches.get(watch)?.state).toBe("cancelled");
 		expect(f.watches.active().map(({ id }) => id)).toEqual([timer.id]);
-		expect(f.notices).toEqual([expect.stringMatching(/cancel.*goblin@example\.test.*replacement@example\.test/i)]);
+		expect(f.notices).toEqual([`Goblin is cancelling mailbox watch #${watch} for goblin@example.test because the configured inbox changed to replacement@example.test. Set it again if needed.`]);
 		expect(f.wakes.pending()).toEqual([]);
 	} finally {
 		await owner.stop();

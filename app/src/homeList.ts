@@ -73,15 +73,20 @@ interface MarkResult {
 	needsItem: AppAttentionItem | null;
 }
 
-const NEEDS_KINDS = new Set<AppAttentionItem["kind"]>([
-	"program-approval",
-	"bot-approval",
-	"mail-approval",
-	"skill-proposal",
-	"delegation-input",
-	"ask",
-	"task-secret",
-]);
+const MARKS_CHAT = {
+	"program-approval": true,
+	"bot-approval": true,
+	"mail-approval": true,
+	"action-approval": true,
+	"memory-blocked": false,
+	"memory-outage": false,
+	"memory-recall": false,
+	"skill-proposal": true,
+	"delegation-input": true,
+	"task-secret": true,
+	"browser-signin": true,
+	ask: true,
+} as const satisfies Record<AppAttentionItem["kind"], boolean>;
 
 export function buildHome(
 	input: HomeInput,
@@ -275,7 +280,7 @@ function findOwners(
 function groupAttention(items: readonly AppAttentionItem[]): Map<string, AppAttentionItem[]> {
 	const grouped = new Map<string, AppAttentionItem[]>();
 	for (const item of items) {
-		if (!NEEDS_KINDS.has(item.kind) || item.conversationId === null) continue;
+		if (!MARKS_CHAT[item.kind] || item.conversationId === null) continue;
 		const itemsForConversation = grouped.get(item.conversationId) ?? [];
 		itemsForConversation.push(item);
 		grouped.set(item.conversationId, itemsForConversation);
@@ -355,7 +360,7 @@ function makeLooseRows(
 ): LooseRow[] {
 	const rows: LooseRow[] = [];
 	for (const item of input.attention) {
-		if (!NEEDS_KINDS.has(item.kind)) continue;
+		if (!MARKS_CHAT[item.kind]) continue;
 		const conversationId = item.conversationId;
 		if (
 			conversationId !== null &&

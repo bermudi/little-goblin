@@ -23,6 +23,7 @@ function status(over: Partial<OperatorStatusResponse["memory"]>, hints: string[]
 			lastSaveAt: null,
 			blockedConversations: [],
 			blockedCauses: [],
+			outageSince: null,
 			retry: null,
 			...over,
 		},

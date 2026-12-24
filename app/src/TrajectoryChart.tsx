@@ -39,6 +39,7 @@ export function TrajectoryChart({ rows }: { rows: TrajectoryRow[] }): null | Rea
 				};
 				const callCount = row.calls.length;
 				const toolCount = row.calls.reduce((sum, item) => sum + item.tools.length, 0);
+				const counts = `${callCount} model call${callCount === 1 ? "" : "s"}, ${toolCount} tool${toolCount === 1 ? "" : "s"}`;
 				return (
 					<Fragment key={row.run?.runId ?? `fallback-${index}`}>
 						<div
@@ -46,8 +47,8 @@ export function TrajectoryChart({ rows }: { rows: TrajectoryRow[] }): null | Rea
 							role="img"
 						aria-label={
 							row.run === null
-								? `No run recorded, ${callCount} model calls, ${toolCount} tools, ${seconds(span)}`
-								: `Turn ${row.turn}${row.resumed ? ", resumed" : ""}: ${callCount} model calls, ${toolCount} tools, ${seconds(span)}`
+								? `No run recorded, ${counts}, ${seconds(span)}`
+								: `Turn ${row.turn}${row.resumed ? ", resumed" : ""}: ${counts}, ${seconds(span)}`
 							}
 						>
 							<div className="win-traj-label">

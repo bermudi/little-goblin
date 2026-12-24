@@ -211,6 +211,7 @@ test("a failed retry status read is shown and clears when polling recovers", asy
 		lastSaveAt: null,
 		blockedConversations: [],
 		blockedCauses: [],
+		outageSince: null,
 		retry: {
 			startedAt: "2026-11-18T00:00:00Z",
 			done: 1,

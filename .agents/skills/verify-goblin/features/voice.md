@@ -63,7 +63,8 @@ curl -sS -N "$BASE/api/app/chat" -H 'content-type: application/json' \
 
 ## Proof
 
-The stream returns `200` and includes the fake model reply. The transcript is
+The chat request returns `202` with `{"submitted":true}`; the fake model reply
+arrives in the chat a few seconds later. The transcript is
 persisted in the user event under
 `$.message.parts[].data.transcript`; inspect the throwaway database:
 

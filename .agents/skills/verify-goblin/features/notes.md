@@ -101,6 +101,8 @@ tab still has the second note selected.
 ## Gotchas
 
 Saving isn't instant, so wait before reading the row.
+`fill` with an empty string does not clear **Search notes**; select the text
+and press Delete.
 
 The app groups restore snapshots for quick edits. Each content revision still
 has its own history entry. To seed more restore snapshots, insert

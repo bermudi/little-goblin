@@ -208,6 +208,7 @@ export interface MemoryStatusResponse {
 	blockedConversations: MemoryConversationCount[];
 	blockedCauses: { error: string | null; count: number }[];
 	retry: MemoryRetryProgress | null;
+	outageSince: string | null;
 }
 
 export interface MemoryBlockedResponse {

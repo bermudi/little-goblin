@@ -95,6 +95,15 @@ test("a pending private key request has the needs-you rank on the owning chat", 
 	expect(loose.active[0]).toMatchObject({ mark: "needs", item: request, place: { rank: 0 } });
 });
 
+test.each(["browser-signin", "action-approval"] as const)("a pending %s item marks the owning chat needs you", (kind) => {
+	const chat = conv("waiting", { busy: true });
+	const waiting = { ...item(chat.id, "Waiting on you", kind), target: { kind: "conversation" as const, conversationId: chat.id } };
+	const list = chatRows(base([chat], { attention: [waiting], sideChatsOpen: true }));
+	expect(list.side[0]).toMatchObject({ id: chat.id, mark: "needs", line: waiting.title, place: { rank: 0 } });
+	const roll = chatRows(base([], { chain: [chat], attention: [waiting] }));
+	expect(roll.rolling).toMatchObject({ mark: "needs", target: chat.id });
+});
+
 test("T2: side chats sort by needs, new, working, then newest within each mark", () => {
 	const list = chatRows(base([
 		conv("work-old", { busy: true, updatedAt: time(2) }),

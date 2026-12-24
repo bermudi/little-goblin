@@ -12,6 +12,7 @@ import {
 	isStoredAttachmentPath,
 } from "../agent/attachments.ts";
 import { appIdOf } from "../conversation-address.ts";
+import type { Conversation } from "../conversation-read.ts";
 import type { ModelSettings } from "../conversation-settings.ts";
 import { hasUsableSkill } from "../agent/skills.ts";
 import { speechContent } from "../agent/tts.ts";
@@ -524,6 +525,26 @@ export async function handleChatRoute(
 			break;
 		}
 
+		const acceptedResponse = (target: Conversation | null): Response | null => {
+			if (target === null) return null;
+			const pendingId = runtime.listPending(target.id).find((input) => input.message.id === message.id)?.id;
+			if (pendingId === undefined && store.messageEvent(target.id, message.id) === null) return null;
+			log.info("app send repeated — already accepted", { conversation: target.id, message: message.id });
+			return Response.json(
+				{
+					submitted: true,
+					...(pendingId === undefined ? {} : { pendingId }),
+					...(routesMain ? { conversationId: target.id, rolled: false } : {}),
+				},
+				{ status: 202, headers: NO_STORE },
+			);
+		};
+		if (parsed.data.editMessageId === undefined) {
+			const laneNow = mainBotId === null ? appLane() : botLane(mainBotId);
+			const accepted = acceptedResponse(routesMain ? laneNow.current() : conv);
+			if (accepted !== null) return accepted;
+		}
+
 		// Validate the edit target before any transcript/attachment prep —
 		// a refused edit must not pay for transcription it will discard.
 		const editId = parsed.data.editMessageId;
@@ -754,6 +775,9 @@ export async function handleChatRoute(
 			log.info("app send dropped: conversation deleted during intake", { conversation: conv.id });
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
+
+		const acceptedMeanwhile = acceptedResponse(conv);
+		if (acceptedMeanwhile !== null) return acceptedMeanwhile;
 
 		if (deps.titleFor !== undefined && conv.title === null) {
 			const parts = message.parts;

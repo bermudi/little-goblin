@@ -2,7 +2,7 @@
 
 ## Sub-features
 
-The start page, a mark on each chat (needs you, new reply, working), side chats under Little Goblin, the Active section, subagent folds, and Goblin's face.
+The start page, a mark on each chat (needs you, new reply, working), side chats under Little Goblin, the Active section, and Goblin's face with its panel, which also shows subagents.
 
 ## How to get to it (user POV)
 
@@ -12,7 +12,7 @@ Open the app: it shows Little Goblin's main chat (the Rolling chat). On a deskto
 
 ```sh
 DB="$HOME_DIR/state/goblin.sqlite"
-rows() { ab eval 'JSON.stringify([...document.querySelectorAll(".rail-body .conv, .rail-body .kidtoggle")].filter(r => r.offsetParent !== null).map(r => (r.dataset.mark || "-") + " | " + r.innerText.replace(/\n/g, " / ").slice(0, 80)), null, 1)'; }
+rows() { ab eval 'JSON.stringify([...document.querySelectorAll(".rail-body .conv")].filter(r => r.offsetParent !== null).map(r => (r.dataset.mark || "-") + " | " + r.innerText.replace(/\n/g, " / ").slice(0, 80)), null, 1)'; }
 ab set viewport 1280 800; ab open "$URL"
 ab get url                                              # ends in /app/rolling
 for t in alpha beta; do
@@ -46,7 +46,7 @@ ab eval 'document.querySelector(".goblin-panel-toggle").getAttribute("aria-label
 sqlite3 "$DB" "update mail_outbox set status = 'discarded'"                           # both rows lose the mark
 ```
 
-A subagent: send `[agent find a hotel]` in `alpha`, then open the child and send `[slow] more` there. From any other chat, `alpha` is "working" with a closed "1 subagent" fold.
+A subagent: send `[agent find a hotel]` in `alpha`, then open the child from the Goblin panel and send `[slow] more` there. From any other chat, `alpha` is "working" and the child has no row of its own. The panel shows it under `alpha`, with "Waiting on 1 subagent".
 
 Questions: send `[ask When should the nudge fire?|9:00|11:00]` in an ordinary chat. The question card appears outside Worked and the chat gets the amber `!` with `Asks: When should the nudge fire?`. Tap a choice to send the `[ask]` answer and close it; reopen another question and choose **No answer needed** to close without a message. Finally send `[ask-close <id>]` in the newest roll to close a question asked in an older roll.
 
@@ -62,7 +62,7 @@ On **Bot page**, edit Instructions, then switch to Memory and back: the draft st
 
 Stage separate side chats for two bots and type a different draft in each. Use browser Back and Forward to confirm that each bot keeps its draft. Open an older unmarked bot side chat: its row stays visible even when the list has more than five rows.
 
-The **Bots** section always appears, even before the first bot. In the rail, click the **+** on the **Bots** label. In the **New bot** dialog, enter `[bot Inventory|Track the stockroom.]` and send. The fake model calls the real `bot` tool. The proposal appears in the chat as **New bot · waiting for you** and in Needs you. Approve it and check that Inventory's main chat is empty and has a folder on its **Bot page**. Submit another proposal and decline it; its bot must not appear.
+The **Bots** section always appears, even before the first bot. In the rail, click the **+** on the **Bots** label. In the **New bot** dialog, enter `[bot Inventory|Track the stockroom.]` and send. The fake model calls the real `bot` tool. The proposal appears in the chat as a card titled **New bot “Inventory”**, marked pending, and in Needs you. Approve it and check that Inventory's main chat is empty and has a folder on its **Bot page**. Submit another proposal and decline it; its bot must not appear.
 
 For an upgrade case, first send a normal message and wait for the reply. On this throwaway instance only, remove the `bot-tool` entry from its saved prompt sources to stand in for an older release. The box asks you to choose **New conversation** and keeps the request. Check that no message or chat was created, then choose **New conversation** from the main chat's context gauge and send the same draft again.
 

@@ -42,6 +42,7 @@ describe("MemoryView", () => {
 		blockedConversations: [],
 		blockedCauses: [],
 		retry: null,
+		outageSince: null,
 	};
 	const DOC = {
 		id: "doc-1",
@@ -289,6 +290,48 @@ describe("MemoryView", () => {
 		expect(card.textContent).toContain("still queued");
 		expect(card.textContent).toContain("Trip plans");
 		expect(card.textContent).toContain("Budget");
+	});
+
+	test("an open save outage is not reported as working", async () => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status"))
+				return Promise.resolve(
+					json({ ...STATUS, queued: 1, outageSince: "2026-01-01T00:00:00Z" }),
+				);
+			return Promise.resolve(saves([]));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Memory can't reach its service");
+		expect(container.textContent).toContain("1 exchange queued. Saves keep retrying on their own.");
+		expect(container.textContent).not.toContain("Memory is working");
+	});
+
+	test.each([
+		[1, "1 retried exchange saved"],
+		[3, "All 3 retried exchanges saved"],
+	])("a finished retry of %d says so in plain words", async (done, title) => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status"))
+				return Promise.resolve(
+					json({
+						...STATUS,
+						retry: {
+							startedAt: new Date().toISOString(),
+							done,
+							queued: 0,
+							failed: 0,
+							conversations: [],
+						},
+					}),
+				);
+			return Promise.resolve(saves([]));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.querySelector(".mem-retry h2")?.textContent).toBe(title);
 	});
 
 	test("nothing-kept section is collapsed until opened", async () => {

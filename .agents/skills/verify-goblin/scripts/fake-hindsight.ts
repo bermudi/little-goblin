@@ -70,7 +70,8 @@ export function makeFakeHindsight(bank: string) {
 				return Response.json({ results: facts(null, null).slice(0, 5).map((fact) => ({ id: fact.id, text: fact.text, type: fact.fact_type, document_id: fact.document_id, scores: { final: 1 } })) });
 			}
 			if (req.method === "GET" && path === "/documents") {
-				return Response.json(page(matching(q).map((doc) => ({
+				const byId = [...docs.values()].filter((doc) => q === null || doc.id.toLowerCase().includes(q.toLowerCase()));
+				return Response.json(page(byId.map((doc) => ({
 					id: doc.id,
 					created_at: doc.createdAt,
 					updated_at: doc.createdAt,

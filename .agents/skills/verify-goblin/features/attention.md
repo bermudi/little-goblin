@@ -9,8 +9,7 @@ decisions (programs, bots, mail drafts, skill proposals) and other items
 The summary line says how many things are broken, how many decisions wait,
 and how many other items need a look, or "Nothing needs you."
 
-Labels below come from `app/src/AttentionView.tsx`. The API recipes were run on a
-throwaway instance; the page itself was not run in a browser for this file.
+Labels below come from `app/src/AttentionView.tsx`.
 
 ## How to get to it (user POV)
 
@@ -51,8 +50,7 @@ conversation that owns it. After a decision, the item is gone on the next read.
 `ask` closes with `POST /api/app/asks/<id>/close` and `{"by":"tap"}`.
 
 On a fresh throwaway instance `unavailable` is `["memory","delegations"]`. The
-page then ends with "Not wired on this service, so not checked: memory,
-delegations." That is correct, not a fault. With a memory upstream it lists only
+page then ends with "Turned off, so not checked: memory, delegations." That is correct, not a fault. With a memory upstream it lists only
 `delegations`.
 
 ## Gotchas

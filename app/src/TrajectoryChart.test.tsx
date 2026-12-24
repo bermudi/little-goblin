@@ -151,6 +151,9 @@ describe("TrajectoryChart", () => {
 				<TrajectoryChart rows={buildTrajectory([call], [settledTool], [runs[0]!], 1500)} />,
 			),
 		);
+		expect(container.querySelector('[role="img"]')!.getAttribute("aria-label")).toContain(
+			"1 model call, 1 tool,",
+		);
 		const lists = container.querySelectorAll("ul.sr-only");
 		expect(lists).toHaveLength(1);
 		expect(container.querySelector('[role="img"]')!.contains(lists[0]!)).toBe(false);

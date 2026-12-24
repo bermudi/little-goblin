@@ -8,14 +8,13 @@ Read-only. Two tabs: **Window** and **Trajectory**. Source:
 `GET /api/app/conversations/<id>/window` and `.../context` (the gauge's
 numbers; the page works without it).
 
-Labels come from `app/src/WindowView.tsx` and `app/src/App.tsx`. The API recipes
-were run on a throwaway instance; the page itself was not run in a browser for this
-file.
+Labels come from `app/src/WindowView.tsx` and `app/src/App.tsx`.
 
 ## How to get to it (user POV)
 
 In a chat, header **Chat tools** (the three dots) → **Context window**. The
-header then reads **Context window** and the page ends with **‹ Back to <chat title>**.
+header then reads **Context window** and the page ends with **‹ Back to <chat title>**
+(**‹ Back to the conversation** when the chat has no title, as in the Rolling chat).
 The menu is in a conversation or in the Rolling chat. It is not on other pages.
 Direct: `${URL}c/<id without "app/">/window`.
 

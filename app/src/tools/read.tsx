@@ -36,8 +36,9 @@ export const readView: ToolView = {
       };
     }
     const { content, lines, shown } = o.data;
+    const unit = lines === 1 ? "line" : "lines";
     const span =
-      shown === lines ? `${lines} lines` : `${shown} of ${lines} lines`;
+      shown === lines ? `${lines} ${unit}` : `${shown} of ${lines} ${unit}`;
     return {
       summary: joinSummary(path, span),
       detail: (

@@ -335,4 +335,10 @@ describe("Markdown", () => {
 		expect(html.match(/<td/g)).toHaveLength(3);
 		expect(html).toContain(">x |</td>");
 	});
+
+	test("underscores inside a name in any script are not italics", () => {
+		const html = renderToStaticMarkup(<Markdown text={"мой_файл_тут and é_x_é, but _да_"} />);
+		expect(html).toContain("мой_файл_тут and é_x_é");
+		expect(html).toContain("<em>да</em>");
+	});
 });

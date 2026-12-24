@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, useEffect } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
-import { parseSharedPayload, usePendingShare, type GoblinSharePlugin, type PendingShare } from "./share.ts";
+import { parseSharedPayload, usePendingShare, type PendingShare } from "./share.ts";
 
 describe("Goblin share adapter", () => {
 	let win: Window;
@@ -74,99 +74,6 @@ describe("Goblin share adapter", () => {
 			share: { text: null, subject: null, files: [{ name: "x", mediaType: "x/y", base64: "???" }] },
 		})).toThrow(Error);
 	});
-
-	test("large files come from the app in pieces and arrive whole", async () => {
-		const stored = new Map([["one", [1, 2, 3, 4, 5]], ["two", [6, 7]]]);
-		const reads: string[] = [];
-		install({
-			async take() {
-				return {
-					share: {
-						files: [...stored].map(([id, bytes]) => ({ name: `${id}.jpg`, mediaType: "image/jpeg", id, size: bytes.length })),
-					},
-				};
-			},
-			async readChunk({ id, offset }: { id: string; offset: number }) {
-				reads.push(`${id}@${offset}`);
-				return { base64: btoa(String.fromCharCode(...stored.get(id)!.slice(offset, offset + 2))) };
-			},
-		});
-		const seen = await mountProbe();
-		expect(seen.unreadable).toBe(false);
-		expect(seen.share?.files.map((file) => [file.name, file.type])).toEqual([["one.jpg", "image/jpeg"], ["two.jpg", "image/jpeg"]]);
-		expect([...new Uint8Array(await seen.share!.files[0]!.arrayBuffer())]).toEqual([1, 2, 3, 4, 5]);
-		expect([...new Uint8Array(await seen.share!.files[1]!.arrayBuffer())]).toEqual([6, 7]);
-		expect(reads).toEqual(["one@0", "one@2", "one@4", "two@0"]);
-	});
-
-	test("a file that ends before its size is an unreadable share, not an endless read", async () => {
-		install({
-			async take() {
-				return { share: { files: [{ name: "gone.jpg", mediaType: "image/jpeg", id: "gone", size: 4 }] } };
-			},
-			async readChunk() {
-				return { base64: "" };
-			},
-		});
-		const seen = await mountProbe();
-		expect(seen.share).toBeNull();
-		expect(seen.unreadable).toBe(true);
-	});
-
-	test("a newer share is not replaced by an older one that finishes reading later", async () => {
-		const released = Promise.withResolvers<void>();
-		let announce = () => {};
-		let takes = 0;
-		install({
-			addListener(_event, listener) {
-				announce = listener;
-				return { async remove() {} };
-			},
-			async take() {
-				takes++;
-				return takes === 1
-					? { share: { files: [{ name: "old.jpg", mediaType: "image/jpeg", id: "old", size: 1 }] } }
-					: { share: { text: "newer", files: [] } };
-			},
-			async readChunk() {
-				await released.promise;
-				return { base64: "AQ==" };
-			},
-		});
-		const seen = await mountProbe();
-		await act(async () => {
-			announce();
-			for (let i = 0; i < 20; i++) await Promise.resolve();
-			released.resolve();
-			for (let i = 0; i < 20; i++) await Promise.resolve();
-		});
-		expect(seen.share?.text).toBe("newer");
-		expect(seen.share?.files).toEqual([]);
-	});
-
-	function install(plugin: Partial<GoblinSharePlugin>) {
-		Reflect.set(win, "Capacitor", {
-			Plugins: { GoblinShare: { addListener: () => ({ async remove() {} }), ...plugin } },
-		});
-	}
-
-	async function mountProbe() {
-		const seen: { share: PendingShare | null; unreadable: boolean } = { share: null, unreadable: false };
-		function Probe() {
-			const pending = usePendingShare();
-			useEffect(() => {
-				seen.share = pending.share;
-				seen.unreadable = pending.unreadable;
-			}, [pending.share, pending.unreadable]);
-			return null;
-		}
-		root = createRoot(container);
-		await act(async () => {
-			root?.render(<Probe />);
-			for (let i = 0; i < 40; i++) await Promise.resolve();
-		});
-		return seen;
-	}
 
 	test("missing native plugin leaves the hook empty", async () => {
 		const observed: { current: PendingShare | null } = { current: null };

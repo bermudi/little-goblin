@@ -781,3 +781,28 @@ test("saving an edit sends only what you changed, over the program as it is now"
 	await act(async () => button("Save changes").click());
 	expect(patches).toEqual([{ id: 1, body: { name: "Renamed" } }]);
 });
+
+test("a refused save does not leave the last save's success beside its error", async () => {
+	const items = [program({ id: 1, name: "Sweep", target: "app/chat-01" })];
+	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, new LiveStore(null))));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	await act(async () => button("Edit").click());
+	await act(async () => button("Save changes").click());
+	expect(container.querySelector(".approval-result")?.textContent).toBe("program updated");
+	const lateness = [...container.querySelectorAll("label")]
+		.find((label) => label.textContent?.startsWith("Max lateness"))!
+		.querySelector("input")!;
+	await act(async () => {
+		lateness.focus();
+		Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(lateness, "soon");
+		lateness.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		lateness.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "n" }) as unknown as Event);
+	});
+	await act(async () => button("Save changes").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("positive whole number");
+	expect(container.querySelector(".approval-result")).toBeNull();
+});

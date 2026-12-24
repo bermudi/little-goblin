@@ -449,7 +449,10 @@ export function Composer({
 		uploadErrors,
 		noteUploadError,
 		clearUploadErrors,
+		keptNotes,
+		retryNote,
 	} = useAttachments({
+		scope: draftScope,
 		token,
 		busy: busy || (conversationId === undefined && configSaving),
 		onSend: sendWithModelSettings,
@@ -604,6 +607,17 @@ export function Composer({
 			)}
 			{camera.input}
 			{camera.refusal}
+			{keptNotes.map((note, index) => (
+				<div key={index} className="error" role="alert">
+					The voice note failed to upload: {note.error}{" "}
+					<button type="button" className="link" onClick={() => retryNote(note)}>
+						Try again
+					</button>{" "}
+					<button type="button" className="link" onClick={note.drop}>
+						Discard
+					</button>
+				</div>
+			))}
 			{uploadErrors.map((message) => (
 				<div key={message} className="error" role="alert">
 					{message}

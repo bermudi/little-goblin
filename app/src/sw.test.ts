@@ -20,6 +20,7 @@ interface FakeRequest {
 
 interface FakeClient {
 	url: string;
+	postMessage(data: unknown, ports: MessagePort[]): void;
 	focus(): Promise<unknown>;
 	navigate(url: string): Promise<unknown>;
 }
@@ -102,12 +103,13 @@ function makeCaches(initial: Record<string, Record<string, unknown>> = {}): Fake
 	return api;
 }
 
-function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (req: FakeRequest) => Promise<unknown>; refusesNavigate?: boolean } = {}) {
+function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (req: FakeRequest) => Promise<unknown>; refusesNavigate?: boolean; answers?: boolean } = {}) {
 	const listeners = new Map<string, Listener>();
 	const shown: { title: string; url: string | undefined }[] = [];
 	const opened: string[] = [];
 	const navigated: string[] = [];
 	const focused: string[] = [];
+	const posted: unknown[] = [];
 	const self: FakeSelf = {
 		addEventListener(name, listener) {
 			listeners.set(name, listener);
@@ -126,6 +128,10 @@ function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (re
 				Promise.resolve([
 					{
 						url: "https://goblin.test/app/settings",
+						postMessage(data: unknown, ports: MessagePort[]) {
+							posted.push(data);
+							if (options.answers === true) ports[0]?.postMessage(true);
+						},
 						focus() {
 							focused.push(this.url);
 							return Promise.resolve(this);
@@ -156,7 +162,7 @@ function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (re
 	// setTimeout(cb, ms) runs on the next macrotask regardless of ms — a
 	// resolved fetch (microtask) still wins the race, a hung one yields to
 	// the fallback, and the timeout test stays instant.
-	const timeout = (cb: () => void, _ms: number) => setTimeout(cb, 0);
+	const timeout = (cb: () => void, ms: number) => setTimeout(cb, ms >= 1000 ? 20 : 0);
 	(new Function("self", "caches", "fetch", "setTimeout", "clearTimeout", "Request", source) as (
 		self: FakeSelf,
 		caches: FakeCaches,
@@ -174,7 +180,7 @@ function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (re
 			constructor(readonly url: string) {}
 		},
 	);
-	return { listeners, shown, opened, navigated, focused, caches, fetchCalls };
+	return { listeners, shown, opened, navigated, focused, posted, caches, fetchCalls };
 }
 
 function fetchEvent(request: FakeRequest): FakeEvent & { responded: Promise<unknown> | null } {
@@ -208,6 +214,20 @@ describe("app service worker push shim", () => {
 			{ title: "goblin", url: "/app/" },
 			{ title: "goblin", url: "/app/" },
 		]);
+	});
+
+	test("click asks a running app to switch chats, with no reload", async () => {
+		const worker = loadWorker({ answers: true });
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("notificationclick")?.({
+			notification: { data: { url: "/app/c/room-1" }, close() {} },
+			waitUntil: (promise) => waits.push(promise),
+		});
+		await Promise.all(waits);
+		expect(worker.posted).toEqual([{ type: "open", url: "https://goblin.test/app/c/room-1" }]);
+		expect(worker.focused).toEqual(["https://goblin.test/app/settings"]);
+		expect(worker.navigated).toEqual([]);
+		expect(worker.opened).toEqual([]);
 	});
 
 	test("click focuses an app window and navigates it to the notification target", async () => {

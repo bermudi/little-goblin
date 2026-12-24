@@ -142,6 +142,20 @@ Android asks for the camera once. A refusal is said in the composer, with
 where to allow it, like the microphone line. Phone browsers get no extra
 item: their file picker already offers the camera.
 
+**Never lose a recording (ruling 2026-12-24).** Three things could destroy
+a voice note.
+
+- *A new release.* The reload waits while the app records, while anything
+  uploads, and while a voice note that failed to upload is still kept.
+- *A notification tap.* The running app switches to the linked chat itself:
+  the service worker posts the link to the page, and the Android shell
+  calls `window.goblinOpen`. A page that does not answer is loaded as
+  before.
+- *Leaving the app or the chat.* A hidden page stops the recording and
+  uploads it into that chat's message box; it is not sent. Switching chats
+  does the same. A hidden browser tab counts. A failed upload keeps the note
+  with "Try again" and "Discard"; it does not survive closing the app.
+
 **Android Back.** Back closes an open sheet, menu or dialog first. Then it
 goes to the previous page. With no earlier page it goes to the chats screen,
 and only from there does it leave the app. The WebView does not send Back to
@@ -161,7 +175,8 @@ worker reloads when a replacement worker takes control after a deploy;
 the first worker to control a page does not cause that reload. While the
 page is open, it asks the browser to check for that replacement every five
 seconds. This keeps an online SPA from running an old client against the
-new backend.
+new backend. That reload waits until no recording and no upload is running
+(ruling 2026-12-24).
 
 **App-native Web Push (ruling 2026-10-22, operator ask: closed-app app
 turns must ring without Telegram).** Enablement is explicit per browser on

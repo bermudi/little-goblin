@@ -15,6 +15,7 @@ let shown: Shown | null = null;
 let count = 0;
 let entryPushed = false;
 let ownBack = false;
+let dismissed: (() => void) | null = null;
 const listeners = new Set<() => void>();
 
 function show(next: Shown | null): void {
@@ -46,9 +47,20 @@ function closePhoto(): void {
 	window.history.back();
 }
 
+export function dismissPhoto(): Promise<void> {
+	if (shown === null) return Promise.resolve();
+	return new Promise((resolve) => {
+		closePhoto();
+		if (ownBack) dismissed = resolve;
+		else resolve();
+	});
+}
+
 export function photoTookPop(): boolean {
 	if (ownBack) {
 		ownBack = false;
+		dismissed?.();
+		dismissed = null;
 		return true;
 	}
 	if (!entryPushed) return false;

@@ -28,7 +28,8 @@ import { syncWebPush } from "./webPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
 import { startAndroidBack } from "./androidBack.ts";
 import { NoticeRegion } from "./notice.tsx";
-import { PhotoViewer, photoTookPop } from "./photoViewer.tsx";
+import { PhotoViewer, dismissPhoto, photoTookPop } from "./photoViewer.tsx";
+import { startOpenLinks } from "./openLink.ts";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
 import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
@@ -797,6 +798,19 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
 	}, [route, askLeave, confirm, navigation, navigation?.currentEntry.key]);
+
+	const openLinkedRoute = async (next: Route) => {
+		await dismissPhoto();
+		if (next.kind !== "conversation" || !rollingChain.some((chat) => chat.id === next.id))
+			return navigate(next);
+		await navigate({ kind: "page", page: "rolling" });
+		setRollingViewing(rollingChain[0]?.id === next.id ? null : next.id);
+		setRollingRouted(null);
+	};
+	useEffect(() =>
+		startOpenLinks((next) => {
+			void openLinkedRoute(next).catch((err: unknown) => console.error("open link failed", err));
+		}));
 
 	useEffect(() =>
 		startAndroidBack(() => {

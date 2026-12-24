@@ -1,3 +1,5 @@
+import { whenNothingHeld } from "./holds.ts";
+
 const UPDATE_INTERVAL_MS = 5_000;
 
 export function registerAppServiceWorker(
@@ -14,7 +16,7 @@ export function registerAppServiceWorker(
     }
     if (reloading) return;
     reloading = true;
-    reload();
+    whenNothingHeld(reload);
   });
   const registration = serviceWorker
     .register("/app/sw.js", { scope: "/app/" })

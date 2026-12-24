@@ -20,6 +20,7 @@ import type { NotesTarget, StagedPin } from "./ComposerNotes.tsx";
 import { boxView } from "./MessageBox.tsx";
 import { draftText, emptyDraft } from "./draft.ts";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
+import { whenNothingHeld } from "../holds.ts";
 
 // The server's side of the contract: each upload lands on its own
 // UUID-stemmed path (persistAttachment), so distinct uploads NEVER share
@@ -1176,12 +1177,137 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			root?.unmount();
 			root = null;
 		});
-		// The recorder stopped — its onstop released the tracks and, with
-		// the cancel flag set, sent nothing: the orphaned capture is
-		// dropped, not uploaded from the dead tree.
 		expect(trackStops).toBe(1);
-		expect(uploads.length).toBe(0);
+		expect(uploads.length).toBe(1);
 		expect(sent.length).toBe(0);
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		expect(JSON.stringify(loadComposerDraft("test"))).toContain("voice-note.ogg");
+	});
+
+	const voiceRef = { path: "attachments/voice", mediaType: "audio/ogg", filename: "voice-note.ogg", size: 5 };
+	let stopped = 0;
+	const mountRecorder = async (grant: () => Promise<unknown> = async () => ({ getTracks: () => [{ stop: () => void stopped++ }] })) => {
+		stopped = 0;
+		class FakeMediaRecorder {
+			static isTypeSupported() {
+				return true;
+			}
+			mimeType = "audio/ogg;codecs=opus";
+			ondataavailable: ((event: { data: Blob }) => void) | null = null;
+			onstop: (() => void) | null = null;
+			state = "inactive";
+			start() {
+				this.state = "recording";
+			}
+			stop() {
+				this.state = "inactive";
+				this.ondataavailable?.({ data: new Blob(["voice"], { type: this.mimeType }) });
+				this.onstop?.();
+			}
+		}
+		installGlobal("MediaRecorder", FakeMediaRecorder);
+		Object.defineProperty(win.navigator, "mediaDevices", { value: { getUserMedia: grant } });
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness onSend={(parts) => { sent.push(parts); }} />));
+	};
+	const press = async (label: string) => {
+		await act(async () => {
+			container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)?.click();
+		});
+	};
+	const setVisibility = async (state: "hidden" | "visible") => {
+		Object.defineProperty(win.document, "visibilityState", { configurable: true, get: () => state });
+		await act(async () => {
+			win.document.dispatchEvent(new win.Event("visibilitychange"));
+		});
+	};
+	const afterReloadDelay = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 700))));
+
+	test("leaving the app while recording stops the recording and keeps the note in the message box", async () => {
+		await mountRecorder();
+		await press("Record a voice note");
+		await setVisibility("hidden");
+		expect(stopped).toBe(1);
+		expect(container.querySelector(".rec-dot")).toBeNull();
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		expect(sent).toEqual([]);
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
+	});
+
+	test("a microphone granted after the app was left does not start recording", async () => {
+		const gate = Promise.withResolvers<unknown>();
+		await mountRecorder(() => gate.promise);
+		await press("Record a voice note");
+		await setVisibility("hidden");
+		await act(async () => gate.resolve({ getTracks: () => [{ stop: () => void stopped++ }] }));
+		expect(stopped).toBe(1);
+		expect(container.querySelector(".rec-dot")).toBeNull();
+		expect(uploads).toHaveLength(0);
+	});
+
+	test("a reload waits for a recording until it is uploaded and sent", async () => {
+		let reloads = 0;
+		await mountRecorder();
+		await press("Record a voice note");
+		whenNothingHeld(() => void reloads++);
+		await afterReloadDelay();
+		expect(reloads).toBe(0);
+		await press("Stop and send");
+		await afterReloadDelay();
+		expect(reloads).toBe(0);
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		await afterReloadDelay();
+		expect(sent).toHaveLength(1);
+		expect(reloads).toBe(1);
+	});
+
+	test("a reload waits for every upload", async () => {
+		let reloads = 0;
+		await mount();
+		await stage(["a", "b"]);
+		whenNothingHeld(() => void reloads++);
+		await act(async () => uploads[0]?.settle.ok(refFor("/a/one.png")));
+		await afterReloadDelay();
+		expect(reloads).toBe(0);
+		await act(async () => uploads[1]?.settle.fail());
+		await afterReloadDelay();
+		expect(reloads).toBe(1);
+	});
+
+	test("a voice note that fails to upload is kept, holds the reload, and can be tried again", async () => {
+		let reloads = 0;
+		await mountRecorder();
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => uploads[0]?.settle.fail());
+		whenNothingHeld(() => void reloads++);
+		await afterReloadDelay();
+		expect(reloads).toBe(0);
+		expect(container.textContent).toContain("The voice note failed to upload: ");
+		await act(async () => root?.unmount());
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness onSend={(parts) => { sent.push(parts); }} />));
+		const retry = [...container.querySelectorAll("button")].find((button) => button.textContent === "Try again");
+		await act(async () => retry?.click());
+		await act(async () => uploads[1]?.settle.ok(voiceRef));
+		await afterReloadDelay();
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
+		expect(container.textContent).not.toContain("failed to upload");
+		expect(reloads).toBe(1);
+	});
+
+	test("a kept voice note can be thrown away", async () => {
+		let reloads = 0;
+		await mountRecorder();
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => uploads[0]?.settle.fail());
+		whenNothingHeld(() => void reloads++);
+		const discard = [...container.querySelectorAll("button")].find((button) => button.textContent === "Discard");
+		await act(async () => discard?.click());
+		await afterReloadDelay();
+		expect(container.textContent).not.toContain("failed to upload");
+		expect(reloads).toBe(1);
 	});
 
 	test("a second mic tap while the permission prompt is up opens no second capture", async () => {

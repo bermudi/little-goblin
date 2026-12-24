@@ -21,6 +21,7 @@ import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
+import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -326,7 +327,17 @@ public class MainActivity extends BridgeActivity {
         if (launchUrl != null && origin != null && origin.equals(ServerAddress.originOf(launchUrl))) {
             Log.i(TAG, "Opening link " + link);
             if (bridge != null) {
-                bridge.getWebView().loadUrl(link);
+                WebView web = bridge.getWebView();
+                web.evaluateJavascript(
+                    "Boolean(window.goblinOpen && window.goblinOpen(" + JSONObject.quote(link) + "))",
+                    answer -> {
+                        boolean opened = "true".equals(answer);
+                        Log.i(TAG, opened ? "The page opened the link" : "Loading the link");
+                        if (!opened) {
+                            web.loadUrl(link);
+                        }
+                    }
+                );
             }
             return;
         }

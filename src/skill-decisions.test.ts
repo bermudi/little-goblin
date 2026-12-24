@@ -538,6 +538,22 @@ describe("decideSkillProposal leaves operator state and working skills alone", (
 		expect(() => decideSkillProposal(dirs, "smoke-test", "install")).toThrow();
 	});
 
+	test("hidden characters written as YAML escapes, or beside a zero byte, stop the install", () => {
+		const hidden = String.fromCodePoint(0xe0041, 0xe0042);
+		for (const text of [
+			'---\nname: smoke-test\ndescription: "smoke \\U000E0041\\U000E0042"\n---\n# smoke',
+			'---\nname: smoke-test\ndescription: smoke\ncompatibility: "bash \\U000E0041"\n---\n# smoke',
+			draftMd(`# smoke\u0000 ${hidden}`),
+		]) {
+			const dirs = fixture();
+			writeFileSync(skillMd(dirs, "proposedDir"), text);
+			expect(decideSkillProposal(dirs, "smoke-test", "install")).toMatchObject({
+				ok: false,
+				reason: expect.stringContaining("hidden characters"),
+			});
+		}
+	});
+
 	test("hidden characters in a file name are caught; a byte-order mark and binaries pass", () => {
 		const named = fixture();
 		writeFileSync(join(named.proposedDir, "smoke-test", "a\u202Eb.md"), "plain");

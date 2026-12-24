@@ -223,7 +223,7 @@ export function makeWakeDispatcher(deps: WakeDispatcherDeps): WakeDispatcher {
 			});
 			return;
 		}
-		if (rec.kind !== "task-secret") runtime.markOutside(conv.id, ["wake"]);
+		runtime.markOutside(conv.id, ["wake"]);
 		const trigger = triggerOf(rec);
 		const admitted = runtime.submitPersisted(
 			conv,

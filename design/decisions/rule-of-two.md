@@ -202,10 +202,6 @@ chat or Telegram. Webhook and mail fires still mark `webhook` and `mail`
 because their event payload is outside content, before the message is
 appended. Metadata `goblinOrigin` still records where a wake came from.
 
-The continuation after a saved API key is code-built too: the request id and
-the `pass://` reference. It does not mark the chat, so the shell that was
-asked to use the key can still run.
-
 `HANDOVER_WORK_PART` holds only code-built chain ids (`program:<id>`,
 watch roots) and never shows as text, so view admission no longer marks
 `handover` for it. A received handover card (`HANDOVER_PART`, another

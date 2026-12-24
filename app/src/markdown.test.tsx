@@ -328,4 +328,11 @@ describe("Markdown", () => {
 		expect(renderToStaticMarkup(<Markdown text={"## Intro to C#"} />)).toContain(">Intro to C#</h3>");
 		expect(renderToStaticMarkup(<Markdown text={"## Closed ##"} />)).toContain(">Closed</h3>");
 	});
+
+	test("an escaped pipe stays inside its table cell", () => {
+		const html = renderToStaticMarkup(<Markdown text={"| cmd | n |\n|---|---|\n| `a \\| b` | 2 |\n| x \\|"} />);
+		expect(html).toContain("<code>a | b</code>");
+		expect(html.match(/<td/g)).toHaveLength(3);
+		expect(html).toContain(">x |</td>");
+	});
 });

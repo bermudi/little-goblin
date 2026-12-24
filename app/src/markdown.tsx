@@ -320,10 +320,8 @@ const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(?:\[( |x|X)\]\s+)?(.*)$/;
 const TABLE_SEP = /^\s*\|?\s*:?-{1,}:?[\s|:.-]*$/;
 
 function splitRow(line: string): string[] {
-	// Strip the outer pipes, then split — escaped \| inside a cell is
-	// rare enough to leave literal.
-	const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-	return t.split("|").map((c) => c.trim());
+	const t = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+	return t.split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
 }
 
 // A column whose every cell is this short (visible chars) never wraps —

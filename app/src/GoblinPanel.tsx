@@ -12,7 +12,8 @@ import { runSummary, triggerWords } from "./ProgramsView.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
-import { getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
+import { ApiError, getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
+import { capitalized } from "./opsShared.tsx";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
 type GoblinPanelTab = "activity" | "scheduled" | "memory" | "library";
@@ -468,13 +469,16 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const { data } = props;
 	const [tab, setTab] = useState<GoblinPanelTab>(loadTab);
 	const [botMemory, setBotMemory] = useState<{ path: string | null; text: string | null } | null>(null);
-	const [botMemoryError, setBotMemoryError] = useState(false);
+	const [botMemoryError, setBotMemoryError] = useState<string | null>(null);
 	const [hindsight, setHindsight] = useState<{ id: string; text: string }[] | null>(null);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
-		setBotMemoryError(false);
-		const failed = () => { if (active) setBotMemoryError(true); };
+		setBotMemoryError(null);
+		const failed = (err: unknown) => {
+			if (!active) return;
+			setBotMemoryError(err instanceof ApiError && err.status === 503 ? `${capitalized(err.message)}.` : "Couldn't load memory.");
+		};
 		if (props.botId !== undefined) {
 			setBotMemory(null);
 			void getBotMemory(props.token ?? null, props.botId).then((value) => { if (active) setBotMemory(value); }, failed);
@@ -621,12 +625,12 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				</TabsPanel>
 				<TabsPanel value="memory">
 					{props.botId !== undefined
-						? botMemoryError ? <p className="empty">Couldn't load memory.</p>
+						? botMemoryError !== null ? <p className="empty">{botMemoryError}</p>
 							: botMemory === null ? <p className="empty">Loading memory…</p>
 								: botMemory.path === null ? <p className="empty">This bot has no folder, so it has no memory file.</p>
 									: botMemory.text === null ? <p className="empty">No MEMORY.md yet. The bot writes it as it learns.</p>
 										: <pre className="goblin-panel-memory">{botMemory.text.split("\n").slice(0, 12).join("\n")}</pre>
-						: botMemoryError ? <p className="empty">Couldn't load memory.</p>
+						: botMemoryError !== null ? <p className="empty">{botMemoryError}</p>
 							: hindsight === null ? <p className="empty">Loading memory…</p>
 								: hindsight.length === 0 ? <p className="empty">No memories yet.</p>
 									: hindsight.map((item) => <p key={item.id} className="goblin-panel-memory-item">{item.text}</p>)}

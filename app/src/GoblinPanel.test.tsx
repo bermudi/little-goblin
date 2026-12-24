@@ -552,3 +552,32 @@ test("an untitled parent reads as its preview, not Untitled", async () => {
 	expect(labels).toContain("Plan the launch soon");
 	expect(labels).not.toContain("Untitled");
 });
+
+test("the Memory tab says memory is not configured, not that loading failed", async () => {
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ error: "memory is not configured" }, { status: 503 }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const extra = {
+		MouseEvent: win.MouseEvent,
+		requestAnimationFrame: win.requestAnimationFrame.bind(win),
+		cancelAnimationFrame: win.cancelAnimationFrame.bind(win),
+	};
+	for (const [key, value] of Object.entries(extra)) Reflect.set(globalThis, key, value);
+	try {
+		await mount();
+		await act(async () => {
+			[...container.querySelectorAll<HTMLElement>('[role="tab"]')]
+				.find((tab) => tab.textContent === "Memory")!
+				.click();
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		expect(container.textContent).toContain("Memory is not configured.");
+		expect(container.textContent).not.toContain("Couldn't load memory.");
+	} finally {
+		await act(async () => root?.unmount());
+		root = null;
+		globalThis.fetch = realFetch;
+		for (const key of Object.keys(extra)) Reflect.deleteProperty(globalThis, key);
+	}
+});

@@ -79,3 +79,13 @@ describe("sniffImageBytes", () => {
 		expect(sniffImageBytes(new Uint8Array(PNG_SIG))?.ext).toBe("png");
 	});
 });
+
+describe("sniffImageBytes — rows stored top-down", () => {
+	test("a top-down bitmap reports its height as a size, not a direction", () => {
+		const bmp = Buffer.alloc(54);
+		bmp.write("BM", 0, "latin1");
+		bmp.writeInt32LE(640, 18);
+		bmp.writeInt32LE(-480, 22);
+		expect(sniffImageBytes(bmp)).toMatchObject({ width: 640, height: 480 });
+	});
+});

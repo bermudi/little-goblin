@@ -83,7 +83,7 @@ export function sniffImageBytes(bytes: Uint8Array): SniffedImage | null {
 			mediaType: "image/bmp",
 			ext: "bmp",
 			width: b.readInt32LE(18),
-			height: b.readInt32LE(22),
+			height: Math.abs(b.readInt32LE(22)),
 		};
 	}
 	// WEBP: RIFF container with WEBP fourcc — dims live deeper in the

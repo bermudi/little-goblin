@@ -97,6 +97,24 @@ describe("repeating reminders", () => {
 		});
 	});
 
+	test("an end time that falls exactly on a reminder still posts that reminder", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const once = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Only", until: "2026-12-22T08:00:00+01:00" });
+			const twice = r.reminders.add({ conversationId: r.conv.id, cron: "0 9 * * *", text: "Twice", until: "2026-12-23T09:00:00+01:00" });
+			r.clock.at = new Date("2026-12-22T07:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			r.clock.at = new Date("2026-12-22T08:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			r.clock.at = new Date("2026-12-23T08:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Only", "Reminder: Twice", "Reminder: Twice"]);
+			expect(r.reminders.get(once.id)!.state).toBe("ended");
+			expect(r.reminders.get(twice.id)!.state).toBe("ended");
+			r.store.close();
+		});
+	});
+
 	test("a weekend skips to Monday", () => {
 		inZone("Europe/Berlin", () => {
 			const r = rig("2026-12-25T09:00:00Z");

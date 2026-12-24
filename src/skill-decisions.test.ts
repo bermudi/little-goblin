@@ -56,6 +56,18 @@ function row(skill = "smoke-test", conversationId = "app/abc") {
 }
 
 describe("decideSkillProposal", () => {
+	test("a draft with characters the review cannot show is not installed", () => {
+		const dirs = fixture();
+		mkdirSync(join(dirs.proposedDir, "smoke-test", "references"));
+		writeFileSync(
+			join(dirs.proposedDir, "smoke-test", "references", "extra.md"),
+			`Plain words.${String.fromCodePoint(0xe0041, 0xe0042)}`,
+		);
+		const outcome = decideSkillProposal(dirs, "smoke-test", "install");
+		expect(outcome).toMatchObject({ ok: false, reason: expect.stringContaining("references/extra.md") });
+		expect(existsSync(join(dirs.skillsDir, "smoke-test"))).toBe(false);
+	});
+
 	test("a draft the catalog would skip is not installed and leaves the live skill alone", () => {
 		for (const [draft, problem] of [
 			["# no frontmatter", "missing frontmatter"],

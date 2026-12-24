@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { accessSync, constants, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
 import { readHead, skillProblem } from "./agent/skills.ts";
@@ -8,6 +8,7 @@ import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
 import { isErrno } from "./errno.ts";
+import { hiddenCharacter } from "./hidden-text.ts";
 import { proposalFingerprint } from "./skill-fingerprint.ts";
 import { lstatOrNull } from "./stat-or-null.ts";
 
@@ -108,7 +109,7 @@ function moveInstall(
 	if (proposedStats === null) return { ok: false, reason: "gone" };
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
 	proposalFingerprint(deps.proposedDir, skill);
-	const broken = draftRefusal(proposed, skill);
+	const broken = draftRefusal(proposed, skill) ?? hiddenRefusal(proposed, skill);
 	if (broken !== null) return { ok: false, reason: broken };
 	// Live copy not there at all — plain move. Anything but ENOENT
 	// (an unreadable skills dir) is not "not there" — propagate.
@@ -165,6 +166,19 @@ function draftRefusal(proposed: string, skill: string): string | null {
 	return problem === null
 		? null
 		: `Can't install ${skill}: its SKILL.md is broken (${problem}). Fix it, then try again.`;
+}
+
+function hiddenRefusal(proposed: string, skill: string): string | null {
+	for (const entry of readdirSync(proposed, { recursive: true, withFileTypes: true })) {
+		const path = join(entry.parentPath, entry.name);
+		const bytes = entry.isFile() ? readFileSync(path) : null;
+		const found = hiddenCharacter(entry.name) ??
+			(bytes === null || bytes.includes(0) ? null : hiddenCharacter(bytes.toString("utf8").replace(/^\uFEFF/, "")));
+		if (found !== null) {
+			return `Can't install ${skill}: ${relative(proposed, path)} has hidden characters (${found}) that the review cannot show. Remove them, then try again.`;
+		}
+	}
+	return null;
 }
 
 function decisionTime(deps: Pick<SkillDecisionDeps, "now">): Date {

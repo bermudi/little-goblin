@@ -219,6 +219,16 @@
   The ChatGPT backend's `usage_limit_reached` and `usage_not_included` codes
   are quota walls too (2026-12-23; taken from pi's codex client, not observed
   by goblin): their window is hours or days, not a minute.
+- **A quota wall says when it returns (ruling 2026-12-24).** When the
+  provider states an instant, the failure reads "Try again after 17:00" in
+  the server's local time, with the date on another day, in the app and on
+  Telegram. Codex states it as `error.resets_at` (from pi's client, not
+  observed by goblin); Claude Code states it in a rejected
+  `rate_limit_event` (from the SDK's types, not observed). z.ai's reset text
+  has no timezone, so goblin names no time for it, and none that has passed.
+  Rejected: guessing the zone, or a countdown, which goes stale in a stored
+  record. The time is the server's, not the browser's: the record is one
+  string for both surfaces.
 - **Model fallback list** (ruling 2026-11-02, operator). The turn is the
   one call that had no fallback, and 2026-10-26 cost ~50 minutes of
   hand-failover (codex `server_is_overloaded`, then a z.ai quota wall).

@@ -113,6 +113,7 @@ function quotaNoRetry(modelRef: string): LanguageModelMiddleware {
 			model: modelRef,
 			statusCode: error.statusCode,
 			...(quota.resetAt === undefined ? {} : { resetAt: quota.resetAt }),
+			...(quota.returnsAt === undefined ? {} : { returnsAt: quota.returnsAt }),
 		});
 		return new APICallError({
 			message: error.message,

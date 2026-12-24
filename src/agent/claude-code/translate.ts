@@ -139,6 +139,11 @@ export interface ClaudeApiRetryEvent {
 	status: number | null;
 }
 
+export interface ClaudeRateLimitEvent {
+	type: "rate_limit";
+	resetsAt: number | null;
+}
+
 export interface ClaudeResultEvent {
 	type: "result";
 	subtype: string;
@@ -175,6 +180,7 @@ export type ClaudeEvent =
 	| ClaudeUserEvent
 	| ClaudeCompactBoundaryEvent
 	| ClaudeApiRetryEvent
+	| ClaudeRateLimitEvent
 	| ClaudeResultEvent
 	| ClaudeFoldedEvent;
 

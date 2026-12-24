@@ -1069,6 +1069,15 @@ describe("driveClaude — what a failed or unusual turn must still say", () => {
 		}
 	});
 
+	test("a used-up subscription window says when it returns", async () => {
+		const { outcome } = await run([
+			{ kind: "raw", events: [{ type: "rate_limit", resetsAt: Date.now() + 3 * 3_600_000 }] },
+			{ kind: "error", assistantError: "rate_limit", resultText: "You've hit your limit" },
+		]);
+		if (outcome.kind !== "failed") throw new Error("expected failed");
+		expect(outcome.errorText).toMatch(/Try again after (Dec|Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov)?[ \d,]*\d\d:\d\d, or switch models/);
+	});
+
 	test("an image echoed by the CLI never lands in the stored tool output", async () => {
 		const { outcome } = await run([
 			{

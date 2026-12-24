@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { RetryError } from "ai";
 import { APICallError } from "@ai-sdk/provider";
 import { fromSdkError } from "./sdk-errors.ts";
+import { missReason } from "./model-fallback.ts";
 import {
 	isContentFilter as sortContentFilter,
 	isContextOverflow as sortContextOverflow,
@@ -625,5 +626,52 @@ describe("what goblin's own failure shape is sorted as", () => {
 		const outage = new ProviderError("down", { status: 503 });
 		expect(providerFailureMessage(outage, "compact")).toContain("compact again");
 		expect(providerFailureMessage(outage)).toContain("send again");
+	});
+});
+
+describe("a used-up quota says when it returns", () => {
+	const now = new Date(2026, 11, 24, 14, 0).getTime();
+	const at = (day: number, hour: number, minute = 0, second = 0) => new Date(2026, 11, day, hour, minute, second).getTime();
+	const wall = (quotaResetsAt: number | undefined) =>
+		new ProviderError("limit", { verdict: "quota", quotaResetsAt });
+	const codexBody = (resetsAt: number) =>
+		JSON.stringify({ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt / 1000 } });
+	const noTime =
+		"The provider quota is exhausted. Wait for it to reset, check the account plan or balance, or switch models.";
+
+	test("the time today, the date on another day, rounded up to the minute", () => {
+		expect(providerFailureMessage(wall(at(24, 17)), "send", now)).toBe(
+			"The provider quota is exhausted. Try again after 17:00, or switch models.",
+		);
+		expect(providerFailureMessage(wall(at(26, 9, 30, 12)), "compact", now)).toBe(
+			"The provider quota is exhausted. Try again after Dec 26, 09:31, or switch models.",
+		);
+		expect(missReason(wall(at(24, 17)), now)).toBe("quota exhausted, try again after 17:00");
+	});
+
+	test("nothing when the time is unknown or has passed", () => {
+		for (const err of [wall(undefined), wall(at(24, 13))]) {
+			expect(providerFailureMessage(err, "send", now)).toBe(noTime);
+			expect(missReason(err, now)).toBe("quota exhausted");
+		}
+		const zai = new ProviderError("429", {
+			status: 429,
+			body: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-28 08:50:34",
+		});
+		expect(providerFailureMessage(zai, "send", now)).toBe(noTime);
+	});
+
+	test("Codex states it in the refused request and in the stream", () => {
+		const refused = fromSdkError(new APICallError({
+			message: "The usage limit has been reached",
+			url: "https://chatgpt.com/backend-api/codex/responses",
+			requestBodyValues: {},
+			statusCode: 429,
+			responseBody: codexBody(at(24, 17)),
+		}));
+		const streamed = fromSdkError(JSON.parse(codexBody(at(24, 17))));
+		for (const err of [refused, streamed]) {
+			expect(providerFailureMessage(err, "send", now)).toContain("Try again after 17:00");
+		}
 	});
 });

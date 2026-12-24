@@ -471,7 +471,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 					});
 				}
 				requireOurs(ensured.container, inspect);
-				if (inspect.state !== "running" || inspect.networks.includes(networkName)) {
+				if (inspect.state !== "running" || inspect.networks.length > 0) {
 					throw new SandboxError("this call's effects can't be bounded; the operator must do it");
 				}
 				const generation = generationOf(conv);

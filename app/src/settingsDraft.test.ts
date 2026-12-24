@@ -1160,7 +1160,6 @@ describe("opaque round-trip", () => {
 });
 
 describe("what a save must not change by itself", () => {
-	const DEFAULTS = { openrouter: "OR_DEFAULT", claudeCode: "CC_DEFAULT" } as typeof authDefaults;
 	const roundTrip = (config: Config) => {
 		const { draft, providers } = draftFromConfig(config);
 		return bodyFromDraft(draft, providers, authDefaults);
@@ -1187,8 +1186,8 @@ describe("what a save must not change by itself", () => {
 
 	test("a claude-code service with no key named uses the subscription record, not its own name", () => {
 		const { draft } = draftFromConfig(baseConfig());
-		const body = bodyFromDraft(draft, [{ id: 1, name: "claude", kind: "claude-code", baseUrl: "", auth: " " }], DEFAULTS);
-		expect(body.providers?.["claude"]).toEqual({ kind: "claude-code", auth: "CC_DEFAULT" });
+		const body = bodyFromDraft(draft, [{ id: 1, name: "claude", kind: "claude-code", baseUrl: "", auth: " " }], authDefaults);
+		expect(body.providers?.["claude"]).toEqual({ kind: "claude-code", auth: authDefaults.claudeCode });
 	});
 
 	test("a block switched on with nothing to edit is left for the switch to restore", () => {

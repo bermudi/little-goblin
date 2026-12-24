@@ -2922,6 +2922,28 @@ describe("settings and rows the store keeps", () => {
 		store.close();
 	});
 
+	test("chat search wants every word and ignores a stray quote", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("words"), "/w");
+		store.append(conv.id, [msg("pineapple pizza"), msg("pineapple juice")]);
+		expect(store.searchHistory("pizza pineapple", 10).map((h) => h.seq)).toEqual([1]);
+		expect(store.searchHistory('juice "', 10).map((h) => h.seq)).toEqual([2]);
+		store.close();
+	});
+
+	test("unreadable rows stay apart, read as user text and are not taken from a newer format", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("rows"), "/w");
+		store.append(conv.id, [msg("first"), msg("second")]);
+		store.db.run("UPDATE events SET role = 'narrator', data = 'not json' WHERE seq = 1");
+		store.db.run("UPDATE events SET data = json_set(data, '$.v', 2) WHERE seq = 2");
+		const [first, second] = store.history(conv.id);
+		expect(first?.role).toBe("user");
+		expect(second?.parts).toEqual([{ type: "text", text: expect.stringContaining("unreadable history row seq 2") }]);
+		expect(first?.id).not.toBe(second?.id);
+		store.close();
+	});
+
 	test("a chat with a model but no thinking level keeps the level it first got", () => {
 		const store = openStore(tmpDb("goblin-test-"));
 		const conv = store.resolve(appAddress("half-set"), "/w");

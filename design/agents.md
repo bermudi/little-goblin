@@ -57,7 +57,10 @@ model catalog**.
   turn has. `script` follows the same rule: a type that lists its tools
   gets `script` only by naming it. A child never gets `agent` (depth 1), `delegate` (only the
   operator starts a harness run, and a child does not hear the operator),
-  or a tool that talks to a channel (`send`, `speak`, `ui`, `mail`).
+  a tool that talks to a channel (`send_file`, `speak`, `ui`, `mail`), a
+  memory tool or `note`, or Goblin's own machinery (`program`, `bot`,
+  `handover`). The full list is `CHILD_EXCLUDED_TOOLS` in
+  [`agent.ts`](../src/agent/tools/agent.ts).
 - **Memory.** No recall and no retention: a child's exchanges are not
   operator exchanges.
 - **Result.** The child's final reply is the result. A child settles as
@@ -95,7 +98,7 @@ loud error that names the file, never a silent skip.
 ---
 description: Reads code and answers questions about it. No writes.
 model: claude-haiku        # optional; a configured model ref
-tools: [read, search, bash] # optional; absent = the default child set
+tools: [search, fetch, bash] # optional; absent = the default child set
 uncapped: true               # optional; absent = false
 ---
 System prompt for this agent type.
@@ -105,7 +108,8 @@ System prompt for this agent type.
   type with its description, so goblin can choose one.
 - Built in: `general`, which has the default child set (the parent's
   tools minus the exclusions above). An operator file with the same name
-  replaces a built-in type.
+  replaces a built-in type. `computer` ([below](#computer-use-a-computer-agent-type-operator-2026-11-16))
+  is the other built-in.
 - `uncapped: true` drops the 272k compaction cap for the child: it folds
   at its window minus 16,384 ([triggers](compaction.md#triggers)). Use it
   for a type that reads long documents. The built-ins state `false`.

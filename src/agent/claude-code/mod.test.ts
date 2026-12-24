@@ -2,9 +2,12 @@
 // pinned ClaudeEvent union — consumed frames pass through with their
 // semantics intact, subagent sidechains and chatter frames drop.
 
-import { describe, expect, test } from "bun:test";
-import type { SDKMessage } from "@anthropic-ai/claude-agent-sdk";
-import { foldedUuids, pinEvent } from "./mod.ts";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as sdk from "@anthropic-ai/claude-agent-sdk";
+import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { foldedUuids, liveQuery, pinEvent } from "./mod.ts";
+import { steerChannel } from "./steers.ts";
+import type { ClaudeQueryCall } from "./translate.ts";
 
 describe("pinEvent", () => {
 	test("an init system frame projects its identity fields", () => {
@@ -263,5 +266,88 @@ describe("foldedUuids", () => {
 	test("a frame without acks is null", () => {
 		expect(foldedUuids({ type: "result" } as unknown as SDKMessage)).toBeNull();
 		expect(foldedUuids({ type: "result", user_message_uuids: [] } as unknown as SDKMessage)).toBeNull();
+	});
+});
+
+function launched(call: ClaudeQueryCall, frames: unknown[] = []) {
+	const spy = spyOn(sdk, "query").mockImplementation(() => {
+		const stream = (async function* () {
+			yield* frames;
+		})();
+		return stream as unknown as ReturnType<typeof sdk.query>;
+	});
+	try {
+		const events = liveQuery(call);
+		const params = spy.mock.calls[0]?.[0];
+		if (params === undefined) throw new Error("the CLI was never started");
+		return {
+			events,
+			options: params.options,
+			input: params.prompt as AsyncIterable<SDKUserMessage>,
+		};
+	} finally {
+		spy.mockRestore();
+	}
+}
+
+const queryCall = (extra: Partial<ClaudeQueryCall> = {}): ClaudeQueryCall => ({
+	prompt: { blocks: [{ kind: "text", text: "hi" }] },
+	options: {
+		model: "claude-sonnet-4-5",
+		systemPrompt: "s",
+		thinking: { type: "disabled" },
+		mcpServers: {},
+		allowedTools: [],
+		cwd: "/tmp",
+		env: {},
+		abortController: new AbortController(),
+	},
+	...extra,
+});
+
+describe("liveQuery", () => {
+	test("the CLI starts with none of its own tools, settings or session files", () => {
+		const { options } = launched(queryCall());
+		expect(options).toMatchObject({
+			tools: [],
+			settingSources: [],
+			persistSession: false,
+			verbatimPrompts: true,
+		});
+	});
+
+	test("an attachment keeps its file name and a steer joins the next model call", async () => {
+		const steers = steerChannel();
+		const { input } = launched(
+			queryCall({
+				prompt: {
+					blocks: [
+						{ kind: "document", mediaType: "application/pdf", data: "cGRm", filename: "tax.pdf" },
+					],
+				},
+				steers,
+			}),
+		);
+		const uuid = "3f8b7c1e-0000-4000-8000-000000000001";
+		steers.push({ uuid, prompt: { blocks: [{ kind: "text", text: "also this" }] } });
+		steers.close();
+		const sent = await Array.fromAsync(input);
+		expect(sent[0]?.message.content).toMatchObject([{ type: "document", filename: "tax.pdf" }]);
+		expect(sent[1]).toMatchObject({
+			priority: "next",
+			uuid,
+			message: { content: [{ type: "text", text: "also this" }] },
+		});
+		expect(sent).toHaveLength(2);
+	});
+
+	test("the CLI's steer receipt is passed on ahead of its frame", async () => {
+		const { events } = launched(queryCall(), [
+			{ type: "system", subtype: "api_retry", error_status: 529, user_message_uuids: ["u1"] },
+		]);
+		expect(await Array.fromAsync(events)).toEqual([
+			{ type: "folded", uuids: ["u1"] },
+			{ type: "api_retry", status: 529 },
+		]);
 	});
 });

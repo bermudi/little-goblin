@@ -27,6 +27,7 @@ import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
 import { makeAsks } from "./asks.ts";
 import { openSources } from "./sources.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const msg = (text: string): Message => ({
 	id: "m1",
@@ -99,7 +100,7 @@ describe("conversation store", () => {
 		expect((h[0]!.parts[0] as { text: string }).text).toBe("2+2?");
 		expect((h[1]!.parts[0] as { text: string }).text).toBe("4.");
 		expect((h[2]!.parts[0] as { text: string }).text).toBe("2+5?");
-		expect(store.lastUserSeq(c.id)).toBe(3);
+		expect(lastUserSeq(store, c.id)).toBe(3);
 		store.close();
 	});
 
@@ -162,7 +163,7 @@ describe("conversation store", () => {
 		store.append(
 			"dm:9",
 			[{ id: "a1", role: "assistant", parts: [{ type: "text", text: "new reply" }] }],
-			{ anchorSeq: store.lastUserSeq("dm:9") },
+			{ anchorSeq: lastUserSeq(store, "dm:9") },
 		);
 		expect(store.history("dm:9").map((m) => m.role)).toEqual([
 			"user",

@@ -15,6 +15,7 @@ import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { fakeClaude } from "./testkit/fake-claude.ts";
 import { policyForTestTools, RecordingSink, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
 import { openTurnJournal } from "./turn-journal.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const fakeAuth: AuthStore = {
 	resolve: async (name) => `token-for-${name}`,
@@ -212,7 +213,7 @@ describe("claude native sessions (#418)", () => {
 			await entered.promise;
 			const steer = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "mid-turn steer" }]), steer);
-			const steerSeq = store.lastUserSeq(conv.id)!;
+			const steerSeq = lastUserSeq(store, conv.id)!;
 			release.resolve();
 			expect(await head.done).toEqual({ kind: "completed" });
 			expect(await steer.done).toEqual({ kind: "completed" });
@@ -321,7 +322,7 @@ describe("claude native sessions (#418)", () => {
 			await entered.promise;
 			const steer = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "mid-turn steer" }]), steer);
-			const steerSeq = store.lastUserSeq(conv.id)!;
+			const steerSeq = lastUserSeq(store, conv.id)!;
 			release.resolve();
 			expect(await head.done).toEqual({ kind: "completed" });
 			await entered2.promise;

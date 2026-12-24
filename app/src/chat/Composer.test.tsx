@@ -12,7 +12,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
-import { useState } from "react";
+import { useState, type ReactElement } from "react";
 import { Composer } from "./Composer.tsx";
 import { LiveStore } from "../live.ts";
 import { withLive } from "../testkit.ts";
@@ -20,6 +20,7 @@ import type { NotesTarget, StagedPin } from "./ComposerNotes.tsx";
 import { boxView } from "./MessageBox.tsx";
 import { draftText, emptyDraft } from "./draft.ts";
 import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
+import { handOffComposerDraft } from "./useSubmit.ts";
 
 // The server's side of the contract: each upload lands on its own
 // UUID-stemmed path (persistAttachment), so distinct uploads NEVER share
@@ -1569,6 +1570,125 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			await new Promise((r) => setTimeout(r, 0));
 		});
 		expect(win.localStorage.getItem("goblin.composer-draft.v1:test")).toBeNull();
+	});
+
+	const send = () => container.querySelector<HTMLButtonElement>(".send-btn")!;
+	const alerts = () => [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent);
+	const enter = async () => act(async () => {
+		boxView(container.querySelector(".message-box-wrap")!)!.dom.dispatchEvent(
+			new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event,
+		);
+		await Promise.resolve();
+	});
+	const show = async (element: ReactElement) => {
+		root ??= createRoot(container);
+		await act(async () => root?.render(element));
+	};
+
+	test("words typed while a send is on its way stay in the box", async () => {
+		const pending = Promise.withResolvers<boolean>();
+		await show(<ComposerHarness onSend={() => pending.promise} />);
+		await type("first");
+		await submit();
+		await type("first and the next thought");
+		await act(async () => pending.resolve(true));
+		expect(textareaValue()).toBe(" and the next thought");
+		expect(draftText(loadComposerDraft("test")!)).toBe(" and the next thought");
+	});
+
+	test("a send that fails says why, keeps the words, and the reason goes on the next send", async () => {
+		let failing = true;
+		const pending = Promise.withResolvers<boolean>();
+		await show(<ComposerHarness onSend={() => {
+			if (failing) throw new Error("no line");
+			return pending.promise;
+		}} />);
+		await type("hello");
+		await submit();
+		expect(alerts()).toEqual(["Could not send: no line"]);
+		expect(textareaValue()).toBe("hello");
+		expect(send().disabled).toBe(false);
+		failing = false;
+		await submit();
+		expect(alerts()).toEqual([]);
+		await act(async () => pending.resolve(true));
+	});
+
+	test("a first message that fails to send comes back to the box", async () => {
+		await show(<ComposerHarness
+			seed={[{ type: "text", text: "from the start screen" }]}
+			onSend={async () => { throw new Error("no line"); }}
+		/>);
+		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 0)); });
+		expect(alerts()).toEqual(["Could not send: no line"]);
+		expect(textareaValue()).toBe("from the start screen");
+		expect(draftText(loadComposerDraft("test")!)).toBe("from the start screen");
+	});
+
+	test("Enter on a box of spaces sends nothing", async () => {
+		await mount();
+		await type("   ");
+		await enter();
+		expect(sent).toEqual([]);
+	});
+
+	test("while a new chat is being made, Enter cannot send a second time", async () => {
+		await show(<ComposerHarness busy onSend={(parts) => { sent.push(parts); }} />);
+		await type("again");
+		await enter();
+		expect(sent).toEqual([]);
+		expect(send().disabled).toBe(true);
+	});
+
+	test("Enter waits for a model change to be saved", async () => {
+		const base = globalThis.fetch;
+		const held = Promise.withResolvers<void>();
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			if (String(input) === "/api/app/config/preview") await held.promise;
+			return base(input, init);
+		}) as typeof fetch;
+		await mount();
+		await type("hello");
+		const thinking = container.querySelector('select[aria-label="New app chat thinking"]') as unknown as HTMLSelectElement;
+		await act(async () => {
+			thinking.value = "high";
+			thinking.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await enter();
+		expect(sent).toEqual([]);
+		expect(send().disabled).toBe(true);
+		await act(async () => { held.resolve(); await new Promise((resolve) => setTimeout(resolve, 0)); });
+		await enter();
+		expect(sent).toHaveLength(1);
+	});
+
+	test("coming back to a chat whose send is on its way keeps Send off until it lands", async () => {
+		const pending = Promise.withResolvers<boolean>();
+		await show(<ComposerHarness onSend={() => pending.promise} />);
+		await type("slow one");
+		await submit();
+		await show(<ComposerHarness key="returned" onSend={() => true} />);
+		expect(send().disabled).toBe(true);
+		await act(async () => pending.resolve(true));
+		expect(textareaValue()).toBe("");
+		expect(loadComposerDraft("test")).toBeNull();
+	});
+
+	test("a send still on its way moves with the draft into the chat that replaces its place", async () => {
+		const pending = Promise.withResolvers<boolean>();
+		await show(<ComposerHarness draftScope="rolling" onSend={() => pending.promise} />);
+		await type("sent while the chat was new");
+		await submit();
+		await show(<div />);
+		handOffComposerDraft("rolling", "app/next");
+		await show(<ComposerHarness key="next" draftScope="app/next" onSend={(parts) => { sent.push(parts); }} />);
+		expect(textareaValue()).toBe("sent while the chat was new");
+		expect(send().disabled).toBe(true);
+		await enter();
+		expect(sent).toEqual([]);
+		await act(async () => pending.resolve(true));
+		expect(textareaValue()).toBe("");
+		expect(loadComposerDraft("app/next")).toBeNull();
 	});
 
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {

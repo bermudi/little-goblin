@@ -24,7 +24,6 @@ The live client is `app/dist` *inside the running release*, resolved per
 request; `bun run app:build` in a checkout only builds a local artifact and
 changes nothing served. A client change reaches prod only as a release
 (design/deploy.md), so client and backend always move together.
-the plain Settings client is instead loaded once at backend startup.
 
 Use Settings for routine configuration. Direct `goblin.json5` edits are for
 bootstrap/recovery and advanced blocks without UI controls; validate them
@@ -94,11 +93,8 @@ fresh state.
 
 ## Diagnostics and first-start acceptance
 
-**Source integration:** shared Doctor checks/CLI, safe CONFIG/AUTH parser fixes,
-threshold-independent lifecycle logging and launcher bootstrap are integrated
-on the feature branch.
-None of this installs/restarts production; older running code/logs may still
-contain parser fragments. Keep raw logs private and use safe Doctor reports.
+Older running code and logs may still contain parser fragments. Keep raw logs
+private and share safe Doctor reports.
 
 Run Doctor from the intended checkout with the explicit target
 `GOBLIN_HOME` and the **service's PATH**, not an assumed login-shell PATH:
@@ -135,11 +131,12 @@ Fresh install follows this order, not an update sequence:
 4. App build, then dedicated `scripts/check-app-assets.ts`, invoking shared
    `checkAppAssets(checkout)`, before unit validation/install/enable.
 5. After the approved start, bounded `scripts/check-startup.ts` acceptance:
-   current-invocation boot-complete (`goblin up`) **and** `long polling started`
-   evidence, plus actual loopback `/app/` HTML and referenced local assets.
+   current-invocation boot-complete (`goblin up`) evidence, plus `long polling
+   started` while `telegram.enabled` is on, plus actual loopback `/app/` HTML and
+   referenced local assets.
    An old ready line, active status, timeout, restart or missing evidence
    cannot pass. Only safe event metadata/failure categories are reported,
-   never raw journal bodies. The coordinator's two lifecycle events must
+   never raw journal bodies. The coordinator's lifecycle events must
    remain observable even at warn/error; ordinary logs retain their threshold.
 6. Installed Doctor checks, then the operator's explicit Telegram reply and
    app-conversation handshake. Public HTTPS and configured optional features
@@ -327,7 +324,7 @@ app. Keep the relevant
 The gate is `bun run typecheck` inside the release; the full suite gates
 merges via `.github/workflows/ci.yml`, not deploys. After the restart it
 requires 75 s startup acceptance (`scripts/check-startup.ts --watch`, the
-installer's grammar): both lifecycle events in the new invocation's journal,
+installer's grammar): the lifecycle events in the new invocation's journal,
 `/app/` HTML and its local assets served on loopback, and no crash-restart
 within the budget — a bare is-active poll closes before slow boot failures
 (e.g. a timed-out provider handshake) show. It then scans the fresh journal
@@ -720,7 +717,7 @@ it only while the bot is stopped, if ever.
 | Thinking levels look wrong for a model | capability catalogs (models.dev, OpenRouter) refresh daily and are cached in `state/` — a failed fetch warns and falls back safely; it heals itself |
 | `sandbox disabled with N tracked container(s) still standing` | the `sandbox` block was removed/emptied — the tool is off, so no call ever runs the idle sweep and the containers keep running. Remove them by hand: `podman rm -f <names>` (the warning lists them; `podman ps -a --filter label=goblin.sandbox=1` catches any row-less strays too). Stale rows left behind are inert while the block stays absent — if you'd rather they not seed a recreate on re-enable, `DELETE FROM sandboxes` on the stopped service clears them |
 
-Can't pin it down? Share safe Doctor findings once integrated. If an incident
+Can't pin it down? Share safe Doctor findings. If an incident
 needs logs, inspect the relevant `state/goblin.log` excerpt privately and review
 it for credentials before sharing; never paste auth/config values, parser
 fragments or an unreviewed raw log dump.

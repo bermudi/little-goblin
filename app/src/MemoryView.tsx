@@ -263,7 +263,7 @@ export function MemoryView({
 	const [listLoading, setListLoading] = useState(false);
 	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
 	const [panels, setPanels] = useState<Record<string, DocPanel>>({});
-	const [forgetting, setForgetting] = useState<string | null>(null);
+	const [forgetting, setForgetting] = useState<ReadonlySet<string>>(new Set<string>());
 	const [forgetErr, setForgetErr] = useState<string | null>(null);
 	const listSeq = useRef(0);
 	const latestFilter = useRef<SavesFilter>({ query: "", token });
@@ -401,11 +401,17 @@ export function MemoryView({
 			}))
 		)
 			return;
-		setForgetting(id);
+		setForgetting((prev) => new Set(prev).add(id));
 		setForgetErr(null);
+		const settled = () =>
+			setForgetting((prev) => {
+				const next = new Set(prev);
+				next.delete(id);
+				return next;
+			});
 		void forgetMemoryDocument(token, id).then(
 			() => {
-				setForgetting(null);
+				settled();
 				setPanels((prev) => {
 					const { [id]: _gone, ...rest } = prev;
 					return rest;
@@ -420,7 +426,7 @@ export function MemoryView({
 				);
 			},
 			(err: unknown) => {
-				setForgetting(null);
+				settled();
 				setForgetErr(describe(err));
 			},
 		);
@@ -523,7 +529,7 @@ export function MemoryView({
 											<DocPanelView
 												doc={d}
 												panel={panel}
-												forgetting={forgetting === d.id}
+												forgetting={forgetting.has(d.id)}
 												onForget={(id) => {
 													void forget(id).catch((err: unknown) => console.error("forget memory document failed", err));
 												}}

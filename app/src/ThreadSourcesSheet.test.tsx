@@ -194,6 +194,41 @@ describe("ThreadSourcesSheet", () => {
 		expect(container.textContent).toContain("Nothing retained.");
 	});
 
+	test("a forget still running or failed for one exchange does not mark the next one opened", async () => {
+		const other = { ...DOC, id: "exchange/app/1/3/00000000-0000-4000-8000-000000000003" };
+		const held = Promise.withResolvers<Response>();
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC, other], total: 2, limit: 20, offset: 0 }));
+			if (init?.method === "DELETE") return held.promise;
+			const doc = url.pathname.endsWith(encodeURIComponent(other.id)) ? other : DOC;
+			return Promise.resolve(json({ ...DETAIL, document: doc }));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		const rows = () => [...container.querySelectorAll(".doc-row")];
+		const forget = () => container.querySelector<HTMLButtonElement>("button.danger");
+		await click(rows()[0]);
+		await flush();
+		await click(forget());
+		await approveForget();
+		expect(forget()?.textContent).toBe("Forgetting…");
+		await click(btn("‹ From this thread"));
+		await click(rows()[1]);
+		await flush();
+		expect(forget()?.textContent).toBe("Forget this exchange");
+		expect(forget()?.disabled).toBe(false);
+
+		held.resolve(json({ error: "memory is down" }, 500));
+		await flush();
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		await click(btn("‹ From this thread"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("memory is down");
+	});
+
 	test("a proposed row links to the draft and installs nothing from the sheet", async () => {
 		const posted: string[] = [];
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {

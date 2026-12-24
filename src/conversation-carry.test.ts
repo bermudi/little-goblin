@@ -187,4 +187,49 @@ describe("deleting a day of the main chat", () => {
 		r.store.close();
 		r.programs.close();
 	});
+
+	test("a mail watch follows the other work to today's chat", () => {
+		const r = rig();
+		const old = r.store.rollApp(config);
+		const today = r.store.rollApp(config);
+		const watch = r.watches.add({
+			conversationId: old.id,
+			target: { kind: "mailbox", mailbox: "goblin@example.test", mailboxId: "fixture", filter: {} },
+			reason: "reply",
+			baseline: null,
+		});
+		r.store.deleteConversationTree(old.id);
+		expect(r.watches.get(watch.id)?.conversationId).toBe(today.id);
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("an alert raised by a chat that is kept out of memory stays with that chat's run", () => {
+		const r = rig();
+		const old = r.store.rollApp(config);
+		r.store.rollApp(config);
+		r.store.setMeta(old.id, { memoryExcluded: true });
+		const program = r.programs.create({ name: "Daily", charter: "check", cron: "0 9 * * *", address: { target: old.id } }, NOW);
+		const run = r.programs.runs.start(program.id, NOW, NOW);
+		r.programs.runs.finish(run, "turn_failed", NOW, null, old.id);
+		r.store.deleteConversationTree(old.id);
+		expect(r.store.db.query("SELECT chat_id FROM program_runs").get()).toEqual({ chat_id: old.id });
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("a new day made for leftover work never reuses a day number", () => {
+		const r = rig();
+		r.store.rollApp(config);
+		const second = r.store.rollApp(config);
+		const third = r.store.rollApp(config);
+		r.store.deleteConversationTree(third.id);
+		r.store.deleteConversationTree(second.id);
+		const only = r.store.currentAppRoll();
+		r.setUp(only?.id ?? "");
+		r.store.deleteConversationTree(only?.id ?? "");
+		expect(r.store.db.query("SELECT n FROM app_rolls").all()).toEqual([{ n: 4 }]);
+		r.store.close();
+		r.programs.close();
+	});
 });

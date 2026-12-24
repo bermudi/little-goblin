@@ -10,7 +10,7 @@ import { appAddress, appIdOf, channelOf, formatAddress, parseAddress } from "./c
 import type { ParsedAddress } from "./conversation-address.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { DeleteRefused } from "./conversation-delete.ts";
-import { commitConfigWithAppSettings, openStore } from "./conversation.ts";
+import { captureConversationSettings, commitConfigWithAppSettings, openStore } from "./conversation.ts";
 import type { Config } from "./config-schema.ts";
 import {
 	EVENTS_THROUGH_SQL,
@@ -26,6 +26,7 @@ import { tmpDb } from "./testkit.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
 import { makeAsks } from "./asks.ts";
+import { openClaudeSessions } from "./claude-sessions.ts";
 import { openSources } from "./sources.ts";
 import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
@@ -2877,6 +2878,416 @@ describe("provider removal vs stored thinking", () => {
 			commitConfigWithAppSettings(store, previous, next, {}, () => {}),
 		).toThrow(/conversations\.thinking/);
 		expect(store.get(pinned.id)?.model).toBe("gone/personal");
+		store.close();
+	});
+});
+
+describe("settings and rows the store keeps", () => {
+	const reply = (id: string, text: string): Message => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+
+	test("a telegram turn takes telegram's own model and thinking over the app default", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "topic", chatId: -100, threadId: 1 }, "/w");
+		const cfg = {
+			model: "zai/app",
+			thinking: "high",
+			telegram: { model: "zai/phone", thinking: "low" },
+			providers: {},
+		} as unknown as Config;
+		expect(captureConversationSettings(store, conv, cfg)).toMatchObject({ model: "zai/phone", thinking: "low" });
+		store.close();
+	});
+
+	test("a provider that took over another's name does not inherit that one's chats", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const renamed = store.resolve(appAddress("on-a"), "/w", { model: "a/one", thinking: "medium" });
+		const replaced = store.resolve(appAddress("on-b"), "/w", { model: "b/two", thinking: "medium" });
+		const previous = { model: "a/one", thinking: "medium", providers: { a: {}, b: {} } } as unknown as Config;
+		const next = { model: "b/one", thinking: "medium", providers: { b: {} } } as unknown as Config;
+		commitConfigWithAppSettings(store, previous, next, { a: "b" }, () => {});
+		expect(store.get(renamed.id)?.model).toBe("b/one");
+		expect(store.get(replaced.id)?.model).toBe("b/one");
+		store.close();
+	});
+
+	test("resolving an app chat that has no model yet fills it from the defaults, once", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const address = appAddress("bare");
+		expect(store.resolve(address, "/w").model).toBeNull();
+		expect(store.resolve(address, "/w", { model: "zai/m", thinking: "low" })).toMatchObject({
+			model: "zai/m",
+			thinking: "low",
+		});
+		expect(store.resolve(address, "/w", { model: "zai/other", thinking: "high" }).model).toBe("zai/m");
+		store.close();
+	});
+
+	test("chat search wants every word and ignores a stray quote", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("words"), "/w");
+		store.append(conv.id, [msg("pineapple pizza"), msg("pineapple juice")]);
+		expect(store.searchHistory("pizza pineapple", 10).map((h) => h.seq)).toEqual([1]);
+		expect(store.searchHistory('juice "', 10).map((h) => h.seq)).toEqual([2]);
+		store.close();
+	});
+
+	test("unreadable rows stay apart, read as user text and are not taken from a newer format", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("rows"), "/w");
+		store.append(conv.id, [msg("first"), msg("second")]);
+		store.db.run("UPDATE events SET role = 'narrator', data = 'not json' WHERE seq = 1");
+		store.db.run("UPDATE events SET data = json_set(data, '$.v', 2) WHERE seq = 2");
+		const [first, second] = store.history(conv.id);
+		expect(first?.role).toBe("user");
+		expect(second?.parts).toEqual([{ type: "text", text: expect.stringContaining("unreadable history row seq 2") }]);
+		expect(first?.id).not.toBe(second?.id);
+		store.close();
+	});
+
+	test("a chat with a model but no thinking level keeps the level it first got", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("half-set"), "/w");
+		store.setMeta(conv.id, { model: "zai/picked" });
+		const first = store.initializeAppSettings(conv.id, { model: "zai/m", thinking: "high" });
+		expect(first).toEqual({ model: "zai/picked", thinking: "high" });
+		expect(store.initializeAppSettings(conv.id, { model: "zai/m", thinking: "low" })).toEqual(first);
+		store.close();
+	});
+
+	test("a subagent chat starts with its parent, its type, its settings and no memory", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const parent = store.resolve(appAddress("parent"), "/w");
+		const child = store.resolveAgentChild(
+			parent,
+			"research",
+			"look it up",
+			{ model: "zai/m", thinking: "low" },
+			"2026-12-01T00:00:00.000Z",
+		);
+		expect(child).toMatchObject({
+			parentId: parent.id,
+			agentType: "research",
+			title: "look it up",
+			model: "zai/m",
+			thinking: "low",
+			memoryExcluded: true,
+		});
+		store.close();
+	});
+
+	test("a voice button on a reply with no words finds nothing to read", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 42 }, "/w");
+		const [seq] = store.append(conv.id, [{ id: "a1", role: "assistant", parts: [] }]);
+		store.recordDelivery(conv.id, 9, seq!);
+		expect(store.deliveredReplyText(42, 9)).toBeNull();
+		store.close();
+	});
+
+	test("a bubble recorded a second time reads the newer reply", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 42 }, "/w");
+		const [first, second] = store.append(conv.id, [reply("a1", "first"), reply("a2", "second")]);
+		store.recordDelivery(conv.id, 9, first!);
+		store.recordDelivery(conv.id, 9, second!);
+		expect(store.deliveredReplyText(42, 9)).toBe("second");
+		store.close();
+	});
+
+	test("saving a frozen prompt again replaces its text, its sources and its tools", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.savePromptSnapshot(conv.id, "old", ["a"], "[{}]");
+		store.savePromptSnapshot(conv.id, "new", ["b"]);
+		expect(store.promptSnapshot(conv.id)).toEqual({ text: "new", sources: ["b"], toolsJson: null });
+		store.close();
+	});
+
+	test("a frozen prompt whose sources are not all text is reported, not served short", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.savePromptSnapshot(conv.id, "text", ["a"]);
+		store.db.run("UPDATE prompt_snapshots SET sources = '[\"a\", 5]'");
+		expect(() => store.promptSnapshot(conv.id)).toThrow(/corrupt prompt snapshot/);
+		store.close();
+	});
+
+	test("a turn that had no tools to keep forgets the earlier turn's tools", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.saveLastTurnTools(conv.id, 1, '[{"name":"bash"}]');
+		expect(store.lastTurnTools(conv.id)?.tools).toEqual([{ name: "bash" }]);
+		store.saveLastTurnTools(conv.id, 2, null);
+		expect(store.lastTurnTools(conv.id)).toBeNull();
+		store.close();
+	});
+
+	test("one group's guest chats never include a group whose id starts the same way", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const own = store.resolve({ kind: "guest", chatId: -100, userId: 5 }, "/w");
+		store.resolve({ kind: "guest", chatId: -1001, userId: 5 }, "/w");
+		expect(store.listGuestConversationIds(-100)).toEqual([own.id]);
+		store.close();
+	});
+
+	test("the database is in WAL mode and waits for a lock instead of failing at once", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		expect(store.db.query<{ journal_mode: string }, []>("PRAGMA journal_mode").get()?.journal_mode).toBe("wal");
+		expect(store.db.query<{ timeout: number }, []>("PRAGMA busy_timeout").get()?.timeout).toBeGreaterThan(0);
+		store.close();
+	});
+});
+
+describe("what an edit and a delete must not leave behind", () => {
+	const user = (id: string, text: string): Message => ({ id, role: "user", parts: [{ type: "text", text }] });
+	const asst = (id: string, text: string): Message => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+	const TARGET = "a".repeat(64);
+	const session = (conversationId: string) => ({
+		conversationId,
+		modelRef: "claude/x",
+		sessionId: "s1",
+		headUuid: "u1",
+		seenSeq: 1,
+		replySeq: 2,
+	});
+	const retention = (conversationId: string) => ({
+		target: TARGET,
+		document: {
+			id: `exchange/${conversationId}/1/a1`,
+			conversationId,
+			sourceIds: ["q1", "a1"],
+			timestamp: "2026-12-01T10:00:00Z",
+			content: "Operator: hello\nGoblin: hi",
+		},
+	});
+
+	function exchange(store: ConversationStore, name: string) {
+		const conv = store.resolve(appAddress(name), "/w");
+		store.append(conv.id, [user("q1", "hello")]);
+		store.append(conv.id, [asst("a1", "hi")], { anchorSeq: 1, memory: retention(conv.id) });
+		return conv;
+	}
+
+	test("a chat kept out of memory sends nothing to it, even when the caller asks", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("private"), "/w");
+		store.setMeta(conv.id, { memoryExcluded: true });
+		store.append(conv.id, [user("q1", "hello")]);
+		store.append(conv.id, [asst("a1", "hi")], { anchorSeq: 1, memory: retention(conv.id) });
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(0);
+		store.close();
+	});
+
+	test("memory is queued only together with the reply it describes, in that chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("own"), "/w");
+		const other = store.resolve(appAddress("other"), "/w");
+		expect(() => store.append(conv.id, [user("q1", "hello")], { memory: retention(conv.id) })).toThrow(
+			/must accompany/,
+		);
+		expect(() => store.append(other.id, [asst("a1", "hi")], { memory: retention(conv.id) })).toThrow(
+			/must accompany/,
+		);
+		expect(store.history(conv.id)).toEqual([]);
+		expect(store.history(other.id)).toEqual([]);
+		store.close();
+	});
+
+	test("an edit takes back the queued memory and the native session of what it replaced", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "edited");
+		const sessions = openClaudeSessions(store.db);
+		sessions.put(session(conv.id));
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(1);
+		store.editUserMessage(conv.id, "q1", user("q1b", "hello again"));
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(0);
+		expect(sessions.get(conv.id, "claude/x")).toBeNull();
+		store.close();
+	});
+
+	test("a message edited in a chat kept out of memory stays out of it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "private-edit");
+		store.setMeta(conv.id, { memoryExcluded: true });
+		const edit = store.editUserMessage(conv.id, "q1", user("q1b", "a secret"));
+		expect([...store.memoryEligibility(conv.id).eligibleSeqs]).not.toContain(edit?.seq);
+		store.close();
+	});
+
+	test("an edited message carries when and where it was sent", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "stamped");
+		store.editUserMessage(conv.id, "q1", user("q1b", "hello again"));
+		expect(store.history(conv.id)[0]?.parts.map((part) => part.type)).toEqual(["text", "data-context"]);
+		store.close();
+	});
+
+	test("a handover card cannot be rewritten", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("handed"), "/w");
+		const card: Message = {
+			id: "h1",
+			role: "user",
+			parts: [{ type: "data-handover", data: { direction: "sent", from: "A", to: "B", request: "plan it" } }],
+		};
+		store.append(conv.id, [card]);
+		expect(store.editUserMessage(conv.id, "h1", user("h2", "something else"))).toBeNull();
+		expect(store.history(conv.id).map((message) => message.id)).toEqual(["h1"]);
+		store.close();
+	});
+
+	test("a question only the operator can close survives an edit of the chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "paused");
+		const asks = makeAsks(store.db, () => new Date("2030-01-01T00:00:00Z"));
+		asks.openRequired({ conversationId: conv.id, question: "Continue the handovers?" });
+		store.editUserMessage(conv.id, "q1", user("q1b", "hello again"));
+		expect(asks.listOpen(conv.id).map((ask) => ask.question)).toEqual(["Continue the handovers?"]);
+		store.close();
+	});
+
+	test("a deleted chat leaves no queued memory, no saved recall and no native session", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = exchange(store, "gone");
+		const sessions = openClaudeSessions(store.db);
+		sessions.put(session(conv.id));
+		store.memoryContexts.save(conv.id, 1, "recalled", ["doc-1"]);
+		store.deleteConversation(conv.id);
+		expect(store.memoryQueue.counts(TARGET).pending).toBe(0);
+		expect(store.memoryContexts.load(conv.id)).toEqual([]);
+		expect(sessions.get(conv.id, "claude/x")).toBeNull();
+		store.close();
+	});
+});
+
+describe("what lists, search and summaries show", () => {
+	const user = (id: string, text: string): Message => ({ id, role: "user", parts: [{ type: "text", text }] });
+	const asst = (id: string, text: string): Message => ({ id, role: "assistant", parts: [{ type: "text", text }] });
+
+	test("a search kept to app chats never returns a telegram chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const app = store.resolve(appAddress("mine"), "/w");
+		const phone = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(app.id, [user("q1", "the walrus plan")]);
+		store.append(phone.id, [user("q2", "the walrus phone")]);
+		expect(store.searchHistory("walrus", 10, { channelPrefix: "app/%" }).map((hit) => hit.conversationId)).toEqual([
+			app.id,
+		]);
+		expect(store.searchHistory("walrus", 10)).toHaveLength(2);
+		store.close();
+	});
+
+	test("a message that only repeats the question ranks after the ones that answer it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("ranked"), "/w");
+		store.append(conv.id, [user("q1", "walrus walrus walrus")]);
+		store.append(conv.id, [asst("a1", "the walrus lives at the north end of the long quiet harbour")]);
+		const hits = store.searchHistory("walrus", 2, { demote: (hit) => hit.role === "user" });
+		expect(hits.map((hit) => hit.role)).toEqual(["assistant", "user"]);
+		store.close();
+	});
+
+	test("a program run's own chat is not listed with the chats", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const chat = store.resolve(appAddress("listed"), "/w");
+		const run = store.resolve(appAddress("run"), "/w");
+		store.db.run("UPDATE conversations SET program_run_id = 1 WHERE id = ?", [run.id]);
+		expect(store.listAppConversations().map((row) => row.id)).toEqual([chat.id]);
+		store.close();
+	});
+
+	test("editing an earlier message keeps the handover cards that came after it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("cards"), "/w");
+		store.append(conv.id, [user("q1", "plan the trip")]);
+		store.append(conv.id, [
+			{
+				id: "h1",
+				role: "assistant",
+				parts: [{ type: "data-handover", data: { direction: "sent", from: "A", to: "B", request: "book it" } }],
+			},
+			{ id: "h2", role: "assistant", parts: [{ type: "data-handover-stop", data: { askId: 1, question: "More?" } }] },
+			asst("a1", "asked B"),
+		]);
+		store.editUserMessage(conv.id, "q1", user("q1b", "plan the other trip"));
+		expect(store.history(conv.id).map((message) => message.id)).toEqual(["h1", "h2", "q1b"]);
+		store.close();
+	});
+
+	test("a summary that folds a late answer kept out of memory stays out of it", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const conv = store.resolve(appAddress("late"), "/w");
+		store.append(conv.id, [user("q1", "first")]);
+		store.append(conv.id, [user("q2", "second")]);
+		store.append(conv.id, [asst("a1", "a private answer")], { anchorSeq: 1, exclude: true });
+		store.setCompaction(conv.id, {
+			boundarySeq: 1,
+			summary: "folded",
+			tokensBefore: 10,
+			model: "m",
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		expect(store.getCompaction(conv.id)?.summaryEligible).toBe(false);
+		store.close();
+	});
+});
+
+describe("what a copy of a chat carries", () => {
+	test("a bot's chat copies into the same bot, outside long-term memory", () => {
+		const store = openStore(tmpDb("goblin-fork-bot-"));
+		const bot = store.bots.create(
+			{ id: "garden", name: "Garden", instructions: "", folder: "/bots/garden", model: null, thinking: null, createdAt: new Date(0) },
+			{ model: "test/m", thinking: "low" },
+		);
+		const main = bot.mainConversationId;
+		store.append(main, [msg("only the bot knows")]);
+		store.setCompaction(main, {
+			boundarySeq: 1,
+			summary: "fold",
+			tokensBefore: 1,
+			model: "m",
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		const fork = store.forkToApp(main, "bot-fork", "/w", "copy");
+		expect(store.bots.membership(fork.id)?.botId).toBe("garden");
+		expect([...store.memoryEligibility(fork.id).eligibleSeqs]).toEqual([]);
+		expect(store.memoryEligibility(fork.id).summaryEligible).toBe(false);
+		store.close();
+	});
+
+	test("trust travels with the copy: history, summary and a later mark", () => {
+		const store = openStore(tmpDb("goblin-fork-trust-"));
+		const sources = openSources(store.db);
+		const src = store.resolve({ kind: "dm", chatId: 8 }, "/w");
+		store.append(src.id, [msg("one")]);
+		store.setCompaction(src.id, {
+			boundarySeq: 1,
+			summary: "fold",
+			tokensBefore: 1,
+			model: "m",
+			createdAt: "2026-01-01T00:00:00Z",
+		});
+		sources.recordReviewed("prompt", `compaction:${src.id}:1`, "fold");
+		store.append(src.id, [msg("two")]);
+		sources.markConversation(src.id, ["web"]);
+		const branch = store.forkToApp(src.id, "before-mark", "/w", null, undefined, { throughSeq: 1 });
+		expect(sources.isMarked(branch.id)).toBe(false);
+		expect(sources.lookup("prompt", `compaction:${branch.id}:1`, "fold").trust).toBe("trusted");
+		store.db.run("UPDATE conversations SET sources_tracked = 0 WHERE id = ?", [src.id]);
+		const legacy = store.forkToApp(src.id, "legacy-copy", "/w", "copy");
+		expect(sources.historyTrusted(legacy.id, 1)).toBe(false);
+		store.close();
+	});
+
+	test("a fixed folder and a project's memory opt-out come along", () => {
+		const store = openStore(tmpDb("goblin-fork-folder-"));
+		const src = store.resolve({ kind: "dm", chatId: 9 }, "/w");
+		store.setMeta(src.id, { memoryExcluded: true, memoryExcludedByProject: true });
+		store.db.run("UPDATE conversations SET fixed_workdir = '/kept/folder' WHERE id = ?", [src.id]);
+		const fork = store.forkToApp(src.id, "folder-copy", "/w", "copy");
+		expect(store.db.query("SELECT cwd, fixed_workdir FROM conversations WHERE id = ?").get(fork.id))
+			.toEqual({ cwd: "/kept/folder", fixed_workdir: "/kept/folder" });
+		expect(fork.memoryExcludedByProject).toBe(true);
 		store.close();
 	});
 });

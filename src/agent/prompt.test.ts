@@ -13,6 +13,7 @@ import { appAddress } from "../conversation-address.ts";
 import { conversationWorkdir } from "../conversation-workdir.ts";
 import {
 	_resetPromptSourcesForTest,
+	botPromptInputSources,
 	buildSystemPrompt,
 	promptInputSources,
 	systemPromptFor,
@@ -682,4 +683,94 @@ describe("the app fence convention", () => {
 			delete process.env.GOBLIN_HOME;
 	}
 });
+});
+
+function withHome(run: (home: string) => void): void {
+	const home = useHome("goblin-prompt-");
+	process.env.GOBLIN_HOME = home;
+	try {
+		mkdirSync(paths.workspace(), { recursive: true });
+		writeFileSync(paths.soul(), "Soul");
+		run(home);
+	} finally {
+		delete process.env.GOBLIN_HOME;
+	}
+}
+
+test("a prompt file that cannot be read stops the turn, and review still lists it", () => {
+	withHome(() => {
+		const folder = join(paths.workspace(), "bots", "fixture");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "MEMORY.md"), "Bot memory", { mode: 0o000 });
+		const scope = {
+			bot: { id: "fixture", name: "Fixture", instructions: "Rules", folder },
+			workdir: folder,
+		};
+		expect(() => buildSystemPrompt(conv, tools, scope)).toThrow("EACCES");
+		rmSync(paths.soul());
+		mkdirSync(paths.soul());
+		expect(() => buildSystemPrompt(conv, tools)).toThrow("not a regular file");
+		const listed = promptInputSources(scope).map(({ label, bytes }) => ({ label, bytes }));
+		expect(listed).toContainEqual({ label: "SOUL.md", bytes: null });
+		expect(listed).toContainEqual({ label: "MEMORY.md", bytes: null });
+	});
+});
+
+test("a bot's own sources leave out the operator's files and name the bot", () => {
+	withHome(() => {
+		const folder = join(paths.workspace(), "bots", "fixture");
+		mkdirSync(folder, { recursive: true });
+		writeFileSync(join(folder, "MEMORY.md"), "Bot memory");
+		writeFileSync(paths.agents(), "Agent notes");
+		writeFileSync(paths.user(), "User notes");
+		const bot = { id: "fixture", name: "Fixture", instructions: "Rules", folder };
+		expect(botPromptInputSources(bot).map((source) => source.label)).toEqual([
+			"Fixture instructions",
+			"MEMORY.md",
+		]);
+		expect(botPromptInputSources(null)).toEqual([]);
+		const { sources } = buildSystemPrompt(conv, tools, { bot, workdir: folder });
+		expect(sources).toContain("bot");
+		expect(sources).toContain("MEMORY.md");
+	});
+});
+
+test("oversized bot instructions keep their start and their newest lines", () => {
+	withHome(() => {
+		const bot = {
+			id: "fixture",
+			name: "Fixture",
+			instructions: `FIRST-RULE ${"x".repeat(30_000)} LAST-RULE`,
+			folder: null,
+		};
+		const { text } = buildSystemPrompt(conv, tools, { bot, workdir: paths.workspace() });
+		expect(text).toContain("FIRST-RULE");
+		expect(text).toContain("LAST-RULE");
+		expect(text).toContain("truncated at 20000 chars");
+		expect(text).not.toContain("x".repeat(15_000));
+	});
+});
+
+test("an approved person's own chat is a conversation, not a single summons", () => {
+	const own = { ...conv, id: "dm:99", persona: "guest" as const };
+	const { text } = buildSystemPrompt(own, ["search"]);
+	expect(text).toContain("over multiple turns");
+	expect(text).not.toContain("one reply per summons");
+});
+
+test("a chat carrying an unreviewed frozen prompt is marked", () => {
+	withHome((home) => {
+		const store = openStore(join(home, "state.sqlite"));
+		try {
+			const sources = openSources(store.db);
+			const chat = store.resolve({ kind: "dm", chatId: 41 }, paths.workspace());
+			store.savePromptSnapshot(chat.id, "a prompt nobody reviewed", ["SOUL.md"]);
+			expect(sources.isMarked(chat.id)).toBe(false);
+			const served = systemPromptFor(store, chat, tools, undefined, [], sources);
+			expect(served.text).toBe("a prompt nobody reviewed");
+			expect(sources.isMarked(chat.id)).toBe(true);
+		} finally {
+			store.close();
+		}
+	});
 });

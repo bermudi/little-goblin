@@ -1,30 +1,20 @@
-import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
-import { ensureSourcesTrackedColumn } from "./conversation-schema.ts";
+import { openStore } from "./conversation.ts";
+import { openSources } from "./sources.ts";
+import { tmpDb } from "./testkit.ts";
 
-test("legacy source tracking migration rolls back its column and backfill together", () => {
-	const db = new Database(":memory:");
-	try {
-		db.run("CREATE TABLE conversations (id TEXT PRIMARY KEY)");
-		db.run("INSERT INTO conversations(id) VALUES ('legacy')");
-		db.run(`CREATE TRIGGER fail_source_backfill BEFORE UPDATE ON conversations
-			BEGIN SELECT RAISE(ABORT, 'simulated interrupted backfill'); END`);
-		expect(() => ensureSourcesTrackedColumn(db)).toThrow("simulated interrupted backfill");
-		expect(
-			db.query<{ name: string }, []>("PRAGMA table_info(conversations)")
-				.all()
-				.some((column) => column.name === "sources_tracked"),
-		).toBe(false);
-		db.run("DROP TRIGGER fail_source_backfill");
-		ensureSourcesTrackedColumn(db);
-		expect(db.query<{ sources_tracked: number }, []>(
-			"SELECT sources_tracked FROM conversations WHERE id = 'legacy'",
-		).get()?.sources_tracked).toBe(0);
-		db.run("INSERT INTO conversations(id) VALUES ('new')");
-		expect(db.query<{ sources_tracked: number }, []>(
-			"SELECT sources_tracked FROM conversations WHERE id = 'new'",
-		).get()?.sources_tracked).toBe(1);
-	} finally {
-		db.close();
-	}
+test("history from before trust and memory tracking is neither trusted nor remembered", () => {
+	const path = tmpDb("goblin-old-db-");
+	const before = openStore(path);
+	const chat = before.resolve({ kind: "dm", chatId: 1 }, "/w");
+	before.append(chat.id, [{ id: "m1", role: "user", parts: [{ type: "text", text: "old words" }] }]);
+	before.db.run("ALTER TABLE conversations DROP COLUMN sources_tracked");
+	before.db.run("ALTER TABLE events DROP COLUMN memory_eligible");
+	before.close();
+	const upgraded = openStore(path);
+	expect(openSources(upgraded.db).historyTrusted(chat.id, 1)).toBe(false);
+	expect(upgraded.memoryEligibility(chat.id).eligibleSeqs).toEqual(new Set());
+	const fresh = upgraded.resolve({ kind: "dm", chatId: 2 }, "/w");
+	expect(openSources(upgraded.db).historyTrusted(fresh.id, 1)).toBe(true);
+	upgraded.close();
 });

@@ -364,3 +364,66 @@ describe("purpose partitioning", () => {
 		db.close();
 	});
 });
+
+describe("what the cache record says about a call", () => {
+	function open(run: (observation: ReturnType<typeof openCacheObservation>, time: ReturnType<typeof clock>, db: Database) => void): void {
+		const db = new Database(tmpDb("goblin-cache-record-"));
+		const time = clock();
+		try {
+			run(openCacheObservation(db, { now: time.now }), time, db);
+		} finally {
+			db.close();
+		}
+	}
+
+	test("a changed head or a shorter history is a rewrite, even when the rest matches", () => {
+		open((observation) => {
+			observation.begin(input({ promptHashes: ["p1", "p2"] })).finish(undefined);
+			const newHead = observation.begin(input({ headHash: "n".repeat(64), promptHashes: ["p1", "p2", "p3"] }));
+			expect(newHead.prefixRelation).toBe("rewrite");
+			newHead.finish(undefined);
+			const shorter = observation.begin(input({ headHash: "n".repeat(64), promptHashes: ["p1", "p2"] }));
+			expect(shorter.prefixRelation).toBe("rewrite");
+		});
+	});
+
+	test("a clock that moved back never gives negative idle time", () => {
+		open((observation, time) => {
+			observation.begin(input()).finish(undefined);
+			time.set(1);
+			expect(observation.begin(input()).idleMs).toBe(0);
+		});
+	});
+
+	test("a finished call cannot later be marked failed", () => {
+		open((observation, _time, db) => {
+			const call = observation.begin(input({ callId: "done" }));
+			call.finish(usage({ input: 10 }));
+			call.fail();
+			expect(listCalls(db, "conv-1")[0]).toMatchObject({ callId: "done", status: "completed", inputTokens: 10 });
+		});
+	});
+
+	test("side calls and old calls do not stand for the conversation", () => {
+		open((observation, time) => {
+			observation.begin(input({ callId: "turn" })).finish(usage({ input: 100 }));
+			time.set(2_000);
+			observation.begin(input({ callId: "title", purpose: "title" })).finish(usage({ input: 5 }));
+			observation.begin(input({ conversationId: "other", purpose: "review" })).finish(undefined);
+			expect(observation.idleCacheCall("conv-1")?.callId).toBe("turn");
+			expect(observation.lastCompleted("conv-1", "a".repeat(64), "s".repeat(64))?.inputTokens).toBe(100);
+			expect(observation.recentConversations(0)).toEqual(["conv-1"]);
+			expect(observation.recentConversations(1_500)).toEqual([]);
+		});
+	});
+
+	test("a suspension keeps the first reason it was given", () => {
+		open((observation, time) => {
+			const key = { conversationId: "conv-1", routeKey: "r", settingsHash: "s", profileHash: "p" };
+			observation.suspendPruning({ ...key, reason: "first" });
+			time.set(9_000);
+			observation.suspendPruning({ ...key, reason: "second" });
+			expect(observation.pruningSuspension("conv-1", "r", "s", "p")).toEqual({ reason: "first", observedMs: 1_000 });
+		});
+	});
+});

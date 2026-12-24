@@ -14,6 +14,11 @@ const patterns: readonly { label: string; pattern: RegExp; prefix?: boolean; pro
 			/\b(?:sk-(?:ant-|proj-|admin-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16})\b/g,
 	},
 	{
+		label: "credential",
+		pattern:
+			/(?:(?<!\d)\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])|\bxox[abeoprs]-\d[A-Za-z0-9-]{9,}|\b[rs]k_live_[A-Za-z0-9]{20,}\b)/g,
+	},
+	{
 		label: "jwt",
 		pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
 	},

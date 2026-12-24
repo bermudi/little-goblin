@@ -6,7 +6,7 @@ import { Window } from "happy-dom";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { ChipDetails } from "./chat/MessageBox.tsx";
 import { NoticeRegion } from "./notice.tsx";
-import { PhotoViewer, openPhoto, photoTookPop } from "./photoViewer.tsx";
+import { PhotoViewer, dismissPhoto, openPhoto, photoTookPop } from "./photoViewer.tsx";
 import type { Photo } from "./photoViewer.tsx";
 import { sdkDomGlobals } from "./sdkDom.ts";
 
@@ -172,6 +172,61 @@ describe("Photos open inside the app", () => {
 		expect(backs).toBe(0);
 	});
 
+	test("closing does not go back when something else has taken the photo's history entry", async () => {
+		await mount(transcript);
+		await openFromTranscript();
+		win.history.replaceState({}, "");
+		await click(find('.photo-viewer button[aria-label="Close"]'));
+		expect(viewer()).toBeNull();
+		expect(backs).toBe(0);
+	});
+
+	test("a navigation that closes the photo waits for the viewer's own history step", async () => {
+		await mount(transcript);
+		await openFromTranscript();
+		let gone = false;
+		await act(async () => void dismissPhoto().then(() => void (gone = true)));
+		await settle();
+		expect(viewer()).toBeNull();
+		expect(gone).toBe(false);
+		await act(async () => void photoTookPop());
+		await settle();
+		expect(gone).toBe(true);
+	});
+
+	const finger = async (type: string, pointerId: number, clientX: number) => {
+		const zoom = find(".photo-zoom");
+		await act(async () => {
+			zoom.dispatchEvent(new PointerEvent(type, { pointerId, clientX, clientY: 100, bubbles: true }));
+		});
+	};
+
+	test("a finger the system took away does not turn the next drag into a pinch", async () => {
+		await mount(transcript);
+		await openFromTranscript();
+		await finger("pointerdown", 1, 100);
+		await finger("pointercancel", 1, 100);
+		await finger("pointerdown", 2, 200);
+		await finger("pointermove", 2, 400);
+		await finger("pointerup", 2, 400);
+		expect(find(".photo-zoom img").style.transform).toContain("scale(1)");
+	});
+
+	test("a zoomed photo cannot be dragged past its own edge", async () => {
+		await mount(transcript);
+		await openFromTranscript();
+		const image = find(".photo-zoom img");
+		Object.defineProperty(image, "offsetWidth", { value: 400 });
+		Object.defineProperty(image, "offsetHeight", { value: 200 });
+		Object.defineProperty(find(".photo-zoom"), "clientWidth", { value: 400 });
+		Object.defineProperty(find(".photo-zoom"), "clientHeight", { value: 800 });
+		await click(find(".photo-zoom"));
+		await finger("pointerdown", 1, 100);
+		await finger("pointermove", 1, 2000);
+		await finger("pointerup", 1, 2000);
+		expect(image.style.transform).toContain("translate(300px, 0px) scale(2.5)");
+	});
+
 	test("a tap zooms in and a second tap zooms out", async () => {
 		await mount(transcript);
 		await openFromTranscript();
@@ -223,7 +278,12 @@ describe("Photos open inside the app", () => {
 		});
 		await mount(transcript);
 		await openFromTranscript();
+		let followed = false;
+		document.addEventListener("click", (event) => {
+			if (!event.defaultPrevented) followed = true;
+		});
 		await click(find(".photo-viewer a.photo-download"));
+		expect(followed).toBe(false);
 		expect(saved).toEqual(["cat.jpg"]);
 		expect(document.body.textContent).toContain("Saved cat.jpg to Downloads");
 		expect(viewer()).not.toBeNull();

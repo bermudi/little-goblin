@@ -144,6 +144,27 @@ describe("Download in the Android app", () => {
 		expect(text()).toContain("Couldn't save report.pdf: this version of the app can't save files. Install the newest app.");
 	});
 
+	test("bytes already on the page are handed over whole", async () => {
+		inApp(plugin);
+		await mount(null);
+		await act(async () => void downloadInApp("big.bin", () => Promise.resolve(new Blob([body]))));
+		await settle();
+		expect(written.length).toBeGreaterThan(1);
+		expect(Buffer.concat(written).equals(Buffer.from(body))).toBe(true);
+	});
+
+	test("two saves at once each say how they ended", async () => {
+		inApp(plugin);
+		await mount(null);
+		await act(async () => {
+			downloadInApp("first.txt", () => Promise.reject(new Error("gone")));
+			downloadInApp("second.txt", () => Promise.reject(new Error("gone too")));
+		});
+		await settle();
+		expect(text()).toContain("Couldn't save first.txt: gone");
+		expect(text()).toContain("Couldn't save second.txt: gone too");
+	});
+
 	test("a browser keeps its own download", async () => {
 		await mount(null);
 		expect(downloadInApp("a.txt", () => Promise.resolve(new Blob(["a"])))).toBe(false);

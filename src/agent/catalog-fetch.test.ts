@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setSystemTime, test } from "bun:test";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { PassThrough } from "node:stream";
@@ -153,6 +153,60 @@ describe("createCachedCatalog fetch failure logging", () => {
 		} finally {
 			Date.now = realNow;
 			globalThis.fetch = prevFetch;
+		}
+	});
+});
+
+describe("when a catalog is fetched again", () => {
+	const serving = (replies: (() => Response)[]) => {
+		const prev = globalThis.fetch;
+		let calls = 0;
+		globalThis.fetch = (async () => {
+			const reply = replies[Math.min(calls, replies.length - 1)]!;
+			calls++;
+			return reply();
+		}) as unknown as typeof fetch;
+		return { calls: () => calls, restore: () => void (globalThis.fetch = prev) };
+	};
+	const ok = (value: string) => () => new Response(JSON.stringify(value));
+
+	test("a fresh copy is kept for a day, then fetched again", async () => {
+		const catalog = makeCatalog(join(tmpDir("goblin-catalog-"), "cache.json"));
+		const net = serving([ok("first"), ok("second")]);
+		const start = new Date("2030-01-01T00:00:00Z");
+		try {
+			setSystemTime(start);
+			expect(await catalog.ensure()).toBe("first");
+			setSystemTime(new Date(start.getTime() + 23 * 60 * 60 * 1000));
+			expect(await catalog.ensure()).toBe("first");
+			expect(net.calls()).toBe(1);
+			setSystemTime(new Date(start.getTime() + 25 * 60 * 60 * 1000));
+			expect(await catalog.ensure()).toBe("second");
+		} finally {
+			setSystemTime();
+			net.restore();
+		}
+	});
+
+	test("an error reply is not taken for the catalog", async () => {
+		const catalog = makeCatalog(join(tmpDir("goblin-catalog-"), "cache.json"));
+		const net = serving([() => new Response('"an error page"', { status: 500 })]);
+		try {
+			expect(await catalog.ensure()).toBeNull();
+		} finally {
+			net.restore();
+		}
+	});
+
+	test("a copy that can not be saved is still used", async () => {
+		const dir = tmpDir("goblin-catalog-");
+		writeFileSync(join(dir, "blocked"), "a file, not a folder");
+		const catalog = makeCatalog(join(dir, "blocked", "cache.json"));
+		const net = serving([ok("fetched")]);
+		try {
+			expect(await catalog.ensure()).toBe("fetched");
+		} finally {
+			net.restore();
 		}
 	});
 });

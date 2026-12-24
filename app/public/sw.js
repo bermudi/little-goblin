@@ -135,9 +135,14 @@ self.addEventListener("notificationclick", (event) => {
 				const current = new URL(client.url, self.location.origin);
 				if (current.origin !== self.location.origin || !current.pathname.startsWith("/app/"))
 					continue;
-				await client.focus();
-				if (current.href !== targetUrl) await client.navigate(targetUrl);
-				return;
+				try {
+					await client.focus();
+					if (current.href !== targetUrl) await client.navigate(targetUrl);
+					return;
+				} catch (err) {
+					console.error("notification could not reuse an open window", err);
+					break;
+				}
 			}
 			await self.clients.openWindow(targetUrl);
 		})(),

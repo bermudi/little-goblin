@@ -102,7 +102,7 @@ function makeCaches(initial: Record<string, Record<string, unknown>> = {}): Fake
 	return api;
 }
 
-function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (req: FakeRequest) => Promise<unknown> } = {}) {
+function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (req: FakeRequest) => Promise<unknown>; refusesNavigate?: boolean } = {}) {
 	const listeners = new Map<string, Listener>();
 	const shown: { title: string; url: string | undefined }[] = [];
 	const opened: string[] = [];
@@ -132,7 +132,9 @@ function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (re
 						},
 						navigate(url) {
 							navigated.push(url);
-							return Promise.resolve(this);
+							return options.refusesNavigate === true
+								? Promise.reject(new TypeError("not this worker's client"))
+								: Promise.resolve(this);
 						},
 					},
 				]),
@@ -222,6 +224,17 @@ describe("app service worker push shim", () => {
 		expect(worker.focused).toEqual(["https://goblin.test/app/settings"]);
 		expect(worker.navigated).toEqual(["https://goblin.test/app/c/room-1"]);
 		expect(worker.opened).toEqual([]);
+	});
+
+	test("click opens the target when the open window cannot be redirected", async () => {
+		const worker = loadWorker({ refusesNavigate: true });
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("notificationclick")?.({
+			notification: { data: { url: "/app/c/room-1" }, close() {} },
+			waitUntil: (promise) => waits.push(promise),
+		});
+		await Promise.all(waits).catch(() => {});
+		expect(worker.opened).toEqual(["https://goblin.test/app/c/room-1"]);
 	});
 });
 

@@ -454,6 +454,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 			blockedConversations: [],
 			blockedCauses: [],
 			retry: null,
+			outageSince: null,
 		};
 	}
 	const mem = gate;
@@ -476,6 +477,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 			: null;
 	const retry = queue !== undefined && target !== undefined ? queue.retryProgress(target) : null;
 	const lastSave = queue !== undefined && target !== undefined ? queue.lastSaveAt(target) : null;
+	const outage = mem.outage?.() ?? null;
 	return {
 		state: status.state,
 		detail: status.detail,
@@ -517,6 +519,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 							name: conversationName(mem, c.conversationId),
 						})),
 					},
+		outageSince: outage === null ? null : new Date(outage.startedAt).toISOString(),
 	};
 }
 

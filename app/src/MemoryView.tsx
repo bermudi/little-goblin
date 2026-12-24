@@ -66,9 +66,16 @@ function healthOf(status: MemoryStatusResponse): Health {
 			summary: `Last recall failed ${when(status.lastRecallAt)}. Chats continue without it. ${lastSave}`,
 		};
 	}
+	const queued = status.queued > 0 ? ` ${plural(status.queued, "exchange")} queued.` : "";
+	if (status.outageSince !== null) {
+		return {
+			tone: "warn",
+			title: "Memory can't reach its service",
+			summary: `${lastSave}${queued} Saves keep retrying on their own.`,
+		};
+	}
 	const lastRecall =
 		status.lastRecallAt === null ? "No recall yet." : `Last recall ${when(status.lastRecallAt)}.`;
-	const queued = status.queued > 0 ? ` ${plural(status.queued, "exchange")} queued.` : "";
 	return { tone: "ok", title: "Memory is working", summary: `${lastSave} ${lastRecall}${queued}` };
 }
 
@@ -177,7 +184,9 @@ export function RetryCard({ retry }: { retry: MemoryRetryProgress }) {
 			? `Saving ${plural(total, "retried exchange")}`
 			: retry.failed > 0
 				? `${retry.failed} of ${plural(total, "retried exchange")} failed again`
-				: `All ${plural(total, "retried exchange")} saved`;
+				: total === 1
+					? "1 retried exchange saved"
+					: `All ${total} retried exchanges saved`;
 	return (
 		<section className="mem-retry" aria-label="Retry progress">
 			<h2 className="ops-h2" aria-live="polite">

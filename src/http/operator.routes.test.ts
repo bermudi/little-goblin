@@ -1394,6 +1394,24 @@ describe("memory/status and memory/saves routes (#163)", () => {
 		return { d, store, target };
 	}
 
+	test("status reports the open save outage that Attention reports", async () => {
+		const { d, store } = wired();
+		try {
+			const read = async () =>
+				(await (await getRoute(d, "memory/status"))?.json()) as MemoryStatusResponse;
+			expect((await read()).outageSince).toBeNull();
+			d.memory!.outage = () => ({
+				startedAt: 1_700_000_000_000,
+				lastFailureAt: 1_700_000_000_000,
+				conversationId: "app/garden",
+				notified: false,
+			});
+			expect((await read()).outageSince).toBe(new Date(1_700_000_000_000).toISOString());
+		} finally {
+			store.close();
+		}
+	});
+
 	test("status reports retry progress by conversation, last save, and true blocked counts", async () => {
 		const { d, store, target } = wired();
 		try {

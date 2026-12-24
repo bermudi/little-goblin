@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { openStore } from "../../conversation.ts";
 import { setLogFile } from "../../log.ts";
 import { openNotes } from "../../notes.ts";
@@ -9,7 +9,7 @@ import { openSources } from "../../sources.ts";
 import { useHome, waitUntil } from "../../testkit.ts";
 import { noteTool } from "./note.ts";
 import { bashTool } from "./bash.ts";
-import { withGoblinCommands } from "./goblin-channel.ts";
+import { commandRuntime, withGoblinCommands } from "./goblin-channel.ts";
 import { declarationsOf } from "../tool-declarations.ts";
 import { policyOf as realPolicyOf } from "../tool-policy.ts";
 
@@ -98,6 +98,75 @@ async function run(
 		{ toolCallId: context.toolCallId ?? "bash1", messages: [], context: {}, ...context } as never,
 	) as Record<string, unknown>;
 }
+
+describe("a goblin command channel", () => {
+	const channel = () => {
+		let dispatched = 0;
+		const replies: { id: number; code: number; stderr: string }[] = [];
+		const replied = Promise.withResolvers<boolean>();
+		const runtime = commandRuntime({
+			tools: { note: noteTool({ notes: {} as never, conversation: "c" }) },
+			dispatch: () => {
+				dispatched++;
+				return {};
+			},
+			toolCallId: "bash1",
+		});
+		return {
+			runtime,
+			replies,
+			replied: replied.promise,
+			dispatched: () => dispatched,
+			say: (argv: string[]) =>
+				runtime.handle({ id: 1, argv }, (value) => {
+					replies.push(value as (typeof replies)[number]);
+					replied.resolve(true);
+				}),
+		};
+	};
+
+	test("a call arriving after its bash call ended runs nothing", async () => {
+		const h = channel();
+		await h.runtime.settle();
+		h.say(["note", "list"]);
+		await h.replied;
+		expect(h.replies).toMatchObject([{ code: 75 }]);
+		expect(h.dispatched()).toBe(0);
+		h.runtime.close();
+	});
+
+	test("a call whose bash call ends while it is being checked runs nothing", async () => {
+		const h = channel();
+		h.say(["note", "list"]);
+		await h.runtime.settle();
+		await h.replied;
+		expect(h.replies).toMatchObject([{ code: 75 }]);
+		expect(h.dispatched()).toBe(0);
+		h.runtime.close();
+	});
+
+	test.each([
+		["help for a tool that is not here", ["nope", "--help"], "not available in this chat"],
+		["a list passed as --json", ["note", "list", "--json", "[1]"], "--json needs an object"],
+		["a second action after the first", ["note", "read", "--action", "archive", "--id", "n"], "unknown option --action"],
+	])("%s is answered with a refusal and runs nothing", async (_name, argv, message) => {
+		const h = channel();
+		h.say(argv);
+		await h.replied;
+		expect(h.replies[0]?.stderr).toContain(message);
+		expect(h.replies[0]?.code).toBe(2);
+		expect(h.dispatched()).toBe(0);
+		h.runtime.close();
+	});
+
+	test("closing removes the channel's files", () => {
+		const h = channel();
+		const env = h.runtime.env.BASH_ENV ?? "";
+		expect(existsSync(env)).toBe(true);
+		h.runtime.close();
+		expect(existsSync(dirname(env))).toBe(false);
+	});
+});
 
 describe("goblin command channel at the bash boundary", () => {
 	test("pipes, stdin, help, and hides the inherited channel from ordinary Bun", async () => {

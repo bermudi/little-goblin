@@ -196,6 +196,57 @@ describe("agent tool", () => {
 		expect(result).toMatchObject({ children: [{ task: `${"x".repeat(199)}…` }] });
 	});
 
+	test.each([
+		["a type whose tools are all missing here", { ...GENERAL_AGENT_TYPE, name: "narrow", tools: ["nothing_mounted"] }, "leave the child no tools"],
+		["a computer child without a desktop", { ...GENERAL_AGENT_TYPE, name: "computer" }, "needs a desktop name"],
+	])("spawn refuses %s before any child exists", async (_name, type, message) => {
+		const tool = agentTool({ ...deps(stubEngine()), types: new Map([[type.name, type]]) });
+		const result = await executeUnknown(tool, { action: "spawn", type: type.name, task: "look" });
+		expect(result).toMatchObject({ error: expect.stringContaining(message) });
+	});
+
+	test("a spawn that failed to claim its desktop says why", async () => {
+		const engine = stubEngine({
+			spawn: async () => ({ child: child("failed"), queued: false, spawnError: "desktop d1 is held" }),
+		});
+		const result = await executeUnknown(agentTool(deps(engine)), { action: "spawn", task: "look", background: false });
+		expect(result).toMatchObject({ id: "app/agent-x", status: "failed", error: "desktop d1 is held" });
+	});
+
+	test("stopping the turn stops the child it is waiting on, and only while it waits", async () => {
+		const settled = Promise.withResolvers<Settlement>();
+		const waiting = Promise.withResolvers<boolean>();
+		const stopped: string[] = [];
+		const engine = stubEngine({
+			spawn: async () => ({ child: child("running"), queued: false }),
+			awaitSettlement: () => {
+				waiting.resolve(true);
+				return settled.promise;
+			},
+			stop: (id) => {
+				stopped.push(id);
+				settled.resolve({ child: child("stopped") } as Settlement);
+				return { child: child("stopped") };
+			},
+		});
+		const stop = new AbortController();
+		const call = (signal: AbortSignal) =>
+			agentTool(deps(engine)).execute(
+				{ action: "spawn", task: "look", background: false },
+				{ toolCallId: "t1", abortSignal: signal },
+			);
+		const running = call(stop.signal);
+		await waiting.promise;
+		stop.abort();
+		expect(await running).toMatchObject({ status: "stopped" });
+		expect(stopped).toEqual(["app/agent-x"]);
+
+		const later = new AbortController();
+		await call(later.signal);
+		later.abort();
+		expect(stopped).toEqual(["app/agent-x"]);
+	});
+
 	test("spawn with an unknown type names the known ones", async () => {
 		const result = await agentTool(deps(stubEngine())).execute(
 			{ action: "spawn", type: "nope", task: "x" },

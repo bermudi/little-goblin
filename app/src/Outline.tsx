@@ -33,7 +33,7 @@ export function outlineTitle(m: UIMessage): string {
 				.join("\n")
 				.trim());
 	if (text !== "") return (text.split("\n")[0] ?? text).trim();
-	if (m.parts.some((p) => p.type === "file")) return "attachment";
+	if (m.parts.some((p) => p.type === "file" || p.type === "data-attachment")) return "attachment";
 	if (m.parts.some((p) => p.type === "data-note")) return "note";
 	if (m.parts.some((p) => p.type === "data-skill")) return "skill";
 	return "message";

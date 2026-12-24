@@ -20,7 +20,7 @@
     // GLM via Z.AI coding plan — daily driver. The `responses` kind is
     // z.ai's OpenAI Responses door (https://api.z.ai/api/v1): the one
     // chat-family protocol whose tool outputs carry documents, so
-    // fetched/sent PDFs reach the model natively (DESIGN.md, Web access).
+    // fetched/sent PDFs reach the model natively (design/tools.md).
     zai: {
       kind: "responses",
       baseUrl: "https://api.z.ai/api/v1",
@@ -39,10 +39,11 @@
     //   baseUrl: "https://logfare.ai/v1",
     //   auth: "logfare",
     // },
-    // ChatGPT-subscription Codex models — auth comes from the codex CLI's
-    // own OAuth file, not auth.jsonl. Run `codex login` first; expired
-    // tokens are refreshed in-process and written back. authFile defaults
-    // to ~/.codex/auth.json.
+    // ChatGPT-subscription Codex models — auth is an OAuth file, not
+    // auth.jsonl. Sign in from Settings → Accounts & keys, or run
+    // `codex login` (~/.codex/auth.json is read until the first in-app
+    // sign-in; authFile pins another path). Expired tokens are refreshed
+    // in-process and written back.
     // codex: { kind: "codex" },
     //
     // Claude Code subscription models — a parallel turn engine, not an
@@ -65,7 +66,8 @@
   // silently routed to 5.3/5.3-flash, so write the real ones.
   model: "zai/glm-5.3-flash",
   // Auto-titles for Telegram's placeholder topic names ("New Chat"). Small
-  // and cheap is the right shape — unset = topics keep the placeholder.
+  // and cheap is the right shape — unset = the conversation's own model
+  // writes the title.
   // titleModel: "openrouter/openrouter/free",
   favorites: [
     "zai/glm-5.3",
@@ -124,8 +126,8 @@
   //   // Optional keyword bias — names the decoder keeps misspelling.
   //   keywords: ["goblin", "bermudi"],
   //   // Optional: force a language (whistle knows en de fr es it nl pl);
-  //   omit to auto-detect. engine:/weights: override the auto-fetch
-  //   for managed installs.
+  //   // omit to auto-detect. engine:/weights: override the auto-fetch
+  //   // for managed installs.
   // },
   // Cloud kinds (auth defaults to the kind name — the auth.jsonl
   // record to add):
@@ -184,7 +186,7 @@
   // --- Web access ---
   // Search provider(s) behind the `search` tool. Unset = no search tool.
   // One entry or an ordered list — the list is a fallback chain:
-  // transport/HTTP/auth failures advance; empty results are an answer.
+  // transport/HTTP/auth failures advance, and so do zero matches.
   // Kinds: brave | exa | jina | tavily | firecrawl | parallel | ddg
   // (jina/ddg work without a key; the rest need an auth.jsonl record).
   // search: { kind: "brave", auth: "brave" },
@@ -233,19 +235,16 @@
   // args; `delegate start` runs it as a named terminal on Goblin's private
   // hc core, and the result comes back as a `[delegation: …]` message.
   // The core and terminals survive Goblin restarts. Runs on this machine only.
-  // `defaults` maps a work role to a harness name; `delegate` uses it
-  // when a call names no harness. Role `default` is the fallback when a
-  // call names no role. `askFirst: true` on a harness makes goblin ask
-  // you before each use — a prompt rule the delegate description
-  // carries, not a launch gate. Editable in Settings → Delegation
-  // (restart to apply).
+  // You name the harness in your request. `askFirst: true` on a harness
+  // makes goblin ask you before each use — a prompt rule the delegate
+  // description carries, not a launch gate. Editable in Settings →
+  // Delegation (restart to apply).
   // delegation: {
   //   harnesses: {
   //     codex: { kind: "codex", args: ["--model", "<model-slug>"] },
   //     "pi-review": { kind: "pi", args: ["--model", "<review-model-slug>"] },
   //     claude: { kind: "claude", args: ["--dangerously-skip-permissions"], askFirst: true }, // spends a subscription — ask first
   //   },
-  //   defaults: { default: "codex", build: "codex", review: "pi-review" },
   // },
 
   // --- Gmail ---
@@ -285,7 +284,7 @@
   //   baseUrl: "http://127.0.0.1:8888",
   //   bankId: "goblin",
   //   // auth: "hindsight",         // bearer — only when off loopback
-  //   // budget: "low",             // low | mid | high — retention effort
+  //   // budget: "low",             // low | mid | high — recall effort
   //   // maxTokens: 1024,           // recall injection cap
   //   // recallTimeoutMs: 5000,
   // },

@@ -1840,6 +1840,131 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(alerts()).toEqual([]);
 	});
 
+	const VIEW = { model: "prov/model", thinking: "off", favorites: ["prov/other"], catalog: [], thinkingLevels: ["off", "high"] };
+	const chatRoutes = (routes: Partial<Record<"config" | "memory", (init?: RequestInit) => Response | Promise<Response>>>) => {
+		const base = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/app/conversations/c1/config") return routes.config?.(init) ?? jsonResponse(VIEW);
+			if (url === "/api/app/conversations/c1/memory") return routes.memory?.(init) ?? jsonResponse({ memoryExcluded: false });
+			return base(input, init);
+		}) as typeof fetch;
+	};
+	const answered = () => act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	const openChat = async (live?: LiveStore) => {
+		root = createRoot(container);
+		const composer = <Composer token={null} conversationId="app/c1" draftScope="app/c1" busy={false} onSend={() => true} />;
+		await act(async () => root?.render(live === undefined ? composer : withLive(composer, live)));
+		await answered();
+	};
+	const modelButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Conversation model"]')!;
+	const chooseOtherModel = async () => {
+		await act(async () => modelButton().click());
+		await act(async () => container.querySelector<HTMLButtonElement>('button[title="prov/other"]')!.click());
+		await answered();
+	};
+	const chooseThinking = async (level: string) => {
+		const select = container.querySelector('select[aria-label="Conversation thinking"]') as unknown as HTMLSelectElement;
+		await act(async () => {
+			select.value = level;
+			select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await answered();
+	};
+
+	test("chat settings that cannot be read are reported", async () => {
+		chatRoutes({
+			config: () => jsonResponse({ error: "config offline" }, 500),
+			memory: () => jsonResponse({ error: "memory offline" }, 500),
+		});
+		await openChat();
+		expect(alerts().join()).toContain("config offline");
+		expect(alerts().join()).toContain("memory offline");
+	});
+
+	test("a refused model or memory change says why and keeps what was there", async () => {
+		chatRoutes({
+			config: (init) => init?.method === "PATCH" ? jsonResponse({ error: "no such model" }, 400) : jsonResponse(VIEW),
+			memory: (init) => init?.method === "PATCH" ? jsonResponse({ error: "memory is busy" }, 500) : jsonResponse({ memoryExcluded: false }),
+		});
+		await openChat();
+		await chooseOtherModel();
+		expect(alerts().join()).toContain("no such model");
+		expect(modelButton().title).toBe("prov/model");
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label$="from memory"]')!.click());
+		await answered();
+		expect(alerts().join()).toContain("memory is busy");
+		expect(container.querySelector('button[aria-label="Exclude this conversation from memory"]')).not.toBeNull();
+	});
+
+	test("an answer to an older choice does not undo the newer one", async () => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		let writes = 0;
+		chatRoutes({
+			config: async (init) => {
+				if (init?.method !== "PATCH") return jsonResponse(VIEW);
+				if (++writes === 1) {
+					await held;
+					return jsonResponse({ ...VIEW, model: "prov/other" });
+				}
+				return jsonResponse({ ...VIEW, model: "prov/other", thinking: "high" });
+			},
+		});
+		await openChat();
+		await chooseOtherModel();
+		await chooseThinking("high");
+		await act(async () => release());
+		await answered();
+		expect((container.querySelector('select[aria-label="Conversation thinking"]') as unknown as HTMLSelectElement).value).toBe("high");
+	});
+
+	test("a model changed elsewhere that cannot be re-read is called out until it can", async () => {
+		let failing = false;
+		chatRoutes({ config: () => failing ? jsonResponse({ error: "down" }, 500) : jsonResponse(VIEW) });
+		const live = new LiveStore(null);
+		const listed = (model: string) => live.update("conversations", () => ({
+			conversations: [{ id: "app/c1", title: null, createdAt: "", updatedAt: "", preview: "", archivedAt: null, pinnedAt: null, projectId: null, parentId: null, newReply: null, busy: false, model, thinking: "off" }],
+			rolling: { chain: [] },
+			bots: [],
+		}));
+		listed("prov/model");
+		await openChat(live);
+		const warn = console.warn;
+		console.warn = () => {};
+		try {
+			failing = true;
+			await act(async () => listed("prov/other"));
+			await answered();
+			expect(alerts().join()).toContain("couldn't be read");
+			failing = false;
+			await act(async () => listed("prov/third"));
+			await answered();
+			expect(alerts()).toEqual([]);
+		} finally {
+			console.warn = warn;
+		}
+	});
+
+	test("a draft that could not be saved stops saying so once one save works", async () => {
+		await mount();
+		const store = win.localStorage;
+		let full = true;
+		Reflect.set(globalThis, "localStorage", {
+			getItem: (key: string) => store.getItem(key),
+			removeItem: (key: string) => store.removeItem(key),
+			setItem: (key: string, value: string) => {
+				if (full) throw new Error("quota");
+				store.setItem(key, value);
+			},
+		});
+		await type("first words");
+		expect(alerts().join()).toContain("closing the tab loses it");
+		full = false;
+		await type("more");
+		expect(alerts()).toEqual([]);
+	});
+
 	test("an unreadable stored draft says why, starts empty, and waits for typing", async () => {
 		const KEY = "goblin.composer-draft.v1:test";
 		const raw = "{not json";

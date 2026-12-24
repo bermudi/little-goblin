@@ -694,3 +694,53 @@ describe("thinkingOptions — a generic endpoint", () => {
 		});
 	});
 });
+
+describe("routes and names that must not be guessed wrong", () => {
+	test("a route with only one of the reasoning knobs, or efforts goblin has no word for, stays usable", () => {
+		_primeOpenRouterCatalog(
+			new Map([
+				["only/effort", route(["reasoning_effort"])],
+				["odd/efforts", route(["reasoning"], { mandatory: true, supported_efforts: ["turbo"] })],
+				["switch/only", route(["reasoning"], { mandatory: false })],
+			]),
+		);
+		try {
+			expect(thinkingLevelsFor("openrouter", "only/effort")).toContain("high");
+			expect(thinkingLevelsFor("openrouter", "odd/efforts")).toContain("high");
+			expect(thinkingOptions(cfg, "openrouter/odd/efforts", "high")).toEqual({
+				openrouter: { reasoning: { effort: "high" } },
+			});
+			expect(thinkingOptions(cfg, "openrouter/switch/only", "off")).toEqual({
+				openrouter: { reasoning: { enabled: false, exclude: true } },
+			});
+		} finally {
+			_primeOpenRouterCatalog(new Map(CATALOG));
+		}
+	});
+
+	test("off really switches Claude Code's thinking off", () => {
+		const claude: Config = { ...cfg, providers: { claude: { kind: "claude-code" } } };
+		expect(thinkingOptions(claude, "claude/claude-haiku-5-5", "off")).toEqual({
+			"claude-code": { disabled: true },
+		});
+		expect(thinkingOptions(claude, "claude/claude-haiku-5-5", "minimal")).toEqual({
+			"claude-code": { effort: "low" },
+		});
+	});
+
+	test("a path named coding on another host does not get z.ai's forced ladder", () => {
+		expect(thinkingLevelsFor("openai-compatible", "glm-5.2", "https://example.com/coding/v1")).toEqual([
+			"off",
+			"high",
+			"max",
+		]);
+	});
+
+	test("a GLM model keeps its own ladder under a relay's vendor prefix", () => {
+		expect(thinkingLevelsFor("openai-compatible", "z-ai/glm-5.3", "https://example.com/v1")).toEqual([
+			"low",
+			"high",
+			"max",
+		]);
+	});
+});

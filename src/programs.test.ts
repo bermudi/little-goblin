@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { setLogFile, setLogWriter } from "./log.ts";
+import { mailCheckpoint } from "./mail.ts";
 import {
 	checkNewCron,
 	latestFireAtOrBefore,
@@ -374,6 +375,49 @@ describe("programs store", () => {
 		expect(p.lastRun).toBeNull();
 		expect(p.maxLatenessMinutes).toBeNull();
 		expect(new Date(p.nextRun!).getTime()).toBeGreaterThan(NOW.getTime());
+	});
+
+	test("a new program cannot be saved with an H schedule or a destination that does not exist", () => {
+		const s = store();
+		expect(() => s.create({ name: "x", cron: "H 9 * * *", charter: "c", address: ADDRESS }, NOW)).toThrow(
+			"H is not supported",
+		);
+		expect(() =>
+			s.create({ name: "x", cron: "0 9 * * *", charter: "c", address: { target: "nowhere" } }, NOW),
+		).toThrow(ProgramRuleError);
+		expect(s.list()).toEqual([]);
+		s.close();
+	});
+
+	test("a retired responsibility row stays on disk and is never listed, fired or deleted", () => {
+		const path = tmpDb("goblin-programs-");
+		const s = openPrograms(path);
+		const p = s.create(
+			{ name: "old", cron: "* * * * *", hookHash: "h1", mailFilter: "from:a", charter: "c", address: ADDRESS },
+			NOW,
+		);
+		const db = new Database(path);
+		db.run("UPDATE programs SET target = 'resp:7' WHERE id = ?", [p.id]);
+		expect(s.list()).toEqual([]);
+		expect(s.get(p.id)).toBeNull();
+		expect(s.due(new Date("2100-01-01"))).toEqual([]);
+		expect(s.withMailFilter()).toEqual([]);
+		expect(s.findByHook("h1")).toBeNull();
+		expect(s.remove(p.id)).toBe(false);
+		expect(db.query("SELECT COUNT(*) AS n FROM programs").get()).toEqual({ n: 1 });
+		db.close();
+		s.close();
+	});
+
+	test("a stored lateness of 0 reads as one minute, so the run can still fire", () => {
+		const path = tmpDb("goblin-programs-");
+		const s = openPrograms(path);
+		const p = s.create({ name: "x", cron: "0 9 * * *", charter: "c", address: ADDRESS }, NOW);
+		const db = new Database(path);
+		db.run("UPDATE programs SET max_lateness_minutes = 0 WHERE id = ?", [p.id]);
+		db.close();
+		expect(s.get(p.id)!.maxLatenessMinutes).toBe(1);
+		s.close();
 	});
 
 	test("max lateness is per-program, nullable, and only applies to cron programs", () => {
@@ -883,6 +927,24 @@ describe("mail trigger", () => {
 		// fires (the cron rule — skipped, not owed).
 		expect(s.get(p.id)!.mailHistoryId).toBeNull();
 		expect(s.get(p.id)!.mailRevision).toBe(1);
+	});
+
+	test("a first mail position is not written over one that landed, or onto a paused program", () => {
+		const s = store();
+		const p = s.create({ name: "w", charter: "c", mailFilter: "from:a", address: ADDRESS }, NOW);
+		expect(s.baselineMail(p, "100")).toBe(true);
+		expect(s.baselineMail(p, "200")).toBe(false);
+		expect(s.get(p.id)!.mailHistoryId).toBe("100");
+
+		const seen = s.get(p.id)!;
+		s.setMailHistory(p.id, mailCheckpoint("100", ["m1"]), seen.mailRevision);
+		expect(s.baselineMail(seen, "300")).toBe(false);
+		expect(s.get(p.id)!.mailHistoryId).toBe(mailCheckpoint("100", ["m1"]));
+
+		const enabled = s.get(p.id)!;
+		s.update(p.id, { enabled: false });
+		expect(s.baselineMail(enabled, "400")).toBe(false);
+		s.close();
 	});
 
 	test("withMailFilter scans enabled mail programs only", () => {

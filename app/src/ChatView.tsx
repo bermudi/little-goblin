@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
@@ -327,7 +328,7 @@ function EditMessageBox({
       data-message-edit
       ref={editRef}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !isComposing(event)) {
           event.preventDefault();
           cancel();
         }

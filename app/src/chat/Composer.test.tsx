@@ -745,6 +745,23 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(textareaValue()).toBe("hello");
 	});
 
+	test("keys that only finish an input method word leave the notes search alone", async () => {
+		await mount(null, { notes: chatNotes });
+		await settle();
+		await click(notesButton());
+		await settle();
+		await searchNotes("recip");
+		for (const key of ["Enter", "Escape"]) {
+			const input = win.document.querySelector('input[aria-label="Search notes"]') as unknown as HTMLElement | null;
+			await act(async () => {
+				input?.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: true }) as unknown as Event);
+			});
+			await settle();
+		}
+		expect(pinCalls).toEqual([]);
+		expect(inDocument(".notes-pop")).not.toBeNull();
+	});
+
 	test("Enter in the notes search pins the top match and never sends the draft", async () => {
 		await mount(null, { notes: chatNotes });
 		await settle();

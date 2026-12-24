@@ -976,6 +976,20 @@ describe("MessageBox", () => {
 		});
 	};
 
+	test("Escape that only drops an input method word keeps the quote comment open", async () => {
+		const box = await mount();
+		await act(async () => {
+			box.insertChips([{ kind: "quote", id: "q-ime", text: "words", speaker: "user" }]);
+		});
+		await act(async () => container.querySelector<HTMLButtonElement>(".quote-comment-pencil")!.click());
+		const textarea = await typeComment("half typ");
+		const KE = (win as unknown as { KeyboardEvent: typeof KeyboardEvent }).KeyboardEvent;
+		await act(async () => {
+			textarea.dispatchEvent(new KE("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }) as unknown as Event);
+		});
+		expect(container.querySelector<HTMLTextAreaElement>('[aria-label="Quote comment"]')?.value).toBe("half typ");
+	});
+
 	test("a quote comment is trimmed, emptying it removes it, and Enter in it never sends", async () => {
 		const quote = { kind: "quote", id: "quote-2", text: "words", speaker: "user" } as const;
 		const sends: string[] = [];

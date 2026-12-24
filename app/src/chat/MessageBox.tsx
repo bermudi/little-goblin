@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import { headOf } from "../../../src/text-head.ts";
 import {
 	forwardRef,
@@ -825,6 +826,7 @@ function QuoteComment({ initial, onSave, onCancel }: {
 				value={comment}
 				onInput={(event) => setComment(event.currentTarget.value)}
 				onKeyDown={(event) => {
+					if (isComposing(event)) return;
 					if (event.key === "Enter") event.stopPropagation();
 					if (event.key === "Escape") {
 						event.preventDefault();

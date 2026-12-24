@@ -4895,6 +4895,31 @@ describe("ChatView edit and branch", () => {
     expect(dom.win.document.activeElement === (edit() as unknown)).toBe(true);
   });
 
+  test("Escape that only drops an input method word keeps the message edit open", async () => {
+    const original = userMsg("u-ime", "first ask");
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [original], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!.click());
+    const editor = dom.container.querySelector<HTMLElement>('.message-box[aria-label="Edit message"]')!;
+    await act(async () => {
+      editor.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msg-edit") === null).toBe(false);
+  });
+
   test("edit moves and removes chips while preserving kept parts, with no note picker", async () => {
     const chatPosts: { editMessageId?: string; message: UIMessage }[] = [];
     const original: UIMessage = {

@@ -283,7 +283,11 @@ describe("prefix split request identity", () => {
 	});
 });
 
-function summaryRig(label: string, chatId: number) {
+function summaryRig(
+	label: string,
+	chatId: number,
+	opts: { ceiling?: number; assertAuthority?: () => void } = {},
+) {
 	useHome(label);
 	const store = openStore(tmpDb(label));
 	const sources = openSources(store.db);
@@ -309,12 +313,12 @@ function summaryRig(label: string, chatId: number) {
 			store,
 			tools: {},
 			sources,
-			foldCeiling: () => null,
-			assertAuthority: () => {},
+			foldCeiling: () => opts.ceiling ?? null,
+			assertAuthority: opts.assertAuthority ?? (() => {}),
 		});
 		await summarizer.call([{ role: "user", text: "summarise" }], new AbortController().signal);
 	};
-	return { store, sources, conv, sent, summarize };
+	return { store, sources, conv, fake, sent, summarize };
 }
 
 describe("the compaction summary request", () => {
@@ -325,6 +329,125 @@ describe("the compaction summary request", () => {
 			r.store.setMeta(r.conv.id, { memoryExcluded: true });
 			await r.summarize();
 			expect(r.sent()).toContain("RECALLED-oolong-7f");
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("leaves out input that is still waiting for its turn", async () => {
+		const r = summaryRig("goblin-prefix-ceiling-", 77, { ceiling: 3 });
+		try {
+			r.store.append(r.conv.id, [
+				{ id: "u2", role: "user" as const, parts: [{ type: "text" as const, text: "QUEUED-next-thing" }] },
+			]);
+			await r.summarize();
+			expect(r.sent()).toContain("what do I drink");
+			expect(r.sent()).not.toContain("QUEUED-next-thing");
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("marks the chat when a recall it sends came from an unvouched source", async () => {
+		const r = summaryRig("goblin-prefix-recall-trust-", 78);
+		try {
+			r.store.memoryContexts.save(r.conv.id, 1, "a recalled fact", ["doc-9"]);
+			await r.summarize();
+			expect(r.sources.originsOf(r.conv.id)).toContain("memory:doc-9");
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("marks the chat when the earlier summary it sends has no trusted record", async () => {
+		const r = summaryRig("goblin-prefix-summary-trust-", 79);
+		try {
+			r.store.setCompaction(r.conv.id, {
+				summary: "older things",
+				boundarySeq: 0,
+				tokensBefore: 10,
+				model: "fake/fake-1",
+				createdAt: "2026-01-01T00:00:00Z",
+			});
+			await r.summarize();
+			expect(r.sources.originsOf(r.conv.id)).toContain(`prompt:compaction:${r.conv.id}:0`);
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("keeps history written after an outside mark untrusted", async () => {
+		const r = summaryRig("goblin-prefix-history-trust-", 80);
+		try {
+			r.sources.markConversation(r.conv.id, ["web:example"]);
+			r.store.append(r.conv.id, [
+				{ id: "u2", role: "user" as const, parts: [{ type: "text" as const, text: "and after that" }] },
+			]);
+			await r.summarize();
+			expect(r.sources.originsOf(r.conv.id)).toContain("history:unknown");
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("is not sent once the turn has lost its authority", async () => {
+		let holds = true;
+		const r = summaryRig("goblin-prefix-authority-", 81, {
+			assertAuthority: () => {
+				if (!holds) throw new Error("turn was replaced");
+			},
+		});
+		try {
+			holds = false;
+			await expect(r.summarize()).rejects.toThrow("turn was replaced");
+			expect(r.fake.generateCalls).toHaveLength(0);
+		} finally {
+			r.store.close();
+		}
+	});
+});
+
+describe("the compaction memory flush", () => {
+	test("counts only the notes it saved", async () => {
+		const r = summaryRig("goblin-prefix-flush-count-", 82);
+		try {
+			const fake = generateModel((_options, index) =>
+				index === 0
+					? {
+							...textResult(""),
+							content: [
+								{ type: "tool-call", toolCallId: "c1", toolName: "note", input: '{"body":"tea"}' },
+								{ type: "tool-call", toolCallId: "c2", toolName: "bash", input: '{"body":"ls"}' },
+							],
+							finishReason: { unified: "tool-calls", raw: undefined },
+						}
+					: textResult("done"),
+			);
+			const tool = defineTool({
+				description: "A tool.",
+				input: z.object({ body: z.string() }),
+				execute: () => "unused",
+			});
+			const flush = makePrefixFlush({
+				conv: r.conv,
+				step: {
+					modelRef: "fake/fake-1",
+					model: fake.model,
+					system: "Frozen system.",
+					inputModalities: undefined,
+					carries: () => false,
+					keepProviderExecuted: false,
+				},
+				store: r.store,
+				tools: toToolSet({ note: tool, bash: tool }),
+				sources: r.sources,
+				noteExecutor: async () => "saved",
+				foldCeiling: () => null,
+				assertAuthority: () => {},
+			});
+			if (flush === null) throw new Error("flush was not built");
+			expect(await flush(null, false, new AbortController().signal)).toBe(1);
+			expect(fake.generateCalls).toHaveLength(2);
 		} finally {
 			r.store.close();
 		}

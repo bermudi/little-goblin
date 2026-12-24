@@ -128,6 +128,60 @@ describe("runCompactJob native session compaction (#418)", () => {
 	});
 });
 
+describe("runCompactJob bookkeeping", () => {
+	test.each(["succeeds", "fails"])("lets go of the chat when the fold %s", async (how) => {
+		const r = rig();
+		const held: AbortController[] = [];
+		try {
+			const job = runCompactJob(r.conv, "manual", undefined, undefined, {
+				...r.deps,
+				holdController: (controller) => held.push(controller),
+				releaseController: (controller) => held.splice(held.indexOf(controller), 1),
+				checkAuthority: () => {
+					if (how === "fails") throw new Error("chat was reset");
+				},
+			});
+			await (how === "fails" ? expect(job).rejects.toThrow("chat was reset") : job);
+			expect(held).toEqual([]);
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("a fold after an overflow keeps less of the recent talk than a routine one", async () => {
+		const folded = async (reason: "threshold" | "overflow") => {
+			const { store } = openTestStore("goblin-compact-job-tail-");
+			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			for (let i = 0; i < 12; i++) {
+				store.append(conv.id, [
+					{ id: `u${i}`, role: "user", parts: [{ type: "text", text: `question ${i} `.repeat(200) }] },
+					{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `answer ${i} `.repeat(200) }] },
+				]);
+			}
+			try {
+				const outcome = await runCompactJob(conv, reason, undefined, undefined, {
+					store,
+					compaction: {
+						modelRef: () => "m",
+						contextWindow: () => null,
+						summarize: async (_conv, _system, prompt) => foldSummary("folded", prompt),
+					},
+					budgets: () => ({ tailTokenBudget: 4_000, inputTokenBudget: 32_000 }),
+					checkAuthority: () => {},
+					foldCeiling: () => null,
+					holdController: () => {},
+					releaseController: () => {},
+				});
+				expect(outcome.kind).toBe("compacted");
+				return store.getCompaction(conv.id)!.boundarySeq;
+			} finally {
+				store.close();
+			}
+		};
+		expect(await folded("overflow")).toBeGreaterThan(await folded("threshold"));
+	});
+});
+
 describe("runCompactJob overflow after a split row (#403)", () => {
 	const reply = (): Message => ({
 		id: "r1",

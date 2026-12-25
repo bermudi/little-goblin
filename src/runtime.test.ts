@@ -8299,3 +8299,31 @@ describe("tool context", () => {
 	});
 	}
 });
+
+test("finished turns do not keep every chat's tool set in memory", async () => {
+	const store = openStore(tmpDb("goblin-rt-retained-tools-"));
+	const script = sdkScript();
+	const chats = 80;
+	script.script(...Array.from({ length: chats }, () => ({ kind: "reply" as const, parts: [{ type: "text" as const, text: "ok" }] })));
+	const perTurn: WeakRef<object>[] = [];
+	const runtime = new Runtime({ engines: script.engines, store, policyOf: () => runtimeFixturePolicy, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => {
+			const context = { turn: perTurn.length };
+			perTurn.push(new WeakRef(context));
+			return { probe: defineTool({ description: "probe", input: z.object({}), execute: () => context.turn }) };
+		},
+	});
+	for (let chatId = 1; chatId <= chats; chatId++) {
+		const conv = store.resolve({ kind: "dm", chatId }, "/w");
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "hi" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+	}
+	await Bun.sleep(10);
+	Bun.gc(true);
+	expect(perTurn).toHaveLength(chats);
+	expect(perTurn.filter((ref) => ref.deref() !== undefined).length).toBeLessThan(48);
+	await runtime.shutdown();
+});

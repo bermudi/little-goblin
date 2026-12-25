@@ -218,15 +218,16 @@ interface AttemptView {
 
 type CompletedStream = Extract<StreamOutcome, { kind: "ok" }>;
 
+const LAST_TURN_TOOLS_KEPT = 32;
+
+type LastTurnTools = { epoch: number; tools: SDKToolSet; hydratedModelOutputTools?: string[] };
+
 export class Runtime {
 	private readonly sources: SourceStore;
 	private lanes = new LaneRegistry();
 	private readonly pendingInputs: PendingInputs;
 	private turnEndWatchers = new Map<string, boolean>();
-	private readonly lastTurnTools = new Map<
-		string,
-		{ epoch: number; tools: SDKToolSet; hydratedModelOutputTools?: string[] }
-	>();
+	private readonly lastTurnTools = new Map<string, LastTurnTools>();
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
@@ -748,7 +749,7 @@ export class Runtime {
 						tools,
 						hydratedModelOutputTools: storedModelOutputTools(storedTools.tools),
 					};
-					this.lastTurnTools.set(target.id, lastTurn);
+					this.keepLastTurnTools(target.id, lastTurn);
 					log.info("last-turn tools hydrated", {
 						conversation: target.id,
 						epoch: storedTools.epoch,
@@ -1482,13 +1483,22 @@ export class Runtime {
 		return { auth, tools, step, rules, engine, overflowRecoverable };
 	}
 
+	private keepLastTurnTools(convId: string, lastTurn: LastTurnTools): void {
+		this.lastTurnTools.delete(convId);
+		this.lastTurnTools.set(convId, lastTurn);
+		for (const oldest of this.lastTurnTools.keys()) {
+			if (this.lastTurnTools.size <= LAST_TURN_TOOLS_KEPT) break;
+			this.lastTurnTools.delete(oldest);
+		}
+	}
+
 	private async rememberTurnTools(
 		convId: string,
 		epoch: number,
 		tools: Tools,
 		journaled: <T>(op: () => T) => T,
 	): Promise<{ json: string | null; priorJson: string | null }> {
-		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
+		this.keepLastTurnTools(convId, { epoch, tools: toToolSet(tools) });
 		const stored = journaled(() => this.deps.store.lastTurnTools(convId));
 		const snapshot = journaled(() => this.deps.store.promptSnapshot(convId));
 		const legacySnapshot = snapshot !== null && snapshot.toolsJson === null;

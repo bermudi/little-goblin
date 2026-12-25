@@ -280,6 +280,25 @@ describe("state viewer routes", () => {
 		expect((await preview("https://example.com/o/r"))?.status).toBe(422);
 	});
 
+	test("a skill link that is not an https address says so in plain words", async () => {
+		const d = deps();
+		d.skillFetch = { gate: {} as never };
+		for (const url of ["github.com/o/r", "http://github.com/o/r", `https://github.com/o/${"r".repeat(2100)}`]) {
+			const res = await handleOperatorRoute(
+				d,
+				ACTOR,
+				new Request("http://x/skills/preview", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ url }),
+				}),
+				"skills/preview",
+				new URL("http://x/skills/preview"),
+			);
+			expect(await res?.json()).toEqual({ error: "Paste the skill's full GitHub address, starting with https://." });
+		}
+	});
+
 	test("skills/preview without the gate is 503", async () => {
 		const res = handleOperatorRoute(
 			deps(),
@@ -933,6 +952,13 @@ describe("secrets route", () => {
 		expect(await loadAuthFile(join(home, "auth.jsonl")).resolve("groq")).toBe("gsk_test");
 		expect((await postSecret({ name: "evil", value: "  !true" }))?.status).toBe(422);
 		expect(loadAuthFile(join(home, "auth.jsonl")).has("evil")).toBe(false);
+	});
+
+	test("a key that cannot be saved says why in plain words", async () => {
+		const said = async (body: unknown) => ((await (await postSecret(body))?.json()) as { error: string }).error;
+		expect(await said({ name: "z.ai", value: "k" }))
+			.toBe("A key can only be saved under a name of up to 64 letters, digits, - and _. Rename the service.");
+		expect(await said({ name: "groq", value: "k".repeat(4097) })).toBe("A key can be at most 4096 characters.");
 	});
 
 	test("bad names and bodies get typed refusals; unwired seam 503s", async () => {

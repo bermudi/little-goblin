@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { refusalText } from "./refusal-words.ts";
 
 export const NO_STORE = { "cache-control": "no-store" };
 
@@ -21,7 +22,7 @@ export async function readBody<T>(req: Request, schema: z.ZodType<T>): Promise<T
 		return fail("bad json", 400);
 	}
 	const parsed = schema.safeParse(raw);
-	return parsed.success ? parsed.data : fail(z.prettifyError(parsed.error), 422);
+	return parsed.success ? parsed.data : fail(refusalText(parsed.error), 422);
 }
 
 export const SEGMENT_SCHEMA = z

@@ -1551,7 +1551,8 @@ change have no words to draw, so they show the line and keep their fold.
 
 Each cut chat rings the app's devices once after the start, with no reply
 text in the push. The debt is stored in the same transaction as the record,
-so a second crash neither loses it nor rings twice. A child agent, a guest
+so a second crash neither loses it nor rings twice. Like every other ring,
+a push that a device's push service refuses is logged and not sent again. A child agent, a guest
 chat and a scheduled program run do not ring here: they have their own
 notice. A turn the operator stopped just before the restart is recorded as
 Stopped and does not ring.

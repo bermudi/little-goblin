@@ -1832,7 +1832,7 @@ function Chat({
                       )}
                     </>
                   );
-                  if (unlanded.reply !== null || cut || m.parts.length === 0) {
+                  if (unlanded.reply !== null || cut) {
                     const at = messageCreatedAt(m);
                     el = (
                       <div className="msg assistant unlanded" data-message-id={m.id}>

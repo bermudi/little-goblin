@@ -299,7 +299,7 @@ export function ContextGauge({
 					</div>
 					{oldFigures && (
 						<p className="error" role="alert">
-							Couldn't refresh these figures: {lastError ?? "unknown error"}. They may be out of date.{" "}
+							Couldn't refresh these figures: {(lastError ?? "unknown error").replace(/\.$/, "")}. They may be out of date.{" "}
 							<button type="button" className="ctx-act" onClick={read}>
 								Try again
 							</button>

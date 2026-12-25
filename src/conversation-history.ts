@@ -7,6 +7,7 @@
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { Message } from "./message.ts";
+import { mentionName } from "./inline-parts.ts";
 import { log } from "./log.ts";
 import { corruptPlaceholder, parseEvent, projectionKey, ftsTerms, summaryMessage, toFtsQuery } from './conversation-events.ts';
 import type { Compaction } from './conversation-events.ts';
@@ -73,9 +74,9 @@ interface WeighedTerm {
 
 type SearchScope = readonly [string | null, string | null, string | null, number, number | null, string];
 
-function attachmentNames(message: Message): string {
+function wordlessNames(message: Message): string {
 	return message.parts.flatMap((part) => {
-		if (part.type !== "data-attachment") return [];
+		if (part.type !== "data-attachment") return mentionName(part) ?? [];
 		const ref = attachmentRef.safeParse(part.data).data;
 		return [`[attachment: ${ref?.filename ?? ref?.path ?? "unnamed"}]`];
 	}).join(" ");
@@ -273,7 +274,7 @@ export function makeConversationHistory(
 		for (const r of qSaidBetween.iterate(...scopeFor(viewer), from.toISOString(), before.toISOString())) {
 			const message = parseEvent(r.cid, r.seq, r.role, r.data);
 			if (message === null || isMachineryMessage(message)) continue;
-			const text = messageText(message).trim() || attachmentNames(message);
+			const text = messageText(message).trim() || wordlessNames(message);
 			if (text === "") continue;
 			said.push({ conversationId: r.cid, title: r.title, messageId: message.id, seq: r.seq, role: r.role, text, createdAt: r.created_at });
 		}

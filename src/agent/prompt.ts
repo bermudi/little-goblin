@@ -433,7 +433,7 @@ export function buildSystemPrompt(
 			? [
 					`- ${ref("program")} manages standing orders, for work to do each time — create one only when explicitly asked.`,
 					`  "Every morning give me X" and "tell me when X happens" ask for one: create it, the approval card is the question.`,
-					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
+					`  Fresh runs post problems and explicit messages in the program's own chat; Rolling gets them when that chat is deleted, archived, in Telegram or a bot's. Chat runs reply in their own chat.`,
 				]
 			: []),
 		...(has("mail")

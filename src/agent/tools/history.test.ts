@@ -413,6 +413,25 @@ describe("history_search tool", () => {
 			}
 		});
 
+		test("a skill or note sent without words is listed by name", async () => {
+			const store = setup([
+				["skill", local(16, 12), { ...msg(""), parts: [{ type: "data-skill", data: { name: "demo" } }] }],
+				["temp", local(16, 13), {
+					...msg(""),
+					parts: [{ type: "data-skill", data: { url: "https://example.com/trip", path: "/w/skillcache/abc/trip/SKILL.md" } }],
+				}],
+				["note", local(16, 14), { ...msg(""), parts: [{ type: "data-note", data: { id: "n1", title: "Packing list" } }] }],
+			]);
+			try {
+				const out = String(await exec(historySearchTool(deps(store)), { action: "days", from: "2026-12-16" }));
+				expect(out).toContain("12:00 · seq 1 · [skill: demo]");
+				expect(out).toContain("13:00 · seq 1 · [skill: trip]");
+				expect(out).toContain("14:00 · seq 1 · [note: Packing list]");
+			} finally {
+				store.close();
+			}
+		});
+
 		test("a chat that is only named under Not shown still marks the asking chat", async () => {
 			const rows = Array.from({ length: 201 }, (_, i) => [`chat-${i}`, local(16, 8 + Math.floor(i / 60), i % 60), msg(`note ${i}`)] as const);
 			const store = setup(rows);

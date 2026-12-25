@@ -69,6 +69,7 @@ describe("SendToSheet", () => {
 		alwaysChanged: boolean[],
 		share: PendingShare = { text: "shared note", subject: null, files: [] },
 		listed: AppConversationList["conversations"] = conversations,
+		onClose: () => void = () => {},
 	) => {
 		root = createRoot(container);
 		await act(async () => root?.render(
@@ -78,10 +79,21 @@ describe("SendToSheet", () => {
 				alwaysRolling={false}
 				onAlwaysRollingChange={(value) => alwaysChanged.push(value)}
 				onPick={(target) => picked.push(target)}
-				onClose={() => {}}
+				onClose={onClose}
 			/>,
 		));
 	};
+
+	test("Escape closes the sheet", async () => {
+		let closed = 0;
+		await mount([], [], undefined, conversations, () => closed++);
+		await act(async () => {
+			(win.document.activeElement ?? win.document.body).dispatchEvent(
+				new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
+			);
+		});
+		expect(closed).toBe(1);
+	});
 
 	test("an archived chat is not offered", async () => {
 		const [older, newer] = conversations;

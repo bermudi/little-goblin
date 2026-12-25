@@ -5656,6 +5656,18 @@ describe("app notes and chat navigation", () => {
 		expect(container.textContent).toContain("Message rejected: a public lookup takes no chat input. Your draft is still here.");
 	});
 
+	test("a rejected first Rolling message whose reason is a sentence ends it once", async () => {
+		const answer = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+			input === "/api/app/chat"
+				? Promise.resolve(jsonResponse({ error: "An attached note was deleted. Remove it and send again." }, 422))
+				: answer(input, init)) as typeof fetch;
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await sendComposer("hi");
+		expect(container.textContent).toContain("Message rejected: An attached note was deleted. Remove it and send again. Your draft is still here.");
+	});
+
 	test("a cleared start failure stays gone through index and operator pages, and reopening the source", async () => {
 		notes = [noteRow("Shopping")];
 		failCreate = true;

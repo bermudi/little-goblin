@@ -4,8 +4,10 @@
 // for real only in a browser.
 
 import { describe, expect, test } from "bun:test";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { Window } from "happy-dom";
-import { srcdoc } from "./HtmlFrame.tsx";
+import { HtmlFrame, srcdoc } from "./HtmlFrame.tsx";
 
 describe("srcdoc", () => {
 	test("meta refresh is stripped, quoted or bare, any attribute order", () => {
@@ -34,6 +36,37 @@ describe("srcdoc", () => {
 		const baseUriAt = doc.indexOf("base-uri 'none'");
 		expect(baseUriAt).toBeGreaterThan(-1);
 		expect(baseUriAt).toBeLessThan(bodyAt);
+	});
+
+	test("the document may fetch nothing from the network", () => {
+		const policy = /content="([^"]*)"/.exec(srcdoc(""))?.[1] ?? "";
+		const directives = new Map(
+			policy.split(";").map((part) => {
+				const [name = "", ...sources] = part.trim().split(/\s+/);
+				return [name, sources.join(" ")];
+			}),
+		);
+		expect(Object.fromEntries(directives)).toEqual({
+			"default-src": "'none'",
+			"script-src": "'unsafe-inline'",
+			"style-src": "'unsafe-inline'",
+			"img-src": "data:",
+			"media-src": "data: blob:",
+			"base-uri": "'none'",
+		});
+	});
+
+	test("dragging a link out of the frame is refused", () => {
+		const guard = (srcdoc("").match(/<script>([\s\S]*?)<\/script>/g) ?? [])
+			.map((s) => s.replace(/<\/?script>/g, ""))
+			.find((js) => js.includes("dragstart"));
+		if (guard === undefined) throw new Error("navigation guard missing");
+		const dom = new Window({ url: "https://app.test/frame" });
+		dom.document.body.insertAdjacentHTML("beforeend", '<a href="https://evil.test/x"><b id="inner">out</b></a>');
+		new Function("document", "MutationObserver", "Element", guard)(dom.document, dom.window.MutationObserver, dom.window.Element);
+		const drag = new dom.window.Event("dragstart", { bubbles: true, cancelable: true });
+		dom.document.getElementById("inner")!.dispatchEvent(drag);
+		expect(drag.defaultPrevented).toBe(true);
 	});
 
 	test("the guard cancels every anchor click and re-expresses fragments as location.hash", () => {
@@ -114,5 +147,67 @@ describe("srcdoc", () => {
 			(m) => (m.getAttribute("http-equiv") ?? "").toLowerCase() === "refresh",
 		);
 		expect(refreshes).toEqual([]);
+	});
+});
+
+describe("HtmlFrame height", () => {
+	test("only this frame's own finite reports size it, within bounds", async () => {
+		const win = new Window({ url: "https://app.test/" });
+		const before = new Map(
+			["window", "document", "IS_REACT_ACT_ENVIRONMENT"].map((name) => [name, Object.getOwnPropertyDescriptor(globalThis, name)]),
+		);
+		Reflect.set(globalThis, "window", win);
+		Reflect.set(globalThis, "document", win.document);
+		Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+		const listeners = new Set<unknown>();
+		const add = win.addEventListener.bind(win);
+		const remove = win.removeEventListener.bind(win);
+		win.addEventListener = (type, listener, options) => {
+			if (type === "message") listeners.add(listener);
+			add(type, listener, options);
+		};
+		win.removeEventListener = (type, listener, options) => {
+			if (type === "message") listeners.delete(listener);
+			remove(type, listener, options);
+		};
+		try {
+			const container = win.document.createElement("div");
+			win.document.body.appendChild(container);
+			const root = createRoot(container as unknown as Element);
+			await act(async () => root.render(<HtmlFrame leaf={{ html: "<p>x</p>", title: "x" }} />));
+			const frame = container.querySelector("iframe") as unknown as HTMLIFrameElement;
+			const report = (height: number, source: unknown = frame.contentWindow) =>
+				act(async () => {
+					const event = new win.Event("message");
+					Object.assign(event, { data: { goblinUiHeight: height } });
+					Object.defineProperty(event, "source", { value: source });
+					win.dispatchEvent(event);
+				});
+			const height = () => frame.style.height;
+
+			expect(frame.getAttribute("sandbox")).toBe("allow-scripts");
+			expect(height()).toBe("360px");
+			await report(500);
+			expect(height()).toBe("500px");
+			await report(200, win);
+			expect(height()).toBe("500px");
+			await report(Number.NaN);
+			await report(Number.POSITIVE_INFINITY);
+			expect(height()).toBe("500px");
+			await report(5000);
+			expect(height()).toBe("900px");
+			await report(1);
+			expect(height()).toBe("80px");
+
+			expect(listeners.size).toBe(1);
+			await act(async () => root.unmount());
+			expect(listeners.size).toBe(0);
+		} finally {
+			for (const [name, descriptor] of before) {
+				if (descriptor === undefined) Reflect.deleteProperty(globalThis, name);
+				else Object.defineProperty(globalThis, name, descriptor);
+			}
+			await win.happyDOM.close();
+		}
 	});
 });

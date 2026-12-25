@@ -1203,7 +1203,7 @@ Not chosen: the same marks with rows that stay in place; today's layout with
 correct marks. Accepted limits: another device can show a new reply for a
 moment before the open one marks it read.
 
-### Questions (rulings 2026-11-24 and 2026-11-26, #930)
+### Questions (rulings 2026-11-24 and 2026-11-26, #930; 2026-12-25, #1243)
 
 A chat whose last reply asked the operator something looked like any other
 new reply, and opening it cleared the mark. Goblin now asks with the `ask`
@@ -1214,7 +1214,7 @@ as [needs you](../GLOSSARY.md) until it is closed.
   question is worth asking this way is Goblin's call, tuned by the operator
   through memory or AGENTS.md. The tool description says what the tool
   does, not when to use it, as for `post`.
-- **The tool.** `ask` has three actions. `open {question, options?}` adds a
+- **The tool.** `ask` has three actions. `open {question, context?, options?}` adds a
   question to this chat, with up to four buttons. `list` shows the open
   questions of this chat; in a [roll](../GLOSSARY.md), those of every
   roll. `close {id}` closes one from the same set. App turns only, never a
@@ -1226,6 +1226,28 @@ as [needs you](../GLOSSARY.md) until it is closed.
   the operator's message, then closes the question. "No answer needed"
   closes it without a message. Buttons are off while a reply runs; "No
   answer needed" is not. A closed card says "Closed".
+- **The card makes sense alone** (operator, 2026-12-25, #1243). It is often
+  read days later. A real card packed background, news and question into one
+  text, in shorthand from Goblin's notes, and never said why it had
+  appeared. `context` is now its own quiet line above the question, and the
+  tool description says the card is read alone. The Needs you item shows
+  the context under the question. Rejected: better instructions with the
+  one text field, because background and question still run together.
+  Accepted limit: code makes room for the context, the model writes it.
+  Chats that began before this keep the old declaration
+  ([cache stability](../DESIGN.md#cache-stability)).
+- **Typed answer** (operator, 2026-12-25, #1243). The card has a box for an
+  answer that no button fits. It sends the same `[ask]` message as a button
+  and closes the question. It is off while a reply runs, but keeps its text.
+- **A dismissal reaches Goblin quietly** (operator, 2026-12-25, #1243). "No
+  answer needed" still sends nothing and starts no reply. The next turn in
+  that chat, or in the newest roll for a rolling-chat question, carries one
+  line that says which question was dismissed. This replaces the
+  2026-11-24 rule that Goblin was never told: a plan or note that still
+  said "pending" could ask the same thing again. The line is added to that
+  turn's new input and replays at the same place, like a pin notice.
+  Editing the message that carried it makes it due again. Dismissing a
+  paused handover tells nothing.
 - **Closing.** A question stays open until a tap, "No answer needed", or
   Goblin's `close`. A message about something else does not close it. In
   the Rolling chat a plain send goes to the newest roll, so a question

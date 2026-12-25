@@ -45,6 +45,12 @@ describe("action request recovery notices", () => {
 			requests.recover();
 			deliverActionRequestRecoveryNotices(requests, store);
 			expect(requests.recoveryNotices()).toHaveLength(0);
+			const orphan = requests.file({ conversationId: "app/never", runId: "run", toolCallId: "orphan", epoch: 1, tool: "write_file", args: {}, target: null, origins: [] });
+			requests.claim(orphan.id, "app");
+			requests.start(orphan.id);
+			requests.recover();
+			deliverActionRequestRecoveryNotices(requests, store);
+			expect(requests.recoveryNotices()).toHaveLength(0);
 			expect(JSON.stringify(store.history(conv.id)).match(/Check before trying again/g)).toHaveLength(1);
 		} finally {
 			store.close();

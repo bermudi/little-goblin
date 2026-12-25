@@ -10,10 +10,6 @@ import type { AppChannelDeps } from './app-shared.ts';
 
 const unregisterBody = z.object({ endpoint: pushSubscriptionSchema.shape.endpoint });
 
-function errMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
-}
-
 export async function handleAppPushRoute(
 	req: Request,
 	url: URL,
@@ -117,7 +113,7 @@ export async function handleAppPushRoute(
 		}
 		log.error("app push route failed", err, { path: url.pathname, method: req.method });
 		return Response.json(
-			{ error: `app push failed: ${errMessage(err)}` },
+			{ error: "internal" },
 			{ status: 500, headers: NO_STORE },
 		);
 	}

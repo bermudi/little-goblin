@@ -79,7 +79,7 @@ const noteRewriteBody = z
 	.strict();
 
 function rewriteFailure(err: unknown): string {
-	const guidance = providerFailureMessage(err);
+	const guidance = providerFailureMessage(err, "try");
 	if (guidance !== null) return guidance;
 	if (err instanceof ProviderError) return "The model could not rewrite this. Check the model and try again.";
 	return errorMessage(err);

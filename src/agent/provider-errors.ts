@@ -307,11 +307,11 @@ export function quotaReturnTime(err: unknown, now: number): string | null {
 
 export function providerFailureMessage(
 	err: unknown,
-	retry: "send" | "compact" = "send",
+	retry: "send" | "compact" | "try" = "send",
 	now = Date.now(),
 ): string | null {
 	const collected = collectAll(err);
-	const again = retry === "compact" ? "compact again" : "send again";
+	const again = `${retry} again`;
 	if (contentFilterDetected(collected)) return CONTENT_FILTER_FAILURE_MESSAGE;
 	const text = collected.texts.join("\n").toLowerCase();
 	if (collected.quotaWall || quotaByPhrases(text)) {

@@ -1217,7 +1217,7 @@ export async function handleConversationsRoute(
 		} catch (err) {
 			log.error("app suggest-title failed", err, { conversation: convId.id });
 			return Response.json(
-				{ error: providerFailureMessage(err) ?? "The model could not write a title. Check the model and try again." },
+				{ error: providerFailureMessage(err, "try") ?? "The model could not write a title. Check the model and try again." },
 				{ status: 502, headers: NO_STORE },
 			);
 		}

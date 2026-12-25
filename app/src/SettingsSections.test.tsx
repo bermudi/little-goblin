@@ -1005,3 +1005,88 @@ describe("Capabilities + memory", () => {
 		expect(savedBodies.at(-1)?.memory).toBe("");
 	});
 });
+
+describe("section controls", () => {
+	const switchNamed = (label: string) => container.querySelector<HTMLElement>(`[aria-label="${label}"]`);
+	const rowsOf = (label: string) => [...container.querySelectorAll(label)];
+	const pickService = async (select: HTMLSelectElement, value: string) => {
+		await act(async () => {
+			select.value = value;
+			select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await settle();
+	};
+
+	test("a web service in use is not offered again, one that needs no key says so, and switching search off keeps the chain", async () => {
+		settings = parseConfig({ ...BASE, search: [{ kind: "jina" }, { kind: "brave" }] });
+		await mountSettings();
+		await openSection("Web");
+		const search = container.querySelector<HTMLSelectElement>('select[aria-label="add a service"]')!;
+		const offered = [...search.querySelectorAll("option")].map((option) => option.value);
+		expect(offered).not.toContain("jina");
+		expect(offered).not.toContain("brave");
+		expect(container.textContent).toContain("No key needed");
+		await click(switchNamed("web search"));
+		await click(switchNamed("web search"));
+		await pickService(container.querySelector<HTMLSelectElement>('select[aria-label="add a service"]')!, "ddg");
+		await waitFor(() => Array.isArray(savedBodies.at(-1)?.search), "search save");
+		await waitFor(() => (savedBodies.at(-1)?.search as unknown[]).length === 3, "the restored chain");
+		expect(savedBodies.at(-1)?.search).toEqual([{ kind: "jina" }, { kind: "brave", auth: "brave" }, { kind: "ddg" }]);
+	});
+
+	test("removing or editing one coding agent leaves the others", async () => {
+		settings = parseConfig({
+			...BASE,
+			delegation: { harnesses: { first: { kind: "pi" }, second: { kind: "pi" }, third: { kind: "pi" } } },
+		});
+		await mountSettings();
+		await openSection("Delegation");
+		await click(switchNamed("ask first for second"));
+		await click(switchNamed("remove third"));
+		await waitFor(() => Object.keys((savedBodies.at(-1)?.delegation as { harnesses?: object })?.harnesses ?? {}).length === 2, "save");
+		expect(savedBodies.at(-1)?.delegation).toEqual({
+			harnesses: { first: { kind: "pi" }, second: { kind: "pi", askFirst: true } },
+		});
+	});
+
+	test("removing an operator or an allowed user removes that one, and a guest lane that needs setup cannot be switched", async () => {
+		settings = parseConfig({ ...BASE, operators: [111, 222, 333], allowedUsers: [444, 555, 666] });
+		caps = CAPS({ guest: { state: "needs-setup", hint: "Set up the sandbox first." } });
+		await mountSettings();
+		await openSection("Access");
+		expect((switchNamed("answer allowed users") as HTMLButtonElement).disabled).toBe(true);
+		expect(container.textContent).toContain("Set up the sandbox first.");
+		await click(container.querySelector('[aria-label="remove 222"]'));
+		await click(container.querySelector('[aria-label="remove 555"]'));
+		await waitFor(() => (savedBodies.at(-1)?.allowedUsers as number[] | undefined)?.length === 2, "save");
+		expect(savedBodies.at(-1)?.operators).toEqual([111, 333]);
+		expect(savedBodies.at(-1)?.allowedUsers).toEqual([444, 666]);
+	});
+
+	test("Telegram's reply settings show only when they can apply", async () => {
+		await mountSettings();
+		await openSection("Telegram");
+		if (switchNamed("rich replies")?.getAttribute("aria-checked") === "false") await click(switchNamed("rich replies"));
+		expect(switchNamed("show reasoning")).not.toBeNull();
+		await click(switchNamed("rich replies"));
+		expect(switchNamed("show reasoning")).toBeNull();
+		await click(switchNamed("telegram channel"));
+		expect(switchNamed("rich replies")).toBeNull();
+		expect(rowsOf("input").length).toBe(0);
+	});
+
+	test("System says how the app is protected and offers the share choice only inside the Android app", async () => {
+		await mountSettings();
+		await openSection("System");
+		expect(container.textContent).toContain("Trust mode — tailnet only");
+		expect(switchNamed("Always share to Little Goblin")).toBeNull();
+		await act(async () => root?.unmount());
+		Reflect.set(win, "Capacitor", { Plugins: { GoblinShare: {} } });
+		globals.set("localStorage", Object.getOwnPropertyDescriptor(globalThis, "localStorage"));
+		Reflect.set(globalThis, "localStorage", win.localStorage);
+		await mountSettings();
+		await openSection("System");
+		await click(switchNamed("Always share to Little Goblin"));
+		expect(win.localStorage.getItem("goblin.share.always-rolling")).toBe("true");
+	});
+});

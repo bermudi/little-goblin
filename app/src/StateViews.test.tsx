@@ -430,7 +430,10 @@ test("a voice note is called audio and plays as audio, whatever its container", 
 	expect([...container.querySelectorAll(".dt-row .pill")].map((pill) => pill.textContent)).toEqual(["audio", "audio"]);
 	for (const name of ["voice-note.webm", "voice-note.m4a"]) {
 		const card = await openRow(name);
-		expect(card.querySelector("audio"), name).not.toBeNull();
+		const audioCard = card.querySelector(".audio-card");
+		expect(audioCard, name).not.toBeNull();
+		expect(audioCard?.querySelector("button")?.getAttribute("aria-label"), name).toBe("Play voice-note");
+		expect([...audioCard!.querySelectorAll("button")].map((b) => b.textContent), name).toContain("Download");
 		expect(card.querySelector("video"), name).toBeNull();
 		await back();
 	}

@@ -284,7 +284,7 @@ export class Runtime {
 			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
 		}
 		if (conv === null) return expire("the chat changed");
-		const noVoice = async (_audio: Uint8Array, _toolCallId: string): Promise<void> => {};
+		const noVoice = async (_audio: Uint8Array, _toolCallId: string): Promise<string | undefined> => undefined;
 		const recording = (): (() => void) => () => {};
 		const noFile = async (_file: OutgoingFile, _toolCallId: string): Promise<void> => {};
 		let tool: Tools[string];
@@ -775,7 +775,7 @@ export class Runtime {
 					typeof candidate.forkSummarize === "function",
 				);
 				if (claudeStep !== null && engine !== undefined) {
-					const noVoice = async (_audio: Uint8Array): Promise<void> => {};
+					const noVoice = async (_audio: Uint8Array): Promise<string | undefined> => undefined;
 					const recording = (): (() => void) => () => {};
 					const noFile = async (_file: OutgoingFile): Promise<void> => {};
 					const availableTools = this.getMount().makeTools(

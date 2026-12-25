@@ -8,7 +8,7 @@ import { hasInlineParts, proseOf } from "../../../src/inline-parts.ts";
 import { Markdown } from "../markdown.tsx";
 import { ts } from "../opsShared.tsx";
 import { Age } from "./messageAge.tsx";
-import { SpeechPlayer, useSpeech } from "../speech.tsx";
+import { playTrack, speechTrackLoad, stopPlayer, usePlayerStatus } from "../player.tsx";
 import { useCopy } from "../useCopy.ts";
 import type {
 	AppCompactionMark,
@@ -314,8 +314,9 @@ export function ActionBar({
 }) {
 	const text = messageText(message);
 	const { copied, failed, copy } = useCopy();
-	const speech = useSpeech(token);
-	const open = speech.phase !== "closed";
+	const readKey = `read:${message.id}`;
+	const status = usePlayerStatus(readKey);
+	const reading = status === "playing" || status === "paused";
 	return (
 		<>
 			<div className="msg-actions">
@@ -330,11 +331,19 @@ export function ActionBar({
 				{text !== "" && (
 					<button
 						type="button"
-						onClick={() => (open ? speech.stop() : void speech.start(text))}
-						aria-label={speech.phase === "open" ? "Stop reading aloud" : "Read aloud"}
-						disabled={speech.phase === "loading"}
+						onClick={() => {
+							if (reading) stopPlayer();
+							else if (status === "idle")
+								void playTrack({
+									key: readKey,
+									title: "Reply read aloud",
+									load: speechTrackLoad(token, text),
+								});
+						}}
+						aria-label={reading ? "Stop reading aloud" : "Read aloud"}
+						disabled={status === "loading"}
 					>
-						{speech.phase === "open" ? "■ Stop" : speech.phase === "loading" ? "Loading…" : "▶ Read"}
+						{reading ? "■ Stop" : status === "loading" ? "Loading…" : "▶ Read"}
 					</button>
 				)}
 				{rateable && (
@@ -361,7 +370,6 @@ export function ActionBar({
 						</button>
 					</>
 				)}
-				{speech.err !== null && <span className="msg-err">{speech.err}</span>}
 				{ratingError !== null && <span className="msg-err">{ratingError}</span>}
 				{onRetry !== null && !busy && (
 					<button type="button" onClick={onRetry} aria-label="Retry">
@@ -380,19 +388,6 @@ export function ActionBar({
 				)}
 				{branchError !== null && <span className="msg-err">{branchError}</span>}
 			</div>
-			{speech.phase === "open" && (
-				<SpeechPlayer
-					playing={speech.playing}
-					rate={speech.rate}
-					position={speech.position}
-					duration={speech.duration}
-					onToggle={speech.toggle}
-					onSeekBy={speech.seekBy}
-					onSeekTo={speech.seekTo}
-					onRate={speech.cycleRate}
-					onStop={speech.stop}
-				/>
-			)}
 		</>
 	);
 }

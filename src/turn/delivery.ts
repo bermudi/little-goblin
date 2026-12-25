@@ -2,7 +2,7 @@ import type { OutgoingFile } from "../agent/tools/send.ts";
 import type { TurnSink } from "./sink.ts";
 
 export interface SinkDelivery {
-	deliverVoice?: ((audio: Uint8Array, toolCallId: string) => Promise<void>) | undefined;
+	deliverVoice?: ((audio: Uint8Array, toolCallId: string, title: string) => Promise<string | undefined>) | undefined;
 	deliverFile?: ((file: OutgoingFile, toolCallId: string) => Promise<void>) | undefined;
 	recording?: (() => () => void) | undefined;
 }
@@ -15,10 +15,11 @@ export function sinkDelivery(sink: TurnSink, assertAuthority: () => void): SinkD
 		deliverVoice:
 			onVoiceNote === undefined
 				? undefined
-				: async (audio, toolCallId) => {
+				: async (audio, toolCallId, title) => {
 						assertAuthority();
-						await onVoiceNote(audio, toolCallId);
+						const path = await onVoiceNote(audio, toolCallId, title);
 						assertAuthority();
+						return path;
 					},
 		deliverFile:
 			onFile === undefined

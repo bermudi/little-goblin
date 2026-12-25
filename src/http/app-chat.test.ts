@@ -1192,7 +1192,7 @@ describe("app chat", () => {
 					.filter((p) => p.type === "data-attachment")
 					.map((p) => (p as { data: { path: string; mediaType: string; filename: string } }).data),
 			);
-			expect(refs.map((r) => r.filename).sort()).toEqual(["note.txt", "voice-note.ogg"]);
+			expect(refs.map((r) => r.filename).sort()).toEqual(["Voice note.ogg", "note.txt"]);
 
 			const fileRef = refs.find((r) => r.filename === "note.txt")!;
 			const fileGet = await call(
@@ -1200,7 +1200,7 @@ describe("app chat", () => {
 			);
 			expect(fileGet.status).toBe(200);
 			expect(await fileGet.text()).toBe("file-bytes");
-			const voiceRef = refs.find((r) => r.filename === "voice-note.ogg")!;
+			const voiceRef = refs.find((r) => r.filename === "Voice note.ogg")!;
 			const voiceGet = await call(
 				`/api/app/attachments/${encodeURIComponent(basename(voiceRef.path))}`,
 			);
@@ -2693,7 +2693,7 @@ describe("app chat keeps what it was given", () => {
 		try {
 			const res = await call("/api/app/tts", json({ text: "a".repeat(40_001) }));
 			expect(res.status).toBe(422);
-			expect(await res.json()).toEqual({ error: "This reply is too long to read aloud." });
+			expect(await res.json()).toEqual({ error: "This text is too long to read aloud." });
 		} finally {
 			http.stop();
 		}

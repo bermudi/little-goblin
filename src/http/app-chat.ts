@@ -237,7 +237,7 @@ const chatBody = z
 		}
 	});
 
-const ttsBody = z.object({ text: z.string().min(1).max(40_000, forPerson("This reply is too long to read aloud.")) });
+const ttsBody = z.object({ text: z.string().min(1).max(40_000, forPerson("This text is too long to read aloud.")) });
 
 function restarting(): Response {
 	return Response.json(

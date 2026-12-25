@@ -15,21 +15,30 @@ import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { beforeFirst } from "../../src/before-first.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
-import { fetchAttachment, fetchConversationFile } from "./api.ts";
+import { fetchAttachment as fetchAttachmentBlob, fetchConversationFile } from "./api.ts";
+import { AudioCard } from "./AudioCard.tsx";
+import { fetchAttachment } from "./chat/attachmentUrl.ts";
 import { isInlineImage } from "./chat/inlineImage.ts";
-import { downloadInApp } from "./download.ts";
+import { downloadBlob, downloadInApp } from "./download.ts";
 import { openPhoto } from "./photoViewer.tsx";
+import { PlayerBar, playTrack, speechTrackLoad, stopPlayer, trackTitle, usePlayerStatus } from "./player.tsx";
 import { Markdown } from "./markdown.tsx";
 import { bytes, takeFocus } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
 
-export type DocRef = { kind: "file"; path: string } | { kind: "artifact"; artifact: Artifact };
+export type DocAttachment = { path: string; name: string; mediaType: string };
+
+export type DocRef =
+	| { kind: "file"; path: string }
+	| { kind: "artifact"; artifact: Artifact }
+	| ({ kind: "attachment" } & DocAttachment);
 
 export interface DocViewer {
 	openFile(path: string): void;
 	openArtifact(artifact: Artifact): void;
+	openAttachment(attachment: DocAttachment): void;
 }
 
 const DocViewerContext = createContext<DocViewer | null>(null);
@@ -97,6 +106,7 @@ export function DocViewerProvider({
 		() => ({
 			openFile: (path) => setStack([{ kind: "file", path }]),
 			openArtifact: (artifact) => setStack([{ kind: "artifact", artifact }]),
+			openAttachment: (attachment) => setStack([{ kind: "attachment", ...attachment }]),
 		}),
 		[],
 	);
@@ -104,7 +114,9 @@ export function DocViewerProvider({
 		() => (ref: DocRef) =>
 			ref.kind === "file"
 				? fetchConversationFile(token, conversationId, ref.path)
-				: fetchAttachment(token, basenameOf(ref.artifact.path)),
+				: ref.kind === "attachment"
+					? fetchAttachment(token, ref.path)
+					: fetchAttachmentBlob(token, basenameOf(ref.artifact.path)),
 		[token, conversationId],
 	);
 	const top = stack.at(-1);
@@ -115,6 +127,7 @@ export function DocViewerProvider({
 				<DocModal
 					stack={stack}
 					top={top}
+					token={token}
 					fetchDoc={fetchDoc}
 					onClose={() => setStack([])}
 					onBack={() => setStack((s) => s.slice(0, -1))}
@@ -150,7 +163,8 @@ function dirnameOf(path: string): string {
 // stay literal (no baseOf, no onFileLink).
 function baseOf(ref: DocRef): string | null {
 	if (ref.kind === "file") return dirnameOf(ref.path);
-	if (ref.artifact.source.target === "workspace") return dirnameOf(ref.artifact.source.path);
+	if (ref.kind === "artifact" && ref.artifact.source.target === "workspace")
+		return dirnameOf(ref.artifact.source.path);
 	return null;
 }
 
@@ -245,14 +259,28 @@ function renderKind(mediaType: string, name: string): DocRender {
 	return "download";
 }
 
+export function opensInReader(mediaType: string, name: string): boolean {
+	const kind = renderKind(mediaType, name);
+	return kind === "markdown" || kind === "html" || kind === "text" || kind === "video";
+}
+
 // Text decode is bounded — a 30 MiB log should download, not freeze the
 // tab. Markdown and html decode those same bytes and then parse them on
 // top, so the cap demotes every decoded kind, not just plain text.
 const TEXT_DECODE_MAX = 4 * 1024 * 1024;
 
+type DocReady = {
+	blob: Blob;
+	text: string | null;
+	tab: Blob | null;
+	render: DocRender;
+	name: string;
+};
+
 function DocModal({
 	stack,
 	top,
+	token,
 	fetchDoc,
 	onClose,
 	onBack,
@@ -260,22 +288,37 @@ function DocModal({
 }: {
 	stack: DocRef[];
 	fetchDoc: (ref: DocRef) => Promise<Response | Blob>;
+	token: string | null;
 	onClose: () => void;
 	onBack: () => void;
 	onNavigate: (path: string) => void;
 	top: DocRef;
 }) {
 	const title =
-		top.kind === "file" ? basenameOf(top.path) : (top.artifact.title ?? top.artifact.name);
+		top.kind === "file"
+			? basenameOf(top.path)
+			: top.kind === "artifact"
+				? (top.artifact.title ?? top.artifact.name)
+				: top.name;
 	const base = baseOf(top);
-	const [ready, setReady] = useState<{ text: string | null; tab: Blob | null } | null>(null);
+	const [ready, setReady] = useState<DocReady | null>(null);
 	// The decoded text of the doc on top, or null while loading and for
 	// kinds with no text to copy (media, pdf, download, the decode cap).
 	// Html copies its source, not the rendered page.
 	const text = ready?.text ?? null;
 	const tab = ready?.tab ?? null;
 	const [expanded, setExpanded] = useState(false);
-	const docKey = `${stack.length}:${top.kind}:${top.kind === "file" ? top.path : top.artifact.path}`;
+	const docPath = top.kind === "file" ? top.path : top.kind === "artifact" ? top.artifact.path : top.path;
+	const docKey = `${top.kind}:${docPath}`;
+	const listenKey = `doc:${docKey}`;
+	const listenStatus = usePlayerStatus(listenKey);
+	const listening = listenStatus === "playing" || listenStatus === "paused";
+	const listenable =
+		ready !== null &&
+		ready.text !== null &&
+		ready.text.trim() !== "" &&
+		(ready.render === "markdown" || (ready.render === "text" && extOf(ready.name) === "txt"));
+	const downloadable = ready !== null && ready.render !== "pdf" && ready.render !== "download";
 	const openTab = () => {
 		if (tab === null) return;
 		let url = tabUrls.get(tab);
@@ -294,6 +337,37 @@ function DocModal({
 					</button>
 				)}
 				<SheetTitle>{title}</SheetTitle>
+				{listenable && (
+					<button
+						type="button"
+						className="doc-listen"
+						aria-label={listening ? "Stop listening" : "Listen"}
+						disabled={listenStatus === "loading"}
+						onClick={() => {
+							if (listening) stopPlayer();
+							else if (listenStatus === "idle" && ready !== null && ready.text !== null)
+								void playTrack({
+									key: listenKey,
+									title,
+									load: speechTrackLoad(token, ready.text),
+								});
+						}}
+					>
+						{listenStatus === "loading" ? "Loading…" : listening ? "■ Stop" : "▶ Listen"}
+					</button>
+				)}
+				{downloadable && (
+					<button
+						type="button"
+						className="doc-save"
+						aria-label="Download"
+						onClick={() => {
+							if (ready !== null) downloadBlob(ready.name, ready.blob);
+						}}
+					>
+						Download
+					</button>
+				)}
 				<button
 					type="button"
 					className="doc-expand"
@@ -319,6 +393,7 @@ function DocModal({
 					×
 				</button>
 			</header>
+			<PlayerBar />
 			<div
 				className="doc-body"
 				key={docKey}
@@ -368,11 +443,14 @@ function DocBody({
 	title: string;
 	fetchDoc: (ref: DocRef) => Promise<Response | Blob>;
 	onFileLink: ((path: string) => void) | undefined;
-	onReady: (ready: { text: string | null; tab: Blob | null } | null) => void;
+	onReady: (ready: DocReady | null) => void;
 }) {
 	const [state, setState] = useState<BodyState>({ phase: "loading" });
-	const name = doc.kind === "file" ? basenameOf(doc.path) : doc.artifact.name;
-	const declaredType = doc.kind === "artifact" ? doc.artifact.mediaType : null;
+	const name =
+		doc.kind === "file" ? basenameOf(doc.path) : doc.kind === "artifact" ? doc.artifact.name : doc.name;
+	const storedName = doc.kind === "artifact" ? basenameOf(doc.artifact.path) : basenameOf(doc.path);
+	const declaredType =
+		doc.kind === "artifact" ? doc.artifact.mediaType : doc.kind === "attachment" ? doc.mediaType : null;
 
 	useEffect(() => {
 		let live = true;
@@ -397,7 +475,7 @@ function DocBody({
 				if (render === "markdown" || render === "html" || render === "text") {
 					text = await blob.text();
 					if (!live) return;
-				} else if (render !== "download" && render !== "pdf") {
+				} else if (render !== "download" && render !== "pdf" && render !== "audio") {
 					// Pdf needs no URL — it renders as a download, with the
 					// blob handed to the link component unmolested.
 					url = URL.createObjectURL(blob);
@@ -411,7 +489,7 @@ function DocBody({
 					tab = new Blob([blob], { type: blobType.trim().toLowerCase() });
 				}
 				setState({ phase: "ready", blob, url, text, render });
-				onReady({ text, tab });
+				onReady({ blob, text, tab, render, name });
 			})
 			.catch((err: unknown) => {
 				if (!live) return;
@@ -457,7 +535,16 @@ function DocBody({
 				</button>
 			);
 		case "audio":
-			return <audio className="doc-media" controls src={url ?? undefined} />;
+			return (
+				<div className="doc-audio">
+					<AudioCard
+						trackKey={`file:${storedName}`}
+						title={trackTitle(name)}
+						blob={blob}
+						onDownload={() => downloadBlob(name, blob)}
+					/>
+				</div>
+			);
 		case "video":
 			return <video className="doc-media" controls src={url ?? undefined} />;
 		case "pdf":

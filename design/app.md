@@ -134,6 +134,26 @@ zooms; its Download button is the same one as everywhere else. A modified
 click on a chat photo still opens a browser tab. The Android app hides the
 reader's new-tab button for images, because a new tab there replaces the app.
 
+**One player for sound (ruling 2026-12-25).** Sent sound files, recordings and
+the reader's Listen button share one player. It opens as a
+[player bar](../GLOSSARY.md) under the header and keeps playing while the
+operator scrolls, changes chat or opens another page. It has play/pause, seek,
+back and forward 10 s, speed and close.
+The bar sits in the page flow under the header so it never covers the composer
+or the keyboard. Each sent sound file is a small card (title, length when
+known, play/pause and Download) instead of a browser audio element; a recording
+carries the title the `speak` tool gave it. An in-message player was rejected:
+it scrolled away and stopped when the chat changed.
+
+**Text files open in the reader (ruling 2026-12-25).** A tap on a sent text,
+markdown, HTML or video file opens the document reader instead of downloading
+it; PDFs, archives, SVG and files with no reader open still download. The
+reader header offers Download for every loaded document that does not already
+show its own download link, and Listen for markdown and `.txt` documents with
+text. Listen reads the text aloud in the same player bar, which also sits under
+the reader's header because the modal makes the page behind it inert; closing
+the reader leaves playback running.
+
 **Take a photo (ruling 2026-12-24).** In the Android app the add menu has
 "Take a photo" next to "Attach a file"; the wide layout and the message
 editor have the same action. It is a plain `capture` file input, so the

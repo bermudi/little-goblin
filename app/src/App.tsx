@@ -31,6 +31,7 @@ import { ActivityView } from "./ActivityView.tsx";
 import { startAndroidBack } from "./androidBack.ts";
 import { NoticeRegion } from "./notice.tsx";
 import { PhotoViewer, dismissPhoto, photoTookPop } from "./photoViewer.tsx";
+import { PlayerBar, stopPlayer } from "./player.tsx";
 import { startOpenLinks } from "./openLink.ts";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
@@ -270,6 +271,7 @@ function MainChatHistory({ onPrevious, onLatest }: {
 }
 
 function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: () => void }) {
+	useEffect(() => () => stopPlayer(), []);
 	const pendingShare = usePendingShare();
 	const phone = usePhoneWidth();
 	const [columnCramped, setColumnCramped] = useState(false);
@@ -1663,6 +1665,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					)}
 					</div>
 				</header>
+				<PlayerBar />
 				{/* Mobile (M): the chats surface is a screen. Desktop never sees
 					it — the rail is the list there; CSS shows this on phone
 					widths only, hiding the header and the empty-state composer

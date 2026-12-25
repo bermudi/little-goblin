@@ -54,8 +54,13 @@ export function composeTurnSinks(...sinks: TurnSink[]): TurnSink {
 				}
 			: { ...core, delivery };
 	if (sinks.some((s) => s.onVoiceNote !== undefined)) {
-		sink.onVoiceNote = async (audio, toolCallId) => {
-			for (const s of sinks) await s.onVoiceNote?.(audio, toolCallId);
+		sink.onVoiceNote = async (audio, toolCallId, title) => {
+			let first: string | undefined;
+			for (const s of sinks) {
+				const path = await s.onVoiceNote?.(audio, toolCallId, title);
+				if (first === undefined && path !== undefined) first = path;
+			}
+			return first;
 		};
 	}
 	if (sinks.some((s) => s.onFile !== undefined)) {
@@ -182,11 +187,13 @@ export function appMediaSink(
 		onTextDelta() {},
 		onReasoningDelta() {},
 		onToolCall() {},
-		async onVoiceNote(audio, toolCallId) {
+		async onVoiceNote(audio, toolCallId, title) {
 			checkAuthority();
+			const base = title === undefined || title.trim() === "" ? "Voice note" : title;
+			const filename = `${base.replace(/[/\\\p{Cc}]/gu, " ")}.ogg`;
 			const saved = await persistAttachment(
 				`voice-${randomUUID()}`,
-				"voice-note.ogg",
+				filename,
 				"app voice",
 				async (temp) => {
 					await writeFile(temp, audio);
@@ -198,7 +205,7 @@ export function appMediaSink(
 				{
 					path: saved.path,
 					mediaType: "audio/ogg",
-					filename: "voice-note.ogg",
+					filename,
 					size: saved.size,
 					...(saved.sha256 !== undefined ? { sha256: saved.sha256 } : {}),
 				},
@@ -206,6 +213,7 @@ export function appMediaSink(
 				saved.path,
 				toolCallId,
 			);
+			return saved.path;
 		},
 		async onFile(file, toolCallId) {
 			checkAuthority();

@@ -23,9 +23,11 @@ import {
 	listAttachments,
 	listSkills,
 } from "./api.ts";
+import { AudioCard } from "./AudioCard.tsx";
 import { DiffView } from "./DiffView.tsx";
-import { downloadInApp } from "./download.ts";
+import { downloadBlob, downloadInApp } from "./download.ts";
 import { openPhoto } from "./photoViewer.tsx";
+import { shownName, trackTitle } from "./player.tsx";
 import { bytes, describe, KV, LoadFailed, ts, useLoad, useReturnTo } from "./opsShared.tsx";
 
 function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
@@ -62,13 +64,11 @@ const KIND_LABEL: Record<FileKind, string> = {
 	other: "file",
 };
 
-const shownName = (stored: string) =>
-	stored.replace(/^(app|file|voice|artifact|img)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-/, "");
-
 // The detail view for one attachment. Media previews fetch when the view
 // opens (opening is the click); anything else waits for "fetch file".
 function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token: string | null }) {
 	const [url, setUrl] = useState<string | null>(null);
+	const [blob, setBlob] = useState<Blob | null>(null);
 	const [err, setErr] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	// The blob URL is owned by refs, not by render state: a response
@@ -97,6 +97,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				urlRef.current = u;
 				blobRef.current = b;
 				setBusy(false);
+				setBlob(b);
 				setUrl(u);
 			},
 			(e: unknown) => {
@@ -153,7 +154,14 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 					<img className="attach-preview" src={url} alt={shownName(file.name)} />
 				</button>
 			)}
-			{url !== null && kind === "audio" && <audio className="attach-preview" src={url} controls />}
+			{url !== null && kind === "audio" && blob !== null && (
+				<AudioCard
+					trackKey={`file:${file.name}`}
+					title={trackTitle(file.name)}
+					blob={blob}
+					onDownload={() => downloadBlob(shownName(file.name), blob)}
+				/>
+			)}
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}
 			{url !== null && (
 				<a

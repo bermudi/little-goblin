@@ -41,7 +41,7 @@ import { realpathSync } from "node:fs";
 
 export interface VoiceToolDeps {
 	synthesize(text: string, voice?: string): Promise<Uint8Array[]>;
-	deliver(audio: Uint8Array, toolCallId: string): Promise<void>;
+	deliver(audio: Uint8Array, toolCallId: string, title: string): Promise<string | undefined>;
 	recording?(): () => void;
 	voices?: readonly string[];
 }

@@ -411,12 +411,15 @@ describe("a failed question or key request", () => {
 });
 
 describe("a voice note in the chat", () => {
-	test("the player takes a full line when the bubble is narrow, so its time and seek bar stay", () => {
+	test("the card wraps inside a narrow bubble and its title ellipsizes", () => {
 		const pill = /(?:^|\n)\.attachment\.audio \{([^}]*)\}/.exec(css)?.[1] ?? "";
-		const player = /(?:^|\n)\.attachment\.audio audio \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		const card = /(?:^|\n)\.audio-card \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		const title = /(?:^|\n)\.audio-card-title \{([^}]*)\}/.exec(css)?.[1] ?? "";
 		expect(pill).toMatch(/flex-wrap:\s*wrap/);
-		expect(player).toMatch(/max-width:\s*100%/);
-		expect(player).not.toMatch(/vw/);
+		expect(card).toMatch(/max-width:\s*100%/);
+		expect(card).not.toMatch(/vw/);
+		expect(title).toMatch(/text-overflow:\s*ellipsis/);
+		expect(title).toMatch(/white-space:\s*nowrap/);
 	});
 });
 

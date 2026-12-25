@@ -148,6 +148,18 @@ position ⇄ (element, offset), which is what makes the player's seek bar and
 stream tails, and audio the operator already heard is not a failed read
 (the old per-chunk sequencer printed "playback failed" over a working
 playback, 2026-10-19); an error before any sound names its MediaError code.
+A single part whose metadata loads with no finite duration still plays, with
+no seek bar and its position only; a multi-part read with an unknown-length
+part still fails. Metadata preload is bounded by a 10 s timeout so a wedged
+decoder cannot hang a start. A refused `play()` (autoplay policy, interrupted
+resume) leaves the player open at its position with the error shown, and the
+play button retries under a fresh gesture; `AbortError` is a pause/load race,
+not a failure. MediaError code 4 (source not supported) says the file is
+damaged or in a format the browser can't play; any other code shows its number. The chosen speed is a
+preference in localStorage, best-effort: storage being unavailable only costs
+remembering it. The player is one app-wide [player bar](../GLOSSARY.md) under
+the header (`app/src/player.tsx`) and also plays sent sound files and the
+reader's Listen; two simultaneous players would mix.
 
 ## Non-goals
 

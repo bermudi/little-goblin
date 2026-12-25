@@ -708,3 +708,24 @@ test("a bot that came from a proposal cannot be moved back", () => {
 		store.close();
 	}
 });
+
+test("a bot setting that is refused says which one and why in plain words", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		const chat = store.resolve(appAddress("words-desk"), "/workshop");
+		const converted = await call(`/api/app/conversations/${appIdOf(chat.id)}/convert-to-bot`, {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name: "Desk" }),
+		});
+		const bot = (await converted.json()) as AppBot;
+		const said = async (patch: unknown) => {
+			const res = await call(`/api/app/bots/${bot.id}`, { method: "PATCH", headers: jsonHeaders, body: JSON.stringify(patch) });
+			expect(res.status).toBe(422);
+			return ((await res.json()) as { error: string }).error;
+		};
+		expect(await said({ name: "n".repeat(201) })).toBe("A bot name can be at most 200 characters.");
+		expect(await said({ name: "   " })).toBe("A bot needs a name.");
+		expect(await said({ instructions: "i".repeat(20_001) })).toBe("Instructions can be at most 20,000 characters.");
+	} finally {
+		http.stop();
+	}
+});

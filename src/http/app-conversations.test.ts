@@ -1992,7 +1992,9 @@ describe("app conversations", () => {
 			};
 			expect(tgOnly.hits).toEqual([]);
 			expect((await call("/api/app/search?q=")).status).toBe(200);
-			expect((await call(`/api/app/search?q=${"x".repeat(257)}`)).status).toBe(400);
+			const long = await call(`/api/app/search?q=${"x".repeat(257)}`);
+			expect(long.status).toBe(400);
+			expect(await long.json()).toEqual({ error: "Search is too long" });
 		} finally {
 			http.stop();
 		}

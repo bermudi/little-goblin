@@ -280,6 +280,21 @@ describe("state viewer routes", () => {
 		expect((await preview("https://example.com/o/r"))?.status).toBe(422);
 	});
 
+	test("a search that is too long says so in the log and memory views", async () => {
+		const log = await (await getWithQuery("log", `q=${"x".repeat(301)}`)).json();
+		expect(log).toEqual({ error: "Search is too long" });
+		for (const tail of ["memory/saves", "memory/documents"]) {
+			const base = deps();
+			const d = {
+				...base,
+				configRef: { current: { ...base.configRef.current, memory: {} as never } },
+				memory: { client: {} as never } as never,
+			};
+			const res = await handleOperatorRoute(d, ACTOR, new Request(`http://x/${tail}`), tail, new URL(`http://x/${tail}?q=${"x".repeat(257)}`));
+			expect(await res?.json()).toEqual({ error: "Search is too long" });
+		}
+	});
+
 	test("a skill link that is not an https address says so in plain words", async () => {
 		const d = deps();
 		d.skillFetch = { gate: {} as never };

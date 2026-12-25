@@ -865,7 +865,8 @@ describe("MessageBox", () => {
 	});
 
 	test("a long quote is shortened on its chip and an uploading file says so", async () => {
-		globalThis.fetch = (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
+		const upload = Promise.withResolvers<Response>();
+		globalThis.fetch = (() => upload.promise) as unknown as typeof fetch;
 		const box = await mount();
 		const long = "one two three four five six seven eight nine ten eleven";
 		await act(async () => {
@@ -877,6 +878,7 @@ describe("MessageBox", () => {
 		const chips = [...container.querySelectorAll(".goblin-chip")];
 		expect(chips[0]?.querySelector(".goblin-chip-name")?.textContent).toBe(`${long.slice(0, 40)}…`);
 		expect(chips[1]?.getAttribute("aria-label")).toBe("File slow.txt, uploading");
+		await act(async () => upload.reject(new Error("the test is over")));
 	});
 
 	test("pasted rich text with a chip keeps its lines, drops trailing ones and keeps a damaged chip's words", async () => {

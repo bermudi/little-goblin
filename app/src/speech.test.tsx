@@ -481,6 +481,104 @@ describe("speech player", () => {
 		expect(container.querySelector(".msg-err")).toBeNull();
 	});
 
+	test("leaving the message while the read is loading plays nothing and keeps no audio", async () => {
+		const revoked: string[] = [];
+		const revoke = URL.revokeObjectURL;
+		URL.revokeObjectURL = (url) => { revoked.push(url); };
+		try {
+			for (const stage of ["fetching", "probing"]) {
+				FakeAudio.made = [];
+				revoked.length = 0;
+				const gate = Promise.withResolvers<Response>();
+				installGlobal("fetch", () => gate.promise);
+				await mount(<Probe text="hello" />);
+				await clickRead();
+				const serve = () => act(async () => {
+					gate.resolve(new Response(JSON.stringify({ chunks: [btoa("ogg")], mediaType: "audio/ogg" })));
+					await flush();
+				});
+				if (stage === "probing") await serve();
+				await act(async () => root?.unmount());
+				root = null;
+				if (stage === "fetching") await serve();
+				await act(async () => {
+					for (const audio of FakeAudio.made) audio.metadata(3);
+					await flush();
+				});
+				expect(FakeAudio.made.map((a) => a.plays)).toEqual(stage === "probing" ? [0] : []);
+				expect(revoked).toEqual(FakeAudio.made.map((a) => a.url));
+			}
+		} finally {
+			URL.revokeObjectURL = revoke;
+		}
+	});
+
+	test("leaving the message stops the audio and frees it", async () => {
+		const revoked: string[] = [];
+		const revoke = URL.revokeObjectURL;
+		URL.revokeObjectURL = (url) => { revoked.push(url); };
+		try {
+			await openPlayer();
+			await act(async () => root?.unmount());
+			root = null;
+			expect(FakeAudio.made.map((a) => a.paused)).toEqual([true, true]);
+			expect(revoked).toEqual(FakeAudio.made.map((a) => a.url));
+		} finally {
+			URL.revokeObjectURL = revoke;
+		}
+	});
+
+	test("a refused speech request says why and offers the read again", async () => {
+		installGlobal("fetch", () => Promise.resolve(new Response(JSON.stringify({ error: "voice is off" }), { status: 409 })));
+		await mount(<Probe text="hello" />);
+		await clickRead();
+		expect(container.querySelector(".msg-err")?.textContent).toContain("voice is off");
+		expect(readButtons()[0]?.textContent).toBe("▶ Read");
+		expect(readButtons()[0]?.disabled).toBe(false);
+	});
+
+	test("seeking moves from the spot that was heard, and a paused read stays paused", async () => {
+		stubFetch(1);
+		await mount(<Probe text="hello" />);
+		await clickRead();
+		await act(async () => {
+			FakeAudio.made[0]?.metadata(100);
+			await flush();
+		});
+		const audio = FakeAudio.made[0]!;
+		await act(async () => {
+			audio.currentTime = 30;
+			audio.ontimeupdate?.();
+		});
+		expect(container.querySelector(".speech-time")?.textContent).toBe("0:30 / 1:40");
+		await clickAria("Pause");
+		await clickAria("Forward 10 seconds");
+		expect(audio.currentTime).toBe(40);
+		await act(async () => {
+			const bar = container.querySelector<HTMLInputElement>(".speech-bar")!;
+			bar.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(bar, "70");
+			bar.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			bar.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true }) as unknown as Event);
+			await flush();
+		});
+		expect(audio.currentTime).toBe(70);
+		expect(audio.paused).toBe(true);
+		expect(audio.plays).toBe(1);
+	});
+
+	test("a stored speed that is not offered is ignored", async () => {
+		win.localStorage.setItem("goblin.speech.rate", "9");
+		await openPlayer();
+		expect(container.querySelector('button[aria-label="Playback speed"]')?.textContent).toBe("1×");
+		await clickAria("Playback speed");
+		await act(async () => {
+			FakeAudio.made[0]?.end();
+			await flush();
+		});
+		expect(FakeAudio.made[1]?.playbackRate).toBe(1.25);
+	});
+
 	test("the message action bar's read button names the action it performs", async () => {
 		// The real ActionBar, not the Probe above: a static "Read aloud"
 		// label would announce the opposite action while audio plays.

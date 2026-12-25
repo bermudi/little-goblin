@@ -608,3 +608,106 @@ test("a new draft under the name just installed can be decided at once", async (
 	expect(card.textContent).toContain("second draft");
 	expect((button(card, "Install update") as HTMLButtonElement).disabled).toBe(false);
 });
+
+function wrapFetch(over: (path: string, url: URL) => Response | Promise<Response> | undefined) {
+	const base = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			return (await over(url.pathname, url)) ?? base(input, init);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+}
+
+test("an earlier file that fails late does not put its error over the one now shown", async () => {
+	const skills = join(home, "skills");
+	writeSkill(skills, "weather", "d", "a body", ["b.md", "b body"]);
+	diskServer(skills, join(home, "p"));
+	let fail = (_: Response) => {};
+	wrapFetch((path, url) =>
+		path === "/api/app/skills/file" && url.searchParams.get("path") === "SKILL.md"
+			? new Promise<Response>((resolve) => {
+					fail = resolve;
+				})
+			: undefined,
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
+	await act(async () => button(container, "b.md")?.click());
+	await act(async () => fail(Response.json({ error: "gone" }, { status: 404 })));
+	expect(container.querySelector("pre")?.textContent).toBe("b body");
+	expect(container.querySelector(".error")).toBeNull();
+});
+
+test("while a decision is being made it cannot be made twice, and a failure gives the buttons back", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	mkdirSync(skills, { recursive: true });
+	writeSkill(proposed, "tide", "Read tide tables.", "tide body");
+	diskServer(skills, proposed);
+	const decides: ((r: Response) => void)[] = [];
+	wrapFetch((path) =>
+		path === "/api/app/skills/decide"
+			? new Promise<Response>((resolve) => {
+					decides.push(resolve);
+				})
+			: undefined,
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = () => container.querySelector(".skill-proposal")!;
+	await act(async () => button(card(), "Install")?.click());
+	expect(card().querySelector('[role="status"]')?.textContent).toBe("Working…");
+	await act(async () => button(card(), "Install")?.click());
+	await act(async () => button(card(), "Discard")?.click());
+	expect(decides).toHaveLength(1);
+	await act(async () => decides[0]!(Response.json({ error: "Disk is full." }, { status: 409 })));
+	expect(card().querySelector('[role="alert"]')?.textContent).toBe("Disk is full.");
+	expect(button(card(), "Install")?.disabled).toBe(false);
+	expect(button(card(), "Discard")?.disabled).toBe(false);
+});
+
+test("a proposal says when its diff is incomplete or a file is binary, and archived skills stay findable", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "d", "live body", ["icon.bin", "a\u0000b"]);
+	writeSkill(proposed, "weather", "d", "new body", ["icon.bin", "a\u0000c"]);
+	diskServer(skills, proposed);
+	wrapFetch((path) => {
+		if (path !== "/api/app/skills") return undefined;
+		const listed = listSkills(skills, proposed);
+		return Response.json({
+			...listed,
+			proposed: listed.proposed.map((p) => ({ ...p, truncated: true })),
+			archived: [{ skill: "old-tides", dir: "old-tides-1" }],
+		});
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.textContent).toContain("file list truncated — the diff is incomplete");
+	const binary = [...card.querySelectorAll(".skill-diff-file")].find((d) => d.textContent?.includes("icon.bin"));
+	expect(binary?.textContent).toContain("binary file — no line diff");
+	expect(container.textContent).toContain("Archived (1)");
+	expect(container.textContent).toContain("old-tides");
+});
+
+test("a list that can no longer be refreshed says so, over the list and over an open skill", async () => {
+	const skills = join(home, "skills");
+	writeSkill(skills, "weather", "d", "a body");
+	diskServer(skills, join(home, "p"));
+	let broken = false;
+	wrapFetch((path) => broken && path === "/api/app/skills" ? Response.json({ error: "disk gone" }, { status: 500 }) : undefined);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />, store)));
+	broken = true;
+	await act(async () => store.refresh("skills"));
+	expect(container.querySelector(".dtable")).not.toBeNull();
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Disk gone");
+	await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
+	expect(container.querySelector(".prog-title h2")?.textContent).toBe("weather");
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("Disk gone");
+});

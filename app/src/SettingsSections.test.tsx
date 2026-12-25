@@ -28,6 +28,7 @@ let caps: ReturnType<typeof CAPS>;
 let chatgptStatus: Record<string, unknown>;
 let statusFailure: Response | null;
 let restartHints: string[];
+let authNames: string[];
 const realFetch = globalThis.fetch;
 const globals = new Map<string, PropertyDescriptor | undefined>();
 
@@ -83,6 +84,7 @@ beforeEach(() => {
 	caps = CAPS();
 	statusFailure = null;
 	restartHints = [];
+	authNames = ["fixture"];
 	chatgptStatus = {
 		state: "signed-out",
 		source: null,
@@ -123,7 +125,7 @@ beforeEach(() => {
 						transcriptionDefaults,
 						ttsDefaults: ttsCloudDefaults,
 						authDefaults,
-						authNames: ["fixture"],
+						authNames,
 						authCommandNames: ["pass-managed"],
 						serviceNames: SERVICE_NAMES,
 						providerPresets: [
@@ -454,6 +456,114 @@ describe("Accounts & keys", () => {
 		// No secret-name inputs anywhere.
 		expect(container.querySelector('input[aria-label*="secret name"]')).toBeNull();
 		expect(container.textContent).not.toContain("auth.jsonl");
+	});
+
+	const byText = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label);
+	const cardOf = (name: string) =>
+		container.querySelector(`button[aria-label="edit ${name}"]`)?.closest(".chain-card") ?? null;
+	const startCustom = async () => {
+		await click(byText("+ Add model service"));
+		const select = container.querySelector<HTMLSelectElement>('select[aria-label="add a service"]')!;
+		await act(async () => {
+			select.value = "__custom";
+			select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		await settle();
+	};
+
+	test("Enter on a service's name renames it, and the card says what uses it", async () => {
+		await mountSettings();
+		await openSection("Accounts & keys");
+		expect(cardOf("main")?.textContent).toContain("Used by ");
+		await click(container.querySelector('button[aria-label="edit main"]'));
+		const name = container.querySelector<HTMLInputElement>('input[aria-label="service name"]')!;
+		await typeInto(name, "primary");
+		await act(async () => {
+			name.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }) as unknown as Event);
+		});
+		await waitFor(() => savedBodies.length > 0, "rename save");
+		expect(Object.keys(savedBodies.at(-1)?.providers ?? {})).toEqual(["primary"]);
+	});
+
+	test("a preset's name, key hint and default key record follow what the service really is", async () => {
+		settings = parseConfig({
+			...BASE,
+			providers: {
+				...BASE.providers,
+				zai: { kind: "responses", baseUrl: "https://elsewhere.test/v1", auth: "zai" },
+				claude: { kind: "claude-code" },
+				openrouter: { kind: "openrouter" },
+			},
+		});
+		authNames = ["fixture", authDefaults.claudeCode, authDefaults.openrouter];
+		await mountSettings();
+		await openSection("Accounts & keys");
+		expect(cardOf("zai")?.querySelector(".fav-name")?.textContent).toBe("zai");
+		expect(cardOf("claude")?.querySelector(".fav-name")?.textContent).toBe("Claude (subscription)");
+		expect(cardOf("claude")?.textContent).toContain("Key saved");
+		expect(cardOf("openrouter")?.textContent).toContain("Key saved");
+		expect(cardOf("claude")?.textContent).not.toContain("claude setup-token");
+		await click(byText("+ Add model service"));
+		const offered = [...container.querySelectorAll('select[aria-label="add a service"] option')].map((o) => o.textContent);
+		expect(offered).toEqual(["Add…", "Custom endpoint…"]);
+	});
+
+	test("a custom endpoint needs both a name and an address, is saved without stray spaces, and Cancel forgets a refusal", async () => {
+		await mountSettings();
+		await openSection("Accounts & keys");
+		await startCustom();
+		const name = () => container.querySelector('input[aria-label="service name"]')!;
+		const url = () => container.querySelector('input[aria-label="custom base url"]')!;
+		await typeInto(name(), "a/b");
+		expect((byText("Add service") as HTMLButtonElement).disabled).toBe(true);
+		await typeInto(url(), "https://custom.test/v1");
+		await click(byText("Add service"));
+		expect(container.textContent).toContain("Service names can't contain a slash.");
+		await click(byText("Cancel"));
+		await startCustom();
+		expect(container.textContent).not.toContain("Service names can't contain a slash.");
+		await typeInto(name(), "  spaced  ");
+		await typeInto(url(), "  ");
+		expect((byText("Add service") as HTMLButtonElement).disabled).toBe(true);
+		await typeInto(url(), "  https://custom.test/v1  ");
+		await click(byText("Add service"));
+		await waitFor(() => savedBodies.length > 0, "custom add save");
+		expect(savedBodies.at(-1)?.providers?.spaced).toEqual({
+			kind: "openai-compatible",
+			baseUrl: "https://custom.test/v1",
+			auth: "spaced",
+		});
+	});
+
+	test("services that need no key get no key row, and a memory key does", async () => {
+		settings = parseConfig({
+			...BASE,
+			search: [{ kind: "ddg" }],
+			transcription: { kind: "whistle", fallbacks: [] },
+			tts: { kind: "edge", voice: "en-US-AriaNeural" },
+			memory: { baseUrl: "http://127.0.0.1:8888", bankId: "b", auth: "hindsight" },
+		});
+		await mountSettings();
+		await openSection("Accounts & keys");
+		const rows = [...container.querySelectorAll(".card .frow .flabel")].map((label) => label.getAttribute("title"));
+		expect(rows).toEqual(["hindsight"]);
+	});
+
+	test("a key stored for a service is the one the service then uses", async () => {
+		settings = parseConfig({ ...BASE, providers: { ...BASE.providers, claude: { kind: "claude-code" } } });
+		const base = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+			String(input) === "/api/app/secrets"
+				? Promise.resolve(new Response(JSON.stringify({ name: "main-2" }), { headers: { "content-type": "application/json" } }))
+				: base(input, init)) as typeof fetch;
+		await mountSettings();
+		await openSection("Accounts & keys");
+		await click(byText("Add key"));
+		await typeInto(container.querySelector('input[type="password"]')!, "k3y");
+		await click(byText("Store"));
+		await waitFor(() => savedBodies.length > 0, "key save");
+		expect(savedBodies.at(-1)?.providers?.claude).toMatchObject({ auth: "main-2" });
+		expect(cardOf("claude")?.textContent).toContain("Key saved");
 	});
 });
 

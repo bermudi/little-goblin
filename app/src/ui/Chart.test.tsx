@@ -115,3 +115,10 @@ test("x labels moved in from an edge do not cover their neighbour", () => {
 		expect(label.left).toBeGreaterThanOrEqual(i === 0 ? 0 : (shown[i - 1]?.right ?? 0));
 	}
 });
+
+test("an x label near the edge is shortened, not dropped", () => {
+	const labels = Array.from({ length: 10 }, (_, i) => `${i} eighteen letters`);
+	const shown = drawn(chart("bar", labels, labels.map(() => 1)), "middle");
+	expect(shown.map((label) => label.text[0])).toEqual(["0", "3", "6", "9"]);
+	expect(shown.at(-1)?.text).toEndWith("…");
+});

@@ -145,15 +145,22 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 	const longest = Math.max(1, ...x.map((l) => l.length));
 	const labelPx = Math.max(44, longest * CHAR);
 	const labelEvery = Math.max(1, Math.ceil(x.length / Math.max(1, Math.floor(plotW / labelPx))));
-	const room = Math.floor(W / CHAR);
+	const cut = (label: string, width: number) => {
+		const room = Math.floor((width + 0.5) / CHAR);
+		return label.length > room ? `${label.slice(0, room - 1)}…` : label;
+	};
 	let taken = 0;
 	const xLabels = x.flatMap((label, i) => {
 		if (i % labelEvery !== 0) return [];
-		const text = label.length > room ? `${label.slice(0, room - 1)}…` : label;
-		const half = (text.length * CHAR) / 2;
-		const at = Math.max(half, Math.min(px(i), W - half));
-		if (at - half < taken) return [];
-		taken = at + half;
+		const whole = cut(label, W);
+		const half = (whole.length * CHAR) / 2;
+		const centre = Math.max(half, Math.min(px(i), W - half));
+		const from = Math.max(centre - half, taken);
+		const width = centre + half - from;
+		if (width + 0.5 < CHAR * Math.min(4, whole.length)) return [];
+		const text = cut(whole, width);
+		const at = from === centre - half ? centre : from + (text.length * CHAR) / 2;
+		taken = at + (text.length * CHAR) / 2;
 		return [{ i, text, at }];
 	});
 	const baseline = py(0);

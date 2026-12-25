@@ -242,8 +242,10 @@ describe("app push owner", () => {
 
 	test("a transient send failure stays retryable while a delivered endpoint stays deduped", async () => {
 		const calls: { endpoint: string; tag: unknown }[] = [];
+		const timers = manualTimers();
 		let fail = true;
 		const { store, push } = fixture({
+			setTimer: timers.setTimer,
 			send: (subscription, payload) => {
 				const body = JSON.parse(payload) as { tag?: unknown };
 				calls.push({ endpoint: subscription.endpoint, tag: body.tag });
@@ -263,7 +265,8 @@ describe("app push owner", () => {
 			{ anchorSeq: 1 },
 		);
 		fail = false;
-		await push.notifyDone(conv, done);
+		timers.fireNext();
+		await flush();
 		await push.notifyDone(conv, done);
 
 		expect(calls).toHaveLength(2);
@@ -686,7 +689,7 @@ describe("app push second try", () => {
 		expect(timers.pending).toHaveLength(0);
 	});
 
-	test("a second call with the same tag does not plan another second try", async () => {
+	test("a second call while a second try is planned sends nothing itself", async () => {
 		const timers = manualTimers();
 		let calls = 0;
 		const { store, push } = fixture({
@@ -701,14 +704,53 @@ describe("app push second try", () => {
 		const done: TurnDone = { kind: "completed" };
 		await push.notifyDone(conv, done);
 		await push.notifyDone(conv, done);
-		expect(calls).toBe(2);
+		expect(calls).toBe(1);
 		expect(timers.all).toHaveLength(1);
 		expect(timers.pending).toHaveLength(1);
 		timers.fireNext();
 		await flush();
-		expect(calls).toBe(3);
+		expect(calls).toBe(2);
 		expect(timers.all).toHaveLength(1);
 		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("a device registered after the failure is not rung by the second try", async () => {
+		const timers = manualTimers();
+		const calls: string[] = [];
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: (subscription) => {
+				calls.push(subscription.endpoint);
+				return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+			},
+		});
+		const conv = seedReply(store, "late-device-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		await push.register(second, null);
+		timers.fireNext();
+		await flush();
+		expect(calls).toEqual([SUBSCRIPTION.endpoint, SUBSCRIPTION.endpoint]);
+	});
+
+	test("a conversation deleted after the failure is not rung again", async () => {
+		const timers = manualTimers();
+		let calls = 0;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => {
+				calls++;
+				return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+			},
+		});
+		const conv = seedReply(store, "deleted-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		store.db.run("DELETE FROM events WHERE conversation_id = ?", [conv.id]);
+		store.db.run("DELETE FROM conversations WHERE id = ?", [conv.id]);
+		timers.fireNext();
+		await flush();
+		expect(calls).toBe(1);
 	});
 
 	test("VAPID unavailable is tried again once, then given up", async () => {

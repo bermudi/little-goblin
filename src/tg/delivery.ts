@@ -720,6 +720,7 @@ export function makeDeliverySink(
 		},
 		async onVoiceNote(audio) {
 			await voiceDelivery.onVoiceNote(audio);
+			return undefined;
 		},
 		async onFile(file) {
 			await sendFile(file);

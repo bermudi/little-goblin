@@ -6,7 +6,8 @@ import { Popover, PopoverContent } from "@ui-sdk/react/popover";
 import { getToolName, isToolUIPart } from 'ai';
 import type { DynamicToolUIPart, ReasoningUIPart, ToolUIPart, UIMessage } from 'ai';
 import { ApprovalCard } from "../Approvals.tsx";
-import { ArtifactCard } from "../docview.tsx";
+import { AudioCard } from "../AudioCard.tsx";
+import { ArtifactCard, opensInReader, useDocViewer } from "../docview.tsx";
 import { Markdown } from "../markdown.tsx";
 import { bytes } from "../opsShared.tsx";
 import { useFoldFollow } from "./useFoldFollow.ts";
@@ -29,8 +30,9 @@ import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { isInlineImage } from "./inlineImage.ts";
-import { downloadInApp } from "../download.ts";
+import { downloadBlob, downloadInApp } from "../download.ts";
 import { openPhoto } from "../photoViewer.tsx";
+import { trackTitle } from "../player.tsx";
 import { isObject } from "../../../src/narrow.ts";
 import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
@@ -241,7 +243,9 @@ function AttachmentRefChip({
   const isImage = isInlineImage(ref.mediaType);
   const isAudio = ref.mediaType.startsWith("audio/");
   const path = ref.path;
+  const viewer = useDocViewer();
   const [inlineUrl, setInlineUrl] = useState<string | null>(null);
+  const [audioBlob, setAudioBlob] = useState<Blob | null>(null);
   // A failed download surfaces as a chip message — a missing
   // attachment or expired credential otherwise reads as a dead button.
   const [dlError, setDlError] = useState<string | null>(null);
@@ -249,23 +253,27 @@ function AttachmentRefChip({
     if ((!isImage && !isAudio) || path === "") return;
     let live = true;
     let url: string | null = null;
-    void fetchAttachmentUrl(token, path)
-      .then((u) => {
-        if (live) {
-          url = u;
-          setInlineUrl(u);
-        } else {
-          // Unmounted mid-fetch — the cleanup already ran, so
-          // revoke here or the blob pins until page unload.
-          URL.revokeObjectURL(u);
-        }
-      })
-      .catch((e: unknown) => {
-        // A dead prefetch otherwise degrades to the download chip
-        // with no reason — show it like a failed download.
-        if (live)
-          setDlError(e instanceof Error ? e.message : "download failed");
-      });
+    const load = isImage
+      ? fetchAttachmentUrl(token, path).then((u) => {
+          if (live) {
+            url = u;
+            setInlineUrl(u);
+          } else {
+            // Unmounted mid-fetch — the cleanup already ran, so
+            // revoke here or the blob pins until page unload.
+            URL.revokeObjectURL(u);
+          }
+        })
+      : fetchAttachment(token, path)
+          .then((res) => res.blob())
+          .then((blob) => {
+            if (live) setAudioBlob(blob);
+          });
+    void load.catch((e: unknown) => {
+      // A dead prefetch otherwise degrades to the download chip
+      // with no reason — show it like a failed download.
+      if (live) setDlError(e instanceof Error ? e.message : "download failed");
+    });
     return () => {
       live = false;
       if (url !== null) URL.revokeObjectURL(url);
@@ -290,11 +298,15 @@ function AttachmentRefChip({
       </a>
     );
   }
-  if (isAudio && inlineUrl !== null) {
+  if (isAudio && audioBlob !== null) {
     return (
       <span className="attachment audio">
-        <audio controls preload="metadata" src={inlineUrl} />
-        <span className="attachment-name">{ref.filename}</span>
+        <AudioCard
+          trackKey={`file:${path.slice(path.lastIndexOf("/") + 1)}`}
+          title={trackTitle(ref.filename)}
+          blob={audioBlob}
+          onDownload={() => downloadBlob(ref.filename, audioBlob)}
+        />
         <span className="attachment-size">{bytes(ref.size)}</span>
         {ref.speech === true && ref.transcript !== undefined && (
           <span className="attachment-transcript">“{ref.transcript}”</span>
@@ -307,6 +319,7 @@ function AttachmentRefChip({
       </span>
     );
   }
+  const inReader = opensInReader(ref.mediaType, ref.filename);
   return (
     <span className="attachment">
       <FileIcon />
@@ -318,6 +331,10 @@ function AttachmentRefChip({
           type="button"
           className="attachment-name link"
           onClick={() => {
+            if (inReader && viewer !== null) {
+              viewer.openAttachment({ path, name: ref.filename, mediaType: ref.mediaType });
+              return;
+            }
             setDlError(null);
             if (downloadInApp(ref.filename, () => fetchAttachment(token, path))) return;
             void fetchAttachmentUrl(token, path).then(

@@ -9,6 +9,7 @@ import type { AppCompactionMark } from "../../src/http/app-wire.ts";
 import { sdkDomGlobals } from "./sdkDom.ts";
 import { clickConfirm, confirmSheet, confirmText, withLive } from "./testkit.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
+import { DocViewerProvider } from "./docview.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { FoldMark, messageText, unlandedMeta } from "./chat/MetaLine.tsx";
 import { QuoteFab, quoteSpeaker } from "./chat/QuoteFab.tsx";
@@ -7461,7 +7462,7 @@ describe("AttachmentChip audio", () => {
     expect(seen).toEqual([]);
   });
 
-  test("a stored voice note renders an inline player", async () => {
+  test("a stored voice note renders a card that plays it", async () => {
     const seen: string[] = [];
     globalThis.fetch = ((input: RequestInfo | URL) => {
       seen.push(
@@ -7481,7 +7482,7 @@ describe("AttachmentChip audio", () => {
       );
     }) as typeof fetch;
     dom.root = createRoot(dom.container);
-    act(() => {
+    await act(async () => {
       dom.root?.render(
         <MessageParts
           parts={[
@@ -7498,13 +7499,159 @@ describe("AttachmentChip audio", () => {
           token={null}
         />,
       );
+      await new Promise((resolve) => setTimeout(resolve, 0));
     });
-    await act(async () => {});
-    const player = dom.container.querySelector("audio");
-    expect(player).not.toBeNull();
-    expect(player?.getAttribute("controls")).not.toBeNull();
-    expect(player?.getAttribute("src")).toContain("blob:");
+    const card = dom.container.querySelector(".audio-card");
+    expect(card).not.toBeNull();
+    expect(card?.querySelector("button")?.getAttribute("aria-label")).toBe("Play voice-note");
+    expect(card?.textContent).toContain("voice-note");
+    expect([...card!.querySelectorAll("button")].map((b) => b.textContent)).toContain("Download");
+    expect(dom.container.querySelector("audio")).toBeNull();
     expect(seen[0]).toContain("/api/app/attachments/voice-1-voice-note.ogg");
+  });
+});
+
+describe("AttachmentChip reader routing", () => {
+  const dom = mountDom();
+
+  const captureAnchorClicks = () => {
+    const clicks: { href: string | null; download: string | null }[] = [];
+    const proto = dom.win.HTMLAnchorElement.prototype;
+    const original = proto.click;
+    proto.click = function (this: HTMLAnchorElement) {
+      clicks.push({ href: this.getAttribute("href"), download: this.getAttribute("download") });
+    };
+    return { clicks, restore: () => { proto.click = original; } };
+  };
+
+  const urlOf = (input: RequestInfo | URL) =>
+    typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+
+  test("a markdown chip opens the reader when a doc viewer is present", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      seen.push(urlOf(input));
+      return new Response("# Notes\n\nHello", {
+        status: 200,
+        headers: { "content-type": "text/markdown" },
+      });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <DocViewerProvider token={null} conversationId="app/x">
+          <MessageParts
+            parts={[
+              {
+                type: "data-attachment",
+                data: {
+                  path: "attachments/report.md",
+                  mediaType: "text/markdown",
+                  filename: "report.md",
+                  size: 10,
+                },
+              },
+            ]}
+            token={null}
+          />
+        </DocViewerProvider>,
+      );
+    });
+    await act(async () => {
+      dom.container.querySelector<HTMLButtonElement>("button.attachment-name")?.click();
+    });
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+    });
+    expect(seen).toContain("/api/app/attachments/report.md");
+    expect(dom.container.querySelector(".doc-md")?.textContent).toContain("Hello");
+    expect(dom.container.querySelector(".doc-head h3")?.textContent).toBe("report.md");
+  });
+
+  test("a pdf chip still downloads even with a doc viewer", async () => {
+    const seen: string[] = [];
+    const anchors = captureAnchorClicks();
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        seen.push(urlOf(input));
+        return new Response(new Blob([new Uint8Array([1, 2, 3])], { type: "application/octet-stream" }));
+      }) as typeof fetch;
+      dom.root = createRoot(dom.container);
+      await act(async () => {
+        dom.root?.render(
+          <DocViewerProvider token={null} conversationId="app/x">
+            <MessageParts
+              parts={[
+                {
+                  type: "data-attachment",
+                  data: {
+                    path: "attachments/report.pdf",
+                    mediaType: "application/pdf",
+                    filename: "report.pdf",
+                    size: 3,
+                  },
+                },
+              ]}
+              token={null}
+            />
+          </DocViewerProvider>,
+        );
+      });
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>("button.attachment-name")?.click();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(seen[0]).toContain("/api/app/attachments/report.pdf");
+      expect(dom.container.querySelector(".doc")).toBeNull();
+      expect(anchors.clicks[0]?.download).toBe("report.pdf");
+      expect(anchors.clicks[0]?.href?.startsWith("blob:")).toBe(true);
+    } finally {
+      anchors.restore();
+    }
+  });
+
+  test("a markdown chip without a doc viewer downloads", async () => {
+    const seen: string[] = [];
+    const anchors = captureAnchorClicks();
+    try {
+      globalThis.fetch = (async (input: RequestInfo | URL) => {
+        seen.push(urlOf(input));
+        return new Response(new Blob(["# Notes"], { type: "application/octet-stream" }));
+      }) as typeof fetch;
+      dom.root = createRoot(dom.container);
+      await act(async () => {
+        dom.root?.render(
+          <MessageParts
+            parts={[
+              {
+                type: "data-attachment",
+                data: {
+                  path: "attachments/notes.md",
+                  mediaType: "text/markdown",
+                  filename: "notes.md",
+                  size: 7,
+                },
+              },
+            ]}
+            token={null}
+          />,
+        );
+      });
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>("button.attachment-name")?.click();
+      });
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+      expect(seen[0]).toContain("/api/app/attachments/notes.md");
+      expect(dom.container.querySelector(".doc-md")).toBeNull();
+      expect(anchors.clicks[0]?.download).toBe("notes.md");
+      expect(anchors.clicks[0]?.href?.startsWith("blob:")).toBe(true);
+    } finally {
+      anchors.restore();
+    }
   });
 });
 

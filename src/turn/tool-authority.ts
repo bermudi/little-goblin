@@ -15,7 +15,7 @@ import type { SourceStore } from "../sources.ts";
 
 export type TurnToolMaker = (
 	conv: Conversation,
-	deliverVoice?: (audio: Uint8Array, toolCallId: string) => Promise<void>,
+	deliverVoice?: (audio: Uint8Array, toolCallId: string, title: string) => Promise<string | undefined>,
 	recording?: () => () => void,
 	deliverFile?: (file: OutgoingFile, toolCallId: string) => Promise<void>,
 	context?: {

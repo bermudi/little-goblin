@@ -2048,36 +2048,120 @@ h6.md-h {
 	opacity: 1;
 }
 
-/* Read-aloud player — a sibling row below .msg-actions (that row hides
-   until hover; a player you drive must not). Shares the actions row's
-   quiet button treatment. */
-.speech-player {
-	display: flex;
-	align-items: center;
-	gap: 0.4rem;
-	margin-top: 0.25rem;
+/* The one player bar under the header — normal flow, so it never covers
+   the composer or the keyboard. */
+.player-bar {
+	flex: none;
+	container-type: inline-size;
+	border-bottom: 1px solid var(--app-divider);
+	background: var(--app-bg);
 	font-size: 11px;
 	color: var(--app-fg-subtle);
 }
-.speech-player button {
+.player-inner {
+	display: grid;
+	grid-template-areas: "title back play forward slider time speed close";
+	grid-template-columns: minmax(0, 14rem) auto auto auto minmax(4rem, 1fr) auto auto auto;
+	align-items: center;
+	gap: 0.35rem;
+	padding: 0.3rem 0.75rem;
+}
+.player-inner.player-simple {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.45rem 0.75rem;
+}
+.player-title {
+	grid-area: title;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--app-fg);
+	font-size: 12px;
+}
+.player-simple .player-title {
+	flex: 1 1 auto;
+}
+.player-status {
+	color: var(--app-fg-muted);
+	white-space: nowrap;
+}
+.player-error {
+	grid-column: 1 / -1;
+	color: var(--app-danger);
+	overflow-wrap: anywhere;
+}
+.player-inner button {
 	font-size: 11px;
 	color: var(--app-fg-subtle);
 	padding: 0.1rem 0.25rem;
 	border-radius: 4px;
 }
-.speech-player button:hover {
+.player-inner button:hover {
 	color: var(--app-fg);
 	background: var(--app-hover);
 }
-.speech-player .speech-bar {
+.player-back {
+	grid-area: back;
+}
+.player-inner .player-toggle,
+.audio-card .audio-card-play {
+	flex: none;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 1.75rem;
+	height: 1.75rem;
+	padding: 0;
+	border-radius: 999px;
+	background: var(--app-hover);
+	color: var(--app-fg);
+	font-size: 13px;
+}
+.player-inner .player-toggle {
+	grid-area: play;
+}
+.player-forward {
+	grid-area: forward;
+}
+.player-slider {
+	grid-area: slider;
 	flex: 1;
-	min-width: 80px;
+	min-width: 0;
 	accent-color: var(--app-fg-subtle);
 	height: 1rem;
 }
-.speech-player .speech-time {
+.player-time {
+	grid-area: time;
 	font-variant-numeric: tabular-nums;
 	white-space: nowrap;
+}
+.player-speed {
+	grid-area: speed;
+}
+.player-close {
+	grid-area: close;
+}
+@container (max-width: 36rem) {
+	.player-inner.player-simple {
+		flex-wrap: wrap;
+	}
+	.player-simple .player-title {
+		flex: 1 1 calc(100% - 4rem);
+	}
+	.player-simple .player-status,
+	.player-simple .player-error {
+		order: 1;
+		flex-basis: 100%;
+	}
+	.player-inner {
+		grid-template-areas:
+			"title title title title time speed close"
+			"back play forward slider slider slider slider";
+		grid-template-columns: auto auto auto minmax(0, 1fr) auto auto auto;
+	}
 }
 
 .quote-dock {
@@ -2793,11 +2877,39 @@ button.pathchip:hover svg {
 	border-radius: 14px;
 	padding: 0.2rem 0.6rem;
 }
-.attachment.audio audio {
-	display: block;
-	width: 16rem;
+.audio-card {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	min-width: 0;
 	max-width: 100%;
-	height: 1.9rem;
+	font-size: 12px;
+}
+.audio-card button {
+	color: var(--app-fg-subtle);
+}
+.audio-card-title {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--app-fg);
+}
+.audio-card-length {
+	font-family: var(--font-mono);
+	font-size: 10px;
+	color: var(--app-fg-subtle);
+	font-variant-numeric: tabular-nums;
+	flex: none;
+	white-space: nowrap;
+}
+.audio-card .audio-card-download {
+	flex: none;
+	font-size: 11px;
+	color: var(--app-fg-muted);
+}
+.audio-card button:hover {
+	color: var(--app-fg);
 }
 /* A name that opens the file is a button wearing the name's look. */
 .attachment-name.link {
@@ -2858,6 +2970,7 @@ button.pathchip:hover svg {
 	border-color: color-mix(in oklab, var(--app-fg) 22%, transparent);
 }
 @media (max-height: 240px) {
+	main > header:has(+ .player-bar),
 	main > header:has(+ .chat),
 	.chat > .rolling-history-bar,
 	.chat > .outline {
@@ -6561,7 +6674,9 @@ select.ui-input option {
 	.seg-btn,
 	.pk-star,
 	.chip button,
-	.ghost-inline {
+	.ghost-inline,
+	.player-bar button,
+	.audio-card button {
 		min-width: 2.25rem;
 		min-height: 2.25rem;
 	}
@@ -8312,22 +8427,54 @@ button.link:hover {
 .doc-head {
 	flex: none;
 }
+.doc-head h3 {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.doc-head > button {
+	flex: none;
+}
+@media (max-width: 36rem) {
+	.doc-head {
+		flex-wrap: wrap;
+		row-gap: 0.25rem;
+	}
+	.doc-head h3 {
+		flex: 1 1 calc(100% - 6rem);
+	}
+	.doc-head > button:not(.doc-back, [aria-label="Close"]) {
+		order: 1;
+	}
+}
 .doc-back {
 	font-size: 15px !important;
 }
 .msheet-head .doc-copy,
 .msheet-head .doc-tab,
-.msheet-head .doc-expand {
+.msheet-head .doc-expand,
+.msheet-head .doc-listen,
+.msheet-head .doc-save {
 	font-size: 11px;
 	padding: 0.15rem 0.45rem;
 	margin-right: 0.3rem;
 	border-radius: 6px;
+	white-space: nowrap;
 }
 .msheet-head .doc-copy:hover,
 .msheet-head .doc-tab:hover,
-.msheet-head .doc-expand:hover {
+.msheet-head .doc-expand:hover,
+.msheet-head .doc-listen:hover,
+.msheet-head .doc-save:hover {
 	background: var(--app-hover);
 	color: var(--app-fg);
+}
+.msheet-head .doc-listen:disabled {
+	opacity: 0.6;
+}
+.doc-audio {
+	padding: 1rem;
 }
 .doc-body {
 	flex: 1;

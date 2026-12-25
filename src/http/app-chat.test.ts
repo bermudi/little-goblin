@@ -1192,7 +1192,7 @@ describe("app chat", () => {
 					.filter((p) => p.type === "data-attachment")
 					.map((p) => (p as { data: { path: string; mediaType: string; filename: string } }).data),
 			);
-			expect(refs.map((r) => r.filename).sort()).toEqual(["note.txt", "voice-note.ogg"]);
+			expect(refs.map((r) => r.filename).sort()).toEqual(["Voice note.ogg", "note.txt"]);
 
 			const fileRef = refs.find((r) => r.filename === "note.txt")!;
 			const fileGet = await call(
@@ -1200,7 +1200,7 @@ describe("app chat", () => {
 			);
 			expect(fileGet.status).toBe(200);
 			expect(await fileGet.text()).toBe("file-bytes");
-			const voiceRef = refs.find((r) => r.filename === "voice-note.ogg")!;
+			const voiceRef = refs.find((r) => r.filename === "Voice note.ogg")!;
 			const voiceGet = await call(
 				`/api/app/attachments/${encodeURIComponent(basename(voiceRef.path))}`,
 			);
@@ -1455,6 +1455,37 @@ describe("app chat", () => {
 				"nothing speakable in this reply",
 			);
 			expect(heard).toHaveLength(1);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("tts reads a whole document, and a plain text file as written", async () => {
+		const heard: string[] = [];
+		const { http, call } = setup({
+			token: APP_TOKEN_NAME,
+			speak: async (text) => {
+				heard.push(text);
+				return [new Uint8Array([1])];
+			},
+		});
+		const read = (text: string, source?: string) =>
+			call("/api/app/tts", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ text, source }),
+			});
+		try {
+			const doc = "# One\n\nfirst\n\n—\nsecond";
+			await read(doc, "markdown");
+			expect(heard.at(-1)).toContain("second");
+			await read(doc);
+			expect(heard.at(-1)).not.toContain("second");
+			await read("# kept **as is**\n", "text");
+			expect(heard.at(-1)).toBe("# kept **as is**");
+			const empty = await read("```\ncode()\n```", "markdown");
+			expect(empty.status).toBe(422);
+			expect(((await empty.json()) as { error: string }).error).toBe("There is nothing to read aloud in this file.");
 		} finally {
 			http.stop();
 		}
@@ -2695,7 +2726,7 @@ describe("app chat keeps what it was given", () => {
 		try {
 			const res = await call("/api/app/tts", json({ text: "a".repeat(40_001) }));
 			expect(res.status).toBe(422);
-			expect(await res.json()).toEqual({ error: "This reply is too long to read aloud." });
+			expect(await res.json()).toEqual({ error: "This text is too long to read aloud." });
 		} finally {
 			http.stop();
 		}

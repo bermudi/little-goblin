@@ -1131,11 +1131,13 @@ export function suggestConversationTitle(
 }
 
 // Read-aloud — reply text in, base64 ogg chunks out.
-export function synthesize(token: string | null, text: string): Promise<AppTtsResponse> {
+export type SpeechSource = "reply" | "markdown" | "text";
+
+export function synthesize(token: string | null, text: string, source: SpeechSource): Promise<AppTtsResponse> {
 	return request(token, "/api/app/tts", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ text }),
+		body: JSON.stringify({ text, source }),
 	});
 }
 

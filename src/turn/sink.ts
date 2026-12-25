@@ -15,7 +15,7 @@ interface SinkCore {
 	onReasoningDelta(delta: string): void;
 	onRetract?(lost: { text: number; reasoning: number }): void;
 	onToolCall(toolName: string, input: unknown): void;
-	onVoiceNote?: (audio: Uint8Array, toolCallId?: string) => Promise<void>;
+	onVoiceNote?: (audio: Uint8Array, toolCallId?: string, title?: string) => Promise<string | undefined>;
 	onFile?: (file: OutgoingFile, toolCallId?: string) => Promise<void>;
 	onVoiceSynthesisStart?: () => () => void;
 	setAuthorityCheck?(

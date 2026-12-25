@@ -91,21 +91,53 @@ describe("app media sink", () => {
 		expect(emitted).toEqual([{ type: ATTACHMENT_PART, data: ref } as MessageChunk]);
 	});
 
-	test("a voice note persists as playable audio", async () => {
+	test("a voice note persists as playable audio with the title as filename and returns its path", async () => {
 		const { sink, appended, emitted } = fixture();
 		sink.setAuthorityCheck?.(() => true, 3, undefined, () => "voice-reply");
 
-		await sink.onVoiceNote!(new Uint8Array([1, 2, 3]), "voice-call");
+		const saved = await sink.onVoiceNote!(new Uint8Array([1, 2, 3]), "voice-call", "Episode 1");
 		expect(appended[0]!.messages[0]!.metadata).toEqual({
 			sentMedia: { replyId: "voice-reply", toolCallId: "voice-call" },
 		});
 
 		const ref = attachmentOf(appended[0]!.messages[0]);
-		expect(ref.filename).toBe("voice-note.ogg");
+		expect(ref.filename).toBe("Episode 1.ogg");
 		expect(ref.mediaType).toBe("audio/ogg");
 		expect(ref.size).toBe(3);
 		expect([...readFileSync(ref.path)]).toEqual([1, 2, 3]);
 		expect(emitted).toEqual([{ type: ATTACHMENT_PART, data: ref } as MessageChunk]);
+		expect(saved).toBe(ref.path);
+		expect(ref.path.startsWith(paths.attachments())).toBe(true);
+	});
+
+	test("unsafe characters in the title become spaces in the filename", async () => {
+		const { sink, appended } = fixture();
+		sink.setAuthorityCheck?.(() => true, 3);
+
+		await sink.onVoiceNote!(new Uint8Array([1]), "voice-call", "a/b\\c\td\u0001");
+		const ref = attachmentOf(appended[0]!.messages[0]);
+		expect(ref.filename).toBe("a b c d .ogg");
+	});
+
+	test("two composed sinks return the first defined path and pass the title", async () => {
+		const { sink, appended } = fixture();
+		sink.setAuthorityCheck?.(() => true, 3);
+		const titles: (string | undefined)[] = [];
+		const telegram = {
+			delivery: "headless" as const,
+			onTextDelta() {},
+			onReasoningDelta() {},
+			onToolCall() {},
+			onDone() {},
+			onVoiceNote: async (_audio: Uint8Array, _toolCallId?: string, title?: string) => {
+				titles.push(title);
+				return undefined;
+			},
+		};
+		const fanout = composeTurnSinks(telegram, sink);
+		const saved = await fanout.onVoiceNote!(new Uint8Array([1]), "voice-call", "Episode 2");
+		expect(titles).toEqual(["Episode 2"]);
+		expect(saved).toBe(attachmentOf(appended[0]!.messages[0]).path);
 	});
 
 	test("a file already in the managed store is referenced, not copied", async () => {

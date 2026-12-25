@@ -8,11 +8,43 @@ import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
-import { ArtifactCard, DocViewerProvider, tabPage } from "./docview.tsx";
+import { ArtifactCard, DocViewerProvider, tabPage, useDocViewer } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
 import { PathChip } from "./tools/bits.tsx";
 import { PhotoViewer } from "./photoViewer.tsx";
+import { PlayerBar, stopPlayer } from "./player.tsx";
 import { sdkDomGlobals } from "./sdkDom.ts";
+
+class FakeAudio {
+	static made: FakeAudio[] = [];
+	url: string;
+	preload = "";
+	duration = 0;
+	currentTime = 0;
+	playbackRate = 1;
+	preservesPitch = false;
+	paused = true;
+	error: { code: number } | null = null;
+	onended: (() => void) | null = null;
+	onerror: (() => void) | null = null;
+	ontimeupdate: (() => void) | null = null;
+	onloadedmetadata: (() => void) | null = null;
+	constructor(url: string) {
+		this.url = url;
+		FakeAudio.made.push(this);
+	}
+	play(): Promise<void> {
+		this.paused = false;
+		return Promise.resolve();
+	}
+	pause() {
+		this.paused = true;
+	}
+	metadata(seconds: number) {
+		this.duration = seconds;
+		this.onloadedmetadata?.();
+	}
+}
 
 const artifact: Artifact = {
 	path: "/home/ws/attachments/abc-report.md",
@@ -22,6 +54,27 @@ const artifact: Artifact = {
 	size: 2048,
 	source: { target: "workspace", path: "out/report.md" },
 };
+
+function OpenAttachment({
+	path,
+	name,
+	mediaType,
+}: {
+	path: string;
+	name: string;
+	mediaType: string;
+}) {
+	const viewer = useDocViewer();
+	return (
+		<button
+			type="button"
+			className="open-attachment"
+			onClick={() => viewer?.openAttachment({ path, name, mediaType })}
+		>
+			open
+		</button>
+	);
+}
 
 const toolPart = (name: string, output: unknown) =>
 	({
@@ -198,7 +251,10 @@ function mountDom() {
 		install("MouseEvent", dom.win.MouseEvent);
 		install("CustomEvent", dom.win.CustomEvent);
 		install("getComputedStyle", dom.win.getComputedStyle);
+		install("Audio", FakeAudio as unknown as typeof Audio);
+		FakeAudio.made = [];
 		Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+		stopPlayer();
 	});
 
 	afterEach(async () => {
@@ -208,6 +264,7 @@ function mountDom() {
 			});
 			dom.root = null;
 		}
+		stopPlayer();
 		await dom.win.happyDOM.close();
 		globalThis.fetch = dom.realFetch;
 		Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
@@ -522,6 +579,7 @@ describe("doc viewer journey (happy-dom)", () => {
 		await settle();
 		expect(dom.container.querySelector(".doc-frame")).toBeNull();
 		expect(dom.container.querySelector(".doc-download")?.textContent).toContain("doc.pdf");
+		expect(dom.container.querySelector(".doc-save")).toBeNull();
 		expect(dom.container.querySelector(".doc-copy")).toBeNull();
 	});
 
@@ -557,7 +615,7 @@ describe("doc viewer journey (happy-dom)", () => {
 
 	for (const [path, type, selector] of [
 		["pic.png", "image/png", "img.doc-media"],
-		["sound.ogg", "audio/ogg", "audio.doc-media"],
+		["sound.ogg", "audio/ogg", ".audio-card"],
 		["movie.webm", "video/webm", "video.doc-media"],
 		["data.bin", "application/octet-stream", ".doc-download"],
 	] as const) {
@@ -854,6 +912,191 @@ describe("doc viewer journey (happy-dom)", () => {
 			expect(dom.container.querySelector(".doc-expand")).not.toBeNull();
 		});
 	}
+
+	test("an attachment ref opens markdown through the attachment route with literal relative links", async () => {
+		const seen: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			seen.push(String(input));
+			return new Response("# Report\n\nSee [other](other.md)", {
+				status: 200,
+				headers: { "content-type": "text/markdown" },
+			});
+		}) as typeof fetch;
+		dom.root = createRoot(dom.container);
+		await act(async () => {
+			dom.root?.render(
+				<DocViewerProvider token={null} conversationId="app/x">
+					<OpenAttachment
+						path="attachments/report.md"
+						name="report.md"
+						mediaType="text/markdown"
+					/>
+				</DocViewerProvider>,
+			);
+		});
+		await act(async () => {
+			click(dom, dom.container.querySelector("button.open-attachment")!);
+		});
+		await settle();
+		expect(seen[0]).toContain("/api/app/attachments/report.md");
+		expect(dom.container.querySelector(".doc-head h3")?.textContent).toBe("report.md");
+		expect(dom.container.querySelector(".doc-md")?.textContent).toContain("Report");
+		expect(dom.container.querySelector(".md-filelink")).toBeNull();
+		expect(dom.container.querySelector(".doc-md")?.textContent).toContain("[other](other.md)");
+	});
+
+	test("Listen posts the text to /api/app/tts and the bar appears inside the reader", async () => {
+		const posts: { url: string; body: string }[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (url === "/api/app/tts") {
+				posts.push({ url, body: String(init?.body ?? "") });
+				return new Response(
+					JSON.stringify({ chunks: [btoa("ogg")], mediaType: "audio/ogg" }),
+					{ status: 200 },
+				);
+			}
+			return new Response("# Notes\n\nHello", {
+				status: 200,
+				headers: { "content-type": "text/markdown" },
+			});
+		}) as typeof fetch;
+		dom.root = createRoot(dom.container);
+		await act(async () => {
+			dom.root?.render(
+				<>
+					<DocViewerProvider token={null} conversationId="app/x">
+						<OpenAttachment
+							path="attachments/report.md"
+							name="report.md"
+							mediaType="text/markdown"
+						/>
+					</DocViewerProvider>
+					<PlayerBar />
+				</>,
+			);
+		});
+		await act(async () => {
+			click(dom, dom.container.querySelector("button.open-attachment")!);
+		});
+		await settle();
+		await act(async () => {
+			click(dom, dom.container.querySelector(".doc-listen")!);
+		});
+		await settle();
+		expect(posts).toEqual([{ url: "/api/app/tts", body: JSON.stringify({ text: "# Notes\n\nHello", source: "markdown" }) }]);
+		const innerBar = () => dom.container.querySelector(".doc .player-bar");
+		expect(innerBar()).not.toBeNull();
+		expect(innerBar()?.textContent).toContain("Loading…");
+		expect(innerBar()?.textContent).toContain("report.md");
+		await act(async () => {
+			FakeAudio.made[0]!.metadata(3);
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(innerBar()?.textContent).toContain("0:00 / 0:03");
+		expect(dom.container.querySelector(".doc-listen")?.textContent).toBe("■ Stop");
+		expect(FakeAudio.made[0]?.paused).toBe(false);
+		await act(async () => {
+			click(dom, dom.container.querySelector('.doc-head button[aria-label="Close"]')!);
+		});
+		await settle();
+		expect(dom.container.querySelector(".doc")).toBeNull();
+		expect(FakeAudio.made[0]?.paused).toBe(false);
+		expect(dom.container.querySelector(".player-bar")?.textContent).toContain("0:00 / 0:03");
+	});
+
+	test("sounds that share a file name in two folders or chats are separate tracks", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response(new Uint8Array([1]), { status: 200, headers: { "content-type": "audio/ogg" } })) as typeof fetch;
+		dom.root = createRoot(dom.container);
+		await act(async () => {
+			dom.root?.render(
+				<>
+					<DocViewerProvider token={null} conversationId="app/x">
+						<PathChip path="a/sound.ogg" />
+						<PathChip path="b/sound.ogg" />
+					</DocViewerProvider>
+					<DocViewerProvider token={null} conversationId="app/y">
+						<PathChip path="a/sound.ogg" />
+					</DocViewerProvider>
+				</>,
+			);
+		});
+		const label = () => dom.container.querySelector(".audio-card-play")?.getAttribute("aria-label");
+		const open = async (index: number) => {
+			await act(async () => {
+				click(dom, [...dom.container.querySelectorAll("button.pathchip-link")][index]!);
+			});
+			await settle();
+		};
+		const close = async () => {
+			await act(async () => {
+				click(dom, dom.container.querySelector('.doc-head button[aria-label="Close"]')!);
+			});
+			await settle();
+		};
+		await open(0);
+		await act(async () => {
+			click(dom, dom.container.querySelector(".audio-card-play")!);
+			await new Promise((r) => setTimeout(r, 0));
+			for (const el of FakeAudio.made) el.metadata(3);
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(label()).toBe("Pause sound");
+		await close();
+		await open(1);
+		expect(label()).toBe("Play sound");
+		await close();
+		await open(2);
+		expect(label()).toBe("Play sound");
+		await close();
+		await open(0);
+		expect(label()).toBe("Pause sound");
+	});
+
+	for (const [path, type, body, listen] of [
+		["data.json", "application/json", '{"a":1}', false],
+		["page.html", "text/html", "<h1>Hi</h1>", false],
+		["blank.md", "text/markdown", "   \n ", false],
+		["notes.txt", "text/plain", "hello", true],
+	] as const) {
+		test(`${path} ${listen ? "offers" : "has no"} Listen button`, async () => {
+			globalThis.fetch = (async (_input: RequestInfo | URL) =>
+				new Response(body, {
+					status: 200,
+					headers: { "content-type": type },
+				})) as typeof fetch;
+			await openDoc(dom, path);
+			expect(dom.container.querySelector(".doc-listen") !== null).toBe(listen);
+			expect(dom.container.querySelector(".doc-save")).not.toBeNull();
+		});
+	}
+
+	test("a markdown doc offers one header Download that downloads the file", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response("# Notes", {
+				status: 200,
+				headers: { "content-type": "text/markdown" },
+			})) as typeof fetch;
+		const clicks: { href: string | null; download: string | null }[] = [];
+		const proto = dom.win.HTMLAnchorElement.prototype;
+		const original = proto.click;
+		proto.click = function (this: HTMLAnchorElement) {
+			clicks.push({ href: this.getAttribute("href"), download: this.getAttribute("download") });
+		};
+		try {
+			await openDoc(dom, "notes.md");
+			expect(dom.container.querySelectorAll(".doc-save")).toHaveLength(1);
+			expect(dom.container.querySelectorAll(".doc-download")).toHaveLength(0);
+			await act(async () => {
+				click(dom, dom.container.querySelector(".doc-save")!);
+			});
+			expect(clicks[0]?.download).toBe("notes.md");
+			expect(clicks[0]?.href?.startsWith("blob:")).toBe(true);
+		} finally {
+			proto.click = original;
+		}
+	});
 });
 
 describe("tabPage", () => {

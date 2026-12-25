@@ -110,6 +110,7 @@ never recreates or restarts anything.
 
 ```sh
 URL=$(bun run --silent try url <name>)
+export AGENT_BROWSER_ARGS=--mute-audio      # a headless browser still plays through the operator's speakers
 ab() { agent-browser --session "verify-<name>" "$@"; }
 HOME_DIR=/tmp/goblin-verify/<name>
 ab set viewport 1280 800
@@ -119,6 +120,8 @@ ab fill '[aria-label="Message draft"]' 'hello'
 ab click 'button[aria-label="Send"]'
 ab wait --text 'verify-reply: hello'
 ```
+
+Always start the browser muted. The flag counts only at launch, so close an open session first. On 2026-12-25 a check of the player bar talked out loud in the operator's room.
 
 Use `aria-label`s and accessible names, not coordinates. `ab snapshot -i` lists what's on the page. Dialogs put a veil over the app, so close them before clicking anything behind them.
 

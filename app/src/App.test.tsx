@@ -6538,3 +6538,233 @@ describe("chat width selector", () => {
 		expect(container.querySelector("main")?.className ?? "").not.toContain("chat-wide");
 	});
 });
+
+describe("the player bar follows the operator across pages", () => {
+	let win: Window;
+	let container: HTMLElement;
+	let root: Root | null = null;
+	let installed: string[] = [];
+	const realFetch = globalThis.fetch;
+
+	class FakeAudio {
+		static made: FakeAudio[] = [];
+		url: string;
+		preload = "";
+		duration = 0;
+		currentTime = 0;
+		playbackRate = 1;
+		preservesPitch = false;
+		paused = true;
+		error: { code: number } | null = null;
+		onended: (() => void) | null = null;
+		onerror: (() => void) | null = null;
+		ontimeupdate: (() => void) | null = null;
+		onloadedmetadata: (() => void) | null = null;
+		constructor(url: string) {
+			this.url = url;
+			FakeAudio.made.push(this);
+		}
+		play(): Promise<void> {
+			this.paused = false;
+			return Promise.resolve();
+		}
+		pause() {
+			this.paused = true;
+		}
+		metadata(seconds: number) {
+			this.duration = seconds;
+			this.onloadedmetadata?.();
+		}
+	}
+
+	const installGlobal = (name: string, value: unknown) => {
+		Reflect.set(globalThis, name, value);
+		installed.push(name);
+	};
+
+	const conv = (id: string, title: string) => ({
+		id,
+		title,
+		preview: `${title} preview`,
+		createdAt: "2026-10-08T00:00:00.000Z",
+		updatedAt: "2026-10-09T00:00:00.000Z",
+		archivedAt: null,
+		pinnedAt: null,
+		projectId: null,
+		parentId: null,
+		newReply: null,
+		busy: false,
+	});
+
+	const audioMessage = {
+		id: "m-audio",
+		role: "assistant",
+		parts: [
+			{
+				type: "data-attachment",
+				data: {
+					path: "attachments/voice-1-voice-note.ogg",
+					mediaType: "audio/ogg",
+					filename: "voice-note.ogg",
+					size: 3,
+				},
+			},
+		],
+	};
+
+	beforeEach(() => {
+		win = new Window({ url: "http://localhost/app/c/one" });
+		win.history.replaceState(null, "", "/app/c/one");
+		const div = win.document.createElement("div");
+		win.document.body.appendChild(div);
+		container = div as unknown as HTMLElement;
+		installed = [];
+		FakeAudio.made = [];
+		installGlobal("window", win);
+		installGlobal("document", win.document);
+		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
+		installGlobal("localStorage", win.localStorage);
+		win.localStorage.setItem("goblin.rail-side-chats-open.v1", "true");
+		installGlobal("sessionStorage", win.sessionStorage);
+		installGlobal("Event", win.Event);
+		installGlobal("MouseEvent", win.MouseEvent);
+		installGlobal("CustomEvent", win.CustomEvent);
+		installGlobal("getComputedStyle", win.getComputedStyle);
+		installGlobal("HTMLFieldSetElement", win.HTMLFieldSetElement);
+		installGlobal("HTMLInputElement", win.HTMLInputElement);
+		installGlobal("HTMLTextAreaElement", win.HTMLTextAreaElement);
+		installGlobal("NodeFilter", (win as unknown as { NodeFilter: unknown }).NodeFilter);
+		installGlobal("Audio", FakeAudio as unknown as typeof Audio);
+		Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const feed = goblinFeedResponse(url);
+			if (feed !== null) return Promise.resolve(feed);
+			if (url === "/api/app/conversations") {
+				return Promise.resolve(
+					jsonResponse({
+						conversations: [conv("app/one", "One"), conv("app/two", "Two")],
+						rolling: { chain: [] },
+						bots: [],
+					}),
+				);
+			}
+			if (url === "/api/app/conversations/one") {
+				return Promise.resolve(jsonResponse({ id: "app/one", title: "One" }));
+			}
+			if (url === "/api/app/conversations/two") {
+				return Promise.resolve(jsonResponse({ id: "app/two", title: "Two" }));
+			}
+			if (url === "/api/app/conversations/one/messages") {
+				return Promise.resolve(
+					jsonResponse({ messages: [audioMessage], ratings: [], rateableMessageIds: [] }),
+				);
+			}
+			if (url.endsWith("/messages")) {
+				return Promise.resolve(jsonResponse({ messages: [], ratings: [], rateableMessageIds: [] }));
+			}
+			if (url.endsWith("/stream")) return Promise.resolve(new Response(null, { status: 204 }));
+			if (url.endsWith("/events")) {
+				return Promise.resolve(
+					new Response('data: {"type":"state","live":false}\n\n', {
+						headers: { "content-type": "text/event-stream" },
+					}),
+				);
+			}
+			if (url === "/api/app/attachments/voice-1-voice-note.ogg") {
+				return Promise.resolve(
+					new Response(new Uint8Array([1, 2, 3]), {
+						headers: { "content-type": "audio/ogg" },
+					}),
+				);
+			}
+			if (url === "/api/app/attachments") return Promise.resolve(jsonResponse({ ref: null }, 404));
+			if (url === "/api/app/notes") {
+				return Promise.resolve(jsonResponse({ notes: [], truncated: false }));
+			}
+			if (url === "/api/app/attention") {
+				return Promise.resolve(jsonResponse({ items: [], unavailable: [] }));
+			}
+			if (url === "/api/app/push") {
+				return Promise.resolve(jsonResponse({ configured: false, subscriptions: [] }));
+			}
+			return Promise.resolve(
+				jsonResponse({
+					model: "fixture/model",
+					thinking: "off",
+					favorites: [],
+					catalog: [],
+					thinkingLevels: ["off"],
+				}),
+			);
+		}) as typeof fetch;
+	});
+
+	afterEach(async () => {
+		if (root !== null) {
+			await act(async () => {
+				root?.unmount();
+			});
+			root = null;
+		}
+		await win.happyDOM.close();
+		globalThis.fetch = realFetch;
+		Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+		for (const name of installed) Reflect.deleteProperty(globalThis, name);
+		installed = [];
+	});
+
+	const settle = async () => {
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 30));
+		});
+	};
+
+	const click = async (el: Element | null | undefined) => {
+		expect(el).toBeTruthy();
+		await act(async () => {
+			el?.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+		});
+		await settle();
+	};
+
+	test("play in one chat survives another chat and Settings; unmount stops it", async () => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<App />);
+		});
+		await settle();
+		const play = container.querySelector('button[aria-label="Play voice-note"]');
+		expect(play).not.toBeNull();
+		await click(play);
+		expect(FakeAudio.made.length).toBe(2);
+		const audio = FakeAudio.made[1]!;
+		await act(async () => {
+			audio.metadata(5);
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		const bar = () => container.querySelector(".player-bar");
+		expect(bar()).not.toBeNull();
+		const main = container.querySelector("main");
+		expect(main?.querySelector("header")?.nextElementSibling?.classList.contains("player-bar")).toBe(true);
+		expect(bar()?.textContent).toContain("0:00 / 0:05");
+		expect(audio.paused).toBe(false);
+
+		await click(container.querySelector('a[href="/app/c/two"]'));
+		expect(win.location.pathname).toBe("/app/c/two");
+		expect(bar()).not.toBeNull();
+		expect(audio.paused).toBe(false);
+
+		await openDesktopPage(container, click, "Settings");
+		expect(win.location.pathname).toBe("/app/settings");
+		expect(bar()).not.toBeNull();
+		expect(audio.paused).toBe(false);
+
+		await act(async () => {
+			root?.unmount();
+			root = null;
+		});
+		expect(audio.paused).toBe(true);
+	});
+});

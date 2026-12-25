@@ -157,7 +157,7 @@ describe("toolNames ↔ makeTools", () => {
 									const tools = makeTools({
 										cwd: "/tmp",
 										voice: voice
-											? { synthesize: async () => [], deliver: async () => {} }
+											? { synthesize: async () => [], deliver: async () => undefined }
 											: undefined,
 										program: program
 											? {
@@ -208,7 +208,7 @@ describe("toolNames ↔ makeTools", () => {
 		// invariant for every tool that will ever join the set.
 		const tools = makeTools({
 			cwd: "/tmp",
-			voice: { synthesize: async () => [], deliver: async () => {} },
+			voice: { synthesize: async () => [], deliver: async () => undefined },
 			program: {
 				programs,
 				chatId: 1,

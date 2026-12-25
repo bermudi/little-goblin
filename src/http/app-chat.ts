@@ -16,7 +16,7 @@ import { appIdOf } from "../conversation-address.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ModelSettings } from "../conversation-settings.ts";
 import { hasUsableSkill } from "../agent/skills.ts";
-import { speechContent } from "../agent/tts.ts";
+import { authoredSpeech, speechContent } from "../agent/tts.ts";
 import { log } from "../log.ts";
 import { openSources } from "../sources.ts";
 import { hasInlineParts, proseOf } from "../inline-parts.ts";
@@ -237,7 +237,15 @@ const chatBody = z
 		}
 	});
 
-const ttsBody = z.object({ text: z.string().min(1).max(40_000, forPerson("This reply is too long to read aloud.")) });
+const ttsBody = z.object({
+	text: z.string().min(1).max(40_000, forPerson("This text is too long to read aloud.")),
+	source: z.enum(["reply", "markdown", "text"]).default("reply"),
+});
+
+function spokenText({ text, source }: z.infer<typeof ttsBody>): string {
+	if (source === "text") return text.trim();
+	return (source === "markdown" ? authoredSpeech(text) : speechContent(text)).spoken;
+}
 
 function restarting(): Response {
 	return Response.json(
@@ -339,10 +347,10 @@ export async function handleChatRoute(
 			// their speaker (2026-10-19: "the voice keeps reading
 			// asterisk asterisk"). A reply that strips to nothing (pure
 			// code block) is a refusal, not silence with a 500.
-			const { spoken } = speechContent(parsed.data.text);
+			const spoken = spokenText(parsed.data);
 			if (spoken === "") {
 				return Response.json(
-					{ error: "nothing speakable in this reply" },
+					{ error: parsed.data.source === "reply" ? "nothing speakable in this reply" : "There is nothing to read aloud in this file." },
 					{ status: 422, headers: NO_STORE },
 				);
 			}

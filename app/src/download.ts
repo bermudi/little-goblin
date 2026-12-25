@@ -84,3 +84,13 @@ export function downloadInApp(name: string, load: Source): boolean {
 	void save(window.Capacitor.Plugins?.GoblinFiles, name, load);
 	return true;
 }
+
+export function downloadBlob(name: string, blob: Blob): void {
+	if (downloadInApp(name, () => Promise.resolve(blob))) return;
+	const url = URL.createObjectURL(blob);
+	const a = document.createElement("a");
+	a.href = url;
+	a.download = name;
+	a.click();
+	URL.revokeObjectURL(url);
+}

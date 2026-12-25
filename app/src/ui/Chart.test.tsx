@@ -71,3 +71,47 @@ test("bar and line marks carry native series·x tooltips", () => {
 	expect(chart("bar", ["Mon"], [12], "km")).toContain("<title>km · Mon: 12 km</title>");
 	expect(chart("line", ["Mon"], [12])).toContain("<title>km · Mon: 12</title>");
 });
+
+const CHAR_PX = 6.6;
+const WIDTH = 560;
+
+function drawn(html: string, anchor: "end" | "middle"): { left: number; right: number; text: string }[] {
+	const found = html.matchAll(new RegExp(`<text[^>]* x="([^"]+)"[^>]*text-anchor="${anchor}"[^>]*>(.*?)</text>`, "g"));
+	return [...found].map((m) => {
+		const x = Number(m[1]);
+		const text = m[2] ?? "";
+		const width = text.length * CHAR_PX;
+		const left = anchor === "end" ? x - width : x - width / 2;
+		return { left, right: left + width, text };
+	});
+}
+
+test("a wide y tick is not cut at the left edge", () => {
+	const ticks = drawn(chart("bar", ["a"], [123_456_789]), "end");
+	expect(ticks.length).toBe(5);
+	for (const tick of ticks) expect(tick.left).toBeGreaterThanOrEqual(0);
+});
+
+test("a long x label at either edge stays inside the chart", () => {
+	const long = "Quarterly maintenance and unforeseen repairs";
+	for (const kind of ["bar", "line"] as const) {
+		for (const labels of [[long, "b", "c"], ["a", "b", long], ["a", "b", long.repeat(3)]]) {
+			const shown = drawn(chart(kind, labels, [1, 2, 3]), "middle");
+			expect(shown.length).toBeGreaterThan(0);
+			for (const label of shown) {
+				expect(label.left).toBeGreaterThanOrEqual(0);
+				expect(label.right).toBeLessThanOrEqual(WIDTH);
+			}
+		}
+	}
+});
+
+test("x labels moved in from an edge do not cover their neighbour", () => {
+	const labels = Array.from({ length: 9 }, (_, i) => `${i} a label of this length`);
+	const shown = drawn(chart("line", labels, labels.map((_, i) => i)), "middle");
+	expect(shown.length).toBeGreaterThan(1);
+	for (const [i, label] of shown.entries()) {
+		expect(label.right).toBeLessThanOrEqual(WIDTH);
+		expect(label.left).toBeGreaterThanOrEqual(i === 0 ? 0 : (shown[i - 1]?.right ?? 0));
+	}
+});

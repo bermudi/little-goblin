@@ -403,3 +403,10 @@ test("an untitled chat is named by its preview, shown once, and the open chat is
 	expect(container!.querySelector('[role="toolbar"]')?.getAttribute("aria-label")).toBe("Actions for A preview");
 	expect(container!.querySelector(".conv")?.classList.contains("current")).toBe(true);
 });
+
+test("a chat title cannot be typed past the length the server takes", async () => {
+	renderRow();
+	await act(async () => root?.render(<ConversationNav loop={false}><li>{rowElement()}</li></ConversationNav>));
+	await act(async () => container!.querySelector<HTMLButtonElement>('button[aria-label="Rename"]')!.click());
+	expect(container!.querySelector<HTMLInputElement>('input[aria-label="Chat title"]')!.maxLength).toBe(200);
+});

@@ -372,12 +372,14 @@ export function validateRunMode(runMode: ProgramRunMode, target: ConversationTar
 	}
 }
 
+export const LATENESS_NEEDS_CRON = "maxLatenessMinutes requires a cron trigger";
+
 function validateLateness(cron: string | null, minutes: number | null): void {
 	if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes < 1)) {
 		throw new ProgramRuleError("maxLatenessMinutes must be a positive safe integer or null");
 	}
 	if (minutes !== null && cron === null) {
-		throw new ProgramRuleError("maxLatenessMinutes requires a cron trigger");
+		throw new ProgramRuleError(LATENESS_NEEDS_CRON);
 	}
 }
 

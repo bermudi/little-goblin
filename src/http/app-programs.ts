@@ -2,6 +2,7 @@ import { z } from "zod";
 import { log } from "../log.ts";
 import { PROPOSAL_CHARTER_MAX } from "../program-proposals.ts";
 import type { ProgramOpResult } from "../program-ops.ts";
+import { LATENESS_NEEDS_CRON } from "../programs.ts";
 import type { Program } from "../programs.ts";
 import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
@@ -107,7 +108,10 @@ function resultResponse(result: ProgramOpResult): Response {
 			return Response.json(body, { headers: NO_STORE });
 		}
 		case "error": {
-			const body: AppProgramMutationResponse = { status: "error", message: result.message };
+			const body: AppProgramMutationResponse = {
+				status: "error",
+				message: result.message === LATENESS_NEEDS_CRON ? "max lateness needs a cron schedule — clear max lateness too" : result.message,
+			};
 			const status = result.message.startsWith("no program") ? 404 : 422;
 			return Response.json(body, { status, headers: NO_STORE });
 		}

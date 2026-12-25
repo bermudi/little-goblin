@@ -66,6 +66,21 @@ describe("app program operations", () => {
 		}
 	});
 
+	test("clearing the schedule of a program with a lateness limit says it in the form's words", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			programs.update(program.id, { maxLatenessMinutes: 30 });
+			const res = await patch(call, program.id, { cron: null });
+			expect(res.status).toBe(422);
+			expect(((await res.json()) as { message: string }).message)
+				.toBe("max lateness needs a cron schedule — clear max lateness too");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("safe edits, toggle and delete apply directly against the live row", async () => {
 		const { http, call, programs, posted } = wired();
 		try {

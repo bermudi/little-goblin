@@ -465,7 +465,7 @@ function attachedChat(deps: SchedulerDeps, run: ProgramRun | null): Conversation
 function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): string {
 	if (previous === null) return "Previous run: none";
 	const what = previous.outcome ?? previous.status;
-	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
+	if (previous.reason === null) return `Previous run (scheduled ${localTime(previous.scheduledFor)}): ${what}`;
 	const chat = attachedChat(deps, previous);
 	const marked = chat === null || chat.memoryExcluded ? undefined : deps.sources?.isMarked(chat.id);
 	const trusted = chat !== null && marked === false && deps.sources?.historyTrusted(chat.id, Number.MAX_SAFE_INTEGER);

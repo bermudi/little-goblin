@@ -1967,6 +1967,18 @@ describe("fresh program runs", () => {
 		await h.submitted[1]!.sink.onDone({ kind: "completed" });
 	});
 
+	test("a previous run with no reason is also dated in the operator's zone", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const firstRun = h.deps.programs.runs.latest(program.id);
+		if (firstRun === null) throw new Error("first run missing");
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+		fireScheduled(h.deps, h.deps.programs.get(program.id)!, nextRunDate(h, program.id));
+		expect(submittedText(h, 1)).toContain(`Previous run (scheduled ${localTime(firstRun.scheduledFor)}): `);
+		await submittedSink(h, 1).onDone({ kind: "completed" });
+	});
+
 	test("a fresh run withholds the previous reason when that run's chat was marked", async () => {
 		const h = harness();
 		const { program } = freshProgram(h);

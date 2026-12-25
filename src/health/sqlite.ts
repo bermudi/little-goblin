@@ -49,6 +49,7 @@ export function expectedTables(config: Config | undefined): string[] {
 		"agent_children",
 		"app_roll_highwater",
 		"app_rolls",
+		"ask_dismissals",
 		"asks",
 		"boot_notices",
 		"bot_chats",

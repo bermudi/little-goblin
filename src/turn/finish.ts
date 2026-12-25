@@ -4,6 +4,7 @@ import type { FinishReason, Message, Usage } from "../message.ts";
 import type { FallbackNote } from "../agent/model-fallback.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
+import { localIso } from "../local-time.ts";
 import type { MemoryDocument } from "../memory/hindsight.ts";
 import {
 	buildRetentionDocument,
@@ -212,7 +213,7 @@ export function retentionOpt(
 			userIds: source.userIds,
 			assistant: responseMessage,
 			priorContext: source.priorContext,
-			timestamp: new Date().toISOString(),
+			timestamp: localIso(new Date()),
 		});
 	} catch (err) {
 		if (!(err instanceof MemoryRetentionTooLargeError)) throw err;

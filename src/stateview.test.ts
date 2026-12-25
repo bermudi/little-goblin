@@ -693,6 +693,7 @@ describe("attachments", () => {
 
 	test("content types cover the media goblin actually stores", () => {
 		expect(attachmentContentType("voice-1.ogg")).toBe("audio/ogg");
+		expect(attachmentContentType("voice-note.m4a")).toBe("audio/mp4");
 		expect(attachmentContentType("photo.JPG")).toBe("image/jpeg");
 		expect(attachmentContentType("bundle.zip")).toBe("application/zip");
 		expect(attachmentContentType("mystery.bin")).toBe("application/octet-stream");

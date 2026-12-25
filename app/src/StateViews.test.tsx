@@ -420,3 +420,18 @@ test("the Files page shows an upload's own name, not the generated prefix", asyn
 	await act(async () => row?.click());
 	expect(container.querySelector(".file-detail h2")?.textContent).toBe("holiday_plan.pdf");
 });
+
+test("a voice note is called audio and plays as audio, whatever its container", async () => {
+	const stored = "app-11111111-2222-4333-8444-555555555555-voice-note";
+	const names = [`${stored}.webm`, `${stored}.m4a`];
+	filesHarness(names.map((name) => ({ name, bytes: new TextEncoder().encode("A") })));
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	expect([...container.querySelectorAll(".dt-row .pill")].map((pill) => pill.textContent)).toEqual(["audio", "audio"]);
+	for (const name of ["voice-note.webm", "voice-note.m4a"]) {
+		const card = await openRow(name);
+		expect(card.querySelector("audio"), name).not.toBeNull();
+		expect(card.querySelector("video"), name).toBeNull();
+		await back();
+	}
+});

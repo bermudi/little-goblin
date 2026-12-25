@@ -1479,3 +1479,16 @@ test("a card that goes stale while waiting ends the request and unlocks the page
 	app.channel.close();
 	app.db.close();
 });
+
+test("a one-time code card refuses a typed username and password", async () => {
+	const { app, resultPromise, card } = await reachSecondCard("loader-2");
+	const answered = returnedCard(await app.service.decide(
+		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
+		{ action: "manual", username: "throwaway-user", password: "throwaway-password", saveToPass: true },
+	));
+	expect(answered).toMatchObject({ state: "handover", reason: "this code form needs a saved one-time code" });
+	expect(app.calls).toEqual(["read-login"]);
+	expect((await resultPromise).outcome).toBe("handover");
+	app.channel.close();
+	app.db.close();
+});

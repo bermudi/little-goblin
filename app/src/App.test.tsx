@@ -1745,6 +1745,72 @@ describe("browser back/forward and the unsaved settings editor", () => {
 		expect(container.querySelector(".rail-archived")).toBeNull();
 	});
 
+	const refuse = (method: "DELETE" | "PATCH") => {
+		const base = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) =>
+				init?.method === method
+					? Promise.resolve(new Response(JSON.stringify({ error: "disk is full" }), { status: 500, headers: { "content-type": "application/json" } }))
+					: base(input, init),
+			base,
+		);
+	};
+
+	test("a refused delete brings the row back and says why", async () => {
+		seedConversation(true);
+		await mount();
+		await click(container.querySelector(".rail-archived"));
+		refuse("DELETE");
+		await clickRowAction("Delete");
+		await answerConfirm(true);
+		expect(container.querySelector(".archive-table .dt-row")).toBeNull();
+		await click(container.querySelector(".undo-close"));
+		expect(container.querySelector(".archive-table .dt-row")?.textContent).toContain("fixture chat");
+		expect(container.querySelector('.archivepage [role="alert"]')?.textContent).toBe(`Couldn't delete "fixture chat": disk is full`);
+	});
+
+	test("a refused unarchive says why", async () => {
+		seedConversation(true);
+		await mount();
+		await click(container.querySelector(".rail-archived"));
+		refuse("PATCH");
+		await click(container.querySelector('button[aria-label="Unarchive fixture chat"]'));
+		expect(container.querySelector('.archivepage [role="alert"]')?.textContent).toBe(`Couldn't unarchive "fixture chat": disk is full`);
+	});
+
+	test("a confirmed delete stays gone while the chat list has yet to refresh", async () => {
+		seedConversation(true);
+		await mount();
+		await click(container.querySelector(".rail-archived"));
+		await clickRowAction("Delete");
+		await answerConfirm(true);
+		let release!: () => void;
+		conversationListGate = new Promise<void>((resolve) => {
+			release = resolve;
+			releaseConversationList = resolve;
+		});
+		await click(container.querySelector(".undo-close"));
+		expect(conversations).toEqual([]);
+		expect(container.querySelector(".archive-table .dt-row")).toBeNull();
+		release();
+		releaseConversationList = null;
+		await settle();
+	});
+
+	test("deleting the open chat closes it at once, before the delete is sent", async () => {
+		seedConversation(true);
+		await mount();
+		await click(container.querySelector(".rail-archived"));
+		await clickRowAction("Delete");
+		await act(async () => {
+			win.history.pushState(null, "", "/app/c/fixture");
+			win.dispatchEvent(new win.PopStateEvent("popstate"));
+		});
+		await answerConfirm(true);
+		expect(conversations).not.toEqual([]);
+		expect(win.location.pathname).not.toBe("/app/c/fixture");
+	});
+
 	test("a declined confirm neither hides the row nor raises a toast", async () => {
 		seedConversation(true);
 		await mount();

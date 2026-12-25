@@ -1460,6 +1460,37 @@ describe("app chat", () => {
 		}
 	});
 
+	test("tts reads a whole document, and a plain text file as written", async () => {
+		const heard: string[] = [];
+		const { http, call } = setup({
+			token: APP_TOKEN_NAME,
+			speak: async (text) => {
+				heard.push(text);
+				return [new Uint8Array([1])];
+			},
+		});
+		const read = (text: string, source?: string) =>
+			call("/api/app/tts", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ text, source }),
+			});
+		try {
+			const doc = "# One\n\nfirst\n\n—\nsecond";
+			await read(doc, "markdown");
+			expect(heard.at(-1)).toContain("second");
+			await read(doc);
+			expect(heard.at(-1)).not.toContain("second");
+			await read("# kept **as is**\n", "text");
+			expect(heard.at(-1)).toBe("# kept **as is**");
+			const empty = await read("```\ncode()\n```", "markdown");
+			expect(empty.status).toBe(422);
+			expect(((await empty.json()) as { error: string }).error).toBe("There is nothing to read aloud in this file.");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("tts serves base64 chunks when speech is wired, 503s otherwise", async () => {
 		const { http: h1, call: c1 } = setup({ token: APP_TOKEN_NAME });
 		try {

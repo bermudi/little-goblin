@@ -337,7 +337,7 @@ export function ActionBar({
 								void playTrack({
 									key: readKey,
 									title: "Reply read aloud",
-									load: speechTrackLoad(token, text),
+									load: speechTrackLoad(token, text, "reply"),
 								});
 						}}
 						aria-label={reading ? "Stop reading aloud" : "Read aloud"}

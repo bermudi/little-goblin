@@ -128,6 +128,7 @@ export function DocViewerProvider({
 					stack={stack}
 					top={top}
 					token={token}
+					conversationId={conversationId}
 					fetchDoc={fetchDoc}
 					onClose={() => setStack([])}
 					onBack={() => setStack((s) => s.slice(0, -1))}
@@ -281,6 +282,7 @@ function DocModal({
 	stack,
 	top,
 	token,
+	conversationId,
 	fetchDoc,
 	onClose,
 	onBack,
@@ -289,6 +291,7 @@ function DocModal({
 	stack: DocRef[];
 	fetchDoc: (ref: DocRef) => Promise<Response | Blob>;
 	token: string | null;
+	conversationId: string;
 	onClose: () => void;
 	onBack: () => void;
 	onNavigate: (path: string) => void;
@@ -310,7 +313,8 @@ function DocModal({
 	const [expanded, setExpanded] = useState(false);
 	const docPath = top.kind === "file" ? top.path : top.kind === "artifact" ? top.artifact.path : top.path;
 	const docKey = `${top.kind}:${docPath}`;
-	const listenKey = `doc:${docKey}`;
+	const soundId = top.kind === "file" ? `workspace:${conversationId}:${top.path}` : `file:${basenameOf(docPath)}`;
+	const listenKey = `doc:${soundId}`;
 	const listenStatus = usePlayerStatus(listenKey);
 	const listening = listenStatus === "playing" || listenStatus === "paused";
 	const listenable =
@@ -349,7 +353,7 @@ function DocModal({
 								void playTrack({
 									key: listenKey,
 									title,
-									load: speechTrackLoad(token, ready.text),
+									load: speechTrackLoad(token, ready.text, ready.render === "markdown" ? "markdown" : "text"),
 								});
 						}}
 					>
@@ -403,6 +407,7 @@ function DocModal({
 				<DocBody
 					doc={top}
 					title={title}
+					soundId={soundId}
 					fetchDoc={fetchDoc}
 					onFileLink={base === null ? undefined : onNavigate}
 					onReady={setReady}
@@ -435,12 +440,14 @@ type BodyState =
 function DocBody({
 	doc,
 	title,
+	soundId,
 	fetchDoc,
 	onFileLink,
 	onReady,
 }: {
 	doc: DocRef;
 	title: string;
+	soundId: string;
 	fetchDoc: (ref: DocRef) => Promise<Response | Blob>;
 	onFileLink: ((path: string) => void) | undefined;
 	onReady: (ready: DocReady | null) => void;
@@ -448,7 +455,6 @@ function DocBody({
 	const [state, setState] = useState<BodyState>({ phase: "loading" });
 	const name =
 		doc.kind === "file" ? basenameOf(doc.path) : doc.kind === "artifact" ? doc.artifact.name : doc.name;
-	const storedName = doc.kind === "artifact" ? basenameOf(doc.artifact.path) : basenameOf(doc.path);
 	const declaredType =
 		doc.kind === "artifact" ? doc.artifact.mediaType : doc.kind === "attachment" ? doc.mediaType : null;
 
@@ -538,7 +544,7 @@ function DocBody({
 			return (
 				<div className="doc-audio">
 					<AudioCard
-						trackKey={`file:${storedName}`}
+						trackKey={soundId}
 						title={trackTitle(name)}
 						blob={blob}
 						onDownload={() => downloadBlob(name, blob)}

@@ -16,7 +16,7 @@ function capTitle(value: string): string {
 function headingTitle(markdown: boolean, source: string): string | null {
 	if (!markdown) return null;
 	let fence: string | null = null;
-	for (const line of source.split("\n")) {
+	for (const line of source.split(/\r?\n/)) {
 		const open = /^[ \t]*(`{3,}|~{3,})/.exec(line);
 		if (open !== null) {
 			const marker = (open[1] ?? "").charAt(0);

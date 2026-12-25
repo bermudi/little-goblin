@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import { synthesize } from "./api.ts";
+import type { SpeechSource } from "./api.ts";
 
 export const SPEECH_RATES: readonly number[] = [1, 1.25, 1.5, 1.75, 2];
 const RATE_KEY = "goblin.speech.rate";
@@ -358,9 +359,9 @@ export function usePlayerStatus(key: string): "idle" | "loading" | "playing" | "
 	);
 }
 
-export function speechTrackLoad(token: string | null, text: string): () => Promise<Blob[]> {
+export function speechTrackLoad(token: string | null, text: string, source: SpeechSource): () => Promise<Blob[]> {
 	return async () => {
-		const r = await synthesize(token, text);
+		const r = await synthesize(token, text, source);
 		return r.chunks.map((b64) => new Blob([b64Bytes(b64)], { type: r.mediaType }));
 	};
 }

@@ -318,6 +318,12 @@ describe("speak titles and saved files", () => {
 		expect(titles).toEqual(["Bold title"]);
 	});
 
+	test("a heading in a file with Windows line endings is the title", async () => {
+		const { t, titles } = capture();
+		await t.execute!({ text: "Intro\r\n\r\n# Rivers\r\n\r\nbody" }, opts);
+		expect(titles).toEqual(["Rivers"]);
+	});
+
 	test("a markdown file without a heading uses its basename", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "goblin-speak-"));
 		dirs.push(dir);

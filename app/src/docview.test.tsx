@@ -984,7 +984,7 @@ describe("doc viewer journey (happy-dom)", () => {
 			click(dom, dom.container.querySelector(".doc-listen")!);
 		});
 		await settle();
-		expect(posts).toEqual([{ url: "/api/app/tts", body: JSON.stringify({ text: "# Notes\n\nHello" }) }]);
+		expect(posts).toEqual([{ url: "/api/app/tts", body: JSON.stringify({ text: "# Notes\n\nHello", source: "markdown" }) }]);
 		const innerBar = () => dom.container.querySelector(".doc .player-bar");
 		expect(innerBar()).not.toBeNull();
 		expect(innerBar()?.textContent).toContain("Loading…");
@@ -1003,6 +1003,55 @@ describe("doc viewer journey (happy-dom)", () => {
 		expect(dom.container.querySelector(".doc")).toBeNull();
 		expect(FakeAudio.made[0]?.paused).toBe(false);
 		expect(dom.container.querySelector(".player-bar")?.textContent).toContain("0:00 / 0:03");
+	});
+
+	test("sounds that share a file name in two folders or chats are separate tracks", async () => {
+		globalThis.fetch = (async (_input: RequestInfo | URL) =>
+			new Response(new Uint8Array([1]), { status: 200, headers: { "content-type": "audio/ogg" } })) as typeof fetch;
+		dom.root = createRoot(dom.container);
+		await act(async () => {
+			dom.root?.render(
+				<>
+					<DocViewerProvider token={null} conversationId="app/x">
+						<PathChip path="a/sound.ogg" />
+						<PathChip path="b/sound.ogg" />
+					</DocViewerProvider>
+					<DocViewerProvider token={null} conversationId="app/y">
+						<PathChip path="a/sound.ogg" />
+					</DocViewerProvider>
+				</>,
+			);
+		});
+		const label = () => dom.container.querySelector(".audio-card-play")?.getAttribute("aria-label");
+		const open = async (index: number) => {
+			await act(async () => {
+				click(dom, [...dom.container.querySelectorAll("button.pathchip-link")][index]!);
+			});
+			await settle();
+		};
+		const close = async () => {
+			await act(async () => {
+				click(dom, dom.container.querySelector('.doc-head button[aria-label="Close"]')!);
+			});
+			await settle();
+		};
+		await open(0);
+		await act(async () => {
+			click(dom, dom.container.querySelector(".audio-card-play")!);
+			await new Promise((r) => setTimeout(r, 0));
+			for (const el of FakeAudio.made) el.metadata(3);
+			await new Promise((r) => setTimeout(r, 0));
+		});
+		expect(label()).toBe("Pause sound");
+		await close();
+		await open(1);
+		expect(label()).toBe("Play sound");
+		await close();
+		await open(2);
+		expect(label()).toBe("Play sound");
+		await close();
+		await open(0);
+		expect(label()).toBe("Pause sound");
 	});
 
 	for (const [path, type, body, listen] of [

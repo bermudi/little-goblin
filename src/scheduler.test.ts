@@ -2462,17 +2462,38 @@ describe("fresh program runs", () => {
 		expect(text).toContain("Open Programs to read the reason.");
 	});
 
-	test("a program whose own chat is off the record or gone keeps its name and reason out", () => {
+	test("a program whose own chat is off the record keeps its name and reason out, also once that chat is deleted", () => {
 		for (const state of ["excluded", "deleted"] as const) {
 			const h = harness();
 			const { pinned, program } = blockedRun(h);
-			if (state === "excluded") h.store.setMeta(pinned.id, { memoryExcluded: true });
-			else h.store.deleteConversation(pinned.id);
+			h.store.setMeta(pinned.id, { memoryExcluded: true });
+			if (state === "deleted") h.store.deleteConversation(pinned.id);
 			const text = flushed(h);
 			expect(text).toStartWith(`Program #${program.id} reported a blocker.`);
 			expect(text).not.toContain("fantasy");
 			expect(text).not.toContain("league site");
 		}
+	});
+
+	test("a run still going when its off-the-record chat is deleted keeps its name and reason out", () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const run = h.deps.programs.runs.latest(program.id)!;
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		h.store.deleteConversation(pinned.id);
+		h.deps.programs.runs.report(run.id, "blocked", "The league site needs a new login.", new Date());
+		h.deps.programs.runs.finish(run.id, "turn_completed", new Date());
+		const text = flushed(h);
+		expect(text).toStartWith(`Program #${program.id} reported a blocker.`);
+		expect(text).not.toContain("league site");
+	});
+
+	test("a waiting notice still names a program that moved out of a deleted chat", () => {
+		const h = harness();
+		const { pinned, program } = blockedRun(h);
+		h.store.deleteConversation(pinned.id);
+		expect(flushed(h)).toStartWith(`Program "fantasy check" (#${program.id}) reported a blocker: The league site needs a new login.`);
 	});
 
 	test("a rename before a retried delivery uses the live name, and a delivered notice is not repeated", () => {
@@ -3047,7 +3068,12 @@ describe("bot reports", () => {
 	});
 });
 
-describe("a program whose app chat was deleted", () => {
+describe("a program whose app chat was deleted before programs moved along", () => {
+	function strand(h: Harness, chat: string, program: Program): void {
+		h.store.deleteConversation(chat);
+		h.store.db.run("UPDATE programs SET target = ? WHERE id = ?", [chat, program.id]);
+	}
+
 	function orphan(h: Harness, trigger: { mailFilter?: string; hookHash?: string }) {
 		const chat = h.store.resolve(appAddress("orphan"), "/w");
 		const program = h.deps.programs.create({
@@ -3056,7 +3082,7 @@ describe("a program whose app chat was deleted", () => {
 			address: { target: chat.id },
 			...trigger,
 		});
-		h.store.deleteConversation(chat.id);
+		strand(h, chat.id, program);
 		return program;
 	}
 
@@ -3092,7 +3118,7 @@ describe("a program whose app chat was deleted", () => {
 			{ name: "digest", cron: "* * * * *", charter: "c", address: { target: chat.id }, runMode: "chat" },
 			new Date(Date.now() - 5 * 60_000),
 		);
-		h.store.deleteConversation(chat.id);
+		strand(h, chat.id, program);
 		fireScheduled(h.deps, program, new Date());
 		const notices: string[] = [];
 		flushProgramAlerts(h.store.db, (text) => notices.push(text));

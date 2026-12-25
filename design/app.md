@@ -941,9 +941,9 @@ A program, mail or bot card that left the pending list asks for its decided
 item by the same authenticated door and id checks as the action route:
 `GET /api/app/approvals/{program,mail,bot}/<id>`. The settled card shows the
 program or bot name (or the mail subject, never the body) and its stored
-state in plain words — Approved, Declined or Rejected, Sent, Cancelled,
+state in plain words — Approved, Declined, Sent, Cancelled,
 Expired, Uncertain, or Changed for a superseded proposal. A row a chat
-delete rejected says Rejected, never Approved; a missing row keeps
+delete rejected says Declined, never Approved; a missing row keeps
 `Approval #N is no longer available.` A failed read keeps the same error and
 Try again as an action.
 

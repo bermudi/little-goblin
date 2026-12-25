@@ -23,10 +23,14 @@ const programRowsSchema = z.array(z.object({ id: z.number(), name: z.string() })
 const baseSchema = z.record(z.string(), z.unknown());
 const WATCH_TABLES = ["repeating_reminders", "watches", "mailbox_watches"] as const;
 
-export function carryRollWork(db: Database, from: string, post: PostToChat): Carried | null {
-	const tables = new Set(
+function tableNames(db: Database): Set<string> {
+	return new Set(
 		db.query<{ name: string }, []>("SELECT name FROM sqlite_master WHERE type = 'table'").all().map(({ name }) => name),
 	);
+}
+
+export function carryRollWork(db: Database, from: string, post: PostToChat): Carried | null {
+	const tables = tableNames(db);
 	const ids = (table: string, sql: string): number[] =>
 		tables.has(table) ? idsSchema.parse(db.query(sql).all(from)).map(({ id }) => id) : [];
 	const programRows = tables.has("programs")
@@ -69,13 +73,7 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 	}
 	for (const wakeId of firedWakes) moveWatchWake(db, wakeId, to);
 	for (const id of delegations) db.query("UPDATE delegations SET app_conversation = ? WHERE id = ?").run(to, id);
-	if (tables.has("program_runs") && tables.has("program_run_alerts")) {
-		db.query(
-			`UPDATE program_runs SET chat_id = ?1
-			 WHERE chat_id = ?2 AND id IN (SELECT run_id FROM program_run_alerts)
-			   AND EXISTS (SELECT 1 FROM conversations WHERE id = ?2 AND memory_excluded = 0)`,
-		).run(to, from);
-	}
+	carryRuns(db, tables, programs, from, to);
 	for (const id of programProposals) post(to, [approvalMessage("program", id)]);
 	for (const id of botProposals) post(to, [approvalMessage("bot", id)]);
 	if (programRows.length > 0) post(to, programRows.map((row) => movedProgramNotice(row, chatOnRecord(db, from))));
@@ -88,6 +86,21 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 		firedWatches: firedWakes.length,
 		delegations: delegations.length,
 	};
+}
+
+function carryRuns(db: Database, tables: Set<string>, programs: number[], from: string, to: string): void {
+	if (!tables.has("program_runs") || !tables.has("program_run_alerts")) return;
+	if (chatOnRecord(db, from)) {
+		db.query(
+			"UPDATE program_runs SET chat_id = ? WHERE chat_id = ? AND id IN (SELECT run_id FROM program_run_alerts)",
+		).run(to, from);
+		return;
+	}
+	db.query(
+		`UPDATE program_runs SET chat_id = ?1
+		 WHERE chat_id IS NULL AND program_id IN (SELECT value FROM json_each(?2))
+		   AND (status IN ('starting', 'submitted') OR id IN (SELECT run_id FROM program_run_alerts))`,
+	).run(from, JSON.stringify(programs));
 }
 
 function chatOnRecord(db: Database, conversationId: string): boolean {
@@ -110,16 +123,17 @@ function movedProgramNotice(row: { id: number; name: string }, onRecord: boolean
 }
 
 export function moveProgramsOffDeletedChat(db: Database, from: string, post: PostToChat): number {
-	const table = db
-		.query<{ name: string }, []>("SELECT 1 AS name FROM sqlite_master WHERE type = 'table' AND name = 'programs'")
-		.get();
-	if (table === null) return 0;
+	const tables = tableNames(db);
+	if (!tables.has("programs")) return 0;
 	const rows = programRowsSchema.parse(
 		db.query("SELECT id, name FROM programs WHERE target = ? ORDER BY id").all(from),
 	);
 	if (rows.length === 0) return 0;
 	const { to } = todaysChat(db, from);
 	db.query("UPDATE programs SET target = ? WHERE target = ?").run(to, from);
+	const programs = rows.map(({ id }) => id);
+	if (tables.has("program_proposals")) rebaseUpdateProposals(db, programs, from, to);
+	carryRuns(db, tables, programs, from, to);
 	post(to, rows.map((row) => movedProgramNotice(row, chatOnRecord(db, from))));
 	return rows.length;
 }

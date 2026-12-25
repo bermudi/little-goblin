@@ -141,6 +141,20 @@ describe("deleting a day of the main chat", () => {
 		r.programs.close();
 	});
 
+	test("a change waiting in the main chat still approves after its program's side chat is deleted", () => {
+		const r = rig();
+		const main = r.store.rollApp(config);
+		const side = r.store.resolve(appAddress("side"), "/tmp", config);
+		const program = r.programs.create({ name: "Daily", charter: "check", cron: "0 9 * * *", address: { target: side.id } }, NOW);
+		const update = r.programs.proposals.proposeUpdate(program.id, { charter: "look harder" }, { target: main.id }, NOW);
+		if (!("id" in update)) throw new Error("no update proposal");
+		r.store.deleteConversationTree(side.id);
+		expect(r.programs.proposals.approve(update.id, "app", { now: NOW })).toMatchObject({ kind: "activated" });
+		expect(r.programs.get(program.id)).toMatchObject({ target: main.id, charter: "look harder" });
+		r.store.close();
+		r.programs.close();
+	});
+
 	test("deleting a bot side chat moves its programs to Little Goblin's main chat", () => {
 		const r = rig();
 		const main = r.store.rollApp(config);

@@ -302,7 +302,6 @@ export function makeBotStore(db: Database) {
 		},
 		attachSideChat: (id: string, botId: BotId) => attachSide.run(id, botId),
 		list: () => list.all().map(readBot),
-		nameTaken,
 		assertNameFree,
 		convertSideChat: convert.immediate,
 		patch: patchActive.immediate,

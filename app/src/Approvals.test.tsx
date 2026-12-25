@@ -976,7 +976,7 @@ test("a decided program card asks the server and shows its name and true state, 
 	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
 	expect(requested).toEqual(["/api/app/approvals/program/7"]);
 	expect(container.textContent).toContain("nightly");
-	expect(container.textContent).toContain("Rejected");
+	expect(container.textContent).toContain("Declined");
 	expect(container.textContent).not.toContain("Approved");
 	expect(container.textContent).not.toContain("no longer pending");
 	state = "approved";

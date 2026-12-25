@@ -83,7 +83,7 @@ function programStateWords(state: AppProgramProposal["state"]): string {
 		case "approved":
 			return "Approved";
 		case "rejected":
-			return "Rejected";
+			return "Declined";
 		case "superseded":
 			return "Changed — replaced by a newer proposal";
 		case "pending":

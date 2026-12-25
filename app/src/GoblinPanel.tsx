@@ -13,7 +13,7 @@ import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
 import { ApiError, getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
-import { capitalized } from "./opsShared.tsx";
+import { capitalized, yearIfOther } from "./opsShared.tsx";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
 type GoblinPanelTab = "activity" | "scheduled" | "memory" | "library";
@@ -157,7 +157,7 @@ export function activityTime(iso: string, now = Date.now()): string {
 	const timestamp = Date.parse(iso);
 	if (Number.isNaN(timestamp)) return "";
 	if (now - timestamp < 24 * 60 * 60 * 1000) return relTime(iso, now);
-	return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+	return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric", ...yearIfOther(timestamp, now) });
 }
 
 function at(iso: string | null): number {

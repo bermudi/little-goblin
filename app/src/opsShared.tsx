@@ -29,7 +29,12 @@ export function takeFocus(region: HTMLElement | null): void {
 	if (held === null || held === region.ownerDocument.body) region.focus({ preventScroll: true });
 }
 
-export function ts(iso: string | null, timeZone?: string): string {
+export function yearIfOther(at: number, now: number, timeZone?: string): { year?: "numeric" } {
+	const year = (ms: number) => new Date(ms).toLocaleDateString("en-US", { year: "numeric", timeZone });
+	return year(at) === year(now) ? {} : { year: "numeric" };
+}
+
+export function ts(iso: string | null, timeZone?: string, now = Date.now()): string {
 	if (iso === null) return "—";
 	const t = Date.parse(iso);
 	return Number.isNaN(t)
@@ -37,6 +42,7 @@ export function ts(iso: string | null, timeZone?: string): string {
 		: new Date(t).toLocaleString(undefined, {
 				month: "short",
 				day: "numeric",
+				...yearIfOther(t, now, timeZone),
 				hour: "2-digit",
 				minute: "2-digit",
 				timeZone,
@@ -58,6 +64,7 @@ export function relTime(iso: string | null, now = Date.now()): string {
 	return new Date(ts).toLocaleDateString(undefined, {
 		month: "short",
 		day: "numeric",
+		...yearIfOther(ts, now),
 	});
 }
 

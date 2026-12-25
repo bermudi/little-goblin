@@ -6,7 +6,7 @@ import { headOf } from "../../src/text-head.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { tailLog } from "./api.ts";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed, yearIfOther } from "./opsShared.tsx";
 import type { LogTailItem, LogTailResponse } from "../../src/http/operator-wire.ts";
 
 const LIMITS = [100, 200, 500, 1000] as const;
@@ -29,7 +29,7 @@ function whenShort(ts: string | null, now: Date): string {
 	if (Number.isNaN(t.getTime())) return ts;
 	const clock = t.toLocaleTimeString();
 	if (sameDay(t, now)) return clock;
-	return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${clock}`;
+	return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric", ...yearIfOther(t.getTime(), now.getTime()) })} ${clock}`;
 }
 
 function whenFull(ts: string | null): string {

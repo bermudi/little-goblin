@@ -474,6 +474,7 @@ test("activity time is an age for a day, then a date", () => {
 	expect(ago(day - 1000)).toBe("23h");
 	expect(ago(day)).toBe(new Date(now - day).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
 	expect(activityTime("not a date", now)).toBe("");
+	expect(activityTime("2025-03-04T12:00:00Z", now)).toContain("2025");
 });
 
 async function mountActivity(

@@ -3,7 +3,7 @@ import { cssVars } from "./cssVars.ts";
 import { cronWords } from "../../src/cron-words.ts";
 import type { AppReminderItem } from "../../src/http/app-wire.ts";
 import { cancelReminder } from "./api.ts";
-import { describe, tzAbbrev } from "./opsShared.tsx";
+import { describe, tzAbbrev, yearIfOther } from "./opsShared.tsx";
 import { useLive } from "./useLive.tsx";
 
 const REMINDER_COLS = cssVars({ "--dt-cols": "minmax(0, 2fr) minmax(0, 2fr) 6rem" });
@@ -15,12 +15,11 @@ function dayKey(at: Date, timeZone: string): string {
 }
 
 function dayWords(at: Date, now: number, timeZone: string, weekday: boolean): string {
-	const year = (date: Date) => date.toLocaleDateString("en-US", { year: "numeric", timeZone });
 	return at.toLocaleDateString("en-US", {
 		...(weekday ? { weekday: "short" as const } : {}),
 		month: "short",
 		day: "numeric",
-		...(year(at) === year(new Date(now)) ? {} : { year: "numeric" as const }),
+		...yearIfOther(at.getTime(), now, timeZone),
 		timeZone,
 	});
 }

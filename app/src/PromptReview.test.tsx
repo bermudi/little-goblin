@@ -161,3 +161,62 @@ test.each([404, 410, 422])("a stale trust refusal with status %i refreshes and k
 	await act(async () => retry?.click());
 	expect(gets).toBe(3);
 });
+
+const item = (label: string, extra: Partial<AppPromptInputsResponse["inputs"][number]> = {}) => ({
+	key: `/workspace/${label}`, label, group: "Goblin", text: "body", sha256: "a".repeat(64),
+	trust: "untrusted" as const, origins: ["unknown" as const], ...extra,
+});
+const buttons = (label: string) => [...container.querySelectorAll<HTMLButtonElement>("button")].filter((b) => b.textContent === label);
+
+test("only untrusted files that can be read are offered for trust, and only untrusted ones are counted", async () => {
+	const counts: number[] = [];
+	globalThis.fetch = Object.assign(async () => Response.json({
+		inputs: [item("DONE.md", { trust: "trusted" }), item("NEW.md"), item("BROKEN.md", { text: null, sha256: null })],
+		allTrusted: false,
+	}), { preconnect: realFetch.preconnect });
+	root = createRoot(container);
+	await act(async () => root?.render(<PromptReview token={null} onCountChange={(count) => counts.push(count)} />));
+	expect(counts).toEqual([2]);
+	expect(container.querySelector(".prompt-review-count")?.textContent).toBe("2 inputs not trusted");
+	const offered = [...container.querySelectorAll(".prompt-review-item")]
+		.filter((node) => node.textContent?.includes("Trust this version"))
+		.map((node) => node.querySelector("h4")?.textContent);
+	expect(offered).toEqual(["NEW.md"]);
+	expect(container.querySelectorAll(".prompt-review-item")[2]?.textContent).toContain("Can't read this file");
+});
+
+test("one trust runs at a time, and a failed one says why and can be tried again", async () => {
+	const posts: unknown[] = [];
+	const gate = Promise.withResolvers<Response>();
+	globalThis.fetch = Object.assign(async (request: string | URL | Request, init?: RequestInit) => {
+		const path = new URL(request instanceof Request ? request.url : String(request), "http://localhost").pathname;
+		if (path !== "/api/app/prompt-inputs/trust") return Response.json({ inputs: [item("A.md"), item("B.md")], allTrusted: false });
+		posts.push(JSON.parse(String(init?.body)));
+		return gate.promise;
+	}, { preconnect: realFetch.preconnect });
+	root = createRoot(container);
+	await act(async () => root?.render(<PromptReview token={null} />));
+	await act(async () => buttons("Trust this version")[0]?.click());
+	const other = buttons("Trust this version")[0]!;
+	expect(other.disabled).toBe(true);
+	await act(async () => other.click());
+	expect(posts).toHaveLength(1);
+	await act(async () => gate.resolve(Response.json({ error: "disk full" }, { status: 500 })));
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("disk full");
+	expect(buttons("Trust this version").map((b) => b.disabled)).toEqual([false, false]);
+});
+
+test("a list that cannot load says why and loads on Try again", async () => {
+	let fail = true;
+	globalThis.fetch = Object.assign(async () => fail
+		? Response.json({ error: "offline" }, { status: 500 })
+		: Response.json({ inputs: [item("A.md")], allTrusted: false }), { preconnect: realFetch.preconnect });
+	root = createRoot(container);
+	await act(async () => root?.render(<PromptReview token={null} />));
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("offline");
+	expect(container.querySelector(".prompt-review-count") === null).toBe(true);
+	fail = false;
+	await act(async () => buttons("Try again")[0]?.click());
+	expect(container.querySelector('[role="alert"]') === null).toBe(true);
+	expect(container.querySelector("h4")?.textContent).toBe("A.md");
+});

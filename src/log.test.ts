@@ -108,6 +108,23 @@ describe("file sink", () => {
 		expect(lines(target).map((l) => l.msg)).toEqual(["recovered line", "still alive"]);
 	});
 
+	test("a full disk quota degrades the sink like a full disk", () => {
+		const dir = tmpHome();
+		const target = join(dir, "goblin.log");
+		setLogFile(target);
+		let fail = true;
+		setLogWriter((path, line) => {
+			if (fail) {
+				fail = false;
+				throw errno("EDQUOT", "EDQUOT: disk quota exceeded");
+			}
+			appendFileSync(path, line);
+		});
+		log.info("lost to the quota");
+		log.info("after the quota was raised");
+		expect(lines(target).map((l) => l.msg)).toEqual(["after the quota was raised"]);
+	});
+
 	test("an ENOENT recreate whose retry hits a transient error degrades, not dies", () => {
 		const dir = tmpHome();
 		const target = join(dir, "state", "goblin.log");

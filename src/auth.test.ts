@@ -1,4 +1,5 @@
-import { describe, expect, jest, test } from "bun:test";
+import { describe, expect, jest, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
 import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { appendAuthRecord, invokesPassCliDirectly, loadAuth, loadAuthFile } from "./auth.ts";
@@ -54,6 +55,27 @@ describe("auth.jsonl", () => {
 		writeAuth(dir, "");
 		appendAuthRecord(file, "second", "fixture-second");
 		expect(await loadAuthFile(file).resolve("second")).toBe("fixture-second");
+	});
+
+	test("a disk that fills during a save leaves the file as it was", async () => {
+		const dir = useHome("goblin-auth-full-");
+		const file = join(dir, "auth.jsonl");
+		appendAuthRecord(file, "first", "fixture-first");
+		const before = readFileSync(file, "utf8");
+		const write = fs.writeSync;
+		let calls = 0;
+		const full = spyOn(fs, "writeSync").mockImplementation((fd: number, data: string | NodeJS.ArrayBufferView) => {
+			if (calls++ === 0 && typeof data !== "string") return write(fd, data, 0, 5);
+			throw Object.assign(new Error("ENOSPC: no space left on device, write"), { code: "ENOSPC" });
+		});
+		try {
+			expect(() => appendAuthRecord(file, "second", "fixture-second")).toThrow("ENOSPC");
+		} finally {
+			full.mockRestore();
+		}
+		expect(readFileSync(file, "utf8")).toBe(before);
+		appendAuthRecord(file, "third", "fixture-third");
+		expect(loadAuthFile(file).names()).toEqual(["first", "third"]);
 	});
 
 	test("!command resolves via stdout", async () => {

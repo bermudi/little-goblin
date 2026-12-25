@@ -152,6 +152,16 @@ describe("draftFromConfig", () => {
 		});
 	});
 
+	test("a save keeps hand-set arguments that one-per-line cannot show, until they are edited", () => {
+		const args = ["--append-system-prompt", "be brief\nbe kind", " padded ", ""];
+		const c = baseConfig();
+		c.delegation = delegationConfigSchema.parse({ harnesses: { claude: { kind: "claude", args } } });
+		const { draft: d, providers } = draftFromConfig(c);
+		expect(bodyFromDraft(d, providers, authDefaults).delegation).toEqual({ harnesses: { claude: { kind: "claude", args } } });
+		d.delegation!.harnesses[0]!.args = "--model\nsonnet";
+		expect(bodyFromDraft(d, providers, authDefaults).delegation).toEqual({ harnesses: { claude: { kind: "claude", args: ["--model", "sonnet"] } } });
+	});
+
 	test("askFirst round-trips; unflagged harnesses emit no key", () => {
 		const c = baseConfig();
 		c.delegation = delegationConfigSchema.parse({

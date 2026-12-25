@@ -5,6 +5,7 @@
 import type {
 	CapabilityName,
 	Config,
+	DelegationConfig,
 	MemoryConfig,
 	ProviderConfig,
 	ThinkingLevel,
@@ -100,6 +101,7 @@ export interface HarnessDraft {
 	kind: string;
 	args: string;
 	askFirst: boolean;
+	savedArgs?: string[];
 }
 export interface DelegationDraft {
 	harnesses: HarnessDraft[];
@@ -416,6 +418,13 @@ function memoryPolicy(memory: MemoryConfig): NonNullable<MemDraft["policy"]> {
 	return policy;
 }
 
+function harnessDraft(name: string, h: DelegationConfig["harnesses"][string]): HarnessDraft {
+	const saved = h.args ?? [];
+	const args = saved.join("\n");
+	const lossless = JSON.stringify(argsToList(args)) === JSON.stringify(saved);
+	return { name, kind: h.kind, args, askFirst: h.askFirst === true, ...(lossless ? {} : { savedArgs: saved }) };
+}
+
 // Optional blocks arrive as their config arm or absent; draft nulls are
 // "off". `caps` is the GET's capability states — absent (tests) infers
 // on/off from the config's own blocks.
@@ -488,12 +497,7 @@ export function draftFromConfig(
 			: null,
 		delegation: c.delegation
 			? {
-					harnesses: Object.entries(c.delegation.harnesses).map(([name, h]) => ({
-						name,
-						kind: h.kind,
-						args: (h.args ?? []).join("\n"),
-						askFirst: h.askFirst === true,
-					})),
+					harnesses: Object.entries(c.delegation.harnesses).map(([name, h]) => harnessDraft(name, h)),
 				}
 			: null,
 	};
@@ -772,7 +776,7 @@ export function bodyFromDraft(
 		delegation: capEmit("delegation", draft.delegation, (d) => ({
 			harnesses: Object.fromEntries(
 				d.harnesses.map((h) => {
-					const args = argsToList(h.args);
+					const args = h.savedArgs !== undefined && h.args === h.savedArgs.join("\n") ? h.savedArgs : argsToList(h.args);
 					return [
 						h.name.trim(),
 						{

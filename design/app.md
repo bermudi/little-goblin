@@ -1246,6 +1246,7 @@ as [needs you](../GLOSSARY.md) until it is closed.
   2026-11-24 rule that Goblin was never told: a plan or note that still
   said "pending" could ask the same thing again. The line is added to that
   turn's new input and replays at the same place, like a pin notice.
+  Only the newest roll gets it: a retry in an older roll does not use it up.
   Editing the message that carried it makes it due again. Dismissing a
   paused handover tells nothing.
 - **Closing.** A question stays open until a tap, "No answer needed", or

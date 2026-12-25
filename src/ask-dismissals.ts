@@ -23,15 +23,13 @@ function quoted(text: string): string {
 }
 
 export function openAskDismissals(db: Database) {
-	const sameChat = (column: string, param: string) =>
-		`${appRollDestinationOf(column)} = ${appRollDestinationOf(param)}`;
 	const owed = db.query<OwedDismissal, [string]>(`
 		SELECT d.ask_id AS askId, a.conversation_id AS conversationId, a.question AS question
 		FROM ask_dismissals d JOIN asks a ON a.id = d.ask_id
 		WHERE (d.seq IS NULL OR NOT EXISTS (
 			SELECT 1 FROM events e WHERE e.conversation_id = d.conversation_id AND e.seq = d.seq
 		))
-		AND ${sameChat("a.conversation_id", "?1")}
+		AND ${appRollDestinationOf("a.conversation_id")} = ?1
 		ORDER BY a.created_at, a.id
 	`);
 	const record = db.query("UPDATE ask_dismissals SET conversation_id = ?, seq = ? WHERE ask_id = ?");
@@ -42,9 +40,7 @@ export function openAskDismissals(db: Database) {
 			reanchor.run(newSeq, conversation, oldSeq);
 		},
 		capture: db.transaction((conversation: string, seq: number, message: Message): Message => {
-			if (message.role !== "user" || message.parts.some((part) => part.type === ASK_DISMISSALS_PART)) {
-				return message;
-			}
+			if (message.role !== "user") return message;
 			const rows = owed.all(conversation);
 			if (rows.length === 0) return message;
 			const part = {

@@ -471,9 +471,9 @@ test("tap, goblin and operator-only closes produce no dismissal notice", async (
 	}
 });
 
-test("a dismissal from an older roll is told in the newest roll, one from an unrelated chat is not", async () => {
+test("a dismissal from an older roll is told only in the newest roll, one from an unrelated chat is not", async () => {
 	const script = sdkScript();
-	for (let i = 0; i < 2; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	for (let i = 0; i < 3; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
 	const { store, runtime } = rig({ script, addr: appAddress("ask-roll-anchor") });
 	const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
 	const config = {
@@ -491,6 +491,10 @@ test("a dismissal from an older roll is told in the newest roll, one from an unr
 		const other = asks.open({ conversationId: unrelated.id, question: "From another chat?" });
 		if ("error" in other) throw new Error(other.error);
 		expect(asks.close(other.id, "dismiss")).toBe("closed");
+		const olderSink = new RecordingSink();
+		runtime.submit(older, userMessage([{ type: "text", text: "Older roll" }]), olderSink);
+		expect((await olderSink.done).kind).toBe("completed");
+		expect(script.requests().at(-1)).not.toContain("The operator closed your question");
 		const sink = new RecordingSink();
 		runtime.submit(newer, userMessage([{ type: "text", text: "Newest roll" }]), sink);
 		expect((await sink.done).kind).toBe("completed");
@@ -510,7 +514,7 @@ test("a dismissal from an older roll is told in the newest roll, one from an unr
 	}
 });
 
-test("editing the message that carried a dismissal tells it again, retrying the same message keeps one", async () => {
+test("editing the message that carried a dismissal tells it again, retrying it keeps one and adds a newer dismissal", async () => {
 	const script = sdkScript();
 	for (let i = 0; i < 5; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
 	const { store, conv, runtime } = rig({ script, addr: appAddress("ask-edit") });
@@ -542,19 +546,24 @@ test("editing the message that carried a dismissal tells it again, retrying the 
 		expect(afterEditRequest.split("The operator closed your question")).toHaveLength(2);
 		const carried = store.lastEntry(conv.id, "user")!;
 		expect(carried.message.parts.some((part) => part.type === ASK_DISMISSALS_PART)).toBe(true);
+		const later = asks.open({ conversationId: conv.id, question: "Pick a place?" });
+		if ("error" in later) throw new Error(later.error);
+		expect(asks.close(later.id, "dismiss")).toBe("closed");
 		const rewound = store.editUserMessage(conv.id, carried.message.id, carried.message);
 		if (rewound === null) throw new Error("expected the unchanged message to rewind");
 		const retry = new RecordingSink();
 		runtime.submitPersisted(conv, carried.message, retry, rewound.seq);
 		expect((await retry.done).kind).toBe("completed");
-		expect(script.requests().at(-1)!.split("The operator closed your question")).toHaveLength(2);
+		const retryRequest = script.requests().at(-1)!;
+		expect(retryRequest.split("Pick a time?")).toHaveLength(2);
+		expect(retryRequest.split("Pick a place?")).toHaveLength(2);
 		expect(store.db.query<{ seq: number | null }, [number]>(
 			"SELECT seq FROM ask_dismissals WHERE ask_id = ?",
 		).get(opened.id)?.seq).toBe(rewound.seq);
 		const afterRetry = new RecordingSink();
 		runtime.submit(conv, userMessage([{ type: "text", text: "After retry" }]), afterRetry);
 		expect((await afterRetry.done).kind).toBe("completed");
-		expect(script.requests().at(-1)!.split("The operator closed your question")).toHaveLength(2);
+		expect(script.requests().at(-1)!.split("The operator closed your question")).toHaveLength(3);
 	} finally {
 		await runtime.shutdown();
 		store.close();

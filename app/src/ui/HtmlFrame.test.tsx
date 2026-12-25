@@ -162,13 +162,13 @@ describe("HtmlFrame height", () => {
 		const listeners = new Set<unknown>();
 		const add = win.addEventListener.bind(win);
 		const remove = win.removeEventListener.bind(win);
-		win.addEventListener = (type, listener, options) => {
-			if (type === "message") listeners.add(listener);
-			add(type, listener, options);
+		win.addEventListener = (...args: Parameters<typeof add>) => {
+			if (args[0] === "message") listeners.add(args[1]);
+			add(...args);
 		};
-		win.removeEventListener = (type, listener, options) => {
-			if (type === "message") listeners.delete(listener);
-			remove(type, listener, options);
+		win.removeEventListener = (...args: Parameters<typeof remove>) => {
+			if (args[0] === "message") listeners.delete(args[1]);
+			remove(...args);
 		};
 		try {
 			const container = win.document.createElement("div");

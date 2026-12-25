@@ -2149,6 +2149,18 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(alerts().join()).toContain("memory offline");
 	});
 
+	test("a failed chat setting is told without the error's class name", async () => {
+		chatRoutes({
+			config: () => jsonResponse({ error: "config offline" }, 500),
+			memory: (init) => init?.method === "PATCH" ? Promise.reject(new TypeError("Failed to fetch")) : jsonResponse({ memoryExcluded: false }),
+		});
+		await openChat();
+		await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label$="from memory"]')!.click());
+		await answered();
+		expect(alerts()).toContain("Model settings failed: config offline");
+		expect(alerts()).toContain("Memory setting failed: Can't reach goblin — offline or connection dropped");
+	});
+
 	test("a refused model or memory change says why and keeps what was there", async () => {
 		chatRoutes({
 			config: (init) => init?.method === "PATCH" ? jsonResponse({ error: "no such model" }, 400) : jsonResponse(VIEW),

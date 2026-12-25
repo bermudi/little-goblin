@@ -80,6 +80,23 @@ describe("app program operations", () => {
 		}
 	});
 
+	test("acting on a program deleted elsewhere says it was deleted", async () => {
+		const { http, call, programs } = wired();
+		try {
+			for (const res of [
+				await patch(call, 99, { name: "x" }),
+				await call("/api/app/programs/99/toggle", { method: "POST" }),
+				await call("/api/app/programs/99", { method: "DELETE" }),
+			]) {
+				expect(res.status).toBe(404);
+				expect(await res.json()).toEqual({ status: "error", message: "That program was already deleted." });
+			}
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("safe edits, toggle and delete apply directly against the live row", async () => {
 		const { http, call, programs, posted } = wired();
 		try {

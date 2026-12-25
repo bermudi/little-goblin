@@ -131,6 +131,9 @@ function noteError(err: unknown): Response | null {
 			{ status: 409, headers: { ...NO_STORE, etag: `"${err.note.rev}"` } },
 		);
 	}
+	if (err instanceof NoteInputError && err.message.startsWith("no such note: ")) {
+		return Response.json({ error: "This note was deleted." }, { status: 422, headers: NO_STORE });
+	}
 	if (err instanceof NoteSelectionError) {
 		return Response.json({ error: err.message }, { status: 409, headers: NO_STORE });
 	}
@@ -293,7 +296,7 @@ export async function handleNotesRoute(
 		}
 		const note = deps.notes.get(matchGroup(noteRewriteMatch, 1));
 		if (note === null) {
-			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
+			return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 		}
 		if (note.archivedAt !== null) {
 			// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
@@ -441,7 +444,7 @@ export async function handleNotesRoute(
 		if (req.method === "GET") {
 			const note = deps.notes.get(noteId);
 			if (note === null) {
-				return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
+				return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 			}
 			return noteResponse(note);
 		}
@@ -475,7 +478,7 @@ export async function handleNotesRoute(
 		}
 		const note = deps.notes.get(noteId);
 		if (note === null) {
-			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
+			return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 		}
 		const patch = parsed.data;
 		const wantsContent = patch.title !== undefined || patch.body !== undefined;

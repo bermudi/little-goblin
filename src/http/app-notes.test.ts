@@ -52,6 +52,21 @@ describe("app notes", () => {
 		}
 	});
 
+	test("a write to a note deleted elsewhere says the note was deleted", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
+		try {
+			for (const res of [
+				await patchJson(call, "/api/app/notes/gone", { title: "x" }, { "if-match": '"1"' }),
+				await postJson(call, "/api/app/notes/gone/append", { text: "x" }),
+				await postJson(call, "/api/app/notes/gone/rewrite", { selection: "a", instruction: "b" }),
+			]) {
+				expect(await res.json()).toEqual({ error: "This note was deleted." });
+			}
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("word-start pin searches keep their result cap", async () => {
 		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {

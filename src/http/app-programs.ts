@@ -108,11 +108,12 @@ function resultResponse(result: ProgramOpResult): Response {
 			return Response.json(body, { headers: NO_STORE });
 		}
 		case "error": {
+			const status = result.message.startsWith("no program") ? 404 : 422;
+			const said = result.message === LATENESS_NEEDS_CRON ? "max lateness needs a cron schedule — clear max lateness too" : result.message;
 			const body: AppProgramMutationResponse = {
 				status: "error",
-				message: result.message === LATENESS_NEEDS_CRON ? "max lateness needs a cron schedule — clear max lateness too" : result.message,
+				message: status === 404 ? "That program was already deleted." : said,
 			};
-			const status = result.message.startsWith("no program") ? 404 : 422;
 			return Response.json(body, { status, headers: NO_STORE });
 		}
 	}

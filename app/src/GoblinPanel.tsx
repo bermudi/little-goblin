@@ -9,6 +9,7 @@ import { BotAvatar } from "./BotAvatar.tsx";
 import { relTime } from "./opsShared.tsx";
 import { ts } from "./opsShared.tsx";
 import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
+import { scheduleWords } from "./RemindersSection.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
@@ -516,13 +517,41 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	);
 	const activityHidden = running.length < all.running.length || finished.length < all.finished.length;
 
-	const scheduled = [...(data.programs ?? [])]
-		.sort((a, b) => {
-			if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
-			if (!a.enabled) return 0;
-			return (at(a.nextRun) || Number.MAX_SAFE_INTEGER) - (at(b.nextRun) || Number.MAX_SAFE_INTEGER);
-		})
-		.slice(0, SCHEDULED_ROWS);
+	const reminderZone = data.serverTimeZone ?? Intl.DateTimeFormat().resolvedOptions().timeZone;
+	const scheduledRows: Array<PanelRowData & { sortAt: number; paused: boolean }> = [
+		...(data.programs ?? []).map((p) => ({
+			key: `program:${p.id}`,
+			label: p.name,
+			detail: p.enabled
+				? `${scheduleLabel(p, data.serverTimeZone)}${p.nextRun !== null ? ` · next ${ts(p.nextRun, data.serverTimeZone)}` : ""}`
+				: "paused",
+			action: () => props.onOpenPage("programs"),
+			sortAt: p.enabled ? at(p.nextRun) || Number.MAX_SAFE_INTEGER : Number.MAX_SAFE_INTEGER,
+			paused: !p.enabled,
+		})),
+		...(data.reminders ?? []).map((item) => {
+			const schedule = item.cron === null ? null : scheduleWords(item, at(item.at), reminderZone).main;
+			return {
+				key: `reminder:${item.id}`,
+				label: oneLine(item.text) || "Reminder",
+				detail: `Reminder · ${schedule === null ? "" : `${schedule} · `}next ${ts(item.at, reminderZone)}`,
+				action: () => props.onOpenPage("programs"),
+				sortAt: at(item.at) || Number.MAX_SAFE_INTEGER,
+				paused: false,
+			};
+		}),
+	].sort((a, b) => {
+		if (a.paused !== b.paused) return a.paused ? 1 : -1;
+		return a.sortAt - b.sortAt;
+	});
+	const scheduled = scheduledRows.slice(0, SCHEDULED_ROWS);
+	const scheduledError = data.programsError === true && data.remindersError === true
+		? "Couldn't load programs or reminders."
+		: data.programsError === true
+			? "Couldn't load programs."
+			: data.remindersError === true
+				? "Couldn't load reminders."
+				: null;
 
 	const notes = [...(props.notes ?? [])]
 		.filter((n) => n.archivedAt === null)
@@ -642,20 +671,11 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				</TabsPanel>
 				<TabsPanel value="scheduled">
 					<div className="goblin-panel-rows">
-						{scheduled.map((p) => (
-							<PanelRow
-								key={p.id}
-								row={{
-									key: String(p.id),
-									label: p.name,
-									detail: p.enabled
-										? `${scheduleLabel(p, data.serverTimeZone)}${p.nextRun !== null ? ` · next ${ts(p.nextRun, data.serverTimeZone)}` : ""}`
-										: "paused",
-									action: () => props.onOpenPage("programs"),
-								}}
-							/>
+						{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}
+						{scheduled.map((row) => (
+							<PanelRow key={row.key} row={row} />
 						))}
-						{scheduled.length === 0 && <p className="empty">Nothing scheduled.</p>}
+						{scheduled.length === 0 && scheduledError === null && <p className="empty">Nothing scheduled.</p>}
 					</div>
 					<button
 						type="button"

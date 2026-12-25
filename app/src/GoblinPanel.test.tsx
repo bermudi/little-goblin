@@ -598,3 +598,81 @@ test("a scheduled program shows its next run in the server zone and names the zo
 	const row = [...container.querySelectorAll(".goblin-panel-row")].find((item) => item.textContent?.includes("morning brief"));
 	expect(row?.textContent).toContain(`Daily 00:00 ${tzAbbrev("Asia/Tokyo")} · next ${ts(nextRun, "Asia/Tokyo")}`);
 });
+
+
+const reminder = (over: Record<string, unknown>) => ({
+	id: 1, kind: "once", text: "Water the plants", at: "2099-01-02T08:00:00.000Z",
+	cron: null, until: null, everyDays: null, everyWeeks: null, conversationId: "app/main",
+	...over,
+});
+
+test("Scheduled lists reminders with programs by next time, with paused programs last", async () => {
+	const data = {
+		...baseData(0),
+		serverTimeZone: "UTC",
+		programs: [
+			{ id: 1, name: "Weekly report", enabled: true, cron: "0 9 * * *", hasHook: false, mailFilter: null, nextRun: "2099-01-03T09:00:00.000Z", lastRun: null, recentRuns: [] },
+			{ id: 2, name: "Manual check", enabled: true, cron: null, hasHook: false, mailFilter: null, nextRun: null, lastRun: null, recentRuns: [] },
+			{ id: 3, name: "Paused chores", enabled: false, cron: "0 9 * * *", hasHook: false, mailFilter: null, nextRun: "2099-01-01T09:00:00.000Z", lastRun: null, recentRuns: [] },
+		],
+		reminders: [
+			reminder({}),
+			reminder({ id: 2, kind: "repeating", text: "Take pills", at: "2099-01-01T09:00:00.000Z", cron: "0 9 * * *" }),
+		],
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	const pages: string[] = [];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={(page) => pages.push(page)} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
+	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
+	const rows = [...container.querySelectorAll(".goblin-panel-row")];
+	expect(rows.map((row) => row.querySelector("strong")?.textContent)).toEqual([
+		"Take pills", "Water the plants", "Weekly report", "Manual check", "Paused chores",
+	]);
+	expect(rows[0]?.textContent).toContain("Daily 09:00 UTC");
+	expect(rows[0]?.textContent).toContain(ts("2099-01-01T09:00:00.000Z", "UTC"));
+	expect(rows[1]?.textContent).toContain(ts("2099-01-02T08:00:00.000Z", "UTC"));
+	expect(rows[4]?.textContent).toContain("paused");
+	expect(container.textContent).not.toContain("Nothing scheduled.");
+	await act(async () => rows[0]?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	expect(pages).toEqual(["programs"]);
+});
+
+test("Scheduled says nothing scheduled only when programs and reminders are empty", async () => {
+	const data = {
+		...baseData(0),
+		serverTimeZone: "UTC",
+		programs: [],
+		reminders: [reminder({})],
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
+	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
+	expect(container.textContent).toContain("Water the plants");
+	expect(container.textContent).not.toContain("Nothing scheduled.");
+	await act(async () => root?.unmount());
+	root = null;
+	const empty = { ...baseData(0), serverTimeZone: "UTC", programs: [], reminders: [] } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={empty} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const emptyTab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
+	await act(async () => (emptyTab as unknown as HTMLElement | undefined)?.click());
+	expect(container.textContent).toContain("Nothing scheduled.");
+});
+
+test("Scheduled says when reminders cannot load instead of looking empty", async () => {
+	const data = {
+		...baseData(0),
+		serverTimeZone: "UTC",
+		programs: [],
+		reminders: [],
+		remindersError: true,
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
+	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
+	expect(container.textContent).toContain("Couldn't load reminders.");
+	expect(container.textContent).not.toContain("Nothing scheduled.");
+});

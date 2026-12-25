@@ -6361,6 +6361,9 @@ select.ui-input option {
 	flex-direction: column;
 	gap: 0.5rem;
 }
+.ui-tab-panel[hidden] {
+	display: none;
+}
 
 .ui-columns {
 	display: grid;

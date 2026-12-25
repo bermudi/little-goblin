@@ -31,7 +31,9 @@ describe("app reminders routes", () => {
 				["once", "Water the plants"],
 				["repeating", "Take your pills"],
 			]);
-			expect(body.reminders[2]).toMatchObject({ id: repeating.id, cron: "30 * * * *", until: "2026-12-31T23:00:00Z", at: repeating.nextFire });
+			expect(body.reminders[0]).toMatchObject({ conversationId: r.telegram.id });
+			expect(body.reminders[1]).toMatchObject({ conversationId: r.conv.id });
+			expect(body.reminders[2]).toMatchObject({ id: repeating.id, conversationId: r.conv.id, cron: "30 * * * *", until: "2026-12-31T23:00:00Z", at: repeating.nextFire });
 			expect(typeof body.serverTimeZone).toBe("string");
 		} finally {
 			r.http.stop();

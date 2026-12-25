@@ -107,3 +107,35 @@ test("a refused save's message goes away once the field is changed", async () =>
 	await type("Workshop");
 	expect(container.textContent).not.toContain("A bot name can be at most 200 characters.");
 });
+
+test("moving back asks first and says what is kept and what is lost", async () => {
+	root = createRoot(container);
+	const calls: string[] = [];
+	const moved: string[] = [];
+	globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
+		calls.push(`${init?.method ?? "GET"} ${String(input)}`);
+		if (init?.method === "POST") return Response.json({ conversationId: "app/workshop" });
+		return Response.json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+	}) as unknown as typeof fetch;
+	const shown = { ...bot, canMoveBack: true };
+	await act(async () => root?.render(
+		<BotPage token={null} bot={shown} tab="settings" working={0} onOpenMain={() => {}} onChanged={async () => {}}
+			onDirtyChange={() => {}} onBeforeMoveBack={async () => true} onMovedBack={(id) => moved.push(id)} onTab={() => {}} />,
+	));
+	const move = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((button) => button.textContent === "Move back to Little Goblin")!;
+	await act(async () => move().click());
+	const sheet = container.querySelector('[role="alertdialog"]');
+	expect(sheet).not.toBeNull();
+	expect(sheet?.textContent).toContain("keeps its messages and links");
+	expect(sheet?.textContent).toContain("The bot is removed");
+	expect(sheet?.textContent).toContain("stay on Goblin's computer");
+	expect(calls.some((call) => call.startsWith("POST "))).toBe(false);
+	expect(moved).toEqual([]);
+	await act(async () => container.querySelector<HTMLElement>(".confirm-cancel")?.click());
+	expect(calls.some((call) => call.startsWith("POST "))).toBe(false);
+	expect(moved).toEqual([]);
+	await act(async () => move().click());
+	await act(async () => container.querySelector<HTMLElement>(".confirm-ok")?.click());
+	expect(moved).toEqual(["app/workshop"]);
+	expect(calls.some((call) => call.startsWith("POST ") && call.includes("/api/app/bots/bot-1/move-back"))).toBe(true);
+});

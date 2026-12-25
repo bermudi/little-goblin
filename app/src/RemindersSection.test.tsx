@@ -11,7 +11,7 @@ const NOW = Date.parse("2026-12-21T12:00:00Z");
 const ZONE = "UTC";
 
 function item(over: Partial<AppReminderItem>): AppReminderItem {
-	return { id: 1, kind: "once", text: "Water the plants", at: "2026-12-22T08:00:00Z", cron: null, until: null, everyDays: null, everyWeeks: null, ...over };
+	return { id: 1, kind: "once", conversationId: "app/main", text: "Water the plants", at: "2026-12-22T08:00:00Z", cron: null, until: null, everyDays: null, everyWeeks: null, ...over };
 }
 
 test("one-time reminders read as a day and a time", () => {

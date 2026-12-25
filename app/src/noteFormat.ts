@@ -137,7 +137,6 @@ function ownTextSelected(item: Node, pos: number, from: number, to: number): boo
 	return selected;
 }
 
-// Set `checked` on every list item whose own text the selection touches.
 function setChecked(view: View, value: boolean | null): boolean {
 	const item = nodeOf(view.state, "list_item");
 	if (item === undefined) return false;

@@ -16,6 +16,7 @@ import type {
 } from "../../delegation-lifecycle.ts";
 import { attachHintFor } from "../../hc-delegation.ts";
 import { log } from "../../log.ts";
+import { localTime } from "../../local-time.ts";
 import { fenceUntrusted } from "./web.ts";
 import { headOf } from "../../text-head.ts";
 
@@ -43,8 +44,8 @@ function view(d: Delegation, reportPath: string): Record<string, unknown> {
 		agent_name: d.agentName || undefined,
 		workspace_id: d.workspaceId || undefined,
 		report: reportPath,
-		created_at: d.createdAt,
-		finished_at: d.finishedAt,
+		created_at: localTime(d.createdAt),
+		finished_at: d.finishedAt === null ? null : localTime(d.finishedAt),
 	};
 }
 

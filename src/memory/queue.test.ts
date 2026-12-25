@@ -946,3 +946,15 @@ test("a withdrawn send that fails still counts for the outage, and a stop drops 
 		expect(seen).toEqual(stop ? [] : [{ ok: false, transport: true, conversationId: "dm:1" }]);
 	}
 });
+
+test("the oldest blocked time is the earliest instant, whatever offset it was written in", () => {
+	const store = storeAt(database());
+	const client = new HindsightClient({ baseUrl: "http://127.0.0.1:1", bankId: "g" });
+	const queue = store.memoryQueue;
+	for (const [id, timestamp] of [["later", "2026-12-31T23:00:00.000-06:00"], ["earlier", "2027-01-01T04:00:00.000Z"]] as const) {
+		const item = queue.get(queue.enqueue(client.target, { ...doc, id, timestamp }));
+		if (item === null) throw new Error("expected queued row");
+		queue.update(item, "blocked", 0, "HTTP 401");
+	}
+	expect(queue.blockedSummary(client.target).byCause[0]?.since).toBe("2027-01-01T04:00:00.000Z");
+});

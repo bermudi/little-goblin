@@ -658,6 +658,24 @@ describe("memory turn integration", () => {
 		await h.close();
 	});
 
+	test("retention dates the exchange by the operator's own day", async () => {
+		const zone = process.env.TZ;
+		const effective = Intl.DateTimeFormat().resolvedOptions().timeZone;
+		process.env.TZ = "America/Mexico_City";
+		const h = harness();
+		try {
+			const sink = new RecordingSink();
+			h.runtime.submit(h.store.get(h.conversation)!, userMessage([{ type: "text", text: "the dentist is tomorrow" }]), sink);
+			expect(await sink.done).toEqual({ kind: "completed" });
+			const stamp = h.store.memoryQueue.next(h.client.target, Date.now())!.document.timestamp;
+			expect(stamp).toEndWith("-06:00");
+			expect(Math.abs(Date.parse(stamp) - Date.now())).toBeLessThan(60_000);
+		} finally {
+			process.env.TZ = zone ?? effective;
+			await h.close();
+		}
+	});
+
 	test("an outage degrades the turn without killing it", async () => {
 		const h = harness({ recallStatus: 503 });
 		const sink = new RecordingSink();

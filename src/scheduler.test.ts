@@ -19,6 +19,7 @@ import { openProjects } from "./projects.ts";
 import { openWakeStore, type DevelopmentInput } from "./wake-store.ts";
 import type { MailHit } from "./mail.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
+import { localTime } from "./local-time.ts";
 import type { Config } from "./config-schema.ts";
 import {
 	fireMail,
@@ -326,7 +327,7 @@ describe("scheduler", () => {
 		const tag = (h.submitted[0]!.parts as { type: string; text?: string }[])
 			.map((p) => p.text)
 			.find((t) => t?.startsWith("[program:"));
-		expect(tag).toContain(`occurrence: ${new Date("2026-09-20T10:00:00").toISOString()}`);
+		expect(tag).toContain(`occurrence: ${localTime(new Date("2026-09-20T10:00:00").toISOString())}`);
 		expect(tag).toContain("coalesced: 6");
 		await closeSinks(h);
 	});
@@ -772,7 +773,7 @@ describe("scheduler", () => {
 		const parts = h.submitted[0]!.parts as { type: string; text: string }[];
 		expect(parts).toHaveLength(1);
 		expect(parts[0]!.text).toMatch(
-			/^\[program: morning brief · trigger: schedule · occurrence: \S+( · coalesced: \d+)?\]\nbrief me on the day\nBefore finishing, call program with action "report", runId 1,/,
+			/^\[program: morning brief · trigger: schedule · occurrence: \w{3} \d{4}-\d\d-\d\d \d\d:\d\d [+-]\d\d:\d\d( · coalesced: \d+)?\]\nbrief me on the day\nBefore finishing, call program with action "report", runId 1,/,
 		);
 		// Marked ran — not due again this minute.
 		expect(h.deps.programs.due(new Date()).map((j) => j.id)).not.toContain(job.id);
@@ -1960,10 +1961,22 @@ describe("fresh program runs", () => {
 		expect(h.submitted).toHaveLength(2);
 		const text = (h.submitted[1]!.parts[0] as { text: string }).text;
 		expect(text).toContain(
-			`Previous run (scheduled ${firstRun.scheduledFor}): blocked — Missing access`,
+			`Previous run (scheduled ${localTime(firstRun.scheduledFor)}): blocked — Missing access`,
 		);
 		expect(h.submitted[1]!.conv).not.toBe(h.submitted[0]!.conv);
 		await h.submitted[1]!.sink.onDone({ kind: "completed" });
+	});
+
+	test("a previous run with no reason is also dated in the operator's zone", async () => {
+		const h = harness();
+		const { program } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const firstRun = h.deps.programs.runs.latest(program.id);
+		if (firstRun === null) throw new Error("first run missing");
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+		fireScheduled(h.deps, h.deps.programs.get(program.id)!, nextRunDate(h, program.id));
+		expect(submittedText(h, 1)).toContain(`Previous run (scheduled ${localTime(firstRun.scheduledFor)}): `);
+		await submittedSink(h, 1).onDone({ kind: "completed" });
 	});
 
 	test("a fresh run withholds the previous reason when that run's chat was marked", async () => {
@@ -1983,7 +1996,7 @@ describe("fresh program runs", () => {
 		expect(h.submitted).toHaveLength(2);
 		const text = submittedText(h, 1);
 		expect(text).toContain(
-			`Previous run (scheduled ${firstRun.scheduledFor}): blocked — (reason withheld: that run read outside content)`,
+			`Previous run (scheduled ${localTime(firstRun.scheduledFor)}): blocked — (reason withheld: that run read outside content)`,
 		);
 		expect(text).not.toContain("Missing access");
 		await submittedSink(h, 1).onDone({ kind: "completed" });

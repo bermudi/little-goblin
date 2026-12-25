@@ -195,8 +195,9 @@ row keeps the full text — and a cut is marked `…[truncated N chars]`; a
 reply to a textless message renders `[replying to a <media kind>
 message]` (`[replying to a message]` when there is none) so the marker
 is never absent (2026-11-13). A `forward_origin` on the incoming message
-prefixes its text with `[Forwarded from <name> at <ISO date>]` — the
-model sees provenance, not unattributed words.
+prefixes its text with `[Forwarded from <name> at <date>]`, the date in
+the operator's zone with its offset — the model sees provenance, not
+unattributed words.
 (3) past the gap: with an assistant reply on record, the follow-up check decides (follow-up →
 current, new subject → fresh); with none, join. (4) no current conversation
 → fresh, no check. A fresh conversation starts empty; memory and

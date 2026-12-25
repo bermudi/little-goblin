@@ -2,6 +2,7 @@ import { Database } from "bun:sqlite";
 import { expect, test } from "bun:test";
 import { makePosts, POST_MAX_CHARS } from "../../posts.ts";
 import { postTool } from "./post.ts";
+import { localTime } from "../../local-time.ts";
 
 function rig() {
 	const posts = makePosts(new Database(":memory:"), () => new Date("2026-11-22T08:00:00.000Z"));
@@ -11,7 +12,7 @@ function rig() {
 
 test("post stores trimmed text under the calling conversation", async () => {
 	const { posts, run } = rig();
-	expect(await run({ text: "  Disk is 91% full.\n" })).toEqual({ id: 1, createdAt: "2026-11-22T08:00:00.000Z" });
+	expect(await run({ text: "  Disk is 91% full.\n" })).toEqual({ id: 1, createdAt: localTime("2026-11-22T08:00:00.000Z") });
 	expect(posts.recent(5)).toEqual([
 		{ id: 1, conversationId: "app/nightly", text: "Disk is 91% full.", createdAt: "2026-11-22T08:00:00.000Z" },
 	]);

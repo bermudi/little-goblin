@@ -18,6 +18,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { DesktopError, DesktopLeaseError, type Desktops } from "../../desktops.ts";
 import { BoundaryError } from "../../boundary-error.ts";
+import { localTime } from "../../local-time.ts";
 import { type DesktopRow, type LeaseHolder } from "../../desktops-store.ts";
 import { desktopInputSchema, desktopTool, type DesktopToolDeps } from "./desktop.ts";
 
@@ -377,4 +378,13 @@ describe("desktop tool", () => {
 		const leaseOut = await lease.tool.execute!({ action: "release", name: "d1" }, opts) as Record<string, unknown>;
 		expect(leaseOut.error).toBe("lease held");
 	});
+});
+
+test("a lease expiry reads in the operator's zone", async () => {
+	const leaseExpiresAt = Date.parse("2027-01-01T03:10:00.000Z");
+	const { tool } = rig({
+		claim: async () => fakeRow({ leaseKind: "conversation", leaseId: CONV, leaseExpiresAt }),
+	});
+	const out = await tool.execute!({ action: "claim", name: "d1" }, { toolCallId: "t" } as never);
+	expect(JSON.stringify(out)).toContain(localTime("2027-01-01T03:10:00.000Z"));
 });

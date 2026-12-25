@@ -12,6 +12,7 @@ import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
 import { formatArrival } from "./message-context.ts";
+import { localTime } from "./local-time.ts";
 import { paths } from "./home-layout.ts";
 import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
@@ -464,12 +465,12 @@ function attachedChat(deps: SchedulerDeps, run: ProgramRun | null): Conversation
 function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): string {
 	if (previous === null) return "Previous run: none";
 	const what = previous.outcome ?? previous.status;
-	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
+	if (previous.reason === null) return `Previous run (scheduled ${localTime(previous.scheduledFor)}): ${what}`;
 	const chat = attachedChat(deps, previous);
 	const marked = chat === null || chat.memoryExcluded ? undefined : deps.sources?.isMarked(chat.id);
 	const trusted = chat !== null && marked === false && deps.sources?.historyTrusted(chat.id, Number.MAX_SAFE_INTEGER);
 	const reason = trusted ? previous.reason : marked === true ? WITHHELD_MARKED : WITHHELD_UNKNOWN;
-	return `Previous run (scheduled ${previous.scheduledFor}): ${what} — ${reason}`;
+	return `Previous run (scheduled ${localTime(previous.scheduledFor)}): ${what} — ${reason}`;
 }
 
 function freshRunChat(

@@ -537,7 +537,7 @@ export class MemoryQueue {
 		const causes = this.db
 			.query<{ error: string | null; count: number; since: string | null }, [string]>(
 				`SELECT ${CAUSE_KEY} AS error, COUNT(*) AS count,
-				 MIN(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.timestamp') END) AS since
+				 MIN(CASE WHEN json_valid(payload) THEN strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(payload, '$.timestamp')) END) AS since
 				 FROM memory_outbox WHERE target = ? AND state = 'blocked'
 				 GROUP BY 1 ORDER BY count DESC LIMIT 20`,
 			)

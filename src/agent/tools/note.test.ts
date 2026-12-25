@@ -12,6 +12,7 @@ import { zodInputJsonSchema } from "../../tool.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
 import { useHome } from "../../testkit.ts";
+import { localTime } from "../../local-time.ts";
 
 setLogFile("/dev/null");
 
@@ -568,4 +569,13 @@ describe("note tool access by bot", () => {
 			store.close();
 		}
 	});
+});
+
+test("note times read in the operator's zone", async () => {
+	const { tool, deps, store } = setup();
+	const note = deps.notes.create({ title: "Year end", body: "x" }, "app");
+	const when = localTime(deps.notes.get(note.id)!.updatedAt);
+	expect(await exec(tool, { action: "read", id: note.id })).toMatchObject({ note: { updated: when } });
+	expect(await exec(tool, { action: "list" })).toMatchObject({ notes: [{ updated: when }] });
+	store.close();
 });

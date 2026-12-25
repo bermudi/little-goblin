@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import { HANDOVER_PART } from "./handover-message.ts";
+import { localTime } from "./local-time.ts";
 import type { Message } from "./message.ts";
 
 // Opens a program fire's machinery speech; the prefix is what
@@ -16,7 +17,7 @@ export function programFireTag(
 	opts?: { occurrence?: Date | undefined; missed?: number | undefined },
 ): string {
 	const extra =
-		(opts?.occurrence !== undefined ? ` · occurrence: ${opts.occurrence.toISOString()}` : "") +
+		(opts?.occurrence !== undefined ? ` · occurrence: ${localTime(opts.occurrence.toISOString())}` : "") +
 		(opts !== undefined && (opts.missed ?? 0) > 1 ? ` · coalesced: ${opts.missed}` : "");
 	return `[program: ${name} · trigger: ${trigger}${extra}]`;
 }

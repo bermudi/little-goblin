@@ -205,4 +205,10 @@ describe("LogView", () => {
 		expect(hint.length).toBeGreaterThan(0);
 		expect(hint.length).toBeLessThanOrEqual(24);
 	});
+
+	test("a line from an earlier year names the year", async () => {
+		mount();
+		await land(null, body([line("error", "old trouble", {}, "2023-03-04T12:00:00.000Z")]));
+		expect(rows()[0]!.textContent).toContain("2023");
+	});
 });

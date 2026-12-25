@@ -543,6 +543,18 @@ describe("memory commands", () => {
 		store.close();
 	});
 
+	test("/memory names the day of a recall that was not today", () => {
+		const { store, conv, sent, deps } = setupMemory();
+		deps.memory = {
+			...deps.memory!,
+			lastRecallOk: () => true,
+			lastRecallAt: () => new Date(Date.now() - 3 * 86_400_000).toISOString(),
+		};
+		expect(handleCommand(deps, conv, "/memory")).toBe(true);
+		expect(sent[0]).toMatch(/last recall: [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} \(ok\)/);
+		store.close();
+	});
+
 	test("/memory degraded lists blocked retention with actions", () => {
 		const { store, conv, sent, deps } = setupMemory();
 		blockOne(store, deps.memory!.client, "exchange/dm:1/7/a7");

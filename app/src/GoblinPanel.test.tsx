@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { AppAttentionItem, AppConversationListItem } from "../../src/http/app-wire.ts";
 import { activityTime, GoblinPanel } from "./GoblinPanel.tsx";
+import { ts, tzAbbrev, yearIfOther } from "./opsShared.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -39,7 +40,7 @@ beforeEach(() => {
 	const div = win.document.createElement("div");
 	win.document.body.appendChild(div);
 	container = div as unknown as HTMLElement;
-	for (const [key, value] of [["window", win], ["document", win.document], ["navigator", win.navigator], ["IS_REACT_ACT_ENVIRONMENT", true]] as const) {
+	for (const [key, value] of [["window", win], ["document", win.document], ["navigator", win.navigator], ["MouseEvent", win.MouseEvent], ["KeyboardEvent", win.KeyboardEvent], ["cancelAnimationFrame", win.cancelAnimationFrame.bind(win)], ["requestAnimationFrame", win.requestAnimationFrame.bind(win)], ["IS_REACT_ACT_ENVIRONMENT", true]] as const) {
 		old.push([key, Object.getOwnPropertyDescriptor(globalThis, key)]);
 		Reflect.set(globalThis, key, value);
 	}
@@ -450,7 +451,7 @@ test("activity shows short times and program rows open Programs", async () => {
 	expect(program?.querySelector(".activity-detail")?.textContent).toBe("blocked");
 	expect(program?.querySelector(".mark-failed")).toBeTruthy();
 	expect(program?.querySelector(".activity-time")?.textContent).toBe("2h");
-	expect(older?.querySelector(".activity-time")?.textContent).toBe(old.toLocaleDateString(undefined, { month: "short", day: "numeric" }));
+	expect(older?.querySelector(".activity-time")?.textContent).toBe(old.toLocaleDateString(undefined, { month: "short", day: "numeric", ...yearIfOther(old.getTime(), Date.now()) }));
 	expect(older?.querySelector(".activity-time")?.textContent).not.toContain(":");
 	await act(async () => program?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
 	expect(pages).toEqual(["programs"]);
@@ -474,6 +475,7 @@ test("activity time is an age for a day, then a date", () => {
 	expect(ago(day - 1000)).toBe("23h");
 	expect(ago(day)).toBe(new Date(now - day).toLocaleDateString(undefined, { month: "short", day: "numeric" }));
 	expect(activityTime("not a date", now)).toBe("");
+	expect(activityTime("2025-03-04T12:00:00Z", now)).toContain("2025");
 });
 
 async function mountActivity(
@@ -580,4 +582,19 @@ test("the Memory tab says memory is not configured, not that loading failed", as
 		globalThis.fetch = realFetch;
 		for (const key of Object.keys(extra)) Reflect.deleteProperty(globalThis, key);
 	}
+});
+
+test("a scheduled program shows its next run in the server zone and names the zone", async () => {
+	const nextRun = "2099-01-02T15:00:00.000Z";
+	const data = {
+		...baseData(0),
+		serverTimeZone: "Asia/Tokyo",
+		programs: [{ id: 1, name: "morning brief", enabled: true, cron: "0 0 * * *", hasHook: false, mailFilter: null, nextRun, lastRun: null, recentRuns: [] }],
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	root = createRoot(container);
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	const tab = [...container.querySelectorAll('[role="tab"]')].find((item) => item.textContent === "Scheduled");
+	await act(async () => (tab as unknown as HTMLElement | undefined)?.click());
+	const row = [...container.querySelectorAll(".goblin-panel-row")].find((item) => item.textContent?.includes("morning brief"));
+	expect(row?.textContent).toContain(`Daily 00:00 ${tzAbbrev("Asia/Tokyo")} · next ${ts(nextRun, "Asia/Tokyo")}`);
 });

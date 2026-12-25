@@ -16,6 +16,7 @@ export function useGoblinActivity(): {
 	attentionError: boolean;
 	delegations: OperatorDelegationItem[] | null;
 	programs: OperatorProgramItem[] | null;
+	serverTimeZone?: string | undefined;
 	activity: AppActivityResponse | null;
 	loadError: boolean;
 	working: number;
@@ -32,6 +33,7 @@ export function useGoblinActivity(): {
 		attentionError: attention.error !== null,
 		delegations: delegationsList,
 		programs: programs.data?.programs ?? null,
+		serverTimeZone: programs.data?.serverTimeZone,
 		activity: activity.data,
 		loadError:
 			delegations.error !== null || programs.error !== null || activity.error !== null,

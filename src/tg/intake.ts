@@ -18,6 +18,7 @@ import type { ConversationAddress } from "../conversation-address.ts";
 import { isRollingChat, routeDm } from '../rolling.ts';
 import type { RollDeps } from '../rolling.ts';
 import { log } from "../log.ts";
+import { localTime } from "../local-time.ts";
 import type { TurnSink } from "../turn/sink.ts";
 import type { CoalescingBuffer } from "./buffer.ts";
 import { COMMAND_RE, handleCommand, parseCommand } from "./commands.ts";
@@ -314,7 +315,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	const text =
 		msg.forward_origin === undefined
 			? body
-			: `[Forwarded from ${forwardOriginLabel(msg.forward_origin)} at ${new Date(msg.forward_origin.date * 1000).toISOString()}]${
+			: `[Forwarded from ${forwardOriginLabel(msg.forward_origin)} at ${localTime(new Date(msg.forward_origin.date * 1000).toISOString())}]${
 					body === "" ? "" : `\n${body}`
 				}`;
 	const addr = conversationAddress(msg);

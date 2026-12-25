@@ -1885,6 +1885,31 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("second edited");
   });
 
+  test.each([
+    ["a JSON crash", () => jsonResponse({ error: "internal" }, 500)],
+    ["a proxy page", () => new Response("<html>Bad gateway</html>", { status: 500 })],
+  ])("a reply that cannot be reloaded after %s is told in words", async (_name, answer) => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) return jsonResponse({ messages: [userMsg("u1", "hi")], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return answer();
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(<ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />),
+    );
+    const said = () => [...dom.container.querySelectorAll('.error[role="alert"]')].map((el) => el.textContent);
+    for (let i = 0; i < 100 && said().length === 0; i++) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    expect(said()).toEqual(["Couldn't reload this reply (error 500). Try again."]);
+  });
+
   test("a reply that completes between history fetch and reconnect becomes visible", async () => {
     // The durable store: the answer lands before the reconnect is
     // answered.

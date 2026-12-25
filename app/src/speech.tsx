@@ -155,9 +155,9 @@ export function useSpeech(token: string | null) {
 				setErr(null);
 			})
 			.catch((e: unknown) => {
+				if (e instanceof DOMException && e.name === "AbortError") return;
 				playingRef.current = false;
 				setPlaying(false);
-				if (e instanceof DOMException && e.name === "AbortError") return;
 				setErr(e instanceof Error ? `playback failed — ${e.message}` : "playback failed");
 			});
 	}, []);

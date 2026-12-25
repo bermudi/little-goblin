@@ -443,6 +443,44 @@ describe("speech player", () => {
 		expect(readButtons()[0]?.textContent).toBe("▶ Read");
 	});
 
+	test("dragging the position across parts that are still starting keeps it playing", async () => {
+		stubFetch(3);
+		await mount(<Probe text="hello" />);
+		await clickRead();
+		await act(async () => {
+			for (const audio of FakeAudio.made) audio.metadata(3);
+			await flush();
+		});
+		const waiting = new Map<FakeAudio, ((e: unknown) => void)[]>();
+		for (const audio of FakeAudio.made) {
+			audio.play = () => {
+				audio.plays++;
+				audio.paused = false;
+				return new Promise<void>((_, reject) => waiting.set(audio, [...(waiting.get(audio) ?? []), reject]));
+			};
+			audio.pause = () => {
+				audio.paused = true;
+				for (const reject of waiting.get(audio) ?? []) reject(new DOMException("interrupted by pause", "AbortError"));
+				waiting.delete(audio);
+			};
+		}
+		const drag = (to: number) =>
+			act(async () => {
+				const bar = container.querySelector<HTMLInputElement>(".speech-bar")!;
+				bar.focus();
+				Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(bar, String(to));
+				bar.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+				bar.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true }) as unknown as Event);
+				await flush();
+			});
+		await drag(4);
+		await drag(7);
+		await drag(8);
+		expect(FakeAudio.made.map((a) => a.paused)).toEqual([true, true, false]);
+		expect(container.querySelector('button[aria-label="Pause"]') === null).toBe(false);
+		expect(container.querySelector(".msg-err")).toBeNull();
+	});
+
 	test("the message action bar's read button names the action it performs", async () => {
 		// The real ActionBar, not the Probe above: a static "Read aloud"
 		// label would announce the opposite action while audio plays.

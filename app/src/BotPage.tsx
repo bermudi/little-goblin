@@ -81,7 +81,8 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		!selectedConfig.thinkingLevels.includes(draft.thinking) ? selectedConfig.thinking : draft.thinking;
 	const thinkingOptions = selectedConfig?.thinkingLevels ?? (displayedThinking === "" ? [] : [displayedThinking]);
 	const modelSettingsChanged = draft.model !== model || draft.thinking !== thinking;
-	const saveBlocked = pending || (modelSettingsChanged && selectedConfig === null);
+	const nameless = draft.name.trim() === "";
+	const saveBlocked = pending || nameless || (modelSettingsChanged && selectedConfig === null);
 	const dirty = modelSettingsChanged || draft.name !== name || draft.instructions !== instructions;
 	useEffect(() => {
 		onDirtyChange(dirty);
@@ -160,6 +161,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 			</TabsPanel>
 		</Tabs>
 		{configError !== null && <LoadFailed what="the model settings" reason={configError} onRetry={() => setConfigAttempt((n) => n + 1)} />}
+		{nameless && <p className="err-inline" role="alert">A bot needs a name.</p>}
 		{error !== null && <p className="err-inline" role="alert">{error}</p>}
 		{needsPreview && typeof preview === "string" && <p className="err-inline" role="alert">{preview}</p>}
 	</div>;

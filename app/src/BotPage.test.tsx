@@ -69,3 +69,18 @@ test("a change made elsewhere keeps the words being typed and takes the rest", a
 	expect(rules().value).toBe("New rules, not saved yet.");
 	expect(container.querySelector<HTMLInputElement>("#bot-name")!.value).toBe("Repair shop");
 });
+
+test("a blank name says so and cannot be saved", async () => {
+	root = createRoot(container);
+	await show(bot);
+	await act(async () => {
+		const name = container.querySelector<HTMLInputElement>("#bot-name")!;
+		const set = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+		name.focus();
+		set.call(name, "   ");
+		name.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		name.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: " " }) as unknown as Event);
+	});
+	expect(container.textContent).toContain("A bot needs a name.");
+	expect([...container.querySelectorAll("button")].find((button) => button.textContent === "Save")?.disabled).toBe(true);
+});

@@ -3384,7 +3384,7 @@ describe("app conversation branch", () => {
 			fail = new Error('{"type":"error","code":"invalid_request"}');
 			expect(await said()).toBe("The model could not write a title. Check the model and try again.");
 			fail = new Error("rate limit exceeded");
-			expect(await said()).toContain("Wait a minute");
+			expect(await said()).toBe("The provider rate-limited this request. Wait a minute and try again, or switch models.");
 		} finally {
 			http.stop();
 		}

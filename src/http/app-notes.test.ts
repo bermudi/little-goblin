@@ -895,7 +895,7 @@ describe("app note rewrite", () => {
 			const limited = await postRewrite(call, note.id, goodBody);
 			expect(limited.status).toBe(502);
 			const { error } = (await limited.json()) as { error: string };
-			expect(error).toContain("rate-limited");
+			expect(error).toBe("The provider rate-limited this request. Wait a minute and try again, or switch models.");
 			expect(error).not.toContain("private");
 		} finally {
 			http.stop();

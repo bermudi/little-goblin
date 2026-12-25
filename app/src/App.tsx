@@ -2027,7 +2027,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												return false;
 											}
 											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-												? `: ${body.error}`
+												? `: ${body.error.replace(/\.$/, "")}`
 												: ` (error ${response.status})`;
 											setStartFailure(`Message rejected${why}. Your draft is still here.`);
 											return false;

@@ -13,6 +13,7 @@ import { openSources } from "../../sources.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
 import { defineTool } from "../../tool.ts";
 import { tmpDb } from "../../testkit.ts";
+import { localTime } from "../../local-time.ts";
 
 
 let dirs: string[] = [];
@@ -925,4 +926,13 @@ test("list keeps every live delegation and only the ten latest finished ones, an
 	expect(out.delegations.map((d) => d.id)).toEqual([1, 2, 3, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
 	await tool.execute!({ action: "read", id: 1 }, { toolCallId: "t" });
 	expect(asked).toEqual([60]);
+});
+
+test("delegation times read in the operator's zone", async () => {
+	const h = harness();
+	const rows = [{ id: 1, name: "d1", status: "done", harness: "codex", cwd: "/w", createdAt: "2027-01-01T03:00:00.000Z", finishedAt: null }];
+	const lifecycle = { list: () => rows, reportPath: () => "/r/1" } as unknown as DelegationLifecycle;
+	const tool = delegateTool({ ...h.deps, lifecycle });
+	const out = (await tool.execute!({ action: "list" }, { toolCallId: "t" })) as { delegations: unknown[] };
+	expect(out.delegations[0]).toMatchObject({ created_at: localTime("2027-01-01T03:00:00.000Z"), finished_at: null });
 });

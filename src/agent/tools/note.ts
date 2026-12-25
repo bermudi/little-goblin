@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localTime } from "../../local-time.ts";
 import { defineTool } from "../../tool.ts";
 import { NOTE_EDIT_MESSAGE_MAX } from "../../note-edit.ts";
 import {
@@ -225,7 +226,7 @@ function ownerFields(
 }
 
 function noteView(n: Note, deps: NoteToolDeps, chatBot: string): Record<string, unknown> {
-	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: n.updatedAt };
+	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: localTime(n.updatedAt) };
 }
 
 function recordNoteSource(note: Note, deps: NoteToolDeps, prior?: Note): void {
@@ -308,7 +309,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 								title: s.title,
 								rev: s.rev,
 								...ownerFields(s, deps, chatBot),
-								updated: s.updatedAt,
+								updated: localTime(s.updatedAt),
 								preview: s.preview,
 							})),
 						};

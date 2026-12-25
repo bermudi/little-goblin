@@ -2622,6 +2622,22 @@ describe("app chat keeps what it was given", () => {
 		}
 	});
 
+	test("a send with a note deleted elsewhere says so without the note's id", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const res = await call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "data-note", data: { id: "0b8f2c1e-gone" } }] },
+			}));
+			expect(res.status).toBe(422);
+			expect(await res.json()).toEqual({ error: "An attached note was deleted. Remove it and send again." });
+			expect(store.history("app/chat-01")).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("/learn in the app sends the skill-writing request, not the bare command", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

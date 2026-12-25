@@ -630,7 +630,7 @@ export async function handleChatRoute(
 			const note = incomingId === "" ? null : deps.notes.get(incomingId);
 			if (note === null) {
 				return Response.json(
-					{ error: `no such note: ${incomingId}` },
+					{ error: "An attached note was deleted. Remove it and send again." },
 					{ status: 422, headers: NO_STORE },
 				);
 			}

@@ -69,10 +69,12 @@ function target(conv: Conversation) {
 	};
 }
 
-function clockHM(iso: string): string {
+function clockHM(iso: string, now = Date.now()): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return "never";
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	const clock = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	if (d.toDateString() === new Date(now).toDateString()) return clock;
+	return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${clock}`;
 }
 
 function send(deps: CommandDeps, conv: Conversation, text: string) {

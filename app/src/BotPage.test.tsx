@@ -129,7 +129,7 @@ test("moving back asks first and says what is kept and what is lost", async () =
 	expect(sheet?.textContent).toContain("keeps its messages and links");
 	expect(sheet?.textContent).toContain("retired");
 	expect(sheet?.textContent).toContain("lost");
-	expect(sheet?.textContent).toContain("stay on disk");
+	expect(sheet?.textContent).toContain("stay on Goblin's computer");
 	expect(calls.some((call) => call.startsWith("POST "))).toBe(false);
 	expect(moved).toEqual([]);
 	await act(async () => container.querySelector<HTMLElement>(".confirm-cancel")?.click());

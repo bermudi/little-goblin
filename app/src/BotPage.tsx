@@ -128,7 +128,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	const moveBack = async () => {
 		if (pending) return;
 		const ok = await confirm.ask({
-			message: "Move this chat back to Little Goblin? The chat keeps its messages and links as a Little Goblin side chat. The bot is retired, and its name, instructions, model and thinking defaults, and folder are lost. Files in its folder stay on disk.",
+			message: "Move this chat back to Little Goblin? The chat keeps its messages and links as a Little Goblin side chat. The bot is removed, with its name, instructions and model settings. Files in its folder stay on Goblin's computer.",
 			confirmLabel: "Move back",
 			danger: true,
 		});

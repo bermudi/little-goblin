@@ -53,6 +53,7 @@ function wired(android?: FcmSender, web?: Record<string, unknown>[]) {
 	};
 	const { http, call, store, appDeps } = setup({ token: APP_TOKEN_NAME });
 	appDeps.push = openAppPush(store.db, {
+		retryDelayMs: 20,
 		auth,
 		storeSecret: (name, value) => authValues.set(name, value),
 		store,
@@ -266,6 +267,7 @@ describe("app push routes", () => {
 			await push.notifyDone(conv, done);
 			expect(await (await call(androidStatusPath)).json()).toMatchObject({ registered: true });
 			result = "sent";
+			await waitUntil(() => attempts.length === 2, "the second try");
 			await Promise.all([push.notifyDone(conv, done), push.notifyDone(conv, done)]);
 			await push.notifyDone(conv, done);
 			expect(attempts).toHaveLength(2);

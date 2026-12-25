@@ -232,9 +232,7 @@ function playFrom(t: number, autoplay: boolean): void {
 	};
 	el.playbackRate = rate;
 	if ("preservesPitch" in el) el.preservesPitch = true;
-	try {
-		el.currentTime = target - c.start;
-	} catch {}
+	el.currentTime = target - c.start;
 	pos = target;
 	publish({
 		phase: "open",
@@ -331,7 +329,9 @@ export function cyclePlayerRate(): void {
 	if (c) c.el.playbackRate = next;
 	try {
 		localStorage.setItem(RATE_KEY, String(next));
-	} catch {}
+	} catch (error) {
+		console.warn("Could not remember the playback speed", error);
+	}
 	if (state.phase === "open") publish({ ...state, rate: next });
 }
 

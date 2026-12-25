@@ -69,3 +69,40 @@ test("a change made elsewhere keeps the words being typed and takes the rest", a
 	expect(rules().value).toBe("New rules, not saved yet.");
 	expect(container.querySelector<HTMLInputElement>("#bot-name")!.value).toBe("Repair shop");
 });
+
+const type = (selector: string, value: string) =>
+	act(async () => {
+		const field = container.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+		const proto = field.tagName === "TEXTAREA" ? win.HTMLTextAreaElement.prototype : win.HTMLInputElement.prototype;
+		field.focus();
+		Object.getOwnPropertyDescriptor(proto, "value")!.set!.call(field, value);
+		field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+	});
+const saveButton = () => [...container.querySelectorAll("button")].find((b) => b.textContent === "Save")!;
+
+test("saving a name with a space at its end leaves nothing unsaved", async () => {
+	root = createRoot(container);
+	const sent: unknown[] = [];
+	const config = globalThis.fetch;
+	globalThis.fetch = Object.assign(async (input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "PATCH") return config(input, init);
+		sent.push(JSON.parse(String(init.body)));
+		return Response.json({ ok: true });
+	}, config);
+	const dirty: boolean[] = [];
+	await act(async () => root?.render(
+		<BotPage token={null} bot={bot} tab="settings" working={0} onOpenMain={() => {}} onChanged={async () => {}}
+			onDirtyChange={(value) => dirty.push(value)} onBeforeMoveBack={async () => false} onMovedBack={() => {}} onTab={() => {}} />,
+	));
+	await type("#bot-name", "Workshop ");
+	expect(dirty.at(-1)).toBe(true);
+	await act(async () => saveButton().click());
+	expect(dirty.at(-1)).toBe(false);
+	expect(container.querySelector<HTMLInputElement>("#bot-name")!.value).toBe("Workshop");
+
+	await type("#bot-name", "Workshop ");
+	await type("#bot-instructions", "New rules.");
+	await act(async () => saveButton().click());
+	expect(sent).toEqual([{ instructions: "New rules." }]);
+});

@@ -104,8 +104,10 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	])];
 	const save = async () => {
 		if (saveBlocked) return;
+		const sent = { ...draft, name: draft.name.trim() || draft.name };
+		setDraft(sent);
 		const patch: AppBotPatch = {};
-		if (draft.name !== bot.name) patch.name = draft.name;
+		if (sent.name !== bot.name) patch.name = sent.name;
 		if (draft.instructions !== bot.instructions) patch.instructions = draft.instructions;
 		if (draft.model !== model) patch.model = draft.model || null;
 		if (modelSettingsChanged && displayedThinking !== thinking) {
@@ -115,7 +117,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		setPending(true); setError(null);
 		try {
 			await patchBot(token, bot.id, patch);
-			served.current = draft;
+			served.current = sent;
 			await onChanged();
 		}
 		catch (err) { setError(err instanceof Error ? err.message : String(err)); }

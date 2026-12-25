@@ -5,6 +5,8 @@ import { randomUUID } from "node:crypto";
 import type { Message } from "./message.ts";
 import { openChatNotePins } from './chat-note-pins.ts';
 import type { ChatNotePins } from './chat-note-pins.ts';
+import { openAskDismissals } from './ask-dismissals.ts';
+import type { AskDismissals } from './ask-dismissals.ts';
 import { z } from "zod";
 import { defaultBotFolder, makeBotStore } from './bots.ts';
 import type { BotStore } from './bots.ts';
@@ -141,6 +143,7 @@ export interface ConversationStore extends ConversationReads {
 	readonly db: Database;
 	readonly bots: BotStore;
 	readonly chatNotePins: ChatNotePins;
+	readonly askDismissals: AskDismissals;
 	readonly memoryQueue: MemoryQueue;
 	readonly memoryContexts: MemoryContexts;
 	// Boot records the live endpoint+bank so forget can reconstruct a
@@ -284,6 +287,7 @@ export function openStore(dbPath: string): ConversationStore {
 		"SELECT fixed_workdir FROM conversations WHERE id = ?",
 	);
 	const chatNotePins = openChatNotePins(db);
+	const askDismissals = openAskDismissals(db);
 	const memoryQueue = new MemoryQueue(db);
 	const memoryContexts = new MemoryContexts(db);
 	const memoryDestinations = new MemoryDestinations(db);
@@ -362,6 +366,7 @@ export function openStore(dbPath: string): ConversationStore {
 		memoryQueue,
 		bots,
 		chatNotePins,
+		askDismissals,
 		bump,
 		messageEvent: historyView.messageEvent,
 	});
@@ -449,6 +454,7 @@ export function openStore(dbPath: string): ConversationStore {
 		db,
 		bots,
 		chatNotePins,
+		askDismissals,
 		memoryQueue,
 		memoryContexts,
 		memoryDestinations,

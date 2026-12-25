@@ -6101,7 +6101,8 @@ a.pill {
 	flex-wrap: wrap;
 	gap: 0.4rem;
 }
-.ui-choice {
+.ui-choice,
+.ask-send {
 	border: 1px solid color-mix(in oklab, var(--app-fg) 26%, transparent);
 	background: color-mix(in oklab, var(--app-fg) 5%, var(--app-bg));
 	color: var(--app-fg);
@@ -6112,18 +6113,22 @@ a.pill {
 		background-color 75ms,
 		border-color 75ms;
 }
-.ui-choice:hover:not(:disabled) {
+.ui-choice:hover:not(:disabled),
+.ask-send:hover:not(:disabled) {
 	background: color-mix(in oklab, var(--app-fg) 10%, var(--app-bg));
 	border-color: color-mix(in oklab, var(--app-fg) 40%, transparent);
 }
-.ui-choice:active:not(:disabled) {
+.ui-choice:active:not(:disabled),
+.ask-send:active:not(:disabled) {
 	background: color-mix(in oklab, var(--app-fg) 15%, var(--app-bg));
 }
-.ui-choice:focus-visible {
+.ui-choice:focus-visible,
+.ask-send:focus-visible {
 	outline: 2px solid var(--app-accent);
 	outline-offset: 1px;
 }
 .ui-choice:disabled,
+.ask-send:disabled,
 .ui-submit:disabled {
 	opacity: 0.45;
 	border-style: dashed;
@@ -6163,8 +6168,34 @@ a.pill {
 	border-radius: 8px;
 	background: color-mix(in oklab, var(--app-accent) 7%, var(--app-bg));
 }
+.ask-context {
+	color: var(--app-fg-muted);
+	font-size: 13px;
+}
+.ask-context + .ask-question {
+	font-weight: 500;
+}
 .ask-question {
 	color: var(--app-fg);
+}
+.ask-answer {
+	display: flex;
+	align-items: center;
+	gap: 0.4rem;
+	width: 100%;
+	min-width: 0;
+}
+.ask-answer input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.ask-answer .ask-send {
+	flex: none;
+	white-space: nowrap;
+}
+.ask-answer input:focus-visible {
+	outline: 2px solid var(--app-accent);
+	outline-offset: 2px;
 }
 .ask-card.closed .ask-question,
 .ask-closed {
@@ -6520,6 +6551,9 @@ select.ui-input option {
 	:is(.win-page, .bot-settings, .goblin-panel) [data-slot="tabs-tab"] {
 		min-height: 2.25rem;
 	}
+	.ask-answer input {
+		font-size: 16px;
+	}
 	.chain-btns button,
 	.seg-btn,
 	.pk-star,
@@ -6558,6 +6592,7 @@ select.ui-input option {
 	.title-trigger,
 	.approval-actions button,
 	.ui-choice,
+	.ask-send,
 	.goblin-profile-header nav a,
 	.log-controls :is(button, select, input[type="search"]),
 	.log-fold,

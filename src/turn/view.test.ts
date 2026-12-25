@@ -1545,13 +1545,14 @@ describe("content the operator did not type", () => {
 			},
 			{ id: "p1", role: "user", parts: [{ type: "data-chat-note-notices", data: { text: "pin words", noteIds: ["note"] } }] },
 			{ id: "k1", role: "user", parts: [{ type: "data-skill", data: { name: "brew" } }] },
+			{ id: "d1", role: "user", parts: [{ type: "data-ask-dismissals", data: { text: "dismissal words", askIds: [1], otherChat: false } }] },
 		] as unknown as Message[]);
 		const view = await buildModelView(
 			{ ...ctx, quoteForeign: guard, skillRef: () => ({ name: "brew", body: "skill words" }) },
 			{ entries: history, prior: [], current: null, partial: null, summarySeq: null, ownedSeqs: [5], assertAuthority: () => {} },
 		);
 		const prompt = texts(view).join("\n");
-		for (const words of ["system words", "wake words", "note words", "pin words", "skill words"]) {
+		for (const words of ["system words", "wake words", "note words", "pin words", "dismissal words", "skill words"]) {
 			const at = prompt.indexOf(words);
 			expect(prompt.lastIndexOf("<guarded>", at)).toBeGreaterThan(prompt.lastIndexOf("</guarded>", at));
 		}
@@ -1585,6 +1586,28 @@ describe("content the operator did not type", () => {
 			markUntrustedInput: (o) => marked.push(o),
 		});
 		expect(marked).toEqual([]);
+	});
+
+	test("an ask dismissal notice renders as text, and only a malformed or foreign one marks the chat untrusted", async () => {
+		const text = '[The operator closed your question "When?" with "No answer needed". It no longer waits for an answer.]';
+		const good = { type: "data-ask-dismissals", data: { text, askIds: [1], otherChat: false } };
+		const foreign = { type: "data-ask-dismissals", data: { text, askIds: [1], otherChat: true } };
+		const malformed = { type: "data-ask-dismissals", data: { text } };
+		const cases: [unknown, string[][]][] = [
+			[good, []],
+			[foreign, [["ask-dismissal"]]],
+			[malformed, [["ask-dismissal"]]],
+		];
+		for (const [part, expected] of cases) {
+			const marked: string[][] = [];
+			const view = await build(
+				entries([{ id: "m1", role: "user", parts: [part] } as unknown as Message]),
+				[], null, null, null,
+				{ markUntrustedInput: (o) => marked.push(o) },
+			);
+			expect(marked).toEqual(expected);
+			if (expected.length === 0) expect(texts(view)).toEqual([text]);
+		}
 	});
 });
 

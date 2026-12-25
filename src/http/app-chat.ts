@@ -6,6 +6,7 @@ import { messagePartSchema } from "../message-schema.ts";
 import type { Message } from '../message.ts';
 import { z } from "zod";
 import { CHAT_NOTE_NOTICE_PART, NotePinsRefused } from "../chat-note-pins.ts";
+import { ASK_DISMISSALS_PART } from "../ask-dismissals.ts";
 import {
 	ATTACHMENT_PART,
 	attachmentRefSchema,
@@ -80,6 +81,7 @@ const chatBody = z
 							// boundary must refuse before persistence.
 							if (
 								p.type === TOOLS_PART || p.type === INSERTS_PART || p.type === CHAT_NOTE_NOTICE_PART ||
+								p.type === ASK_DISMISSALS_PART ||
 								p.type === HANDOVER_PART || p.type === HANDOVER_STOP_PART ||
 								p.type === HANDOVER_OPERATOR_PART || p.type === HANDOVER_WORK_PART
 							) {

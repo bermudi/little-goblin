@@ -1533,6 +1533,7 @@ function Chat({
       draft: draftFromMessages([editable]),
       kept: m.parts.filter((part) =>
         part.type !== "data-chat-note-notices" &&
+        part.type !== "data-ask-dismissals" &&
         part.type !== HANDOVER_OPERATOR_PART &&
         part.type !== HANDOVER_WORK_PART &&
         !editable.includes(part)

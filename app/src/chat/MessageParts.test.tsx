@@ -58,6 +58,22 @@ test("an attachment with no usable data draws no chip and keeps the rest of the 
 	expect(container.textContent).toContain("still here");
 });
 
+test("an ask dismissal notice draws nothing in the transcript", async () => {
+	await mount(<MessageParts parts={parts([
+		{ type: "text", text: "still here" },
+		{
+			type: "data-ask-dismissals",
+			data: {
+				text: '[The operator closed your question "When?" with "No answer needed". It no longer waits for an answer.]',
+				askIds: [1],
+				otherChat: false,
+			},
+		},
+	])} />);
+	expect(container.textContent).toBe("still here");
+	expect(container.querySelector(".ask-card")).toBeNull();
+});
+
 test("a tool cut off by a dead turn is not drawn as running", async () => {
 	const stuck = parts([{ type: "tool-bash", toolCallId: "t", state: "input-available", input: { command: "sleep 9" } }]);
 	await mount(<MessageParts parts={stuck} />);

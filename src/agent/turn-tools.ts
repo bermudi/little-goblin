@@ -223,7 +223,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			},
 			post: { posts: deps.posts, conversationId: conv.id },
 			ask: channel === "app" && conv.agentType === null
-				? { asks: deps.asks, conversationId: conv.id }
+				? { asks: deps.asks, conversationId: conv.id, legacyDeclaration: frozen.askLegacy }
 				: undefined,
 			cwd: workdir,
 			bashDescriptionCwd,

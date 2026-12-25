@@ -100,6 +100,28 @@ describe("app attention", () => {
 		store.close();
 	});
 
+	test("an ask with context shows it as the attention detail", () => {
+		const store = openStore(join(mkdtempSync(join(tmpdir(), "goblin-asks-context-")), "state.sqlite"));
+		const db = store.db;
+		db.query("INSERT INTO conversations (id, chat_id, cwd, created_at) VALUES (?, ?, ?, ?)").run(
+			"app/ctx-chat",
+			0,
+			"/tmp",
+			"2026-11-22T08:00:00.000Z",
+		);
+		const asks = makeAsks(db, () => new Date("2026-11-22T08:00:01.000Z"));
+		const result = asks.open({
+			conversationId: "app/ctx-chat",
+			question: "Which slot?",
+			options: ["9:00", "11:00"],
+			context: "You said Tuesday works best.",
+		});
+		if ("error" in result) throw new Error(result.error);
+		const item = attentionBody({ asks }).items.find((i) => i.id === `ask:${result.id}`);
+		expect(item?.detail).toBe("You said Tuesday works best.");
+		store.close();
+	});
+
 	test("projects a pending action request to its owning chat", () => {
 		const store = openStore(join(mkdtempSync(join(tmpdir(), "goblin-action-attention-")), "state.sqlite"));
 		store.resolve(appAddress("action-chat"), "/tmp");

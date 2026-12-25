@@ -60,7 +60,7 @@ export function attentionBody(
 				id: `ask:${ask.id}`,
 				kind: "ask",
 				title: `Asks: ${ask.question}`,
-				detail: ask.options.length ? ask.options.join(" / ") : "Waiting for your answer",
+				detail: ask.context ?? (ask.options.length ? ask.options.join(" / ") : "Waiting for your answer"),
 				createdAt: ask.createdAt,
 				conversationId: ask.conversationId,
 				target: { kind: "conversation", conversationId: ask.conversationId },

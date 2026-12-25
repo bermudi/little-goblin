@@ -5007,6 +5007,14 @@ describe("ChatView edit and branch", () => {
         { type: "text", text: " please" },
         { type: "data-context", data: { id: "ctx-1", keep: true } },
         { type: "data-chat-note-notices", data: "Note pinned. Reading list." },
+        {
+          type: "data-ask-dismissals",
+          data: {
+            text: '[The operator closed your question "When?" with "No answer needed". It no longer waits for an answer.]',
+            askIds: [1],
+            otherChat: false,
+          },
+        },
       ],
     };
     globalThis.fetch = Object.assign(

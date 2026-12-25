@@ -95,11 +95,13 @@ describe("chooseBoundary", () => {
 			{ type: "data-note", data: { id: "note-7", title: "Trip plan", rev: 3, body: "private body", projectId: null } },
 			{ type: "data-skill", data: { name: "book-travel" } },
 			{ type: "data-chat-note-notices", data: { text: "Note pinned. \"Packing\" (note-9)", noteIds: ["note-9"] } },
+			{ type: "data-ask-dismissals", data: { text: '[The operator closed your question "When?" with "No answer needed". It no longer waits for an answer.]', askIds: [1], otherChat: false } },
 		);
 		const text = serializeSpan([event]);
 		expect(text).toContain('[attached note "Trip plan" (id note-7, rev 3)]');
 		expect(text).toContain("[skill invoked: book-travel]");
 		expect(text).toContain('Note pinned. "Packing" (note-9)');
+		expect(text).toContain('The operator closed your question "When?"');
 		expect(text).not.toContain("private body");
 	});
 

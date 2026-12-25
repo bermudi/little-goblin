@@ -3366,6 +3366,30 @@ describe("app conversation branch", () => {
 		}
 	});
 
+	test("a title suggestion that fails says so without config names or provider text", async () => {
+		let fail: Error | null = null;
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			titleFor: async () => {
+				if (fail !== null) throw fail;
+				return null;
+			},
+		});
+		try {
+			await createConv(call, { id: "sug-03" });
+			store.append("app/sug-03", [{ id: "u1", role: "user", parts: [{ type: "text", text: "plan the trip" }] }]);
+			const said = async () =>
+				((await (await postJson(call, "/api/app/conversations/sug-03/suggest-title", {})).json()) as { error: string }).error;
+			expect(await said()).toBe("No title came back. Try again.");
+			fail = new Error('{"type":"error","code":"invalid_request"}');
+			expect(await said()).toBe("The model could not write a title. Check the model and try again.");
+			fail = new Error("rate limit exceeded");
+			expect(await said()).toContain("Wait a minute");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("suggest-title refuses an empty conversation and an empty suggestion", async () => {
 		const { http, call, store } = setup({
 			token: APP_TOKEN_NAME,

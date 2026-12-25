@@ -130,9 +130,9 @@ export function triggerWords(p: OperatorProgramItem): string {
 
 /** Trigger words plus the zone the cron is evaluated in — the same zone the
  *  run-time columns render, so the two never read as different clocks. */
-function scheduleLabel(p: OperatorProgramItem, timeZone: string): string {
+export function scheduleLabel(p: OperatorProgramItem, timeZone: string | undefined): string {
 	const words = triggerWords(p);
-	return p.cron === null ? words : `${words} ${tzAbbrev(timeZone)}`;
+	return p.cron === null || timeZone === undefined ? words : `${words} ${tzAbbrev(timeZone)}`;
 }
 
 function nextRun(p: OperatorProgramItem, timeZone: string): string {

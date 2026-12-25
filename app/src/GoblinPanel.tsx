@@ -8,7 +8,7 @@ import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { relTime } from "./opsShared.tsx";
 import { ts } from "./opsShared.tsx";
-import { runSummary, triggerWords } from "./ProgramsView.tsx";
+import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
@@ -649,7 +649,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 									key: String(p.id),
 									label: p.name,
 									detail: p.enabled
-										? `${triggerWords(p)}${p.nextRun !== null ? ` · next ${ts(p.nextRun)}` : ""}`
+										? `${scheduleLabel(p, data.serverTimeZone)}${p.nextRun !== null ? ` · next ${ts(p.nextRun, data.serverTimeZone)}` : ""}`
 										: "paused",
 									action: () => props.onOpenPage("programs"),
 								}}

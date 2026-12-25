@@ -1822,6 +1822,35 @@ describe("reply ratings", () => {
     expect(bad.getAttribute("aria-pressed")).toBe("false");
   });
 
+  test("a vote in flight cannot be sent twice, and trying again clears the old error", async () => {
+    const posts = await render(404);
+    const helpful = () => dom.container.querySelector("button[aria-label='Rate reply helpful']") as HTMLButtonElement;
+    await act(async () => {
+      helpful().click();
+    });
+    await act(async () => {});
+    expect(dom.container.querySelector(".msg-err")?.textContent).toBe("no such assistant reply");
+    const answering = globalThis.fetch;
+    const held: (() => void)[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).endsWith("/ratings") && init?.method === "POST")
+        await new Promise<void>((resolve) => held.push(resolve));
+      return answering(input, init);
+    }) as typeof fetch;
+    await act(async () => {
+      helpful().click();
+    });
+    expect(dom.container.querySelector(".msg-err")).toBeNull();
+    await act(async () => {
+      helpful().click();
+      (dom.container.querySelector("button[aria-label='Rate reply bad']") as HTMLButtonElement).click();
+    });
+    expect(held).toHaveLength(1);
+    await act(async () => held[0]!());
+    await act(async () => {});
+    expect(posts).toHaveLength(2);
+  });
+
   test("a failed vote stays inline and re-enables the buttons", async () => {
     await render(404);
     const helpful = dom.container.querySelector(
@@ -1887,7 +1916,7 @@ describe("ChatView reload window (issue #79)", () => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         if (url.endsWith("/messages")) {
           historyFetches++;
-          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: historyFetches > 1 ? ["a1"] : [] });
         }
         if (url.endsWith("/events"))
           return new Response(eventStream, { headers: { "content-type": "text/event-stream" } });
@@ -1908,6 +1937,7 @@ describe("ChatView reload window (issue #79)", () => {
       ),
     );
     expect(dom.container.textContent).toContain("old answer");
+    expect(dom.container.querySelector("button[aria-label^='Rate reply']")).toBeNull();
     const fetchesBefore = historyFetches;
     stored = [userMsg("u1", "first"), assistantMsg("a1", "first answer"), userMsg("u2", "second")];
     await act(async () => {
@@ -1917,6 +1947,7 @@ describe("ChatView reload window (issue #79)", () => {
       await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
     }
     expect(historyFetches).toBeGreaterThan(fetchesBefore);
+    expect(dom.container.querySelectorAll("button[aria-label^='Rate reply']")).toHaveLength(2);
     expect(dom.container.textContent).not.toContain("old answer");
     expect(dom.container.textContent).toContain("second");
     const editFetchesBefore = historyFetches;

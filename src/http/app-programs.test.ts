@@ -48,6 +48,24 @@ function seed(programs: ProgramsStore, hook = false) {
 }
 
 describe("app program operations", () => {
+	test("a field that is too long is named in plain words", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs);
+			const said = async (body: unknown) => {
+				const res = await patch(call, program.id, body);
+				expect(res.status).toBe(422);
+				return ((await res.json()) as { error: string }).error;
+			};
+			expect(await said({ name: "n".repeat(101) })).toBe("A program name can be at most 100 characters.");
+			expect(await said({ charter: "c".repeat(20_001) })).toBe("Instructions can be at most 20,000 characters.");
+			expect(await said({ mailFilter: "m".repeat(501) })).toBe("A mail filter can be at most 500 characters.");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("safe edits, toggle and delete apply directly against the live row", async () => {
 		const { http, call, programs, posted } = wired();
 		try {

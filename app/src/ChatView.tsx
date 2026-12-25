@@ -9,6 +9,7 @@ import {
   ApiError,
   appSegment,
   branchConversation,
+  errorDetail,
   getMessages,
   getPendingInputs,
   parseAppChatResponse,
@@ -1230,7 +1231,7 @@ function Chat({
     });
     if (response.status !== 202) {
       const detail: unknown = await response.json().catch(() => null);
-      const reason = isObject(detail) && typeof detail.error === "string" ? detail.error : null;
+      const reason = errorDetail(detail, "") || null;
       if (response.status === 404 && (reason === "no such message" || reason === "no such user message"))
         throw new Error("That message was already replaced, so nothing was sent.");
       if (response.status === 404)

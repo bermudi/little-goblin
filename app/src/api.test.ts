@@ -11,6 +11,8 @@ import {
 	getConversationConfig,
 	getMessages,
 	createNote,
+	patchNote,
+	stopConversation,
 	getNote,
 	getOperatorConfig,
 	listMemoryDocuments,
@@ -766,4 +768,15 @@ describe("conversation address segment", () => {
 		]);
 		expect(appSegment("app/a b")).toBe("a%20b");
 	});
+});
+
+test("a server crash is told in words, not as the word internal", async () => {
+	const realFetch = globalThis.fetch;
+	globalThis.fetch = (async () => Response.json({ error: "internal" }, { status: 500 })) as unknown as typeof fetch;
+	try {
+		await expect(stopConversation(null, "app/chat-01")).rejects.toThrow("Goblin couldn't do that (error 500). Try again.");
+		await expect(patchNote(null, "n1", { title: "t" })).rejects.toThrow("Goblin couldn't do that (error 500). Try again.");
+	} finally {
+		globalThis.fetch = realFetch;
+	}
 });

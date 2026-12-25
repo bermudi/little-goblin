@@ -894,6 +894,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		activity: panelActivity,
 		delegations: panelDelegations,
 		programs: goblin.programs?.filter((program) => isBotChat(program.target)) ?? null,
+		reminders: goblin.reminders?.filter((reminder) => isBotChat(reminder.conversationId)) ?? null,
 		working: workingCount(panelActivity, panelDelegations),
 	};
 	const inGoblin = page === "rolling" || home.list.openInGoblin;

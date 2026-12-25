@@ -1077,12 +1077,15 @@ app's tag.
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
 - Four tabs. Activity: busy conversations, delegations, program runs and
-  [feed posts](posts.md) (#845). Scheduled: programs. Memory: recent
-  memories, or a bot's `MEMORY.md` (#1005). Library: notes and
-  files. Each tab ends with a link to its full page. Activity shows eight
-  rows; when it hides any, "See all" opens the Activity page
-  (`/app/activity`), which lists every row and pages through older posts
-  ([posts](posts.md#shape), #892).
+  [feed posts](posts.md) (#845). Scheduled: programs and active reminders,
+  each with its next time, soonest first together, with paused programs
+  last (operator, 2026-12-25, #1244). "Nothing scheduled." shows only when
+  both are empty; a load failure says so. A bot's panel shows only what
+  belongs to that bot. Memory: recent memories, or a bot's `MEMORY.md`
+  (#1005). Library: notes and files. Each tab ends with a link to its full
+  page. Activity shows eight rows; when it hides any, "See all" opens the
+  Activity page (`/app/activity`), which lists every row and pages through
+  older posts ([posts](posts.md#shape), #892).
 - Activity rows (ruling 2026-11-24, #931). A delegation shows its name, never
   its brief: one long brief filled the panel and hid that the work had failed.
   "Running" and "Earlier" group the rows. A mark shows running (a spinner),
@@ -1115,8 +1118,8 @@ and in a chat's header, opens the Goblin panel as a bottom sheet. The Telegram
 door keeps its drawer: its two pages don't warrant more.
 
 **Data.** The panel's lists are live topics: attention, delegations,
-programs and activity refetch when `/api/app/live` announces their version
-moved (see "Live state" below). The activity route lists busy app
+programs, reminders and activity refetch when `/api/app/live` announces
+their version moved (see "Live state" below). The activity route lists busy app
 conversations and counts busy conversations on other channels, so a
 Telegram turn still counts as work.
 

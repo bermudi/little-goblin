@@ -780,6 +780,7 @@ export interface AppProgramView {
 export interface AppReminderItem {
 	id: number;
 	kind: "once" | "repeating";
+	conversationId: string;
 	text: string;
 	at: string;
 	cron: string | null;

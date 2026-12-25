@@ -1186,6 +1186,34 @@ describe("home screen", () => {
 		expect(container.querySelector('form.composer [aria-label="Notes"]')).toBeNull();
 	});
 
+	test("the panel shows each bot its own reminders", async () => {
+		conversations = [conv("workshop"), conv("plain")];
+		bots = [workshopBot({ mainConversationId: "app/workshop" })];
+		const reminder = (id: number, text: string, conversationId: string) => ({
+			id, kind: "once", text, conversationId, at: "2099-01-02T08:00:00.000Z",
+			cron: null, until: null, everyDays: null, everyWeeks: null,
+		});
+		intercept = (_method, path) => path === "/api/app/reminders"
+			? Response.json({
+				reminders: [
+					reminder(1, "Bot reminder", "app/workshop"),
+					reminder(2, "Plain reminder", "app/plain"),
+				],
+				serverTimeZone: "UTC",
+			})
+			: null;
+		const panel = async (tab: string) => {
+			await buttonNamed(".goblin-column [role=tab]", tab);
+			return container.querySelector(".goblin-column")?.textContent ?? "";
+		};
+		await open("/app/c/plain");
+		expect(await panel("Scheduled")).toContain("Plain reminder");
+		expect(await panel("Scheduled")).not.toContain("Bot reminder");
+		await goTo("/app/c/workshop");
+		expect(await panel("Scheduled")).toContain("Bot reminder");
+		expect(await panel("Scheduled")).not.toContain("Plain reminder");
+	});
+
 	test("the panel shows each bot its own notes and programs", async () => {
 		conversations = [conv("workshop"), conv("plain")];
 		bots = [workshopBot()];

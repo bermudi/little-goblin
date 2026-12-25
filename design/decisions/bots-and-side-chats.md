@@ -178,3 +178,13 @@ approve or decline; it does not create a bot. Approval creates its folder
 and empty main chat. A conversation whose prompt was frozen before the
 tool became available keeps its original declaration. The app asks the
 operator to start a fresh main conversation instead of doing it for them.
+
+**Bot names are unique among active bots (operator, 2026-12-25, #1252).**
+Create, converting a side chat, rename, a model proposal and approving
+that proposal all use one check in `src/bots.ts`: names compare trimmed and
+case-insensitively, `Little Goblin` always counts as used, and removed bots
+(no active chat) do not. Saving a bot's own name, changing only its
+capitals, or saving another setting on an existing duplicate still works.
+There is no database constraint, so existing duplicates still open. A
+conflict answers `409` with `A bot with this name already exists` in the
+app and the same sentence to the model.

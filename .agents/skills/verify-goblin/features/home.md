@@ -66,7 +66,7 @@ The **Bots** section always appears, even before the first bot. In the rail, cli
 
 For an upgrade case, first send a normal message and wait for the reply. On this throwaway instance only, remove the `bot-tool` entry from its saved prompt sources to stand in for an older release. The box asks you to choose **New conversation** and keeps the request. Check that no message or chat was created, then choose **New conversation** from the main chat's context gauge and send the same draft again.
 
-Little Goblin's bot page is `/app/b/little-goblin`; its Settings, Status, Memory, Skills and Log tabs link to the app defaults, operator files and existing profile pages.
+Little Goblin's bot page is `/app/b/little-goblin`; its Settings, Status, Memory, Skills and Log tabs link to the app defaults, operator files and existing profile pages. A bot name another bot uses (trimmed, any capitals, including Little Goblin) is refused with `A bot with this name already exists`; the bot keeps its settings.
 
 Lost line: see [live.md](live.md). The marks turn grey.
 

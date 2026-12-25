@@ -748,6 +748,41 @@ describe("app approval routes", () => {
 		}
 	});
 
+	test("approving a bot proposal whose name was taken answers 409 and leaves it pending", async () => {
+		const h = harness();
+		try {
+			const chat = h.store.resolve(appAddress("bot-name-race-source"), paths.workspace());
+			const proposal = h.botProposals.propose({
+				conversationId: chat.id,
+				name: "Research",
+				instructions: "Keep notes.",
+				model: null,
+				thinking: null,
+			});
+			if (proposal === null) throw new Error("expected a proposal");
+			h.store.bots.create({
+				id: "33333333-3333-4333-8333-333333333333",
+				name: "research",
+				instructions: "",
+				folder: "/tmp/research",
+				model: null,
+				thinking: null,
+				createdAt: NOW,
+			}, { model: "zai/m", thinking: "medium" });
+			const res = await h.call(`/api/app/approvals/bot/${proposal.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "approve" }),
+			});
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({ error: "A bot with this name already exists" });
+			expect(h.botProposals.get(proposal.id)?.state).toBe("pending");
+			expect(h.store.bots.list()).toHaveLength(1);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("corrupt pending proposals fail the approval and attention requests rather than disappear", async () => {
 		const h = harness();
 		try {

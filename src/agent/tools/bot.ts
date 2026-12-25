@@ -4,6 +4,7 @@ import { ConfigValidationError, parseConfig } from "../../config.ts";
 import { thinkingLevels } from "../../config-schema.ts";
 import { hiddenTextRefusal } from "../../hidden-text.ts";
 import type { BotProposals } from "../../bot-proposals.ts";
+import { BOT_NAME_TAKEN, BotNameTakenError } from "../../bots.ts";
 import { defineTool } from "../../tool.ts";
 
 const inputSchema = z.strictObject({
@@ -41,13 +42,19 @@ export const botTool = (deps: BotToolDeps) =>
 					throw error;
 				}
 			}
-			const proposal = deps.proposals.propose({
-				conversationId: deps.conversationId,
-				name: input.name,
-				instructions: input.instructions,
-				model,
-				thinking: input.thinking ?? null,
-			});
+			let proposal: ReturnType<BotProposals["propose"]>;
+			try {
+				proposal = deps.proposals.propose({
+					conversationId: deps.conversationId,
+					name: input.name,
+					instructions: input.instructions,
+					model,
+					thinking: input.thinking ?? null,
+				});
+			} catch (err) {
+				if (err instanceof BotNameTakenError) return { error: BOT_NAME_TAKEN };
+				throw err;
+			}
 			if (proposal === null) return { error: "Only Little Goblin can propose a bot from an active app chat." };
 			return { message: `Proposal #${proposal.id} is waiting for the operator. The bot exists only after they approve it.` };
 		},

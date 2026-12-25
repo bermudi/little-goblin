@@ -5,6 +5,7 @@ import { mailDraftVersion } from "../mail-outbox.ts";
 import { gmailMailChoice } from "../mail-mcp.ts";
 import { refusalText } from "../program-approval.ts";
 import { APP_ACTOR } from "../targets.ts";
+import { BOT_NAME_TAKEN, BotNameTakenError } from "../bots.ts";
 import { log } from "../log.ts";
 import { programChanges } from "./app-program-diff.ts";
 import { NO_STORE, parsedJson } from './app-shared.ts';

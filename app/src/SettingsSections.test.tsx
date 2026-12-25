@@ -314,6 +314,37 @@ describe("KeyStatus", () => {
 		expect(posts).toEqual([{ name: "brave", value: "k3y" }]);
 		expect(stored).toEqual(["brave"]);
 	});
+
+	test("a blank key is not stored, and a refused one says why and keeps what was typed", async () => {
+		const posts: string[] = [];
+		let refuse = true;
+		globalThis.fetch = ((_input: RequestInfo | URL, init?: RequestInit) => {
+			const body = JSON.parse(String(init?.body)) as { name: string; value: string };
+			posts.push(body.value);
+			return Promise.resolve(
+				new Response(JSON.stringify(refuse ? { error: "the store is read-only" } : { name: body.name }), {
+					status: refuse ? 500 : 200,
+					headers: { "content-type": "application/json" },
+				}),
+			);
+		}) as typeof fetch;
+		await render({ name: "brave" });
+		const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label);
+		const box = () => container.querySelector<HTMLInputElement>('input[type="password"]');
+		await click(button("Add key"));
+		await typeInto(box()!, "   ");
+		expect((button("Store") as HTMLButtonElement).disabled).toBe(true);
+		await typeInto(box()!, "k3y");
+		await click(button("Store"));
+		expect(container.querySelector(".keyentry .err-inline")?.textContent).toBe("the store is read-only");
+		expect(box()?.value).toBe("k3y");
+		refuse = false;
+		await click(button("Store"));
+		expect(box()).toBeNull();
+		await click(button("Add key"));
+		expect(box()?.value).toBe("");
+		expect(posts).toEqual(["k3y", "k3y"]);
+	});
 });
 
 describe("Accounts & keys", () => {

@@ -302,4 +302,77 @@ describe("ChatGptAccount", () => {
 		expect(container.textContent).not.toContain("Can't reach goblin");
 		expect(container.textContent).toContain("MISS-0001");
 	});
+
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+	const pairing = (expiresAt: string) =>
+		st({ state: "pending", pending: { userCode: "PAIR-0001", verificationUrl: "https://auth.openai.com/codex/device", expiresAt } });
+
+	test("opening the card already signed in does not report a new sign-in", async () => {
+		statusQueue = [st({ state: "signed-in", source: "goblin", email: "op@example.test" })];
+		await mountCard();
+		expect(container.textContent).toContain("Signed in as op@example.test");
+		expect(signedInCalls).toBe(0);
+	});
+
+	test("a failed read offers a retry that reads again", async () => {
+		const answering = globalThis.fetch;
+		globalThis.fetch = (() => Promise.reject(new TypeError("network down"))) as unknown as typeof fetch;
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<ChatGptAccount token={null} />);
+		});
+		await settle();
+		expect(container.textContent).not.toContain("Not signed in");
+		statusQueue = [st({})];
+		globalThis.fetch = answering;
+		await click(button("Try again"));
+		expect(container.textContent).toContain("Not signed in");
+	});
+
+	test("a sign-in in flight cannot be started again, and a refused one says why and can be retried", async () => {
+		statusQueue = [st({})];
+		await mountCard();
+		const posts: ((response: Response) => void)[] = [];
+		const answering = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+			init?.method === "POST"
+				? new Promise<Response>((resolve) => {
+						posts.push(resolve);
+					})
+				: answering(input, init)) as typeof fetch;
+		await click(button("Sign in with ChatGPT"));
+		expect((button("Sign in with ChatGPT") as HTMLButtonElement).disabled).toBe(true);
+		await click(button("Sign in with ChatGPT"));
+		expect(posts).toHaveLength(1);
+		await act(async () => posts[0]!(json({ error: "OpenAI refused the pairing" }, 502)));
+		await settle();
+		expect(container.querySelector(".err-inline")?.textContent).toBe("OpenAI refused the pairing");
+		expect((button("Sign in with ChatGPT") as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	test("Cancel on the sign-out question keeps the account signed in", async () => {
+		statusQueue = [st({ state: "signed-in", source: "goblin", email: "op@example.test" })];
+		await mountCard();
+		await click(button("Sign out"));
+		await click(container.querySelector(".confirm-cancel"));
+		expect(calls.filter((c) => c.method !== "GET")).toEqual([]);
+		expect(container.textContent).toContain("Signed in as op@example.test");
+	});
+
+	test("the pairing code counts down in minutes and seconds, then says it has expired", async () => {
+		const realNow = Date.now;
+		Date.now = () => 1_000_000;
+		try {
+			statusQueue = [pairing(new Date(1_000_000 + 65_000).toISOString())];
+			await mountCard();
+			expect(container.textContent).toContain("Expires in 1:05");
+			await act(async () => root?.unmount());
+			statusQueue = [pairing(new Date(1_000_000 - 1000).toISOString())];
+			await mountCard();
+			expect(container.textContent).toContain("Pairing code expired");
+			expect(container.textContent).not.toContain("Expires in");
+		} finally {
+			Date.now = realNow;
+		}
+	});
 });

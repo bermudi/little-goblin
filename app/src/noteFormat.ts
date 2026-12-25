@@ -127,7 +127,17 @@ export function formatState(state: EditorState): FormatState {
 // dispatches each step and reads view.state again.
 type View = EditorView;
 
-// Set `checked` on every list item the selection touches.
+function ownTextSelected(item: Node, pos: number, from: number, to: number): boolean {
+	let selected = false;
+	item.forEach((child, offset) => {
+		const start = pos + 1 + offset;
+		const list = child.type.name === "bullet_list" || child.type.name === "ordered_list";
+		if (!list && start < to && start + child.nodeSize > from) selected = true;
+	});
+	return selected;
+}
+
+// Set `checked` on every list item whose own text the selection touches.
 function setChecked(view: View, value: boolean | null): boolean {
 	const item = nodeOf(view.state, "list_item");
 	if (item === undefined) return false;
@@ -135,7 +145,7 @@ function setChecked(view: View, value: boolean | null): boolean {
 	let changed = false;
 	const { from, to } = view.state.selection;
 	view.state.doc.nodesBetween(from, to, (n, pos) => {
-		if (n.type === item && n.attrs.checked !== value) {
+		if (n.type === item && n.attrs.checked !== value && ownTextSelected(n, pos, from, to)) {
 			tr.setNodeMarkup(pos, undefined, { ...n.attrs, checked: value });
 			changed = true;
 		}

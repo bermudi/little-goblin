@@ -185,6 +185,15 @@ describe("toolbar → markdown", () => {
 		expect(out).toBe("* [ ] one\n* two");
 	});
 
+	test.each([
+		["- [x] done\n  - child", "* [x] done\n  * [ ] child"],
+		["- [x] done\n  - [ ] child", "* [x] done\n  * child"],
+		["- parent\n  - child", "* parent\n  * [ ] child"],
+	])("task on a sub-item leaves its parent alone: %j", async (body, want) => {
+		const { out } = await with_(body, "child", { kind: "task" }, true);
+		expect(out).toBe(want);
+	});
+
 	test("quote wraps and unwraps", async () => {
 		const { ed, out } = await with_("said", "said", { kind: "quote" });
 		expect(out).toBe("> said");

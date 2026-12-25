@@ -119,6 +119,10 @@ display copy is not a successful assistant message in the next model request.
 If recording it fails, log that failure without replacing the error or fence
 that ended the turn. At boot, record progress in the same transaction that
 reclassifies the interrupted run, so an append failure leaves it recoverable.
+A run gets one record: boot adds none when the run already left one. A stop
+marks the run in the journal at once, because the process can die before the
+stopped turn writes its record; boot then records it as stopped, not
+interrupted (#1244).
 See [`unlanded-progress.test.ts`](../src/turn/unlanded-progress.test.ts) and
 [`turn-journal.test.ts`](../src/turn-journal.test.ts).
 

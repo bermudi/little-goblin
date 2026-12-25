@@ -293,6 +293,19 @@ describe("interrupted turn notices", () => {
 		store.close();
 	});
 
+	test("a turn the operator stopped before the crash owes no interruption warning", () => {
+		const { store, journal } = crashBed((store) => {
+			const dm = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			return { seeds: [{ runId: "stopped-run", convId: dm.id }] };
+		});
+		store.db.run("UPDATE turn_runs SET stopped = 1 WHERE run_id = 'stopped-run'");
+		const { api, sends } = fakeApi();
+		sendInterruptedTurnNotices(api, pendingInterrupted(journal), OPERATORS, () => undefined, journal);
+		expect(sends).toHaveLength(0);
+		expect(pendingInterrupted(journal)).toHaveLength(0);
+		store.close();
+	});
+
 	test("all sends failing logs one failure per recipient and no success", async () => {
 		const dir = tmpDir("goblin-tn-log-");
 		const logPath = join(dir, "goblin.log");

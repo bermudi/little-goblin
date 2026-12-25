@@ -70,6 +70,7 @@ export interface TurnRun {
 	// the reply exists but cannot be identified, so they fall back to the
 	// interrupted notice.
 	replySeq: number | null;
+	stopped: boolean;
 	createdAt: string;
 	calls: {
 		planned: number;
@@ -121,6 +122,11 @@ export interface PendingBootNotices {
 	stranded: StrandedBootNotice[];
 }
 
+export interface PendingRing {
+	runId: string;
+	conversationId: string;
+}
+
 export interface TurnJournal {
 	beginRun(input: {
 		runId: string;
@@ -167,6 +173,7 @@ export interface TurnJournal {
 		delivery: "delivered" | "undelivered" | "failed",
 	): void;
 	inheritCalls(sourceRunId: string, intoRunId: string): void;
+	noteStopped(conversationId: string): void;
 	interrupted(): TurnRun[];
 	// #579 — the boot-notice outbox. Open consumes the crash windows
 	// into pending boot_notices rows; the notices stay owed across
@@ -178,6 +185,8 @@ export interface TurnJournal {
 	// still NULL — true when THIS caller won the claim, so two sends
 	// can never both mark (or both re-send on a later boot).
 	markBootNoticeDelivered(id: number, now?: number): boolean;
+	pendingRings(): PendingRing[];
+	markRung(runIds: readonly string[], now?: number): void;
 	get(runId: string): TurnRun | null;
 	// The newest run whose resumed_from names this row — null when none
 	// exists. Only legacy operator-resume rows carry the link; nothing
@@ -214,6 +223,7 @@ const runRowSchema = z.object({
 	filter_retry_used: z.number(),
 	reply_landed: z.number().nullable(),
 	reply_seq: z.number().int().positive().nullable(),
+	stopped: z.number().nullable(),
 	created_at: z.string(),
 	calls_planned: z.number(),
 	calls_dispatched: z.number(),
@@ -400,6 +410,7 @@ function decodeRun(raw: unknown): TurnRun {
 		filterRetryUsed: r.filter_retry_used !== 0,
 		replyLanded: r.reply_landed === 1,
 		replySeq: r.reply_seq,
+		stopped: r.stopped === 1,
 		createdAt: r.created_at,
 		calls: {
 			planned: r.calls_planned,
@@ -558,7 +569,7 @@ export interface OpenTurnJournalOpts {
 	 *  'interrupted', with the decoded row and its calls — the hook
 	 *  appends the run's progress event to history, committing with the
 	 *  reclassify or not at all. Absent = reclassify only (test rigs). */
-	onInterrupted?(run: TurnRun, calls: TurnToolCall[]): void;
+	onInterrupted?(run: TurnRun, calls: TurnToolCall[]): boolean;
 }
 
 export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): TurnJournal {
@@ -621,6 +632,12 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 		created_at TEXT NOT NULL,
 		delivered_at TEXT
 	)`);
+	db.run(`CREATE TABLE IF NOT EXISTS boot_rings (
+		run_id TEXT PRIMARY KEY,
+		conversation_id TEXT NOT NULL REFERENCES conversations(id) ON DELETE CASCADE,
+		created_at TEXT NOT NULL,
+		rung_at TEXT
+	)`);
 	const runCols = new Set(
 		db.query<{ name: string }, []>("PRAGMA table_info(turn_runs)").all().map((c) => c.name),
 	);
@@ -648,6 +665,9 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 	// so NULL means "landed but unaddressable" — never backfilled.
 	if (!runCols.has("reply_seq")) {
 		db.exec("ALTER TABLE turn_runs ADD COLUMN reply_seq INTEGER");
+	}
+	if (!runCols.has("stopped")) {
+		db.exec("ALTER TABLE turn_runs ADD COLUMN stopped INTEGER");
 	}
 	const callCols = new Set(
 		db.query<{ name: string }, []>("PRAGMA table_info(turn_tool_calls)").all().map((c) => c.name),
@@ -689,6 +709,9 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 	) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'running', ?, ?, ?, ?)`);
 	const qReplyLanded = db.query(
 		"UPDATE turn_runs SET reply_landed = 1, reply_seq = ? WHERE run_id = ?",
+	);
+	const qStopped = db.query(
+		"UPDATE turn_runs SET stopped = 1 WHERE conversation_id = ? AND status = 'running'",
 	);
 	const qLandedPending = db.query(
 		`${RUN_SELECT} WHERE r.status = 'interrupted' AND r.reply_landed = 1 AND r.delivery = 'pending' ORDER BY r.started_ms, r.run_id`,
@@ -765,6 +788,9 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 	const qNoticeInterrupted = db.query(
 		"INSERT INTO boot_notices (kind, run_id, conversation_id, created_at) VALUES ('interrupted', ?, ?, ?)",
 	);
+	const qOweRing = db.query(
+		"INSERT OR IGNORE INTO boot_rings (run_id, conversation_id, created_at) VALUES (?, ?, ?)",
+	);
 	// One clock read per open: the reclassify stamp and this open's
 	// journal_opens row share it.
 	const openMs = Date.now();
@@ -776,7 +802,9 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 				started: new Date(r.started_ms).toISOString(),
 			});
 			const run = decodeRun(qGet.get(r.run_id));
-			opts.onInterrupted?.(run, qCalls.all(run.runId).map(decodeCall));
+			if (opts.onInterrupted?.(run, qCalls.all(run.runId).map(decodeCall)) === true) {
+				qOweRing.run(r.run_id, r.conversation_id, new Date(openMs).toISOString());
+			}
 			qNoticeInterrupted.run(r.run_id, r.conversation_id, new Date(openMs).toISOString());
 		}
 	};
@@ -836,6 +864,10 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 	const qClaimNotice = db.query(
 		"UPDATE boot_notices SET delivered_at = ? WHERE id = ? AND delivered_at IS NULL",
 	);
+	const qPendingRings = db.query<PendingRing, []>(
+		"SELECT run_id AS runId, conversation_id AS conversationId FROM boot_rings WHERE rung_at IS NULL ORDER BY rowid",
+	);
+	const qRung = db.query("UPDATE boot_rings SET rung_at = ? WHERE run_id = ? AND rung_at IS NULL");
 	const resumeMarker = z.object({ goblinResume: z.object({ sourceRunId: z.string() }) });
 	// A first-ever open knows no prior process lifetime — nothing is
 	// provably stranded, so the map stays empty rather than counting
@@ -1026,6 +1058,9 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 		inheritCalls(sourceRunId, intoRunId) {
 			qInherit.run(intoRunId, sourceRunId, sourceRunId, sourceRunId);
 		},
+		noteStopped(conversationId) {
+			qStopped.run(conversationId);
+		},
 		interrupted() {
 			return qInterrupted.all().map(decodeRun);
 		},
@@ -1058,6 +1093,15 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 		},
 		markBootNoticeDelivered(id, now = Date.now()) {
 			return qClaimNotice.run(new Date(now).toISOString(), id).changes > 0;
+		},
+		pendingRings() {
+			return qPendingRings.all();
+		},
+		markRung(runIds, now = Date.now()) {
+			const at = new Date(now).toISOString();
+			db.transaction(() => {
+				for (const runId of runIds) qRung.run(at, runId);
+			})();
 		},
 		get(runId) {
 			const raw = qGet.get(runId);

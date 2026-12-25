@@ -53,6 +53,13 @@ const LEGACY_MACHINERY_PREFIXES = [
 	"The operator saved the API key for request ",
 ] as const;
 
+const SCHEDULE_FIRE = /^\[program: [^\n]* · trigger: schedule(?: · [^\n]*)?\]/;
+
+export function isScheduleFire(message: Message): boolean {
+	const first = message.parts.find((part) => part.type === "text");
+	return goblinOrigin.safeParse(message.metadata).success && first?.type === "text" && SCHEDULE_FIRE.test(first.text);
+}
+
 export function isMachineryText(text: string): boolean {
 	return LEGACY_MACHINERY_PREFIXES.some((prefix) => text.startsWith(prefix));
 }

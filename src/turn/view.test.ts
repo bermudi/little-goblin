@@ -550,6 +550,18 @@ describe("the model view", () => {
 		expect(history.find((entry) => entry.message.id === "r1")?.message.role).toBe("system");
 	});
 
+	test("a record of a reply cut before any work stays out of the model view", async () => {
+		const asked = user("u1", "summarise the report");
+		const next = user("u2", "are you there?");
+		const cut: Message = {
+			id: "c1",
+			role: "system",
+			parts: [],
+			metadata: { unlanded: { kind: "interrupted", runId: "r1" } },
+		};
+		expect(await build(entries([asked, cut, next]))).toEqual(await build(entries([asked, next])));
+	});
+
 	test("an unconvertible message degrades alone — burst-mates keep their text", async () => {
 		const poison = {
 			id: "poison",

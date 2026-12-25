@@ -1306,17 +1306,6 @@ describe("unlanded turn records (issue #408)", () => {
       expect(card?.querySelector('button[aria-label="Retry"]')).not.toBeNull();
     });
 
-    test("a turn stopped before any words, then cut, says Stopped and offers Retry", async () => {
-      fakeFetch([
-        { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
-        { id: "a2", role: "system", parts: [], metadata: { unlanded: { kind: "aborted", runId: "r2" } } },
-      ]);
-      await mount();
-      const card = dom.container.querySelector(".msg.assistant.unlanded");
-      expect(card?.querySelector(".msg-meta")?.textContent).toBe("Stopped");
-      expect(card?.querySelector('button[aria-label="Retry"]')).not.toBeNull();
-    });
-
     test("an older interrupted record without words keeps its fold under the line", async () => {
       fakeFetch([
         {

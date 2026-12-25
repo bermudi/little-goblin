@@ -52,12 +52,13 @@ export function sendInterruptedTurnNotices(
 		// that finished after the crash (or whose landed reply was
 		// re-delivered — #482 — the text, not a notice, is the debt),
 		// owes no DM. Claim the row without sending.
-		if (run.status !== "interrupted" || (run.replyLanded && run.delivery === "delivered")) {
+		if (run.status !== "interrupted" || run.stopped || (run.replyLanded && run.delivery === "delivered")) {
 			if (claims.markBootNoticeDelivered(id)) {
 				log.info("interrupted turn notice dropped — no longer owed", {
 					notice: id,
 					run: run.runId,
 					status: run.status,
+					stopped: run.stopped,
 					delivery: run.delivery,
 				});
 			}

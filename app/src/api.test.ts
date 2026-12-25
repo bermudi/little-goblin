@@ -11,8 +11,6 @@ import {
 	getConversationConfig,
 	getMessages,
 	createNote,
-	patchNote,
-	stopConversation,
 	getNote,
 	getOperatorConfig,
 	listMemoryDocuments,

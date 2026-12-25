@@ -1737,11 +1737,14 @@ the model sees its past interface as a past tool call.
   carries meaning.
 
 **Interaction, two tiers.** Local state (tabs, form inputs) stays in React,
-never server. Actions — a choice button, a form submit — post an ordinary,
-*visible* user message through the composer, so the transcript never lies;
-actions disable while a turn runs. No client-side tools: turns run
-server-side and outlive the client, so a turn parked on a browser
-round-trip would hang with the tab closed.
+never server. A tab keeps the typed values of its form while the operator
+looks at another tab: visited panels stay mounted and hidden, and a submit
+reads only the visible tab (operator, 2026-12-25, #1244). Actions — a
+choice button, a form submit — post an ordinary, *visible* user message
+through the composer, so the transcript never lies; actions disable while a
+turn runs. No client-side tools: turns run server-side and outlive the
+client, so a turn parked on a browser round-trip would hang with the tab
+closed.
 
 **Escape hatch: model-written HTML.** Computation answers — a bill splitter,
 a calculator, a small game — render in an iframe sandboxed with

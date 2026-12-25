@@ -249,6 +249,7 @@ function Tabs({
 	const current = Math.min(active, ids.length - 1);
 	// oxlint-disable-next-line typescript/no-non-null-assertion -- tabs children are validated 2-8 by the ui schema, and current is clamped to ids.length - 1
 	const activeId = ids[current]!;
+	const [visited, setVisited] = useState<ReadonlySet<string>>(() => new Set());
 	return (
 		<div className="ui-tabs">
 			<div className="ui-tab-bar" role="tablist">
@@ -259,18 +260,22 @@ function Tabs({
 						role="tab"
 						aria-selected={i === current}
 						className={i === current ? "ui-tab active" : "ui-tab"}
-						onClick={() => setActive(i)}
+						onClick={() => {
+							setVisited((seen) => new Set(seen).add(activeId).add(id));
+							setActive(i);
+						}}
 					>
 						{tabLabel(elements[id])}
 					</button>
 				))}
 			</div>
-			{/* The active tab is part of the panel's key: leaf indexes alone
-			    collide across tabs, and uncontrolled form inputs would carry
-			    one tab's DOM values into another's submit. */}
-			<div className="ui-tab-panel" role="tabpanel" key={current}>
-				{render(activeId)}
-			</div>
+			{ids.map((id) =>
+				id === activeId || visited.has(id) ? (
+					<div key={id} className="ui-tab-panel" role="tabpanel" hidden={id !== activeId}>
+						{render(id)}
+					</div>
+				) : null,
+			)}
 		</div>
 	);
 }

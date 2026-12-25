@@ -249,6 +249,12 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 	const transition = db.query(`UPDATE browser_signin_requests SET state = ?, reason = ?
 		WHERE id = ? AND parent_conversation_id = ? AND child_conversation_id = ? AND state = ?`);
 	const saveResult = db.query("UPDATE browser_signin_requests SET saved = ? WHERE id = ?");
+	const active = new Map<string, Pending>();
+	const waiters = new Map<string, (result: BrowserSigninResult) => void>();
+	const filled = new Map<string, Filled>();
+	const releases = new Map<string, Promise<void>>();
+	const held = new Map<string, HeldEntry>();
+	const recoveryPending = new Set<string>();
 	function retireStale(row: {
 		id: string;
 		parent_conversation_id: string;
@@ -257,8 +263,12 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		state: BrowserSigninState;
 	}): boolean {
 		if (row.state !== "open" && row.state !== "uncertain") return false;
-		return transition.run("handover", staleSigninReason,
+		const retired = transition.run("handover", staleSigninReason,
 			row.id, row.parent_conversation_id, row.child_conversation_id, row.state).changes === 1;
+		if (retired) {
+			settle(row.desktop, row.child_conversation_id, { requestId: row.id, outcome: "handover", reason: staleSigninReason });
+		}
+		return retired;
 	}
 	const staleRequest = z.object({
 		id: idSchema,
@@ -285,12 +295,6 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		ON CONFLICT(desktop) DO UPDATE SET child_conversation_id = excluded.child_conversation_id,
 			target_id = excluded.target_id, loader_id = excluded.loader_id, origins_json = excluded.origins_json`);
 	const holdDelete = db.query("DELETE FROM browser_signin_holds WHERE desktop = ? AND child_conversation_id = ?");
-	const active = new Map<string, Pending>();
-	const waiters = new Map<string, (result: BrowserSigninResult) => void>();
-	const filled = new Map<string, Filled>();
-	const releases = new Map<string, Promise<void>>();
-	const held = new Map<string, HeldEntry>();
-	const recoveryPending = new Set<string>();
 	const browser = deps.browser ?? ((container: string) => BrowserChannel.connect(container));
 
 	function holdFor(desktop: string): Hold | null {
@@ -614,25 +618,28 @@ export function makeBrowserSignins(deps: BrowserSigninDeps) {
 		}
 		transition.run(state, reason ?? null, scope.id, scope.parentConversationId, scope.childConversationId, current.state);
 		const result = { requestId: scope.id, outcome: state, ...(reason === undefined ? {} : { reason }) };
-		const waiting = waiters.get(scope.id);
-		waiters.delete(scope.id);
+		settle(current.desktop, scope.childConversationId, result);
+		return result;
+	}
+
+	function settle(desktop: string, child: string, result: BrowserSigninResult): void {
+		const waiting = waiters.get(result.requestId);
+		waiters.delete(result.requestId);
 		waiting?.(result);
-		const pending = active.get(scope.id);
-		active.delete(scope.id);
+		const pending = active.get(result.requestId);
+		active.delete(result.requestId);
 		if (pending !== undefined) {
-			if (isHeldPage(current.desktop, pending.page)) {
+			if (isHeldPage(desktop, pending.page)) {
 				pending.page.requestBound.setBound({});
 			} else {
 				const released = releasePage(pending.page);
-				const child = scope.childConversationId;
 				const tracked = released.finally(() => {
 					if (releases.get(child) === tracked) releases.delete(child);
 				});
 				releases.set(child, tracked);
 			}
 		}
-		log.info("browser sign-in request settled", { request: scope.id, outcome: state });
-		return result;
+		log.info("browser sign-in request settled", { request: result.requestId, outcome: result.outcome });
 	}
 
 	async function request(childConversationId: string, desktop: string, signal?: AbortSignal): Promise<BrowserSigninResult> {

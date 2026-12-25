@@ -1326,3 +1326,26 @@ test("the chosen login's one-time code still submits on the second card", async 
 	app.channel.close();
 	app.db.close();
 });
+
+async function openRequest(app: ReturnType<typeof rig>, signal?: AbortSignal) {
+	const result = app.service.request(childId, "desk-1017", signal);
+	for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+	const card = app.service.getForChild(parentId, childId);
+	if (card === null) throw new Error("private sign-in card was not created");
+	return { result, card, scope: { id: card.id, parentConversationId: parentId, childConversationId: childId } };
+}
+
+test("a card that goes stale while waiting ends the request and unlocks the page", async () => {
+	let leaseExpiresAt = desktop().leaseExpiresAt ?? 0;
+	const app = rig(() => documentUrl, { leaseExpiresAt: () => leaseExpiresAt });
+	const { result, card } = await openRequest(app);
+	const answered: unknown[] = [];
+	void result.then((value) => answered.push(value));
+	leaseExpiresAt = 0;
+	expect(app.service.attention()).toEqual([]);
+	for (let attempt = 0; attempt < 30 && answered.length === 0; attempt += 1) await Bun.sleep(0);
+	expect(answered).toEqual([{ requestId: card.id, outcome: "handover", reason: "the browser task ended before sign-in finished" }]);
+	expect(app.counts().releaseCalls).toBe(1);
+	app.channel.close();
+	app.db.close();
+});

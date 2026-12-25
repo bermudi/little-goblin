@@ -84,3 +84,26 @@ test("a blank name says so and cannot be saved", async () => {
 	expect(container.textContent).toContain("A bot needs a name.");
 	expect([...container.querySelectorAll("button")].find((button) => button.textContent === "Save")?.disabled).toBe(true);
 });
+
+test("a refused save's message goes away once the field is changed", async () => {
+	root = createRoot(container);
+	globalThis.fetch = (async (_input: unknown, init?: RequestInit) =>
+		init?.method === "PATCH"
+			? Response.json({ error: "A bot name can be at most 200 characters." }, { status: 422 })
+			: Response.json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] })) as unknown as typeof fetch;
+	await show(bot);
+	const name = () => container.querySelector<HTMLInputElement>("#bot-name")!;
+	const type = (value: string) => act(async () => {
+		const set = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+		name().focus();
+		set.call(name(), value);
+		name().dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		name().dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+	});
+	await type("n".repeat(201));
+	await act(async () => container.querySelector<HTMLButtonElement>("button.addbtn")!.click());
+	expect(container.textContent).toContain("A bot name can be at most 200 characters.");
+	expect(name().value).toBe("n".repeat(201));
+	await type("Workshop");
+	expect(container.textContent).not.toContain("A bot name can be at most 200 characters.");
+});

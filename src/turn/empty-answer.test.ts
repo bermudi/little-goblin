@@ -244,7 +244,7 @@ describe("an answer that only looks like one", () => {
 	const asked = { message: userMessage([{ type: "text", text: "hi" }]) };
 	const reply = (parts: Message["parts"]): Message => ({ id: "r", role: "assistant", parts });
 	const noticed = (input: Partial<Parameters<typeof emptyAnswerNotice>[0]>) =>
-		emptyAnswerNotice({ conv, members: [asked], replies: [null], added: [], ...input }) !== null;
+		emptyAnswerNotice({ conv, members: [asked], replies: [null], added: () => [], ...input }) !== null;
 
 	test("blank space, an unfinished send and the operator's own file do not answer", () => {
 		expect(noticed({ replies: [reply([{ type: "text", text: " \n " }])] })).toBe(true);
@@ -257,9 +257,18 @@ describe("an answer that only looks like one", () => {
 		).toBe(true);
 		expect(
 			noticed({
-				added: [userMessage([{ type: "file", mediaType: "image/png", url: "file:///w/a.png" }])],
+				added: () => [userMessage([{ type: "file", mediaType: "image/png", url: "file:///w/a.png" }])],
 			}),
 		).toBe(true);
+	});
+
+	test("the chat is not read again when the reply already answers or the chat never gets the line", () => {
+		const added = (): Message[] => {
+			throw new Error("the chat was read again");
+		};
+		expect(noticed({ replies: [reply([{ type: "text", text: "hello" }])], added })).toBe(false);
+		expect(noticed({ conv: { ...conv, agentType: "general" }, added })).toBe(false);
+		expect(noticed({ conv: { ...conv, persona: "guest" }, added })).toBe(false);
 	});
 
 	test("a program chat is quiet only when nobody but the program spoke", () => {

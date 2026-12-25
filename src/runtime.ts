@@ -1857,10 +1857,11 @@ export class Runtime {
 			conv: snapshot.conv,
 			members: turns,
 			replies: [landed.reply, recovery?.partial ?? null],
-			added: store
-				.modelEntries(convId)
-				.filter((entry) => entry.seq > snapshot.steerMarkSeed)
-				.map((entry) => entry.message),
+			added: () =>
+				store
+					.modelEntries(convId)
+					.filter((entry) => entry.seq > snapshot.steerMarkSeed)
+					.map((entry) => entry.message),
 		});
 		if (notice === null) return;
 		store.append(convId, [notice], { anchorSeq: landed.anchorSeq });

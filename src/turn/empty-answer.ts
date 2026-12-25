@@ -48,7 +48,7 @@ export function emptyAnswerNotice(input: {
 	conv: Conversation;
 	members: readonly { message: Message }[];
 	replies: readonly (Message | null)[];
-	added: readonly Message[];
+	added: () => readonly Message[];
 }): Message | null {
 	const { conv } = input;
 	if (conv.agentType !== null || conv.persona === "guest") return null;
@@ -60,7 +60,7 @@ export function emptyAnswerNotice(input: {
 	}
 	const answered =
 		input.replies.some((reply) => reply?.parts.some(partAnswers) === true) ||
-		input.added.some((message) => message.role !== "user" && message.parts.some((part) => CARD_PARTS.has(part.type)));
+		input.added().some((message) => message.role !== "user" && message.parts.some((part) => CARD_PARTS.has(part.type)));
 	if (answered) return null;
 	return {
 		id: randomUUID(),

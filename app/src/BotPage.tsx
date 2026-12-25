@@ -6,6 +6,7 @@ import { BotAvatar } from "./BotAvatar.tsx";
 import { goblinStatusText } from "./GoblinPanel.tsx";
 import { Markdown } from "./markdown.tsx";
 import { LoadFailed } from "./opsShared.tsx";
+import { useConfirm } from "./confirm.tsx";
 
 export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDirtyChange, onBeforeMoveBack, onMovedBack, onTab }: {
 	token: string | null;
@@ -37,6 +38,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	const [memoryAttempt, setMemoryAttempt] = useState(0);
 	const [configError, setConfigError] = useState<string | null>(null);
 	const [configAttempt, setConfigAttempt] = useState(0);
+	const confirm = useConfirm();
 	const served = useRef({ name, instructions, model, thinking });
 	useEffect(() => {
 		const before = served.current;
@@ -124,7 +126,13 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		finally { setPending(false); }
 	};
 	const moveBack = async () => {
-		if (pending || !(await onBeforeMoveBack())) return;
+		if (pending) return;
+		const ok = await confirm.ask({
+			message: "Move this chat back to Little Goblin? The chat keeps its messages and links as a Little Goblin side chat. The bot is retired, and its name, instructions, model and thinking defaults, and folder are lost. Files in its folder stay on disk.",
+			confirmLabel: "Move back",
+			danger: true,
+		});
+		if (!ok || !(await onBeforeMoveBack())) return;
 		setPending(true); setError(null);
 		try { onMovedBack((await moveBotChatBack(token, bot.id)).conversationId); }
 		catch (err) { setError(err instanceof Error ? err.message : String(err)); }
@@ -165,6 +173,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		{nameless && <p className="err-inline" role="alert">A bot needs a name.</p>}
 		{error !== null && <p className="err-inline" role="alert">{error}</p>}
 		{needsPreview && typeof preview === "string" && <p className="err-inline" role="alert">{preview}</p>}
+		{confirm.view}
 	</div>;
 }
 

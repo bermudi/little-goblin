@@ -412,6 +412,8 @@ describe("home screen", () => {
 		await click('.goblin-profile-button[aria-label="Bot page"]');
 		expect(win.location.pathname).toBe("/app/b/bot-1");
 		await click(".bot-settings .danger");
+		expect(confirmText(container)).toContain("keeps its messages and links");
+		await click(".confirm-ok");
 		await waitFor(() => container.querySelector(".bot-row") === null, "the bot row to disappear");
 		expect(win.location.pathname).toBe("/app/c/workshop");
 			expect(list()).toEqual(["Little Goblin", "Repair workshop", "# Bots"]);
@@ -1305,6 +1307,7 @@ describe("home screen", () => {
 		intercept = (_method, path) => path === "/api/app/bots/bot-1/move-back" ? moved.promise : null;
 		await open("/app/b/bot-1");
 		await click(".bot-settings .danger");
+		await click(".confirm-ok");
 		expect(posts).toContain("/api/app/bots/bot-1/move-back");
 		await goTo("/app/archive");
 		await act(async () => moved.resolve(Response.json({ conversationId: "app/workshop" })));

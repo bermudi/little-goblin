@@ -111,6 +111,10 @@ The bot page saves the display name separately from the original chat title.
 bot's only chat and the bot has no notes. A branch made from a bot chat is a
 side chat of that bot. Moving back returns the same conversation to Little
 Goblin and retires the bot ID. Converting the chat again creates a new bot ID.
+The button asks first in the app's confirm sheet, and says what is kept (the
+chat's messages and links as a Little Goblin side chat) and what is lost (the
+bot, with its name, instructions, model and thinking defaults, and folder;
+files in its folder stay on disk) (operator, 2026-12-25, #1244).
 
 **Rejected.**
 

@@ -31,7 +31,7 @@ let lastDegradedWarn = 0;
 const DEGRADED_WARN_INTERVAL_MS = 60_000;
 
 // Errno that can clear without operator action — retry, don't die.
-const TRANSIENT_ERRNOS = new Set(["ENOSPC", "EIO", "EAGAIN", "ENFILE", "EMFILE"]);
+const TRANSIENT_ERRNOS = new Set(["ENOSPC", "EDQUOT", "EIO", "EAGAIN", "ENFILE", "EMFILE"]);
 
 export function setLogFile(path: string | null): void {
 	fileTarget = path;

@@ -31,6 +31,27 @@ describe("app notes", () => {
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
 
+	test("a note write that is not declared as JSON is refused and changes nothing", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const note = notes.create({ title: "milk", body: "one" });
+			const plain = (path: string, method: string, body: unknown) =>
+				call(path, { method, headers: { "content-type": "text/plain", "if-match": `"${note.rev}"` }, body: JSON.stringify(body) });
+			for (const [path, method, body] of [
+				["/api/app/notes", "POST", { title: "planted" }],
+				["/api/app/notes/batch", "POST", { selection: [{ id: note.id, stateRev: note.stateRev }], change: { action: "archive" } }],
+				[`/api/app/notes/${note.id}/append`, "POST", { text: "two" }],
+				[`/api/app/notes/${note.id}`, "PATCH", { body: "gone" }],
+			] as const) {
+				expect((await plain(path, method, body)).status).toBe(415);
+			}
+			expect(notes.list({}).map((row) => row.title)).toEqual(["milk"]);
+			expect(notes.get(note.id)).toMatchObject({ body: "one", archivedAt: null });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("word-start pin searches keep their result cap", async () => {
 		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -861,6 +882,10 @@ describe("app note rewrite", () => {
 			const { error } = (await limited.json()) as { error: string };
 			expect(error).toContain("rate-limited");
 			expect(error).not.toContain("private");
+			failure = new ProviderError("<html>private</html>", { status: 500, body: "<html>private</html>" });
+			const broken = await postRewrite(call, note.id, goodBody);
+			expect(broken.status).toBe(502);
+			expect(((await broken.json()) as { error: string }).error).not.toContain("private");
 		} finally {
 			http.stop();
 		}

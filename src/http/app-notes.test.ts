@@ -31,6 +31,27 @@ describe("app notes", () => {
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
 
+	test("a refused note title or rewrite says why in plain words", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
+		try {
+			const note = notes.create({ title: "Shopping" });
+			const said = async (res: Response) => {
+				expect(res.status).toBe(422);
+				return ((await res.json()) as { error: string }).error;
+			};
+			const long = "t".repeat(201);
+			expect(await said(await patchJson(call, `/api/app/notes/${note.id}`, { title: long }, { "if-match": '"1"' })))
+				.toBe("A note title can be at most 200 characters.");
+			expect(await said(await create(call, { title: long }))).toBe("A note title can be at most 200 characters.");
+			expect(await said(await postJson(call, `/api/app/notes/${note.id}/rewrite`, { selection: "s".repeat(50_001), instruction: "shorter" })))
+				.toBe("Select at most 50,000 characters to rewrite.");
+			expect(await said(await postJson(call, `/api/app/notes/${note.id}/rewrite`, { selection: "milk", instruction: "i".repeat(2_001) })))
+				.toBe("The rewrite instruction can be at most 2,000 characters.");
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("word-start pin searches keep their result cap", async () => {
 		const { http, call, store, notes, configRef } = setup({ token: APP_TOKEN_NAME });
 		try {

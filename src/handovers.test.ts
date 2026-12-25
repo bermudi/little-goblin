@@ -149,3 +149,63 @@ test("the question about a paused handover cuts a long request between character
 		store.close();
 	}
 });
+
+test("a chat that lost the right to send since its turn began sends nothing", () => {
+	const revoke: [string, (r: ReturnType<typeof rig>) => void][] = [
+		["archived", (r) => r.store.db.run("UPDATE conversations SET archived_at = ? WHERE id = ?", [new Date().toISOString(), r.current.id])],
+		["cleared", (r) => r.store.bumpEpoch(r.current.id)],
+		["made a side chat", (r) => r.store.db.run("UPDATE conversations SET parent_conversation_id = ? WHERE id = ?", [r.draft.id, r.current.id])],
+		["another bot's", () => {}],
+	];
+	for (const [how, change] of revoke) {
+		const r = rig();
+		try {
+			const seq = r.operator(r.current, "first");
+			const source = r.store.get(r.current.id)!;
+			change(r);
+			const mine = how === "another bot's" ? r.bot.id : LITTLE_GOBLIN_BOT_ID;
+			const to = how === "another bot's" ? LITTLE_GOBLIN_BOT_ID : r.bot.id;
+			const result = r.mount().send(
+				{ source, botId: mine, runId: "run", inputSeqs: () => new Set([seq]), sourceInputSeq: () => seq },
+				"call", to, "Too late",
+			);
+			expect({ how, result }).toEqual({ how, result: { error: "This chat can no longer send as this bot." } });
+			expect(r.cards(r.draft)).toEqual([]);
+		} finally {
+			r.store.close();
+		}
+	}
+});
+
+test("a bot is not offered itself or an archived bot", async () => {
+	const { store, current, draft, bot, tool, operator, cards } = rig();
+	try {
+		const send = tool(current, operator(current, "first"));
+		expect(await send.execute({ action: "send", to: LITTLE_GOBLIN_BOT_ID, request: "To myself" }, { toolCallId: "self" })).toHaveProperty("error");
+		store.db.run("UPDATE conversations SET archived_at = ? WHERE id = ?", [new Date().toISOString(), draft.id]);
+		expect(await send.execute({ action: "list" }, { toolCallId: "list" })).toEqual({ bots: [] });
+		expect(await send.execute({ action: "send", to: bot.id, request: "Gone" }, { toolCallId: "gone" })).toHaveProperty("error");
+		expect(cards(current)).toEqual([]);
+	} finally {
+		store.close();
+	}
+});
+
+test("an operator message that joins a turn at the limit starts the count again", async () => {
+	const { store, current, draft, bot, tool, operator, mount } = rig();
+	try {
+		const first = tool(current, operator(current, "first"));
+		for (let i = 1; i <= 5; ++i) {
+			await first.execute({ action: "send", to: bot.id, request: `Request ${i}` }, { toolCallId: `call-${i}` });
+		}
+		const received = store.lastEntry(draft.id, "user")!;
+		const steer = operator(draft, "keep going");
+		const result = mount().send(
+			{ source: draft, botId: bot.id, runId: "steered", inputSeqs: () => new Set([received.seq, steer]), sourceInputSeq: () => steer },
+			"call", LITTLE_GOBLIN_BOT_ID, "After the operator spoke",
+		);
+		expect(result).toMatchObject({ status: "sent" });
+	} finally {
+		store.close();
+	}
+});

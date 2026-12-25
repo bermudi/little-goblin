@@ -41,6 +41,7 @@ export function agentNoticeTag(type: string, status: string): string {
 }
 
 const goblinOrigin = z.object({ goblinOrigin: z.string().min(1) });
+const watchOrigin = z.object({ goblinOrigin: z.literal("watch") });
 
 const LEGACY_MACHINERY_PREFIXES = [
 	"[program: ",
@@ -62,6 +63,42 @@ export function isScheduleFire(message: Message): boolean {
 
 export function isMachineryText(text: string): boolean {
 	return LEGACY_MACHINERY_PREFIXES.some((prefix) => text.startsWith(prefix));
+}
+
+const WATCH_FIRED_PREFIX = /^\[watch #\d+ fired\] /;
+const WATCH_EVENT_OPEN = "\n\n<event source=\"watch\">\n";
+const WATCH_EVENT_CLOSE = "\n</event>";
+
+function eventTargetKind(text: string): string | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	if (typeof parsed !== "object" || parsed === null || !("target" in parsed)) return null;
+	const target = parsed.target;
+	if (typeof target !== "object" || target === null || !("kind" in target)) return null;
+	return typeof target.kind === "string" ? target.kind : null;
+}
+
+export function firedReminderReason(message: {
+	role: string;
+	metadata?: unknown;
+	parts: readonly { type: string; text?: string }[];
+}): string | null {
+	if (message.role !== "user" || !watchOrigin.safeParse(message.metadata).success) return null;
+	const first = message.parts.find((part) => part.type === "text");
+	if (first === undefined || typeof first.text !== "string") return null;
+	const prefix = WATCH_FIRED_PREFIX.exec(first.text);
+	if (prefix === null) return null;
+	const open = first.text.lastIndexOf(WATCH_EVENT_OPEN);
+	if (open < prefix[0].length) return null;
+	const bodyStart = open + WATCH_EVENT_OPEN.length;
+	const close = first.text.indexOf(WATCH_EVENT_CLOSE, bodyStart);
+	if (close < 0) return null;
+	if (eventTargetKind(first.text.slice(bodyStart, close)) !== "time") return null;
+	return first.text.slice(prefix[0].length, open).trim();
 }
 
 export function isMachineryMessage(message: Message): boolean {

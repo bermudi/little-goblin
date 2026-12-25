@@ -434,6 +434,16 @@ muted. The client tells the two apart by the text part alone; the server
 has no notice kind. A system message with no text (a card) and the
 "turn stopped" record keep the small muted event line.
 
+**One-time reminders read as a notice line (operator, 2026-12-25, #1252).**
+A fired one-time reminder is stored as the watch wake a time watch
+produces, and the model still reads that envelope. On screen it draws as
+one notice line, `Reminder: <reason>`, with no bubble and no Edit; the chat
+list preview says the same words when it is the newest message. It is
+recognized by the machinery origin stamp and the time-watch event shape,
+never by its text alone, so the operator can type the same words as an
+ordinary message. Older fired reminders with that stamp and shape render
+the same way; thread, pull request and mailbox watches stay as they are.
+
 **Small text keeps 4.5:1.** Every text token (`--app-fg`, `-muted`,
 `-subtle`, accent, danger, success, warning) reads at 4.5:1 or more on
 the page, the raised grays and the control fill, and at 3:1 or more when

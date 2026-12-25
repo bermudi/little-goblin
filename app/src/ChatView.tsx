@@ -72,6 +72,7 @@ import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
 import { HandoverCard } from "./chat/HandoverCard.tsx";
 import { HANDOVER_OPERATOR_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../../src/handover-message.ts";
+import { firedReminderReason } from "../../src/tags.ts";
 import { z } from "zod";
 import { isObject } from "../../src/narrow.ts";
 
@@ -1708,6 +1709,7 @@ function Chat({
             ))}
             {displayed.map((m, i) => {
               let el: ReactNode = null;
+              const reminderReason = m.role === "user" ? firedReminderReason(m) : null;
               const placeholder = busy && m.role === "assistant" &&
                 m.id === lastAssistantId && m.id !== turn.settledTailId &&
                 m.parts.every((p) => p.type === "step-start");
@@ -1719,10 +1721,23 @@ function Chat({
                     <HandoverCard parts={m.parts} token={token} />
                   </div>
                 );
+              } else if (m.role === "user" && reminderReason !== null) {
+                el = (
+                  <div className="msg system notice" data-message-id={m.id}>
+                    <MessageParts
+                      parts={[{ type: "text", text: `Reminder: ${reminderReason}` }]}
+                      token={token}
+                      conversationId={conversationId}
+                      onOpenNote={rowOpenNote}
+                    />
+                  </div>
+                );
               } else if (m.role === "user") {
                 const isEditing = editing !== null && editing.id === m.id;
-                const prevUser = displayed[i - 1]?.role === "user";
-                const nextUser = displayed[i + 1]?.role === "user";
+                const prevRow = displayed[i - 1];
+                const nextRow = displayed[i + 1];
+                const prevUser = prevRow?.role === "user" && firedReminderReason(prevRow) === null;
+                const nextUser = nextRow?.role === "user" && firedReminderReason(nextRow) === null;
                 el = (
                   <div
                     className={`msg user${prevUser ? " after-user" : ""}${nextUser ? " before-user" : ""}`}

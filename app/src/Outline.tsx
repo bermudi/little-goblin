@@ -20,6 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { AT_END_PX } from './chat/useTranscriptFollow.ts';
 import type { ScrollDirection } from './chat/useTranscriptFollow.ts';
+import { firedReminderReason } from "../../src/tags.ts";
 
 // The outline entry for one operator message: the first line of text, or
 // the staged chip kind when the send carried media only.
@@ -98,6 +99,7 @@ export function Outline({
 			replies = [];
 		};
 		for (const m of messages) {
+			if (m.role === "user" && firedReminderReason(m) !== null) continue;
 			if (m.role === "user") {
 				close();
 				out.push({ id: m.id, title: outlineTitle(m), preview: null });

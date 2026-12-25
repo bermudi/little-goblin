@@ -5,6 +5,7 @@ import { flatLine } from "./flat-line.ts";
 import { HANDOVER_STOP_PART, handoverCard, handoverStopSchema } from "./handover-message.ts";
 import { hasInlineParts, inlineChipLabel, proseOf } from "./inline-parts.ts";
 import type { Message } from "./message.ts";
+import { firedReminderReason } from "./tags.ts";
 import { headOf } from "./text-head.ts";
 
 const PREVIEW_CHARS = 200;
@@ -83,6 +84,8 @@ function carriedLabels(message: Message): string {
 }
 
 function previewWords(message: Message): string {
+	const reminder = firedReminderReason(message);
+	if (reminder !== null) return `Reminder: ${reminder}`;
 	const unlanded = unlandedSchema.safeParse(message.metadata).data?.unlanded;
 	if (unlanded !== undefined) return unlandedWords(unlanded);
 	return handoverWords(message) ?? (spokenWords(message) || carriedLabels(message));

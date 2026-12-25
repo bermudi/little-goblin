@@ -9,6 +9,7 @@ import { reminderChat } from "./reminder-chat.ts";
 import type { PrSnapshot } from "./watches.ts";
 import type { T3ShowResult } from "./t3.ts";
 import { BoundaryError } from "./boundary-error.ts";
+import { localTime } from "./local-time.ts";
 import { makeGitHub } from "./github.ts";
 
 const show = (status: string, latestRunId: string | null, itemCount: number): T3ShowResult => ({
@@ -35,6 +36,29 @@ function setup() {
 }
 
 describe("watch observer", () => {
+	test("a one-time watch names its time in the operator's zone", async () => {
+		const f = setup();
+		try {
+			const at = "2027-01-01T03:00:00.000Z";
+			f.watches.add({ conversationId: f.conv.id, target: { kind: "time", at }, reason: "call", baseline: { at } });
+			const observer = makeWatchObserver({
+				chatFor: (id) => id,
+				watches: f.watches,
+				wakes: f.wakes,
+				pump: () => {},
+				showThread: async () => null,
+				readPr: async () => { throw new Error("unused"); },
+				now: () => new Date("2027-01-01T03:00:01.000Z"),
+			});
+			await observer.observe();
+			const event = f.store.db.query<{ text: string }, []>("SELECT text FROM work_events").get()?.text;
+			expect(event).toContain(localTime(at));
+			expect(event).not.toContain(at);
+		} finally {
+			f.store.close();
+		}
+	});
+
 	test("does not fire a working thread despite a changed cursor; fires after it ends", async () => {
 		const f = setup();
 		try {

@@ -825,7 +825,7 @@ export async function handleConversationsRoute(
 		if ("error" in r) {
 			log.info("app file refused", { conversation: conv.id, path: from, reason: r.error });
 			return Response.json(
-				{ error: r.error },
+				{ error: r.code === "not-found" ? `File not found: ${from}` : r.error.replace(/^refused: /, "") },
 				{ status: workspaceReadStatus(r), headers: NO_STORE },
 			);
 		}

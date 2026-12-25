@@ -56,6 +56,18 @@ describe("GET /api/app/conversations/:id/file", () => {
 		}
 	});
 
+	test("a refusal names the file in words the reader can show", async () => {
+		const s = await make();
+		try {
+			mkdirSync(join(paths.workspace(), "wiki"), { recursive: true });
+			const words = async (path: string) => await (await get(s, "file-01", path)).json();
+			expect(await words("nope.md")).toEqual({ error: "File not found: nope.md" });
+			expect(await words("wiki")).toEqual({ error: "wiki is not a regular file" });
+		} finally {
+			s.http.stop();
+		}
+	});
+
 	test("unknown and method-wrong requests refuse", async () => {
 		const s = await make();
 		try {

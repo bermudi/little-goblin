@@ -703,6 +703,20 @@ describe("app approval routes", () => {
 				candidate: { name: "rejected one" },
 			});
 
+			const live = h.programs.list()[0]!;
+			const update = h.programs.proposals.proposeUpdate(live.id, { charter: "look harder" }, { target: "app/chat-01" }, NOW);
+			if (!("id" in update)) throw new Error("expected an update proposal");
+			await h.call(`/api/app/approvals/program/${update.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "reject" }),
+			});
+			h.programs.remove(live.id);
+			expect(await (await h.call(`/api/app/approvals/program/${update.id}`)).json()).toMatchObject({
+				state: "rejected",
+				candidate: { name: "reports" },
+			});
+
 			const row = h.outbox.queue(
 				{ to: ["a@x.com"], subject: "Quarterly report", body: "secret body", address: { target: "app/chat-01" } },
 				NOW,

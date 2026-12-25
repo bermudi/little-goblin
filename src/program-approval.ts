@@ -169,7 +169,7 @@ export function proposalBase(
 ): ProgramCandidate | null {
 	if (proposal.kind === "create") return null;
 	const target = proposal.targetId !== null ? programs.get(proposal.targetId) : null;
-	if (target === null) return null;
+	if (target === null) return proposal.state === "pending" ? null : proposal.baseSnapshot;
 	if (proposal.baseSnapshot === null && programFingerprint(target) !== proposal.base) {
 		return null;
 	}

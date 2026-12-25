@@ -22,7 +22,7 @@ export class BotNameTakenError extends Error {
 }
 
 function foldedName(name: string): string {
-	return name.trim().toLowerCase();
+	return name.trim().normalize("NFC").toUpperCase().toLowerCase();
 }
 
 export function defaultBotFolder(workspace: string, id: BotId): string {

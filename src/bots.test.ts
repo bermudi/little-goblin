@@ -72,6 +72,19 @@ describe("bot names", () => {
 		}
 	});
 
+	test("a name in capitals is taken even when its letters change with the case", () => {
+		const store = openStore(tmpDb("goblin-bot-names-"));
+		try {
+			const make = (n: number, name: string) => store.bots.create({
+				id: id(n), name, instructions: "", folder: `/tmp/street${n}`, model: null, thinking: null, createdAt: new Date(),
+			}, defaults);
+			make(1, "Straße");
+			expect(() => make(2, "STRASSE")).toThrow("A bot with this name already exists");
+		} finally {
+			store.close();
+		}
+	});
+
 	test("existing duplicate bots still open and can save other settings or their own name", () => {
 		const path = tmpDb("goblin-bot-doubles-");
 		const store = openStore(path);

@@ -20,7 +20,7 @@ import { useEffect, useMemo, useState } from 'react';
 import type { KeyboardEvent, RefObject } from 'react';
 import { AT_END_PX } from './chat/useTranscriptFollow.ts';
 import type { ScrollDirection } from './chat/useTranscriptFollow.ts';
-import { firedReminderReason } from "../../src/tags.ts";
+import { firedReminders } from "../../src/tags.ts";
 
 // The outline entry for one operator message: the first line of text, or
 // the staged chip kind when the send carried media only.
@@ -93,16 +93,18 @@ export function Outline({
 	const anchors = useMemo(() => {
 		const out: Anchor[] = [];
 		let replies: UIMessage[] = [];
+		let section: Anchor | null = null;
 		const close = () => {
-			const last = out.at(-1);
-			if (last !== undefined) last.preview = outlinePreview(replies);
+			if (section !== null) section.preview = outlinePreview(replies);
+			section = null;
 			replies = [];
 		};
 		for (const m of messages) {
-			if (m.role === "user" && firedReminderReason(m) !== null) continue;
 			if (m.role === "user") {
 				close();
-				out.push({ id: m.id, title: outlineTitle(m), preview: null });
+				if (firedReminders(m) !== null) continue;
+				section = { id: m.id, title: outlineTitle(m), preview: null };
+				out.push(section);
 			} else if (m.role === "assistant") {
 				replies.push(m);
 			}

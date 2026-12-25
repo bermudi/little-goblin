@@ -134,6 +134,26 @@ test("a message that is only an uploaded file is titled as an attachment", () =>
 	expect(outlineTitle(sent)).toBe("attachment");
 });
 
+describe("a fired reminder", () => {
+	test("gets no dash, and its reply is not shown as the answer to the message above", async () => {
+		const reminder = {
+			...msg("r", "user", '[watch #1 fired] Water\n\n<event source="watch">\n{"target":{"kind":"time"}}\n</event>'),
+			metadata: { goblinOrigin: "watch" },
+		} as UIMessage;
+		await mount([
+			msg("a", "user", "first"), msg("b", "assistant", "first answer"),
+			reminder, msg("c", "assistant", "reminder reply"),
+			msg("d", "user", "second"), msg("e", "assistant", "second answer"),
+		]);
+		expect(entries()).toHaveLength(2);
+		await act(async () => {
+			entries()[0]?.dispatchEvent(new window.MouseEvent("mouseover", { bubbles: true }));
+		});
+		await settle();
+		expect(container.querySelector(".outline-card-preview")?.textContent).toBe("first answer");
+	});
+});
+
 describe("outlinePreview", () => {
 	test("squashes whitespace from the last reply, none without one", () => {
 		expect(outlinePreview([])).toBeNull();

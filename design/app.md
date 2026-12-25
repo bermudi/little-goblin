@@ -438,7 +438,9 @@ has no notice kind. A system message with no text (a card) and the
 A fired one-time reminder is stored as the watch wake a time watch
 produces, and the model still reads that envelope. On screen it draws as
 one notice line, `Reminder: <reason>`, with no bubble and no Edit; the chat
-list preview says the same words when it is the newest message. It is
+list preview says the same words when it is the newest message. Reminders
+that fired together share one stored wake and draw one line each; a wake
+that also holds another event stays whole, so nothing is hidden. It is
 recognized by the machinery origin stamp and the time-watch event shape,
 never by its text alone, so the operator can type the same words as an
 ordinary message. Older fired reminders with that stamp and shape render

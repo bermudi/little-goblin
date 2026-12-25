@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import type { UIMessage } from "ai";
 import { uploadAttachment } from "../api.ts";
 import { holdReload } from "../holds.ts";
-import { keepNote, useKeptNotes } from "./keptNotes.ts";
-import type { KeptNote } from "./keptNotes.ts";
+import { awaitNote, keepNote, noteSettled, useKeptNotes } from "./keptNotes.ts";
+import type { KeptNote, NoteHome } from "./keptNotes.ts";
 import { startUpload } from "./uploads.ts";
 import type { Chip } from "./draft.ts";
 
@@ -12,6 +12,7 @@ export function useAttachments({
 	busy,
 	onSend,
 	insertChips,
+	keepElsewhere,
 	dropTarget,
 	scope = "",
 }: {
@@ -19,6 +20,7 @@ export function useAttachments({
 	busy: boolean;
 	onSend: (parts: UIMessage["parts"]) => void | boolean | Promise<boolean>;
 	insertChips: (chips: Chip[]) => void;
+	keepElsewhere?: ((scope: string, chips: Chip[]) => void) | undefined;
 	dropTarget?: ((target: EventTarget | null) => boolean) | undefined;
 	scope?: string;
 }) {
@@ -77,24 +79,26 @@ export function useAttachments({
 		typeof navigator !== "undefined" &&
 		navigator.mediaDevices !== undefined &&
 		typeof MediaRecorder !== "undefined";
-	const upload = async (file: File, keep: boolean, keptFor: string) => {
+	const upload = async (file: File, keep: boolean, home: NoteHome, startedIn: string) => {
 		const release = holdReload();
 		try {
 			let ref: Awaited<ReturnType<typeof uploadAttachment>>["ref"];
 			try {
 				({ ref } = await uploadAttachment(token, file));
 			} catch (e) {
-				keepNote(keptFor, file, e instanceof Error ? e.message : String(e));
+				keepNote(home.scope, file, e instanceof Error ? e.message : String(e));
 				return;
 			}
 			const chip: Chip = { kind: "file", state: "ready", ref: { ...ref, speech: true } };
 			if (keep || busyRef.current || recDead.current) {
-				insertChipsRef.current([chip]);
+				if (home.scope !== startedIn && keepElsewhere !== undefined) keepElsewhere(home.scope, [chip]);
+				else insertChipsRef.current([chip]);
 				return;
 			}
 			const accepted = await onSendRef.current([{ type: "data-attachment", data: { ...ref, speech: true } }]);
 			if (accepted === false) insertChipsRef.current([chip]);
 		} finally {
+			noteSettled(home);
 			release();
 		}
 	};
@@ -119,6 +123,7 @@ export function useAttachments({
 				if (e.data.size > 0) chunks.push(e.data);
 			};
 			const startedIn = scopeRef.current;
+			const home = awaitNote(startedIn);
 			r.onstop = () => {
 				for (const t of stream.getTracks()) t.stop();
 				recorder.current = null;
@@ -127,8 +132,8 @@ export function useAttachments({
 					const type = r.mimeType || "audio/webm";
 					const ext = type.includes("ogg") ? "ogg" : type.includes("mp4") ? "m4a" : "webm";
 					const file = new File(chunks, `voice-note.${ext}`, { type });
-					void upload(file, recEnd.current === "keep", startedIn);
-				}
+					void upload(file, recEnd.current === "keep", home, startedIn);
+				} else noteSettled(home);
 				release();
 			};
 			recEnd.current = "send";
@@ -198,7 +203,7 @@ export function useAttachments({
 	const keptNotes = useKeptNotes(scope);
 	const retryNote = (note: KeptNote) => {
 		note.drop();
-		void upload(note.file, true, scope);
+		void upload(note.file, true, awaitNote(scope), scope);
 	};
 
 	return {

@@ -573,6 +573,7 @@ export function attachmentContentType(name: string): string {
 		opus: "audio/ogg",
 		mp3: "audio/mpeg",
 		wav: "audio/wav",
+		m4a: "audio/mp4",
 		mp4: "video/mp4",
 		webm: "video/webm",
 		pdf: "application/pdf",

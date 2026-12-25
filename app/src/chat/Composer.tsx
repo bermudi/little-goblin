@@ -458,6 +458,7 @@ export function Composer({
 		busy: busy || (conversationId === undefined && configSaving),
 		onSend: sendWithModelSettings,
 		insertChips,
+		keepElsewhere: keepForLater,
 	});
 	const camera = useCamera(pickFile);
 	const { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({

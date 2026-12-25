@@ -156,7 +156,9 @@ a voice note.
 - *Leaving the app or the chat.* A hidden page stops the recording and
   uploads it into that chat's message box; it is not sent. Switching chats
   does the same. A hidden browser tab counts. A failed upload keeps the note
-  with "Try again" and "Discard"; it does not survive closing the app.
+  with "Try again" and "Discard"; it does not survive closing the app. When
+  the rolling chat starts a new conversation, the note goes with it, like
+  the draft.
 
 **Android Back.** Back closes an open sheet, menu or dialog first. Then it
 goes to the previous page. With no earlier page it goes to the chats screen,

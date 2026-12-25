@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { draftSchema, emptyDraft, isEmptyDraft, joinDrafts, sameDraft, textDraft } from './chat/draft.ts';
 import type { Draft } from './chat/draft.ts';
+import { moveVoiceNotes } from './chat/keptNotes.ts';
 
 const PIN_SCHEMA = z.object({
 	id: z.string().min(1).max(200),
@@ -116,6 +117,7 @@ export function saveStagedPins(
 }
 
 export function moveComposerDraft(from: string, to: string): boolean {
+	moveVoiceNotes(from, to);
 	let draft: Draft | null;
 	try {
 		draft = loadComposerDraft(from);
@@ -142,6 +144,7 @@ export function moveComposerDraft(from: string, to: string): boolean {
 }
 
 export function mergeComposerDraft(from: string, to: string): void {
+	moveVoiceNotes(from, to);
 	const draft = loadComposerDraft(from);
 	if (draft === null) return;
 	const kept = loadComposerDraft(to) ?? emptyDraft();

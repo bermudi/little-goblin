@@ -19,7 +19,7 @@ import { withLive } from "../testkit.ts";
 import type { NotesTarget, StagedPin } from "./ComposerNotes.tsx";
 import { boxView } from "./MessageBox.tsx";
 import { draftText, emptyDraft } from "./draft.ts";
-import { loadComposerDraft, saveComposerDraft } from "../composerDraft.ts";
+import { loadComposerDraft, moveComposerDraft, saveComposerDraft } from "../composerDraft.ts";
 import { whenNothingHeld } from "../holds.ts";
 import { handOffComposerDraft } from "./useSubmit.ts";
 
@@ -1331,6 +1331,54 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
 		expect(container.textContent).not.toContain("failed to upload");
 		expect(reloads).toBe(1);
+	});
+
+	const showScope = (draftScope: string) =>
+		act(async () => root?.render(<ComposerHarness key={draftScope} draftScope={draftScope} onSend={(parts) => { sent.push(parts); }} />));
+	const discardKept = () =>
+		act(async () => {
+			[...container.querySelectorAll("button")].find((button) => button.textContent === "Discard")?.click();
+		});
+
+	test("a kept voice note follows the draft into a new conversation", async () => {
+		await mountRecorder();
+		await showScope("app/before-roll");
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => uploads[0]?.settle.fail());
+		await act(async () => void moveComposerDraft("app/before-roll", "app/after-roll"));
+		await showScope("app/after-roll");
+		expect(container.textContent).toContain("The voice note failed to upload: ");
+		await discardKept();
+		expect(container.textContent).not.toContain("failed to upload");
+	});
+
+	test("a voice note that fails after the chat moved is kept where the draft went", async () => {
+		await mountRecorder();
+		await showScope("app/before-late");
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => handOffComposerDraft("app/before-late", "app/after-late"));
+		await showScope("app/after-late");
+		await act(async () => uploads[0]?.settle.fail());
+		expect(container.textContent).toContain("The voice note failed to upload: ");
+		await discardKept();
+		expect(container.textContent).not.toContain("failed to upload");
+	});
+
+	test("a note recorded before the chat moved lands in the new draft", async () => {
+		await mountRecorder();
+		await showScope("app/before-land");
+		await press("Record a voice note");
+		await press("Stop and send");
+		await act(async () => void moveComposerDraft("app/before-land", "app/after-land"));
+		await showScope("app/after-land");
+		await act(async () => root?.unmount());
+		await act(async () => uploads[0]?.settle.ok(voiceRef));
+		expect(sent).toEqual([]);
+		expect(loadComposerDraft("app/before-land")).toBeNull();
+		expect(JSON.stringify(loadComposerDraft("app/after-land"))).toContain("voice-note");
+		root = createRoot(container);
 	});
 
 	test("a kept voice note can be thrown away", async () => {

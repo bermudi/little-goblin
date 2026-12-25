@@ -1210,6 +1210,8 @@ describe("what a save must not change by itself", () => {
 		const { draft, providers } = draftFromConfig(baseConfig());
 		expect(validateDraft(draft, [...providers, { id: 99, name: "r", kind: "responses", baseUrl: "", auth: "" }])).toContain("needs a base url");
 		expect(validateDraft({ ...draft, modelFallbacks: ["gone/model"] }, providers)).toContain("Model fallbacks still uses");
+		const typed = { id: 99, name: "r", kind: "responses" as const, baseUrl: "my-host/v1", auth: "" };
+		expect(validateDraft(draft, [...providers, typed])).toBe('Provider "r" needs a full base url, like https://host/v1.');
 	});
 
 	test("a save keeps a memory setting that the page does not show", () => {

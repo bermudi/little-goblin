@@ -32,7 +32,7 @@ import { SettingsVoice } from "./SettingsVoice.tsx";
 import { SettingsWeb } from "./SettingsWeb.tsx";
 import type { LeaveAnswer } from "./leaveAsk.ts";
 import { saveFailure, shouldAutosave } from "./settingsSave.ts";
-import { bodyFromDraft, capabilityFlags, CAPABILITY_NAMES, draftFromConfig, EMPTY_DRAFT, isThinkingLevel, THINKING_ORDER, validateDraft } from './settingsDraft.ts';
+import { baseUrlError, bodyFromDraft, capabilityFlags, CAPABILITY_NAMES, draftFromConfig, EMPTY_DRAFT, isThinkingLevel, THINKING_ORDER, validateDraft } from './settingsDraft.ts';
 import type { ProvDraft, SettingsDraft, TrDraft, TrKindStash, TtsDraft, TtsKindStash } from './settingsDraft.ts';
 import { Row } from './settingsKit.tsx';
 import type { ChannelLevels, LastStash, Section, SettingsCtx, SheetMode } from './settingsKit.tsx';
@@ -434,7 +434,8 @@ export function SettingsView({
 	};
 
 	const addProv = (p: Omit<ProvDraft, "id">): string | null => {
-		const refused = providerNameError(p.name);
+		const refused = providerNameError(p.name) ??
+			(p.kind === "openai-compatible" || p.kind === "responses" ? baseUrlError(p.name, p.baseUrl) : null);
 		if (refused !== null) return refused;
 		setProvs((ps) => [...ps, { id: Math.max(0, ...ps.map((q) => q.id), ...savedNames.current.keys()) + 1, ...p }]);
 		return null;

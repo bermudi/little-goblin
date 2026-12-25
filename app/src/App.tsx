@@ -56,6 +56,7 @@ import { describe, LoadFailed, relTime } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
+import { moveVoiceNotes } from "./chat/keptNotes.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
@@ -497,6 +498,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
 	const rollingDraftTarget =
 		route.kind === "page" && route.page === "rolling" ? (rollingRouted ?? rollingCurrent?.id ?? null) : null;
+	const newestRoll = rollingCurrent?.id ?? null;
+	const notedRoll = useRef(newestRoll);
+	useLayoutEffect(() => {
+		if (newestRoll === null) return;
+		if (notedRoll.current !== null) moveVoiceNotes(notedRoll.current, newestRoll);
+		notedRoll.current = newestRoll;
+	}, [newestRoll]);
 	const [starterDraftMoved, setStarterDraftMoved] = useState(false);
 	useLayoutEffect(() => {
 		if (rollingDraftTarget === null) {

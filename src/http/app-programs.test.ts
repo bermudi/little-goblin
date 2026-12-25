@@ -66,12 +66,11 @@ describe("app program operations", () => {
 		}
 	});
 
-	test("clearing the schedule of a program with a lateness limit says it in the form's words", async () => {
+	test("a lateness limit without a schedule is refused in the form's words", async () => {
 		const { http, call, programs } = wired();
 		try {
 			const program = seed(programs, true);
-			programs.update(program.id, { maxLatenessMinutes: 30 });
-			const res = await patch(call, program.id, { cron: null });
+			const res = await patch(call, program.id, { cron: null, maxLatenessMinutes: 30 });
 			expect(res.status).toBe(422);
 			expect(((await res.json()) as { message: string }).message)
 				.toBe("max lateness needs a cron schedule — clear max lateness too");

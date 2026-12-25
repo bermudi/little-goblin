@@ -19,7 +19,7 @@ import { z } from "zod";
 import { log } from "./log.ts";
 import { openProgramProposals, proposalTarget } from './program-proposals.ts';
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposals, ProposalCore } from './program-proposals.ts';
-import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
+import { lockOnBegin, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
 import { telegramAddressOf, validTarget } from './targets.ts';
 import type { ConversationTarget } from './targets.ts';
 import { errorMessage, isObject } from "./narrow.ts";
@@ -473,6 +473,7 @@ const LIVE = "target NOT LIKE 'resp:%'";
 export function openPrograms(dbPath: string): ProgramsStore {
 	const db = new Database(dbPath);
 	db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+	lockOnBegin(db);
 	db.exec("PRAGMA journal_mode = WAL");
 	// Check, create, and purge in one transaction: a failed copy (or a
 	// crash) must not leave a half-purged database that prevents retry.

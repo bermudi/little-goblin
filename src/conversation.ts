@@ -39,7 +39,7 @@ import type { Row } from './conversation-queries.ts';
 import { ensureConversationSchema } from "./conversation-schema.ts";
 import { makeConversationSettings } from './conversation-settings.ts';
 import type { ConversationMetaPatch, ModelSettings } from './conversation-settings.ts';
-import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
+import { lockOnBegin, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
 import { toConversation } from './conversation-read.ts';
 import type { AppConversationSummary, Conversation, ConversationReads } from './conversation-read.ts';
 
@@ -273,6 +273,7 @@ export function openStore(dbPath: string): ConversationStore {
 	// file, so a nested cross-connection write (a bug) must still surface
 	// within seconds, not wedge the event loop.
 	db.run(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+	lockOnBegin(db);
 	// After busy_timeout: switching to WAL needs a lock a concurrent reader
 	// can hold, and without a handler the open fails on the spot (#558).
 	db.run("PRAGMA journal_mode = WAL");

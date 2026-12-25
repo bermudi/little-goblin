@@ -8,6 +8,7 @@ import { imageRefSchema } from "../../config-schema.ts";
 import type { Desktops } from "../../desktops.ts";
 import type { DesktopRow, LeaseHolder } from '../../desktops-store.ts';
 import { BoundaryError } from "../../boundary-error.ts";
+import { localTime } from "../../local-time.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
 
 export interface DesktopToolDeps {
@@ -132,7 +133,7 @@ function view(row: DesktopRow) {
 						kind: row.leaseKind,
 						id: row.leaseId ?? undefined,
 						expires_at:
-							row.leaseExpiresAt === null ? undefined : new Date(row.leaseExpiresAt).toISOString(),
+							row.leaseExpiresAt === null ? undefined : localTime(new Date(row.leaseExpiresAt).toISOString()),
 					},
 	};
 }

@@ -7,6 +7,7 @@ import type { DesktopsConfig } from './config-schema.ts';
 import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
+import { localTime } from "./local-time.ts";
 import { after } from "./timing.ts";
 import type { Podman, PodmanStream } from "./podman.ts";
 import { LEASE_TTL_MS, holderId, holderLabel, leaseHeldBy, leaseLive, rowHolderLabel } from './desktops-store.ts';
@@ -344,7 +345,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						name,
 						"claim",
 						// oxlint-disable-next-line typescript/no-non-null-assertion -- leaseLive above requires leaseExpiresAt !== null
-						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${new Date(row.leaseExpiresAt!).toISOString()} — release or wait for expiry`,
+						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${localTime(new Date(row.leaseExpiresAt!).toISOString())} — release or wait for expiry`,
 						holder,
 					);
 					throw new DesktopLeaseError(refusal.message);

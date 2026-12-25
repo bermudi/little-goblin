@@ -23,6 +23,7 @@ import {
 import { openDesktops, type DesktopRow, type LeaseHolder } from "./desktops-store.ts";
 import { CUA_TOOLS, type CuaTool } from "./desktops-cua.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
+import { localTime } from "./local-time.ts";
 import { BrowserChannel, launchBrowserTarget, type BrowserTransport } from "./browser-channel.ts";
 import { z } from "zod";
 
@@ -751,6 +752,9 @@ describe("desktops pool", () => {
 		const { desktops, store, name } = await fresh(engine);
 		await desktops.claim(name, RUN_A);
 		await expect(desktops.claim(name, RUN_B)).rejects.toThrow(/controlled by run a/);
+		await expect(desktops.claim(name, RUN_B)).rejects.toThrow(
+			`until ${localTime(new Date(store.get(name)!.leaseExpiresAt!).toISOString())}`,
+		);
 		await desktops.claim(name, RUN_A);
 		const row = store.get(name)!;
 		row.leaseExpiresAt = Date.now() - 1000;

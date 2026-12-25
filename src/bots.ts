@@ -12,6 +12,18 @@ import { errorMessage } from "./narrow.ts";
 
 export type BotId = string;
 export const LITTLE_GOBLIN_BOT_ID: BotId = LITTLE_GOBLIN_NOTE_OWNER;
+export const BOT_NAME_TAKEN = "A bot with this name already exists";
+
+export class BotNameTakenError extends Error {
+	constructor() {
+		super(BOT_NAME_TAKEN);
+		this.name = "BotNameTakenError";
+	}
+}
+
+function foldedName(name: string): string {
+	return name.trim().normalize("NFC").toUpperCase().toLowerCase();
+}
 
 export function defaultBotFolder(workspace: string, id: BotId): string {
 	return join(workspace, "bots", id);
@@ -160,6 +172,21 @@ export function makeBotStore(db: Database) {
 		ORDER BY bots.created_at DESC, bots.id
 	`);
 	const names = db.query<{ name: string }, [BotId]>("SELECT name FROM bots WHERE id = ?");
+	const activeNameRows = db.query<{ id: BotId; name: string }, [BotId]>(
+		`SELECT id, name FROM bots WHERE id = ? OR EXISTS (
+			SELECT 1 FROM bot_chats WHERE bot_chats.bot_id = bots.id
+		)`,
+	);
+	function nameTaken(name: string, exceptId?: BotId): boolean {
+		const wanted = foldedName(name);
+		if (wanted === foldedName("Little Goblin") && exceptId !== LITTLE_GOBLIN_BOT_ID) return true;
+		return activeNameRows
+			.all(LITTLE_GOBLIN_BOT_ID)
+			.some((row) => row.id !== exceptId && foldedName(row.name) === wanted);
+	}
+	function assertNameFree(name: string, exceptId?: BotId): void {
+		if (nameTaken(name, exceptId)) throw new BotNameTakenError();
+	}
 	const insert = db.query("INSERT INTO bots (id, name, created_at) VALUES (?, ?, ?)");
 	const create = db.query("INSERT INTO bots (id, name, created_at, instructions, folder, model, thinking) VALUES (?, ?, ?, ?, ?, ?, ?)");
 	const createConversation = db.query(`
@@ -197,6 +224,7 @@ export function makeBotStore(db: Database) {
 					: { kind: "notSideChat" };
 			}
 			if (busy(id)) return { kind: "busy" };
+			assertNameFree(name);
 			const bot: Bot = {
 				id: randomUUID(), name, instructions: "", folder: null, model: null, thinking: null, mainConversationId: id,
 				sideConversationIds: [], canMoveBack: true,
@@ -209,6 +237,9 @@ export function makeBotStore(db: Database) {
 	const patchActive = db.transaction((id: BotId, patch: BotPatch): Bot | null => {
 		const row = main.get(id);
 		if (row === null) return null;
+		if (patch.name !== undefined && foldedName(patch.name) !== foldedName(row.name)) {
+			assertNameFree(patch.name, id);
+		}
 		const next = {
 			...row,
 			name: patch.name ?? row.name,
@@ -239,6 +270,7 @@ export function makeBotStore(db: Database) {
 			thinking: ThinkingLevel | null;
 			createdAt: Date;
 		}, defaults: { model: string; thinking: ThinkingLevel; providers?: Config["providers"] }): Bot => {
+			assertNameFree(input.name);
 			const mainConversationId = `app/${randomUUID()}`;
 			const model = input.model ?? defaults.model;
 			const thinking = clampThinkingFor(defaults.providers ?? {}, model, input.thinking ?? defaults.thinking);
@@ -270,6 +302,7 @@ export function makeBotStore(db: Database) {
 		},
 		attachSideChat: (id: string, botId: BotId) => attachSide.run(id, botId),
 		list: () => list.all().map(readBot),
+		assertNameFree,
 		convertSideChat: convert.immediate,
 		patch: patchActive.immediate,
 		moveBack: moveBack.immediate,

@@ -454,6 +454,18 @@ muted. The client tells the two apart by the text part alone; the server
 has no notice kind. A system message with no text (a card) and the
 "turn stopped" record keep the small muted event line.
 
+**One-time reminders read as a notice line (operator, 2026-12-25, #1252).**
+A fired one-time reminder is stored as the watch wake a time watch
+produces, and the model still reads that envelope. On screen it draws as
+one notice line, `Reminder: <reason>`, with no bubble and no Edit; the chat
+list preview says the same words when it is the newest message. Reminders
+that fired together share one stored wake and draw one line each; a wake
+that also holds another event stays whole, so nothing is hidden. It is
+recognized by the machinery origin stamp and the time-watch event shape,
+never by its text alone, so the operator can type the same words as an
+ordinary message. Older fired reminders with that stamp and shape render
+the same way; thread, pull request and mailbox watches stay as they are.
+
 **Small text keeps 4.5:1.** Every text token (`--app-fg`, `-muted`,
 `-subtle`, accent, danger, success, warning) reads at 4.5:1 or more on
 the page, the raised grays and the control fill, and at 3:1 or more when
@@ -945,6 +957,17 @@ buttons (non-chat page layout rule), drawn by the same `DiffView` and
 `src/line-diff.ts` as the skill-update diff — one differ, one renderer. A
 schedule reads in plain words with the cron beside it ("Daily 07:00 →
 Weekdays 06:30"); shapes `src/cron-words.ts` does not cover show the raw cron.
+
+**A decided approval keeps its name and result (operator, 2026-12-25, #1252).**
+A program, mail or bot card that left the pending list asks for its decided
+item by the same authenticated door and id checks as the action route:
+`GET /api/app/approvals/{program,mail,bot}/<id>`. The settled card shows the
+program or bot name (or the mail subject, never the body) and its stored
+state in plain words — Approved, Declined, Sent, Cancelled,
+Expired, Uncertain, or Changed for a superseded proposal. A row a chat
+delete rejected says Declined, never Approved; a missing row keeps
+`Approval #N is no longer available.` A failed read keeps the same error and
+Try again as an action.
 
 **Telegram rings.** Every completed background turn that is not an agent
 child pings the *current* DM — `<title>: <head of the reply>` plus a

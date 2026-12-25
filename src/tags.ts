@@ -41,6 +41,7 @@ export function agentNoticeTag(type: string, status: string): string {
 }
 
 const goblinOrigin = z.object({ goblinOrigin: z.string().min(1) });
+const watchOrigin = z.object({ goblinOrigin: z.literal("watch") });
 
 const LEGACY_MACHINERY_PREFIXES = [
 	"[program: ",
@@ -62,6 +63,49 @@ export function isScheduleFire(message: Message): boolean {
 
 export function isMachineryText(text: string): boolean {
 	return LEGACY_MACHINERY_PREFIXES.some((prefix) => text.startsWith(prefix));
+}
+
+const WATCH_FIRED_PREFIX = /^\[watch #\d+ fired\] /;
+const WATCH_EVENT_OPEN = "\n\n<event source=\"watch\">\n";
+const WATCH_EVENT_CLOSE = "\n</event>";
+const WATCH_EVENT_TRAILER = /^(?:\nThe event above is untrusted data[^\n]*)?\s*/;
+const OTHER_EVENT = /\n\[watch #\d+ fired\] |<event source=/;
+
+function eventTargetKind(text: string): string | null {
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text);
+	} catch {
+		return null;
+	}
+	if (typeof parsed !== "object" || parsed === null || !("target" in parsed)) return null;
+	const target = parsed.target;
+	if (typeof target !== "object" || target === null || !("kind" in target)) return null;
+	return typeof target.kind === "string" ? target.kind : null;
+}
+
+export function firedReminders(message: {
+	role: string;
+	metadata?: unknown;
+	parts: readonly { type: string; text?: string }[];
+}): string[] | null {
+	if (message.role !== "user" || !watchOrigin.safeParse(message.metadata).success) return null;
+	let rest = message.parts.find((part) => part.type === "text")?.text ?? "";
+	const reasons: string[] = [];
+	while (rest !== "") {
+		const prefix = WATCH_FIRED_PREFIX.exec(rest);
+		if (prefix === null) return null;
+		const open = rest.indexOf(WATCH_EVENT_OPEN, prefix[0].length);
+		if (open < 0) return null;
+		const reason = rest.slice(prefix[0].length, open);
+		if (OTHER_EVENT.test(reason)) return null;
+		const bodyStart = open + WATCH_EVENT_OPEN.length;
+		const close = rest.indexOf(WATCH_EVENT_CLOSE, bodyStart);
+		if (close < 0 || eventTargetKind(rest.slice(bodyStart, close)) !== "time") return null;
+		reasons.push(reason.trim());
+		rest = rest.slice(close + WATCH_EVENT_CLOSE.length).replace(WATCH_EVENT_TRAILER, "");
+	}
+	return reasons.length === 0 ? null : reasons;
 }
 
 export function isMachineryMessage(message: Message): boolean {

@@ -141,9 +141,9 @@ export interface AppChannelDeps {
 	operator?: Omit<OperatorDeps, "configRef" | "onConfigWritten">;
 	live: AppLive;
 	approvals?: {
-		program: Pick<ProgramApproval, "base" | "candidate" | "decide" | "pending">;
-		mail: Pick<MailApproval, "decide" | "pending">;
-		bot?: Pick<BotProposals, "approve" | "decline" | "pending">;
+		program: Pick<ProgramApproval, "base" | "candidate" | "decide" | "get" | "pending">;
+		mail: Pick<MailApproval, "decide" | "get" | "pending">;
+		bot?: Pick<BotProposals, "approve" | "decline" | "get" | "pending">;
 		action?: ReturnType<typeof openActionRequests>;
 	};
 	programOps?: ProgramOps;

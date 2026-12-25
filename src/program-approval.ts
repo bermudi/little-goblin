@@ -38,6 +38,7 @@ export interface ProgramApproval {
 		actor: DecisionActor,
 	): Promise<ProgramDecisionOutcome>;
 	pending(): ProgramProposal[];
+	get(id: number): ProgramProposal | null;
 	candidate(proposal: ProgramProposal): ProgramCandidate | null;
 	/** An update's immutable base — what the candidate is compared with. */
 	base(proposal: ProgramProposal): ProgramCandidate | null;
@@ -100,6 +101,9 @@ export function startProgramApproval(deps: ProgramApprovalDeps): ProgramApproval
 		},
 		pending() {
 			return deps.programs.proposals.pending();
+		},
+		get(id) {
+			return deps.programs.proposals.get(id);
 		},
 		candidate(proposal) {
 			return proposalCandidate(deps.programs, proposal);
@@ -165,7 +169,7 @@ export function proposalBase(
 ): ProgramCandidate | null {
 	if (proposal.kind === "create") return null;
 	const target = proposal.targetId !== null ? programs.get(proposal.targetId) : null;
-	if (target === null) return null;
+	if (target === null) return proposal.state === "pending" ? null : proposal.baseSnapshot;
 	if (proposal.baseSnapshot === null && programFingerprint(target) !== proposal.base) {
 		return null;
 	}

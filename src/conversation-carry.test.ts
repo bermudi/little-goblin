@@ -119,13 +119,100 @@ describe("deleting a day of the main chat", () => {
 		r.programs.close();
 	});
 
-	test("an ordinary chat still takes its reminders with it", () => {
+	test("an ordinary chat moves its programs to Little Goblin's main chat and still takes its reminders with it", () => {
 		const r = rig();
-		r.store.rollApp(config);
+		const main = r.store.rollApp(config);
 		const side = r.store.resolve(appAddress("side"), "/tmp", config);
 		const ids = r.setUp(side.id);
+		const fresh = r.programs.create({ name: "Fresh", charter: "check", cron: "0 9 * * *", runMode: "fresh", address: { target: side.id } }, NOW);
+		const paused = r.programs.create({ name: "Paused", charter: "check", cron: "0 9 * * *", address: { target: side.id } }, NOW);
+		r.programs.update(paused.id, { enabled: false }, NOW);
 		r.store.deleteConversationTree(side.id);
-		expect(r.owners(ids)).toEqual({ program: side.id, reminder: null, once: null });
+		expect(r.store.get(side.id)).toBeNull();
+		expect(r.programs.get(ids.program)?.target).toBe(main.id);
+		expect(r.programs.get(fresh.id)?.target).toBe(main.id);
+		expect(r.programs.get(paused.id)?.target).toBe(main.id);
+		expect(r.programs.get(paused.id)?.enabled).toBe(false);
+		expect(r.owners(ids)).toEqual({ program: main.id, reminder: null, once: null });
+		expect(r.texts(main.id)).toContain("Program Daily moved here because its chat was deleted.");
+		expect(r.texts(main.id)).toContain("Program Fresh moved here because its chat was deleted.");
+		expect(r.texts(main.id)).toContain("Program Paused moved here because its chat was deleted.");
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("a change waiting in the main chat still approves after its program's side chat is deleted", () => {
+		const r = rig();
+		const main = r.store.rollApp(config);
+		const side = r.store.resolve(appAddress("side"), "/tmp", config);
+		const program = r.programs.create({ name: "Daily", charter: "check", cron: "0 9 * * *", address: { target: side.id } }, NOW);
+		const update = r.programs.proposals.proposeUpdate(program.id, { charter: "look harder" }, { target: main.id }, NOW);
+		if (!("id" in update)) throw new Error("no update proposal");
+		r.store.deleteConversationTree(side.id);
+		expect(r.programs.proposals.approve(update.id, "app", { now: NOW })).toMatchObject({ kind: "activated" });
+		expect(r.programs.get(program.id)).toMatchObject({ target: main.id, charter: "look harder" });
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("deleting a bot side chat moves its programs to Little Goblin's main chat", () => {
+		const r = rig();
+		const main = r.store.rollApp(config);
+		const bot = r.store.bots.create({
+			id: "33333333-3333-4333-8333-333333333333", name: "Helper", instructions: "", folder: "/tmp/helper",
+			model: null, thinking: null, createdAt: NOW,
+		}, { model: "zai/m", thinking: "medium" });
+		const side = r.store.resolve(appAddress("bot-side"), "/tmp", config);
+		r.store.bots.attachSideChat(side.id, bot.id);
+		const program = r.programs.create({ name: "Side job", charter: "check", cron: "0 9 * * *", address: { target: side.id } }, NOW);
+		r.store.deleteConversationTree(side.id);
+		expect(r.programs.get(program.id)?.target).toBe(main.id);
+		expect(r.texts(main.id)).toContain("Program Side job moved here because its chat was deleted.");
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("a deleted off-the-record chat's move line hides the program name", () => {
+		const r = rig();
+		const main = r.store.rollApp(config);
+		const side = r.store.resolve(appAddress("secret-side"), "/tmp", config);
+		r.store.setMeta(side.id, { memoryExcluded: true });
+		const program = r.programs.create({ name: "Private audit", charter: "check", cron: "0 9 * * *", address: { target: side.id } }, NOW);
+		r.store.deleteConversationTree(side.id);
+		expect(r.programs.get(program.id)?.target).toBe(main.id);
+		expect(r.texts(main.id)).toContain(`Program #${program.id} moved here because its chat was deleted.`);
+		expect(r.texts(main.id)).not.toContain("Private audit");
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("a crash before the move notice commits leaves the deleted chat and its program untouched", () => {
+		const r = rig();
+		const main = r.store.rollApp(config);
+		const side = r.store.resolve(appAddress("brake-side"), "/tmp", config);
+		const program = r.programs.create({ name: "Daily", charter: "check", cron: "0 9 * * *", address: { target: side.id } }, NOW);
+		const mainId = main.id.replaceAll("'", "''");
+		r.store.db.run(`CREATE TRIGGER brake_move_notice BEFORE INSERT ON events
+			WHEN NEW.conversation_id = '${mainId}' AND NEW.data LIKE '%moved here because its chat was deleted%'
+			BEGIN SELECT RAISE(ABORT, 'simulated crash'); END`);
+		expect(() => r.store.deleteConversationTree(side.id)).toThrow();
+		expect(r.store.get(side.id)).not.toBeNull();
+		expect(r.programs.get(program.id)?.target).toBe(side.id);
+		r.store.db.run("DROP TRIGGER brake_move_notice");
+		r.store.deleteConversationTree(side.id);
+		expect(r.programs.get(program.id)?.target).toBe(main.id);
+		r.store.close();
+		r.programs.close();
+	});
+
+	test("a deleted chat roll hands its programs on once and posts one move line", () => {
+		const r = rig();
+		const old = r.store.rollApp(config);
+		const today = r.store.rollApp(config);
+		const program = r.programs.create({ name: "Daily", charter: "check", cron: "0 9 * * *", address: { target: old.id } }, NOW);
+		r.store.deleteConversationTree(old.id);
+		expect(r.programs.get(program.id)?.target).toBe(today.id);
+		expect(r.texts(today.id).match(/Program Daily moved here because its chat was deleted\./g)).toHaveLength(1);
 		r.store.close();
 		r.programs.close();
 	});

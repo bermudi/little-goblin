@@ -62,6 +62,7 @@ export function makeBotProposals(
 				if (source === null || appIdOf(source.id) === null || source.archivedAt !== null ||
 					source.persona === "guest" || source.agentType !== null ||
 					bots.membership(source.id) !== null) return null;
+				bots.assertNameFree(input.name);
 				const result = insert.run(input.conversationId, input.name, input.instructions, input.model, input.thinking, now().toISOString());
 				const pending = row(Number(result.lastInsertRowid));
 				if (pending === null) throw new Error("bot proposal insert could not be read");
@@ -82,6 +83,7 @@ export function makeBotProposals(
 				const current = row(id);
 				if (current === null) return { kind: "missing" as const };
 				if (current.state !== "pending") return { kind: "settled" as const, proposal: current };
+				bots.assertNameFree(current.name);
 				const decidedAt = now();
 				const botId = randomUUID();
 				const folder = defaultBotFolder(workspace(), botId);

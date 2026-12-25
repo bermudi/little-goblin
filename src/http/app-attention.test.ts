@@ -138,8 +138,8 @@ describe("app attention", () => {
 		});
 		expect(attentionBody({
 			approvals: {
-				program: { pending: () => [], base: () => null, candidate: () => null, decide: async () => ({ kind: "refused", proposal: null, refusal: "gone" }) },
-				mail: { pending: () => [], decide: async () => ({ kind: "gone" }) },
+				program: { pending: () => [], get: () => null, base: () => null, candidate: () => null, decide: async () => ({ kind: "refused", proposal: null, refusal: "gone" }) },
+				mail: { pending: () => [], get: () => null, decide: async () => ({ kind: "gone" }) },
 				action: requests,
 			},
 		}).items).toContainEqual({
@@ -270,12 +270,14 @@ describe("app attention", () => {
 			approvals: {
 				program: {
 					pending: () => [proposal, { ...proposal, id: 8, target: "dm:99" }],
+					get: () => null,
 					candidate: () => proposal.draft!,
 					base: () => null,
 					decide: async () => ({ kind: "refused", proposal, refusal: "gone" }),
 				},
 				mail: {
 					pending: () => [draft, { ...draft, id: 10, target: "topic:-100:3" }],
+					get: () => null,
 					decide: async () => ({ kind: "gone" }),
 				},
 				bot: botProposals,

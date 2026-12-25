@@ -729,3 +729,45 @@ test("a bot setting that is refused says which one and why in plain words", asyn
 		http.stop();
 	}
 });
+
+test("a bot name another active bot uses is refused with 409 in plain words", async () => {
+	const { call, store, http } = setup({ token: APP_TOKEN_NAME });
+	try {
+		const first = store.resolve(appAddress("name-first"), "/workshop");
+		const second = store.resolve(appAddress("name-second"), "/workshop");
+		const convert = (chatId: string, name: string) => call(`/api/app/conversations/${appIdOf(chatId)}/convert-to-bot`, {
+			method: "POST", headers: jsonHeaders, body: JSON.stringify({ name }),
+		});
+		const created = await convert(first.id, "Desk");
+		expect(created.status).toBe(201);
+		const bot = (await created.json()) as AppBot;
+		for (const name of [" desk ", "DESK", "Little Goblin", " little goblin "]) {
+			const refused = await convert(second.id, name);
+			expect(refused.status).toBe(409);
+			expect(await refused.json()).toEqual({ error: "A bot with this name already exists" });
+		}
+		expect(store.bots.membership(second.id)).toBeNull();
+		const rename = await call(`/api/app/bots/${bot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ name: "DESK" }),
+		});
+		expect(rename.status).toBe(200);
+		expect(((await rename.json()) as AppBot).name).toBe("DESK");
+		const other = await convert(second.id, "Other");
+		expect(other.status).toBe(201);
+		const otherBot = (await other.json()) as AppBot;
+		const conflict = await call(`/api/app/bots/${otherBot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ name: " desk ", instructions: "changed" }),
+		});
+		expect(conflict.status).toBe(409);
+		expect(await conflict.json()).toEqual({ error: "A bot with this name already exists" });
+		expect(store.bots.get(otherBot.id)).toMatchObject({ name: "Other", instructions: "" });
+		const kept = await call(`/api/app/bots/${otherBot.id}`, {
+			method: "PATCH", headers: jsonHeaders, body: JSON.stringify({ instructions: "changed" }),
+		});
+		expect(kept.status).toBe(200);
+		expect(store.bots.get(otherBot.id)?.instructions).toBe("changed");
+	} finally {
+		http.stop();
+		store.close();
+	}
+});

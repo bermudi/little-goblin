@@ -953,3 +953,94 @@ test("an update says when nothing changes, and a removed schedule reads as none"
 	await act(async () => store.refresh("approvals"));
 	expect(container.querySelector(".approval-changes")?.textContent).toContain("→ none");
 });
+
+test("a decided program card asks the server and shows its name and true state, never Approved for a rejected one", async () => {
+	let state: "approved" | "rejected" | "superseded" = "rejected";
+	const requested: string[] = [];
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], mail: [], bots: [], actions: [], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/program/7") {
+				requested.push(url.pathname);
+				return Response.json({ ...PROPOSAL, state });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="program" id={7} />)));
+	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+	expect(requested).toEqual(["/api/app/approvals/program/7"]);
+	expect(container.textContent).toContain("nightly");
+	expect(container.textContent).toContain("Declined");
+	expect(container.textContent).not.toContain("Approved");
+	expect(container.textContent).not.toContain("no longer pending");
+	state = "approved";
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="program" id={7} key="a" />)));
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="program" id={7} key="b" />)));
+	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+	expect(container.textContent).toContain("Approved");
+});
+
+test("a decided mail card shows its subject and state, and no body", async () => {
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], mail: [], bots: [], actions: [], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/mail/3") {
+				return Response.json({ ...DRAFT, status: "sent", body: "Private body text" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="mail" id={3} />)));
+	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+	expect(container.textContent).toContain("Hello");
+	expect(container.textContent).toContain("Sent");
+	expect(container.textContent).not.toContain("Private body text");
+	expect(container.textContent).not.toContain("no longer pending");
+});
+
+test("a decided bot card shows its name and state; missing rows stay no longer available and errors can be retried", async () => {
+	let status = 500;
+	const paths: string[] = [];
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], mail: [], bots: [], actions: [], serverTimeZone: "UTC" });
+			}
+			if (url.pathname === "/api/app/approvals/bot/4") {
+				paths.push(url.pathname);
+				if (status !== 200) return Response.json({ error: status === 500 ? "store is busy" : "bot proposal not found" }, { status });
+				return Response.json({ ...BOT, state: "declined" });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="bot" id={4} />)));
+	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+	expect(container.textContent).toContain("Couldn't load approval #4: store is busy");
+	expect(container.textContent).not.toContain("no longer available");
+	status = 200;
+	const retry = [...container.querySelectorAll("button")].find((el) => el.textContent === "Try again");
+	await act(async () => retry?.click());
+	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+	expect(container.textContent).toContain("Gardener");
+	expect(container.textContent).toContain("Declined");
+	status = 404;
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="bot" id={4} key="missing" />)));
+	await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+	expect(container.textContent).toContain("Approval #4 is no longer available.");
+	expect(paths.length).toBeGreaterThanOrEqual(3);
+});

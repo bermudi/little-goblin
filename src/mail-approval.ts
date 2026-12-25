@@ -176,6 +176,7 @@ export interface MailApproval {
 		opts?: { messageId?: number; draftVersion?: string },
 	): Promise<MailDecision>;
 	pending(): OutboxEntry[];
+	get(id: number): OutboxEntry | null;
 	sweep(): Promise<void>;
 	stop(): Promise<void>;
 }
@@ -556,6 +557,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		waitingDrafts,
 		decide,
 		pending: () => deps.outbox.pending(),
+		get: (id) => deps.outbox.get(id),
 		sweep,
 		stop: async () => {
 			timer.cancel();

@@ -103,8 +103,18 @@ Rulings:
   deleted roll was the only one and it held any of these, a new roll with the
   same model and thinking level takes them. Waiting requests get a new card
   there, and a waiting program change still approves. A waiting alert keeps
-  the program's name unless the deleted chat was off the record. A deleted
-  ordinary chat keeps the older rule: its reminders and watches go with it.
+  the program's name unless the deleted chat was off the record. A moved
+  program gets one notice line in the destination: `Program <name> moved here
+  because its chat was deleted.` A deleted ordinary chat, including a bot's
+  side chat, keeps its reminders and watches with it; its programs — on or
+  off and in either run mode — move to Little Goblin's main chat in the same
+  transaction and keep working. On a chat kept off the record the line hides
+  the name as `Program #<id> moved here because its chat was deleted.` A
+  notice still waiting from such a chat, or from a run that was still going,
+  stays without name and reason after the move. A
+  program whose chat was deleted before this rule keeps today's "its chat was
+  deleted" notice. Programs move in the delete transaction, so a crash cannot
+  leave the chat gone with its program unmoved.
 - **Management is the `program` tool** — zod-validated, one tool, not a
   CLI: state mutation belongs behind validation and logging. Firing
   turns may use it too (a program retiring itself when its charter says

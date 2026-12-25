@@ -62,7 +62,7 @@ function harness() {
 		lanes: { app: makeAppMailLane(app.store), telegram: makeAppMailLane(app.store) },
 	}, 60_000);
 	app.appDeps.approvals = {
-		program: { pending: () => [], base: () => null, candidate: () => null, decide: async () => ({ kind: "refused", proposal: null, refusal: "gone" }) },
+		program: { pending: () => [], get: () => null, base: () => null, candidate: () => null, decide: async () => ({ kind: "refused", proposal: null, refusal: "gone" }) },
 		mail: approval,
 	};
 	const post = (path: string, body: unknown) => app.call(path, {

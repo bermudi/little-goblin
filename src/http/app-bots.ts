@@ -5,6 +5,7 @@ import { StringDecoder } from "node:string_decoder";
 import { clampThinkingFor } from "../agent/thinking.ts";
 import { botMemoryPath, openBotMemory } from "../bot-memory.ts";
 import { log } from "../log.ts";
+import { BOT_NAME_TAKEN, BotNameTakenError } from "../bots.ts";
 import { thinkingLevels } from "../config-schema.ts";
 import { configView, resolveModelSettings } from "./app-shared.ts";
 import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
@@ -105,9 +106,16 @@ export async function handleBotsRoute(
 	const body = await parsedJson(req, nameBody);
 	if (body instanceof Response) return body;
 
-	const outcome = deps.store.bots.convertSideChat(
-		conversation.id, body.name, now(), (id) => deps.runtime.busy(id),
-	);
+	let outcome: ReturnType<typeof deps.store.bots.convertSideChat>;
+	try {
+		outcome = deps.store.bots.convertSideChat(
+			conversation.id, body.name, now(), (id) => deps.runtime.busy(id),
+		);
+	} catch (err) {
+		if (!(err instanceof BotNameTakenError)) throw err;
+		log.info("app bot conversion refused", { conversation: conversation.id, reason: "name-taken" });
+		return Response.json({ error: BOT_NAME_TAKEN }, { status: 409, headers: NO_STORE });
+	}
 	if ("bot" in outcome) {
 		log.info("app bot conversion", {
 			conversation: conversation.id,
@@ -147,7 +155,14 @@ async function handleBotSettings(
 			if (resolved instanceof Response) return resolved;
 			model = resolved.settings.model;
 		}
-		const bot = store.bots.patch(id, { ...body, model });
+		let bot: ReturnType<typeof store.bots.patch>;
+		try {
+			bot = store.bots.patch(id, { ...body, model });
+		} catch (err) {
+			if (!(err instanceof BotNameTakenError)) throw err;
+			log.info("app bot settings refused", { bot: id, reason: "name-taken" });
+			return Response.json({ error: BOT_NAME_TAKEN }, { status: 409, headers: NO_STORE });
+		}
 		if (bot === null) return missing();
 		log.info("app bot settings changed", { bot: bot.id, fields: Object.keys(body) });
 		if (body.model !== undefined || body.thinking !== undefined) {

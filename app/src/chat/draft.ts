@@ -205,9 +205,14 @@ export function normalizeDraft(draft: Draft): Draft {
 	const itemChips = draft.items.flatMap((i) =>
 		i.type === "chip" && i.chip.kind === "file" ? [i.chip] : [],
 	);
+	const itemKeys = new Set(itemChips.map(chipKey));
 	for (const chip of [...draft.shelf, ...itemChips]) {
-		if (!isImageChip(chip)) continue;
 		const key = chipKey(chip);
+		if (!isImageChip(chip)) {
+			if (!itemKeys.has(key)) items.push({ type: "chip", chip });
+			itemKeys.add(key);
+			continue;
+		}
 		if (seen.has(key)) continue;
 		seen.add(key);
 		shelf.push(chip);

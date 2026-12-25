@@ -96,6 +96,15 @@ describe("normalizeDraft", () => {
 		);
 	});
 
+	test("a saved shelf file that no longer shows as a picture becomes a file chip", () => {
+		const svg = imageChip({ path: "attachments/logo.svg", filename: "logo.svg", mediaType: "image/svg+xml" });
+		const text: Draft["items"] = [{ type: "text", text: "see this" }];
+		const saved = normalizeDraft(draft(text, [svg, imageChip()]));
+		expect(saved).toEqual(draft([...text, { type: "chip", chip: svg }], [imageChip()]));
+		expect(normalizeDraft(saved)).toEqual(saved);
+		expect(normalizeDraft(draft([{ type: "chip", chip: svg }], [svg]))).toEqual(draft([{ type: "chip", chip: svg }]));
+	});
+
 	test("non-image chips never join the shelf", () => {
 		const out = normalizeDraft(draft([chip(pdfChip()), chip(noteChip)], [pdfChip()]));
 		expect(out).toEqual(draft([chip(pdfChip()), chip(noteChip)], []));

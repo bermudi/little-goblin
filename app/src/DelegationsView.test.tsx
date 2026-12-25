@@ -5,6 +5,7 @@ import { Window } from "happy-dom";
 import { DelegationsView } from "./DelegationsView.tsx";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 import { withLive } from "./testkit.ts";
+import { LiveStore } from "./live.ts";
 import { sdkDomGlobals } from "./sdkDom.ts";
 
 describe("DelegationsView", () => {
@@ -203,5 +204,103 @@ describe("DelegationsView", () => {
 		);
 		await act(async () => more?.click());
 		expect(container.querySelectorAll(".dtable button.dt-row").length).toBe(20);
+	});
+
+	const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+	const serve = (answer: (method: string) => Response | Promise<Response>) => {
+		const posts: string[] = [];
+		globalThis.fetch = ((input: string, init?: RequestInit) => {
+			const method = init?.method ?? "GET";
+			if (method === "POST") posts.push(String(input));
+			return Promise.resolve(answer(method));
+		}) as unknown as typeof fetch;
+		return posts;
+	};
+	const button = (label: string) => [...container.querySelectorAll("button")].find((b) => b.textContent === label);
+	const press = async (el: Element | null | undefined) =>
+		act(async () => {
+			el?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+		});
+	const show = async (store?: LiveStore) => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(withLive(<DelegationsView token={null} />, store));
+		});
+	};
+
+	test("Cancel on the stop question stops nothing", async () => {
+		const posts = serve(() => json({ delegations: [item(3, "running")] }));
+		await show();
+		await press(button("Stop"));
+		await press(container.querySelector(".confirm-cancel"));
+		expect(posts).toEqual([]);
+		expect(button("Stop")?.disabled).toBe(false);
+	});
+
+	test("a stop in flight cannot be sent again, and a refused one says why", async () => {
+		let answer = (_: Response) => {};
+		const posts = serve((method) =>
+			method === "POST"
+				? new Promise<Response>((resolve) => {
+						answer = resolve;
+					})
+				: json({ delegations: [item(3, "running")] }),
+		);
+		await show();
+		await press(button("Stop"));
+		await press(container.querySelector(".confirm-ok"));
+		expect(button("Stopping…")?.disabled).toBe(true);
+		await press(button("Stopping…"));
+		expect(container.querySelector(".confirm-ok")).toBeNull();
+		await act(async () => answer(json({ error: "the terminal would not close" }, 409)));
+		expect(posts).toHaveLength(1);
+		expect(container.querySelector('.deleg-now [role="alert"]')?.textContent).toBe("the terminal would not close");
+		expect(button("Stop")?.disabled).toBe(false);
+	});
+
+	test("stopping from a detail returns to the list", async () => {
+		let rows = [item(3, "running")];
+		serve((method) => {
+			if (method !== "POST") return json({ delegations: rows });
+			rows = [item(3, "stopped")];
+			return json({ outcome: "stopped", delegation: rows[0], notes: [] });
+		});
+		await show();
+		await press(button("Details"));
+		await press(button("Stop"));
+		await press(container.querySelector(".confirm-ok"));
+		expect(container.querySelector(".deleg-detail")).toBeNull();
+		expect(container.querySelector(".dtable")).not.toBeNull();
+	});
+
+	test("starting work is current, a Telegram question says where to answer, and a blank first line is skipped", async () => {
+		await mount([item(1, "starting", { task: "\n\nFix the roof" }), item(2, "needs_input"), item(3, "failed")]);
+		const current = [...container.querySelectorAll(".deleg-now")].map((card) => card.textContent ?? "");
+		expect(current).toHaveLength(2);
+		expect(current[0]).toContain("Waiting for your answer in its Telegram chat.");
+		expect(current[1]).toContain("Fix the roof");
+		await press(container.querySelector("button.dt-row"));
+		expect(container.querySelector(".deleg-detail")).not.toBeNull();
+		expect(button("Stop")).toBeUndefined();
+	});
+
+	test("another server failure is not reported as delegation being off", async () => {
+		serve(() => json({ error: "the store is busy" }, 503));
+		await show();
+		expect(container.textContent).not.toContain("Delegation is off");
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("The store is busy");
+	});
+
+	test("a list that can no longer be refreshed says so, over the list and over a detail", async () => {
+		let broken = false;
+		serve(() => broken ? json({ error: "disk gone" }, 500) : json({ delegations: [item(1, "done")] }));
+		const store = new LiveStore(null);
+		await show(store);
+		broken = true;
+		await act(async () => store.refresh("delegations"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Disk gone");
+		await press(container.querySelector("button.dt-row"));
+		expect(container.querySelector(".deleg-detail")).not.toBeNull();
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Disk gone");
 	});
 });

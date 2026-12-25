@@ -324,6 +324,11 @@ describe("main branch regressions", () => {
 		expect(title.value).toBe("Refused");
 	});
 
+	test("a note title cannot be typed past the length the server takes", async () => {
+		await mount(async () => {});
+		expect(container.querySelector<HTMLInputElement>('input[aria-label="Note title"]')!.maxLength).toBe(200);
+	});
+
 	test("unsaved words that cannot be saved stop both the chat and the archive", async () => {
 		const pageFetch = globalThis.fetch;
 		const sent: unknown[] = [];

@@ -37,6 +37,7 @@ import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
 import { isObject } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
+import { forPerson, refusalText } from "./refusal-words.ts";
 
 const conversationIdSchema = z
 	.string()
@@ -53,7 +54,7 @@ const chatBody = z
 		initialModelSettings: modelSettingsBody.optional(),
 		pinnedNoteIds: z
 			.array(z.string().min(1).max(200))
-			.max(50)
+			.max(50, forPerson("A chat can pin at most 50 notes."))
 			.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
 			.optional(),
 		whenBusy: z.enum(["steer", "followUp"]).optional(),
@@ -234,7 +235,7 @@ const chatBody = z
 		}
 	});
 
-const ttsBody = z.object({ text: z.string().min(1).max(40_000) });
+const ttsBody = z.object({ text: z.string().min(1).max(40_000, forPerson("This reply is too long to read aloud.")) });
 
 function restarting(): Response {
 	return Response.json(
@@ -326,7 +327,7 @@ export async function handleChatRoute(
 		const parsed = ttsBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
@@ -405,7 +406,7 @@ export async function handleChatRoute(
 		const parsed = chatBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
@@ -630,7 +631,7 @@ export async function handleChatRoute(
 			const note = incomingId === "" ? null : deps.notes.get(incomingId);
 			if (note === null) {
 				return Response.json(
-					{ error: `no such note: ${incomingId}` },
+					{ error: "An attached note was deleted. Remove it and send again." },
 					{ status: 422, headers: NO_STORE },
 				);
 			}

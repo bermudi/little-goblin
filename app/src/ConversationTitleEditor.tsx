@@ -93,6 +93,7 @@ export function ConversationTitleEditor({
 				ref={editRef}
 				aria-label="Chat title"
 				value={draft}
+				maxLength={200}
 				onChange={(event) => {
 					draftRevision.current += 1;
 					setDraft(event.target.value);

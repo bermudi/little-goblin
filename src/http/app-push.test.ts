@@ -322,6 +322,24 @@ describe("app push routes", () => {
 		}
 	});
 
+	test("a Web Push failure answers without the server's error text", async () => {
+		const { http, call, appDeps } = wired({
+			configured: () => true,
+			send: () => Promise.resolve("sent"),
+		});
+		try {
+			appDeps.push!.status = () => Promise.reject(new Error("EACCES: open '/private/push.json'"));
+			let res: Response | undefined;
+			await captureLogs(async () => {
+				res = await call("/api/app/push");
+			});
+			expect(res?.status).toBe(500);
+			expect(await res?.json()).toEqual({ error: "internal" });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("pruning an in-flight old Android token preserves its replacement", async () => {
 		const attempted: (string | null)[] = [];
 		const started = deferred<void>();

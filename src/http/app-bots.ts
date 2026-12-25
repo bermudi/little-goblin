@@ -11,12 +11,15 @@ import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import type { AppBot, AppBotMemory, AppBotMoveBack, AppBotName } from "./app-wire.ts";
 import { matchGroup } from "../match-group.ts";
+import { forPerson } from "./refusal-words.ts";
 
-const name = z.string().trim().min(1).max(200);
+const name = z.string().trim()
+	.min(1, forPerson("A bot needs a name."))
+	.max(200, forPerson("A bot name can be at most 200 characters."));
 const nameBody: z.ZodType<AppBotName> = z.strictObject({ name });
 const settingsBody = z.strictObject({
 	name: name.optional(),
-	instructions: z.string().max(20_000).optional(),
+	instructions: z.string().max(20_000, forPerson("Instructions can be at most 20,000 characters.")).optional(),
 	folder: z.string().max(4096).refine((path) => isAbsolute(path) && !path.includes("\0"), {
 		message: "Use an absolute folder path.",
 	}).nullable().optional(),

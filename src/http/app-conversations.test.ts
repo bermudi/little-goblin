@@ -1992,7 +1992,9 @@ describe("app conversations", () => {
 			};
 			expect(tgOnly.hits).toEqual([]);
 			expect((await call("/api/app/search?q=")).status).toBe(200);
-			expect((await call(`/api/app/search?q=${"x".repeat(257)}`)).status).toBe(400);
+			const long = await call(`/api/app/search?q=${"x".repeat(257)}`);
+			expect(long.status).toBe(400);
+			expect(await long.json()).toEqual({ error: "Search is too long" });
 		} finally {
 			http.stop();
 		}
@@ -3359,6 +3361,30 @@ describe("app conversation branch", () => {
 			store.append("app/blank", [{ id: "u2", role: "user", parts: [{ type: "text", text: "   " }] }]);
 			expect((await postJson(call, "/api/app/conversations/blank/suggest-title", {})).status).toBe(422);
 			expect(asked).toHaveLength(1);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a title suggestion that fails says so without config names or provider text", async () => {
+		let fail: Error | null = null;
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			titleFor: async () => {
+				if (fail !== null) throw fail;
+				return null;
+			},
+		});
+		try {
+			await createConv(call, { id: "sug-03" });
+			store.append("app/sug-03", [{ id: "u1", role: "user", parts: [{ type: "text", text: "plan the trip" }] }]);
+			const said = async () =>
+				((await (await postJson(call, "/api/app/conversations/sug-03/suggest-title", {})).json()) as { error: string }).error;
+			expect(await said()).toBe("No title came back. Try again.");
+			fail = new Error('{"type":"error","code":"invalid_request"}');
+			expect(await said()).toBe("The model could not write a title. Check the model and try again.");
+			fail = new Error("rate limit exceeded");
+			expect(await said()).toContain("Wait a minute");
 		} finally {
 			http.stop();
 		}

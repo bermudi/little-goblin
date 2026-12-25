@@ -10,6 +10,7 @@ import { FileTooLargeError, listSkills, listSkillsWithUsage, readSkillFile } fro
 import type { SkillFileResponse, SkillsResponse } from '../stateview.ts';
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, readBody, SEGMENT_SCHEMA } from "./operator-http.ts";
+import { forPerson } from "./refusal-words.ts";
 import { versionedJson } from "./live-version.ts";
 import type {
 	SkillDecideResponse,
@@ -26,6 +27,8 @@ const REL_PATH_SCHEMA = z
 	.refine((v) => v.split("/").every((part) => SEGMENT_SCHEMA.safeParse(part).success), {
 		error: "invalid relative path",
 	});
+
+const SKILL_LINK = forPerson("Paste the skill's full GitHub address, starting with https://.");
 
 const conversationBody = z.object({ conversation: z.string().min(1).max(256) });
 
@@ -135,7 +138,7 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 		}
 		const parsed = await readBody(
 			req,
-			z.object({ url: z.string().url().startsWith("https://").max(2048) }),
+			z.object({ url: z.string().url(SKILL_LINK).startsWith("https://", SKILL_LINK).max(2048, SKILL_LINK) }),
 		);
 		if (parsed instanceof Response) return parsed;
 		try {

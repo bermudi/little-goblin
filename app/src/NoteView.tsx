@@ -726,6 +726,7 @@ export function NoteView({
 					className="note-title"
 					value={titleDraft}
 					placeholder="Note title"
+					maxLength={200}
 					onChange={(e) => setTitleDraft(e.target.value)}
 					onFocus={(e) => {
 						// A fresh note's placeholder title is meant to be typed over.

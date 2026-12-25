@@ -48,6 +48,55 @@ function seed(programs: ProgramsStore, hook = false) {
 }
 
 describe("app program operations", () => {
+	test("a field that is too long is named in plain words", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs);
+			const said = async (body: unknown) => {
+				const res = await patch(call, program.id, body);
+				expect(res.status).toBe(422);
+				return ((await res.json()) as { error: string }).error;
+			};
+			expect(await said({ name: "n".repeat(101) })).toBe("A program name can be at most 100 characters.");
+			expect(await said({ charter: "c".repeat(20_001) })).toBe("Instructions can be at most 20,000 characters.");
+			expect(await said({ mailFilter: "m".repeat(501) })).toBe("A mail filter can be at most 500 characters.");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("a lateness limit without a schedule is refused in the form's words", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			const res = await patch(call, program.id, { cron: null, maxLatenessMinutes: 30 });
+			expect(res.status).toBe(422);
+			expect(((await res.json()) as { message: string }).message)
+				.toBe("max lateness needs a cron schedule — clear max lateness too");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("acting on a program deleted elsewhere says it was deleted", async () => {
+		const { http, call, programs } = wired();
+		try {
+			for (const res of [
+				await patch(call, 99, { name: "x" }),
+				await call("/api/app/programs/99/toggle", { method: "POST" }),
+				await call("/api/app/programs/99", { method: "DELETE" }),
+			]) {
+				expect(res.status).toBe(404);
+				expect(await res.json()).toEqual({ status: "error", message: "That program was already deleted." });
+			}
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("safe edits, toggle and delete apply directly against the live row", async () => {
 		const { http, call, programs, posted } = wired();
 		try {

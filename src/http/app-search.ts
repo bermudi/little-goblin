@@ -19,7 +19,7 @@ export async function handleSearchRoute(
 		.string()
 		.max(256)
 		.safeParse(url.searchParams.get("q") ?? "");
-	if (!q.success) return Response.json({ error: "bad q" }, { status: 400, headers: NO_STORE });
+	if (!q.success) return Response.json({ error: "Search is too long" }, { status: 400, headers: NO_STORE });
 	const limitParam = Number(url.searchParams.get("limit") ?? "");
 	const limit =
 		Number.isFinite(limitParam) && limitParam >= 1 ? Math.min(25, Math.floor(limitParam)) : 10;

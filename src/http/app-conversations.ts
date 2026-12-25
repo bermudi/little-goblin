@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "../message.ts";
+import { providerFailureMessage } from "../agent/provider-errors.ts";
 import { estimatePartTokens, estimateTokens } from "../agent/compaction.ts";
 import { lastInputTokensOf } from "../conversation-read.ts";
 import { z } from "zod";
+import { forPerson, refusalText } from "./refusal-words.ts";
 import { contextLimitCached } from "../agent/models-dev.ts";
 import { codexContextWindow } from "../agent/codex/models.ts";
 import { agentTypeUncapped } from "../agent-types.ts";
@@ -66,7 +68,7 @@ const createBody = z.strictObject({
 	initialModelSettings: modelSettingsBody.optional(),
 	pinnedNoteIds: z
 		.array(z.string().min(1).max(200))
-		.max(50)
+		.max(50, forPerson("A chat can pin at most 50 notes."))
 		.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
 		.optional(),
 }) satisfies z.ZodType<AppConversationCreateRequest>;
@@ -454,7 +456,7 @@ export async function handleConversationsRoute(
 			const parsed = createBody.safeParse(json);
 			if (!parsed.success) {
 				return Response.json(
-					{ error: z.prettifyError(parsed.error) },
+					{ error: refusalText(parsed.error) },
 					{ status: 422, headers: NO_STORE },
 				);
 			}
@@ -824,7 +826,7 @@ export async function handleConversationsRoute(
 		if ("error" in r) {
 			log.info("app file refused", { conversation: conv.id, path: from, reason: r.error });
 			return Response.json(
-				{ error: r.error },
+				{ error: r.code === "not-found" ? `File not found: ${from}` : r.error.replace(/^refused: /, "") },
 				{ status: workspaceReadStatus(r), headers: NO_STORE },
 			);
 		}
@@ -1205,7 +1207,7 @@ export async function handleConversationsRoute(
 			if (title === null || title === "") {
 				log.warn("app suggest-title empty", { conversation: convId.id, inputChars: input.length });
 				return Response.json(
-					{ error: "no title suggested (is titleModel configured?)" },
+					{ error: "No title came back. Try again." },
 					{ status: 502, headers: NO_STORE },
 				);
 			}
@@ -1215,7 +1217,7 @@ export async function handleConversationsRoute(
 		} catch (err) {
 			log.error("app suggest-title failed", err, { conversation: convId.id });
 			return Response.json(
-				{ error: `title suggestion failed: ${err instanceof Error ? err.message : String(err)}` },
+				{ error: providerFailureMessage(err) ?? "The model could not write a title. Check the model and try again." },
 				{ status: 502, headers: NO_STORE },
 			);
 		}

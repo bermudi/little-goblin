@@ -2622,6 +2622,52 @@ describe("app chat keeps what it was given", () => {
 		}
 	});
 
+	test("a reply too long to read aloud says so in plain words", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME, speak: async () => [new Uint8Array([1])] });
+		try {
+			const res = await call("/api/app/tts", json({ text: "a".repeat(40_001) }));
+			expect(res.status).toBe(422);
+			expect(await res.json()).toEqual({ error: "This reply is too long to read aloud." });
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a send with a note deleted elsewhere says so without the note's id", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", json({ id: "chat-01" }));
+			const res = await call("/api/app/chat", json({
+				conversationId: "app/chat-01",
+				message: { id: "m1", role: "user", parts: [{ type: "data-note", data: { id: "0b8f2c1e-gone" } }] },
+			}));
+			expect(res.status).toBe(422);
+			expect(await res.json()).toEqual({ error: "An attached note was deleted. Remove it and send again." });
+			expect(store.history("app/chat-01")).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("more notes than a chat can pin is refused in plain words", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const pinnedNoteIds = Array.from({ length: 51 }, (_, i) => `note-${i}`);
+			const words = { error: "A chat can pin at most 50 notes." };
+			const created = await call("/api/app/conversations", json({ id: "chat-01", pinnedNoteIds }));
+			expect(await created.json()).toEqual(words);
+			const sent = await call("/api/app/chat", json({
+				rolling: true,
+				pinnedNoteIds,
+				message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+			}));
+			expect(sent.status).toBe(422);
+			expect(await sent.json()).toEqual(words);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("/learn in the app sends the skill-writing request, not the bare command", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

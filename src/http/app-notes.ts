@@ -8,6 +8,7 @@ import type { NoteOwner } from '../note-owner.ts';
 import { NOTE_BODY_MAX, NoteConflictError, NoteInputError, NoteRangeError, NoteSelectionError } from '../notes.ts';
 import type { Note, NoteStore } from '../notes.ts';
 import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import { forPerson, refusalText } from "./refusal-words.ts";
 import type { AppChannelDeps } from './app-shared.ts';
 import type {
 	AppNote,
@@ -22,15 +23,17 @@ import { versionedJson } from "./live-version.ts";
 import { matchGroup } from "../match-group.ts";
 import { errorMessage } from "../narrow.ts";
 
+const noteTitle = z.string().trim().min(1).max(200, forPerson("A note title can be at most 200 characters."));
+
 const noteCreateBody: z.ZodType<AppNoteCreate> = z.strictObject({
-	title: z.string().trim().min(1).max(200),
+	title: noteTitle,
 	body: z.string().max(NOTE_BODY_MAX).optional(),
 	conversation: z.string().refine((id) => appIdOf(id) !== null, "expected an app conversation id").optional(),
 });
 
 const notePatchBody = z
 	.object({
-		title: z.string().trim().min(1).max(200).optional(),
+		title: noteTitle.optional(),
 		body: z.string().optional(),
 		pinned: z.boolean().optional(),
 		archived: z.boolean().optional(),
@@ -69,9 +72,9 @@ const noteRewriteBody = z
 		selection: z
 			.string()
 			.min(1)
-			.max(50_000)
+			.max(50_000, forPerson("Select at most 50,000 characters to rewrite."))
 			.refine((s) => s.trim() !== "", { message: "selection is empty" }),
-		instruction: z.string().trim().min(1).max(2_000),
+		instruction: z.string().trim().min(1).max(2_000, forPerson("The rewrite instruction can be at most 2,000 characters.")),
 	})
 	.strict();
 
@@ -127,6 +130,9 @@ function noteError(err: unknown): Response | null {
 			{ error: err.message, note: appNote(err.note) },
 			{ status: 409, headers: { ...NO_STORE, etag: `"${err.note.rev}"` } },
 		);
+	}
+	if (err instanceof NoteInputError && err.message.startsWith("no such note: ")) {
+		return Response.json({ error: "This note was deleted." }, { status: 422, headers: NO_STORE });
 	}
 	if (err instanceof NoteSelectionError) {
 		return Response.json({ error: err.message }, { status: 409, headers: NO_STORE });
@@ -219,7 +225,7 @@ export async function handleNotesRoute(
 			const parsed = noteCreateBody.safeParse(json);
 			if (!parsed.success) {
 				return Response.json(
-					{ error: z.prettifyError(parsed.error) },
+					{ error: refusalText(parsed.error) },
 					{ status: 422, headers: NO_STORE },
 				);
 			}
@@ -253,7 +259,7 @@ export async function handleNotesRoute(
 		}
 		const parsed = noteBatch.safeParse(json);
 		if (!parsed.success) {
-			return Response.json({ error: z.prettifyError(parsed.error) }, { status: 422, headers: NO_STORE });
+			return Response.json({ error: refusalText(parsed.error) }, { status: 422, headers: NO_STORE });
 		}
 		try {
 			deps.notes.batch(parsed.data.selection, parsed.data.change);
@@ -284,13 +290,13 @@ export async function handleNotesRoute(
 		const parsed = noteRewriteBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
 		const note = deps.notes.get(matchGroup(noteRewriteMatch, 1));
 		if (note === null) {
-			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
+			return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 		}
 		if (note.archivedAt !== null) {
 			// oxlint-disable-next-line typescript/no-non-null-assertion -- noteError always responds to a NoteInputError (see noteError above)
@@ -418,7 +424,7 @@ export async function handleNotesRoute(
 		const parsed = noteAppendBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
@@ -438,7 +444,7 @@ export async function handleNotesRoute(
 		if (req.method === "GET") {
 			const note = deps.notes.get(noteId);
 			if (note === null) {
-				return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
+				return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 			}
 			return noteResponse(note);
 		}
@@ -466,13 +472,13 @@ export async function handleNotesRoute(
 		const parsed = notePatchBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
 		const note = deps.notes.get(noteId);
 		if (note === null) {
-			return Response.json({ error: "no such note" }, { status: 404, headers: NO_STORE });
+			return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 		}
 		const patch = parsed.data;
 		const wantsContent = patch.title !== undefined || patch.body !== undefined;

@@ -29,6 +29,7 @@ import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
+import { describe } from "../opsShared.tsx";
 import { noSubscribe, useLiveStoreOrNull } from "../useLive.tsx";
 import { useMediaQuery } from "../useMediaQuery.ts";
 import { usePhoneWidth } from "../usePhoneWidth.ts";
@@ -249,7 +250,7 @@ export function Composer({
 				: getConversationConfig(token, conversationId);
 		load.then(
 			(c) => live && setCfg(c),
-			(err: unknown) => live && setConfigError(String(err)),
+			(err: unknown) => live && setConfigError(describe(err)),
 		);
 		return () => {
 			live = false;
@@ -291,7 +292,7 @@ export function Composer({
 					setConfigNote(notes.length === 0 ? null : notes.join(" · "));
 				},
 				(err: unknown) => {
-					if (scope.seq === seq) setConfigError(String(err));
+					if (scope.seq === seq) setConfigError(describe(err));
 				},
 			)
 			.finally(() => {
@@ -355,7 +356,7 @@ export function Composer({
 		setConfigError(null);
 		void toggleFavorite(token, ref, on).then(
 			(res) => setCfg((c) => (c === null ? c : { ...c, favorites: res.favorites })),
-			(err: unknown) => setConfigError(String(err)),
+			(err: unknown) => setConfigError(describe(err)),
 		);
 	};
 
@@ -369,7 +370,7 @@ export function Composer({
 		if (conversationId === undefined) return;
 		void getConversationMemory(token, conversationId).then(
 			(view) => live && setMemory(view),
-			(err: unknown) => live && setMemoryError(String(err)),
+			(err: unknown) => live && setMemoryError(describe(err)),
 		);
 		return () => {
 			live = false;
@@ -382,7 +383,7 @@ export function Composer({
 		void patchConversationMemory(token, conversationId, !memory.memoryExcluded)
 			.then(
 				(view) => setMemory(view),
-				(err: unknown) => setMemoryError(String(err)),
+				(err: unknown) => setMemoryError(describe(err)),
 			)
 			.finally(() => setMemorySaving(false));
 	};

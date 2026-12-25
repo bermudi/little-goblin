@@ -9,6 +9,7 @@ import {
   ApiError,
   appSegment,
   branchConversation,
+  errorDetail,
   getMessages,
   getPendingInputs,
   parseAppChatResponse,
@@ -779,16 +780,15 @@ function Chat({
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
-      ...(nativePush
-        ? {
-            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal into the caller's init; DefaultChatTransport requires the full fetch type
-            fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
-              const signals = [streamScope.current.signal];
-              if (init?.signal != null) signals.push(init.signal);
-              return fetch(input, { ...init, signal: AbortSignal.any(signals) });
-            }) as typeof fetch,
-          }
-        : {}),
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal and words a refusal; DefaultChatTransport requires the full fetch type
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const signals = nativePush ? [streamScope.current.signal] : [];
+        if (init?.signal != null) signals.push(init.signal);
+        const response = await fetch(input, signals.length === 0 ? init : { ...init, signal: AbortSignal.any(signals) });
+        if (response.ok) return response;
+        const detail: unknown = await response.json().catch(() => null);
+        throw new Error(errorDetail(detail, statusFailure("Couldn't reload this reply", response.status)));
+      }) as typeof fetch,
       // Resumable streams: on mount, useChat(resume) asks the
       // transport to reconnect to a live turn — the GET returns the
       // wire's replay + tail, or 204 when nothing is running and
@@ -1230,7 +1230,7 @@ function Chat({
     });
     if (response.status !== 202) {
       const detail: unknown = await response.json().catch(() => null);
-      const reason = isObject(detail) && typeof detail.error === "string" ? detail.error : null;
+      const reason = errorDetail(detail, "") || null;
       if (response.status === 404 && (reason === "no such message" || reason === "no such user message"))
         throw new Error("That message was already replaced, so nothing was sent.");
       if (response.status === 404)

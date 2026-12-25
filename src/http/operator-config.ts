@@ -9,6 +9,7 @@ import { log } from "../log.ts";
 import { capabilityDefaults, capabilityHints, providerPresets, serviceNames } from "../services.ts";
 import type { OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, NO_STORE, readBody } from "./operator-http.ts";
+import { forPerson } from "./refusal-words.ts";
 import type {
 	CapabilityState,
 	ConfigPostBody,
@@ -147,8 +148,8 @@ export async function configRoute(r: OperatorRequest): Promise<Response | null> 
 // Values never log; errors name the record only.
 const secretPostBody = z
 	.object({
-		name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/),
-		value: z.string().trim().min(1).max(4096),
+		name: z.string().regex(/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/, forPerson("A key can only be saved under a name of up to 64 letters, digits, - and _. Rename the service.")),
+		value: z.string().trim().min(1).max(4096, forPerson("A key can be at most 4096 characters.")),
 	})
 	.strict();
 

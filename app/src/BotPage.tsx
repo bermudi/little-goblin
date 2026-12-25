@@ -84,6 +84,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	const nameless = draft.name.trim() === "";
 	const saveBlocked = pending || nameless || (modelSettingsChanged && selectedConfig === null);
 	const dirty = modelSettingsChanged || draft.name !== name || draft.instructions !== instructions;
+	useEffect(() => setError(null), [draft.name, draft.instructions, draft.model, draft.thinking]);
 	useEffect(() => {
 		onDirtyChange(dirty);
 		return () => onDirtyChange(false);

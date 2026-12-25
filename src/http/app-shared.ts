@@ -36,6 +36,7 @@ import type { Desktops } from "../desktops.ts";
 import type { DevelopmentInput } from "../wake-store.ts";
 import type { DesktopStreams } from "./desktop-streams.ts";
 import { readBodyBytesCapped } from "./check.ts";
+import { refusalText } from "./refusal-words.ts";
 
 export const NO_STORE = { "cache-control": "no-store" };
 
@@ -80,7 +81,7 @@ export async function parsedJson<T>(req: Request, schema: z.ZodType<T>): Promise
 	const parsed = schema.safeParse(json);
 	if (!parsed.success) {
 		return Response.json(
-			{ error: z.prettifyError(parsed.error) },
+			{ error: refusalText(parsed.error) },
 			{ status: 422, headers: NO_STORE },
 		);
 	}

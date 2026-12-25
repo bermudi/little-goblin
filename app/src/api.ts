@@ -174,9 +174,10 @@ export const UNREADABLE_AFTER_CHANGE =
 
 const errorBodySchema = z.looseObject({ error: z.string().optional(), message: z.string().optional() });
 
-function errorDetail(body: unknown, fallback: string): string {
+export function errorDetail(body: unknown, fallback: string): string {
 	const parsed = errorBodySchema.safeParse(body);
-	return parsed.success ? (parsed.data.error ?? parsed.data.message ?? fallback) : fallback;
+	const said = parsed.success ? (parsed.data.error ?? parsed.data.message) : undefined;
+	return said === undefined || said === "internal" ? fallback : said;
 }
 
 const appConversationItemSchema = z.object({

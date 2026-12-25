@@ -202,7 +202,8 @@ when no conversation `/stream` reader and no `/events` subscriber is attached
 (#678); reply streams never double-ring while someone is watching. Work
 still waiting on the operator also rings, with Telegram as the fallback
 (`design/programs.md` → Reports and stages). `404`/`410`
-prune an endpoint; transient send failures keep it retryable. Telegram
+prune an endpoint; a transient send failure is tried once more about a minute
+later, only to devices still missing it. Telegram
 stays the bell for its own conversations and still rings app turns as the
 companion channel; Web Push is the app-owned path, not a replacement.
 
@@ -1575,7 +1576,9 @@ change have no words to draw, so they show the line and keep their fold.
 Each cut chat rings the app's devices once after the start, with no reply
 text in the push. The debt is stored in the same transaction as the record,
 so a second crash neither loses it nor rings twice. Like every other ring,
-a push that a device's push service refuses is logged and not sent again. A child agent, a guest
+a push that a device's push service refuses is logged and tried once more
+about a minute later, only to the devices still missing it; accepted: a send
+that arrived but whose answer was lost may ring that device twice. A child agent, a guest
 chat and a scheduled program run do not ring here: they have their own
 notice. A turn the operator stopped just before the restart is recorded as
 Stopped and does not ring.

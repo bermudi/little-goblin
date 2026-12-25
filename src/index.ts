@@ -954,6 +954,7 @@ async function boot() {
 		wakeDispatcher: delivery.dispatcher,
 		stopWakeTicker,
 		stopWatchTicker,
+		appPush,
 		// Live over the attach/detach-rebound Telegram adapter — shutdown
 		// joins in-flight taps through it without racing a detach that
 		// happened after boot returned.
@@ -988,6 +989,7 @@ const {
 	wakeDispatcher,
 	stopWakeTicker,
 	stopWatchTicker,
+	appPush,
 	stopTelegram,
 	http,
 	scheduler,
@@ -1016,6 +1018,7 @@ async function shutdown(signal: string): Promise<void> {
 	// Wake retries stop too — open wakes ride to the next boot's pump.
 	stopWakeTicker();
 	stopWatchTicker();
+	appPush.stop();
 	// Join any in-flight scan before closing the store; running threads
 	// belong to the T3 Code server and resume on next boot.
 	const delegationScan = delegationLifecycle?.stopTicker() ?? Promise.resolve();

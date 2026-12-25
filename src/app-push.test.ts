@@ -1,10 +1,14 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+import { PassThrough } from "node:stream";
 import type { SendResult } from "web-push";
 import { z } from "zod";
 import { APP_PUSH_VAPID, openAppPush } from "./app-push.ts";
 import type { AppPush } from "./app-push.ts";
 import { openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
+import type { FcmSender } from "./fcm.ts";
+import { setLogStream } from "./log.ts";
+import type { Timer } from "./timing.ts";
 import { EMPTY_ANSWER_TEXT } from "./turn/empty-answer.ts";
 import type { TurnDone } from "./turn/sink.ts";
 import { openTestStore } from "./testkit.ts";
@@ -19,6 +23,12 @@ const payloadSchema = z.object({ body: z.string() });
 
 const OK: SendResult = { statusCode: 201, body: "", headers: {} };
 
+const openedPushes: AppPush[] = [];
+
+afterEach(() => {
+	for (const push of openedPushes.splice(0)) push.stop();
+});
+
 function fixture(opts: {
 	send?: (
 		subscription: { endpoint: string },
@@ -26,6 +36,9 @@ function fixture(opts: {
 		options: { topic?: string | undefined },
 	) => Promise<SendResult>;
 	generateKeys?: () => { publicKey: string; privateKey: string };
+	android?: FcmSender;
+	setTimer?: (callback: () => void, delayMs: number) => Timer;
+	retryDelayMs?: number;
 }) {
 	const { store } = openTestStore("goblin-push-");
 	const authValues = new Map<string, string>();
@@ -58,8 +71,60 @@ function fixture(opts: {
 					send: (subscription, payload, options) => opts.send!(subscription, payload, options),
 				}
 			: {}),
+		...(opts.android === undefined ? {} : { android: opts.android }),
+		...(opts.setTimer === undefined ? {} : { setTimer: opts.setTimer }),
+		...(opts.retryDelayMs === undefined ? {} : { retryDelayMs: opts.retryDelayMs }),
 	});
+	openedPushes.push(push);
 	return { store, push, authValues, generateCalls };
+}
+
+function manualTimers() {
+	const pending: { callback: () => void; delayMs: number; cancelled: boolean }[] = [];
+	const all: { callback: () => void; delayMs: number; cancelled: boolean }[] = [];
+	const setTimer = (callback: () => void, delayMs: number): Timer => {
+		const entry = { callback, delayMs, cancelled: false };
+		pending.push(entry);
+		all.push(entry);
+		return {
+			cancel() {
+				entry.cancelled = true;
+				const index = pending.indexOf(entry);
+				if (index !== -1) pending.splice(index, 1);
+			},
+		};
+	};
+	return {
+		setTimer,
+		pending,
+		all,
+		fireNext() {
+			const entry = pending.shift();
+			entry?.callback();
+			return entry;
+		},
+	};
+}
+
+async function flush(): Promise<void> {
+	for (let i = 0; i < 50; i++) await Promise.resolve();
+}
+
+async function captureLogs(run: () => Promise<void>): Promise<Record<string, unknown>[]> {
+	const stream = new PassThrough();
+	let output = "";
+	stream.on("data", (chunk: Buffer) => (output += chunk.toString()));
+	setLogStream(stream as unknown as NodeJS.WriteStream);
+	try {
+		await run();
+	} finally {
+		setLogStream(null);
+		stream.end();
+	}
+	return output
+		.split("\n")
+		.filter((line) => line !== "")
+		.map((line) => JSON.parse(line) as Record<string, unknown>);
 }
 
 function seedReply(store: ReturnType<typeof fixture>["store"], id = "push-room") {
@@ -241,6 +306,7 @@ describe("app push owner", () => {
 		const done: TurnDone = { kind: "error", message: "provider down" };
 		await retained.notifyDone(conv, done);
 		expect((await retained.status()).subscriptions).toHaveLength(1);
+		retained.stop();
 	});
 
 	test("a delivered push that could not be recorded does not ring again", async () => {
@@ -416,6 +482,266 @@ describe("app push owner", () => {
 		await push.notifyDone(conv, { kind: "completed" });
 
 		expect(calls).toEqual([]);
+	});
+});
+
+describe("app push second try", () => {
+	const second = { ...SUBSCRIPTION, endpoint: "https://push.example.test/registrations/endpoint-2" };
+
+	test("a failed web push is tried once more about a minute later, then stops", async () => {
+		const timers = manualTimers();
+		const calls: { endpoint: string; body: Record<string, unknown> }[] = [];
+		let fail = true;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: (subscription, payload) => {
+				calls.push({
+					endpoint: subscription.endpoint,
+					body: JSON.parse(payload) as Record<string, unknown>,
+				});
+				return fail
+					? Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }))
+					: Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store, "second-try-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(calls).toHaveLength(1);
+		expect(timers.pending).toHaveLength(1);
+		expect(timers.pending[0]!.delayMs).toBe(60_000);
+		fail = false;
+		timers.fireNext();
+		await flush();
+		expect(calls).toHaveLength(2);
+		expect(calls[1]!.endpoint).toBe(calls[0]!.endpoint);
+		expect(calls[1]!.body).toEqual(calls[0]!.body);
+		expect(timers.all).toHaveLength(1);
+		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("with two devices, only the one that failed is tried again", async () => {
+		const timers = manualTimers();
+		const counts = new Map<string, number>();
+		let fail = true;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: (subscription) => {
+				const endpoint = subscription.endpoint;
+				counts.set(endpoint, (counts.get(endpoint) ?? 0) + 1);
+				if (endpoint === SUBSCRIPTION.endpoint && fail) {
+					return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+				}
+				return Promise.resolve(OK);
+			},
+		});
+		const conv = seedReply(store, "two-device-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.register(second, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(counts.get(SUBSCRIPTION.endpoint)).toBe(1);
+		expect(counts.get(second.endpoint)).toBe(1);
+		fail = false;
+		timers.fireNext();
+		await flush();
+		expect(counts.get(SUBSCRIPTION.endpoint)).toBe(2);
+		expect(counts.get(second.endpoint)).toBe(1);
+		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("an Android retry rings again with the same message", async () => {
+		const timers = manualTimers();
+		const installationId = "ba504e15-bf81-4eb5-8a43-6ac4671cb1e2";
+		const sent: { installationId: string; token: string | null; tag: string }[] = [];
+		let result: "retry" | "sent" = "retry";
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			android: {
+				configured: () => true,
+				send: (currentToken, message) => {
+					sent.push({
+						installationId: message.installationId,
+						token: currentToken(),
+						tag: message.tag,
+					});
+					return Promise.resolve(result);
+				},
+			},
+		});
+		const conv = seedReply(store, "android-second-try");
+		push.registerAndroid({ installationId, token: "secret-token-1" });
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(sent).toHaveLength(1);
+		expect(timers.pending).toHaveLength(1);
+		expect(timers.pending[0]!.delayMs).toBe(60_000);
+		result = "sent";
+		timers.fireNext();
+		await flush();
+		expect(sent).toHaveLength(2);
+		expect(sent[1]).toEqual(sent[0]);
+		expect(sent[1]!.token).toBe("secret-token-1");
+		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("a 410 is pruned and plans no second try", async () => {
+		const timers = manualTimers();
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => Promise.reject(Object.assign(new Error("gone"), { statusCode: 410 })),
+		});
+		const conv = seedReply(store, "gone-second-try");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(timers.all).toHaveLength(0);
+		expect(await push.status()).toMatchObject({ subscriptions: [] });
+	});
+
+	test("a second failure is given up, with no third try", async () => {
+		const timers = manualTimers();
+		let calls = 0;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => {
+				calls++;
+				return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+			},
+		});
+		const conv = seedReply(store, "twice-failed-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(calls).toBe(1);
+		expect(timers.pending).toHaveLength(1);
+		timers.fireNext();
+		await flush();
+		expect(calls).toBe(2);
+		expect(timers.all).toHaveLength(1);
+		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("the first failure logs a planned second try and the second logs it is given up", async () => {
+		const timers = manualTimers();
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 })),
+		});
+		const conv = seedReply(store, "logged-second-try");
+		await push.register(SUBSCRIPTION, null);
+		const lines = await captureLogs(async () => {
+			await push.notifyDone(conv, { kind: "completed" });
+			timers.fireNext();
+			await flush();
+		});
+		const messages = lines.map((line) => String(line.msg));
+		const planned = messages.indexOf("app push send failed — subscription retained; second try planned");
+		const givingUp = messages.indexOf("app push send failed — second try failed; giving up");
+		expect(planned).toBeGreaterThanOrEqual(0);
+		expect(givingUp).toBeGreaterThan(planned);
+		const text = JSON.stringify(lines);
+		expect(text).not.toContain(SUBSCRIPTION.endpoint);
+		expect(text).not.toContain(SUBSCRIPTION.keys.p256dh);
+		expect(text).not.toContain(SUBSCRIPTION.keys.auth);
+	});
+
+	test("shutdown cancels a planned second try", async () => {
+		const timers = manualTimers();
+		let calls = 0;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => {
+				calls++;
+				return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+			},
+		});
+		const conv = seedReply(store, "shutdown-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(timers.pending).toHaveLength(1);
+		const planned = timers.all[0]!;
+		push.stop();
+		expect(planned.cancelled).toBe(true);
+		expect(timers.pending).toHaveLength(0);
+		planned.callback();
+		await flush();
+		expect(calls).toBe(1);
+	});
+
+	test("a device unsubscribed after the failure is not rung again", async () => {
+		const timers = manualTimers();
+		let calls = 0;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => {
+				calls++;
+				return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+			},
+		});
+		const conv = seedReply(store, "unsubscribed-room");
+		await push.register(SUBSCRIPTION, null);
+		await push.notifyDone(conv, { kind: "completed" });
+		expect(calls).toBe(1);
+		expect(push.unregister(SUBSCRIPTION.endpoint)).toBe(true);
+		timers.fireNext();
+		await flush();
+		expect(calls).toBe(1);
+		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("a second call with the same tag does not plan another second try", async () => {
+		const timers = manualTimers();
+		let calls = 0;
+		const { store, push } = fixture({
+			setTimer: timers.setTimer,
+			send: () => {
+				calls++;
+				return Promise.reject(Object.assign(new Error("temporary"), { statusCode: 503 }));
+			},
+		});
+		const conv = seedReply(store, "same-tag-room");
+		await push.register(SUBSCRIPTION, null);
+		const done: TurnDone = { kind: "completed" };
+		await push.notifyDone(conv, done);
+		await push.notifyDone(conv, done);
+		expect(calls).toBe(2);
+		expect(timers.all).toHaveLength(1);
+		expect(timers.pending).toHaveLength(1);
+		timers.fireNext();
+		await flush();
+		expect(calls).toBe(3);
+		expect(timers.all).toHaveLength(1);
+		expect(timers.pending).toHaveLength(0);
+	});
+
+	test("VAPID unavailable is tried again once, then given up", async () => {
+		const timers = manualTimers();
+		let sends = 0;
+		const { store, push: working } = fixture({ send: () => Promise.resolve(OK) });
+		const conv = seedReply(store, "vapid-room");
+		await working.register(SUBSCRIPTION, null);
+		const push = openAppPush(store.db, {
+			auth: {
+				has: (name) => name === APP_PUSH_VAPID,
+				resolve: () => Promise.reject(new Error("vault down")),
+			},
+			store,
+			subject: () => "mailto:goblin@example.test",
+			send: () => {
+				sends++;
+				return Promise.resolve(OK);
+			},
+			setTimer: timers.setTimer,
+		});
+		try {
+			await push.notifyDone(conv, { kind: "completed" });
+			expect(sends).toBe(0);
+			expect(timers.pending).toHaveLength(1);
+			timers.fireNext();
+			await flush();
+			expect(sends).toBe(0);
+			expect(timers.all).toHaveLength(1);
+			expect(timers.pending).toHaveLength(0);
+		} finally {
+			push.stop();
+		}
 	});
 });
 

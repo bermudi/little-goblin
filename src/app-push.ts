@@ -13,11 +13,14 @@ import { appIdOf } from "./conversation-address.ts";
 import type { FcmMessage, FcmSender } from "./fcm.ts";
 import type { AppAndroidPushRegistration, AppAndroidPushStatus } from "./http/app-wire.ts";
 import { log } from "./log.ts";
+import { after } from "./timing.ts";
+import type { Timer } from "./timing.ts";
 import { EMPTY_ANSWER_TEXT, isEmptyAnswerNotice } from "./turn/empty-answer.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 
 export const APP_PUSH_VAPID = "app-push-vapid";
 const DELIVERIES_KEPT = 1000;
+const RETRY_DELAY_MS = 60_000;
 
 const vapidSchema = z.object({
 	publicKey: z.string().min(1),
@@ -88,6 +91,8 @@ interface AppPushDeps {
 	) => Promise<SendResult>;
 	generateKeys?: () => VapidKeys;
 	android?: FcmSender;
+	retryDelayMs?: number;
+	setTimer?: (callback: () => void, delayMs: number) => Timer;
 }
 
 export interface AppPush {
@@ -101,6 +106,7 @@ export interface AppPush {
 	androidStatus(installationId: string | null): AppAndroidPushStatus;
 	registerAndroid(registration: AppAndroidPushRegistration): void;
 	unregisterAndroid(installationId: string): boolean;
+	stop(): void;
 	notifyDone(
 		conv: Conversation,
 		done: TurnDone,
@@ -205,9 +211,16 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 	});
 
 	const send = deps.send ?? sendNotification;
+	const retryDelayMs = deps.retryDelayMs ?? RETRY_DELAY_MS;
+	const setTimer =
+		deps.setTimer ??
+		((callback: () => void, delayMs: number) =>
+			after(delayMs, "app push second try", callback, { unref: true }));
 	const doneKeys = new WeakMap<TurnDone, string | null>();
 	const inFlight = new Map<string, Promise<void>>();
+	const retryTimers = new Map<string, Timer>();
 	const unrecorded = new Set<string>();
+	let stopped = false;
 
 	function recordDelivery(key: string, device: string, record: () => void): void {
 		try {
@@ -302,32 +315,82 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		);
 	}
 
+	function cancelPlannedRetry(tag: string): void {
+		const timer = retryTimers.get(tag);
+		if (timer === undefined) return;
+		retryTimers.delete(tag);
+		timer.cancel();
+	}
+
+	function planRetry(
+		message: Omit<FcmMessage, "installationId">,
+		opts: { ttl: number; fields: Record<string, string> },
+	): void {
+		const tag = message.tag;
+		if (stopped || retryTimers.has(tag)) return;
+		const timer = setTimer(() => {
+			const start = async (): Promise<void> => {
+				const prior = inFlight.get(tag);
+				if (prior !== undefined) await prior.catch(() => undefined);
+				if (stopped) return;
+				const task = runAttempt(message, opts, "second").then(() => undefined);
+				inFlight.set(tag, task);
+				try {
+					await task;
+				} finally {
+					if (inFlight.get(tag) === task) inFlight.delete(tag);
+					if (retryTimers.get(tag) === timer) retryTimers.delete(tag);
+				}
+			};
+			void start().catch((err: unknown) => {
+				log.error("app push second try failed", err, opts.fields);
+			});
+		}, retryDelayMs);
+		retryTimers.set(tag, timer);
+	}
+
+	async function runAttempt(
+		message: Omit<FcmMessage, "installationId">,
+		opts: { ttl: number; fields: Record<string, string> },
+		phase: "first" | "second",
+	): Promise<boolean> {
+		const [web, android] = await Promise.all([
+			ringWeb(message, opts, phase),
+			ringAndroid(message, opts, phase),
+		]);
+		return web || android;
+	}
+
 	async function ring(
 		message: Parameters<typeof ringWeb>[0],
 		opts: { ttl: number; fields: Record<string, string> },
 	): Promise<void> {
-		const prior = inFlight.get(message.tag);
+		const tag = message.tag;
+		const prior = inFlight.get(tag);
 		if (prior !== undefined) return prior;
-		const task = Promise.all([ringWeb(message, opts), ringAndroid(message, opts)]).then(
-			() => undefined,
-		);
-		inFlight.set(message.tag, task);
+		const task = runAttempt(message, opts, "first").then((recoverable) => {
+			if (recoverable) planRetry(message, opts);
+			else cancelPlannedRetry(tag);
+		});
+		inFlight.set(tag, task);
 		try {
 			await task;
 		} finally {
-			inFlight.delete(message.tag);
+			if (inFlight.get(tag) === task) inFlight.delete(tag);
 		}
 	}
 
 	async function ringAndroid(
 		message: Omit<FcmMessage, "installationId">,
 		opts: { ttl: number; fields: Record<string, string> },
-	): Promise<void> {
+		phase: "first" | "second",
+	): Promise<boolean> {
 		const android = deps.android;
-		if (!android?.configured()) return;
+		if (!android?.configured()) return false;
 		const waiting = qAndroidPending
 			.all(message.tag)
 			.filter((device) => !unrecorded.has(`${message.tag}\n${device.installationId}`));
+		let recoverable = false;
 		for (const { installationId, token } of waiting) {
 			const fields = { ...opts.fields, tokenHash: endpointHash(token).slice(0, 12) };
 			const result = await android.send(
@@ -346,34 +409,49 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 					log.info("app Android push pruned — token gone", fields);
 				}
 			} else if (result === "retry") {
-				log.warn("app Android push send failed — token retained for retry", fields);
+				recoverable = true;
+				log.warn(
+					phase === "first"
+						? "app Android push send failed — token retained; second try planned"
+						: "app Android push send failed — second try failed; giving up",
+					fields,
+				);
 			}
 		}
+		return recoverable;
 	}
 
 	async function ringWeb(
 		message: Omit<FcmMessage, "installationId">,
 		opts: { ttl: number; fields: Record<string, string> },
-	): Promise<void> {
+		phase: "first" | "second",
+	): Promise<boolean> {
 		const key = message.tag;
 		const subscriptions = qList.all();
 		if (subscriptions.length === 0) {
 			log.info("app push skipped — no Web Push subscription", { key, ...opts.fields });
-			return;
+			return false;
 		}
 		const pending = subscriptions.filter(
 			(row) => qDelivered.get(key, row.endpoint_hash)?.n === 0 && !unrecorded.has(`${key}\n${row.endpoint_hash}`),
 		);
-		if (pending.length === 0) return;
+		if (pending.length === 0) return false;
 
 		let pair: VapidKeys;
 		try {
 			pair = await vapid();
 		} catch (err) {
-			log.error("app push send skipped — VAPID unavailable", err, opts.fields);
-			return;
+			log.error(
+				phase === "first"
+					? "app push send skipped — VAPID unavailable; second try planned"
+					: "app push send skipped — VAPID unavailable; giving up",
+				err,
+				opts.fields,
+			);
+			return true;
 		}
 		const payload = JSON.stringify(message);
+		let recoverable = false;
 		for (const { endpoint_hash: hash } of pending) {
 			const row = qSubscription.get(hash);
 			if (row === null) continue;
@@ -405,13 +483,20 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 					});
 					continue;
 				}
-				log.warn("app push send failed — subscription retained for retry", {
-					...opts.fields,
-					endpointHash: row.endpoint_hash,
-					status: status ?? null,
-				});
+				recoverable = true;
+				log.warn(
+					phase === "first"
+						? "app push send failed — subscription retained; second try planned"
+						: "app push send failed — second try failed; giving up",
+					{
+						...opts.fields,
+						endpointHash: row.endpoint_hash,
+						status: status ?? null,
+					},
+				);
 			}
 		}
+		return recoverable;
 	}
 
 	return {
@@ -464,6 +549,11 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 			const removed = qAndroidUnregistered.run(installationId).changes > 0;
 			if (removed) log.info("app Android push unregistered");
 			return removed;
+		},
+		stop() {
+			stopped = true;
+			for (const timer of retryTimers.values()) timer.cancel();
+			retryTimers.clear();
 		},
 		notifyDone,
 		notifyNotice,

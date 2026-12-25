@@ -35,7 +35,9 @@ Use one conversation `$CONV` and the chat recipe in [voice.md](voice.md#driving-
 
 The decision cards act through `POST /api/app/approvals/{program,bot,mail}/<id>`
 (`{"action":"approve"}` or `"reject"` for programs; bots use `approve` or
-`decline`). Mail drafts use the form flow in [mail.md](mail.md).
+`decline`). Mail drafts use the form flow in [mail.md](mail.md). A decided
+card reads its result with `GET /api/app/approvals/{program,bot,mail}/<id>`
+and shows the item's name and state; the mail result shows the subject only.
 
 ## Driving it with curl
 

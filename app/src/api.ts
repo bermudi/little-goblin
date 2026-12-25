@@ -16,6 +16,7 @@ import type {
 	AppActionRequest,
 	AppApprovalDecisionResponse,
 	AppActionDecisionResponse,
+	AppMailApprovalDetail,
 	AppMailDecisionInput,
 	AppMailDecisionResponse,
 	AppApprovalsResponse,
@@ -25,6 +26,7 @@ import type {
 	AppPostsResponse,
 	AppBot,
 	AppBotPatch,
+	AppBotProposal,
 	AppBotMemory,
 	AppBotMoveBack,
 	AppBotName,
@@ -59,6 +61,7 @@ import type {
 	ChatNotePinCandidates,
 	ChatNotePinsView,
 	AppProgramMutationResponse,
+	AppProgramProposal,
 	AppReminderCancelResponse,
 	AppReplyRating,
 	AppReplyRatingResponse,
@@ -554,6 +557,18 @@ export async function decideActionApproval(
 
 export function getActionApproval(token: string | null, id: number): Promise<AppActionRequest> {
 	return request(token, `/api/app/approvals/action/${id}`);
+}
+
+export function getProgramApproval(token: string | null, id: number): Promise<AppProgramProposal> {
+	return request(token, `/api/app/approvals/program/${id}`);
+}
+
+export function getMailApproval(token: string | null, id: number): Promise<AppMailApprovalDetail> {
+	return request(token, `/api/app/approvals/mail/${id}`);
+}
+
+export function getBotApproval(token: string | null, id: number): Promise<AppBotProposal> {
+	return request(token, `/api/app/approvals/bot/${id}`);
 }
 
 export function decideMailApproval(

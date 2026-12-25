@@ -673,6 +673,81 @@ describe("app approval routes", () => {
 		}
 	});
 
+	test("decided program, mail and bot items can be read by id with the same id checks as actions", async () => {
+		const h = harness();
+		try {
+			const proposal = h.programs.proposals.proposeCreate(draft(), { target: "app/chat-01" }, NOW);
+			const approved = await h.call(`/api/app/approvals/program/${proposal.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "approve" }),
+			});
+			expect(approved.status).toBe(200);
+			const program = await h.call(`/api/app/approvals/program/${proposal.id}`, { method: "GET" });
+			expect(program.status).toBe(200);
+			expect(program.headers.get("cache-control")).toBe("no-store");
+			expect(await program.json()).toMatchObject({
+				id: proposal.id,
+				state: "approved",
+				candidate: { name: "reports" },
+			});
+
+			const rejected = h.programs.proposals.proposeCreate(draft({ name: "rejected one" }), { target: "app/chat-01" }, NOW);
+			await h.call(`/api/app/approvals/program/${rejected.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "reject" }),
+			});
+			expect(await (await h.call(`/api/app/approvals/program/${rejected.id}`)).json()).toMatchObject({
+				state: "rejected",
+				candidate: { name: "rejected one" },
+			});
+
+			const row = h.outbox.queue(
+				{ to: ["a@x.com"], subject: "Quarterly report", body: "secret body", address: { target: "app/chat-01" } },
+				NOW,
+			);
+			await h.call(`/api/app/approvals/mail/${row.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "cancel" }),
+			});
+			const mailRes = await h.call(`/api/app/approvals/mail/${row.id}`, { method: "GET" });
+			expect(mailRes.status).toBe(200);
+			const mail = (await mailRes.json()) as Record<string, unknown>;
+			expect(mail).toMatchObject({ id: row.id, subject: "Quarterly report", status: "cancelled" });
+			expect(mail).not.toHaveProperty("body");
+
+			const chat = h.store.resolve(appAddress("bot-result-source"), paths.workspace());
+			const botProposal = h.botProposals.propose({
+				conversationId: chat.id,
+				name: "Gardener",
+				instructions: "Water things.",
+				model: null,
+				thinking: null,
+			});
+			if (botProposal === null) throw new Error("expected a proposal");
+			await h.call(`/api/app/approvals/bot/${botProposal.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "decline" }),
+			});
+			expect(await (await h.call(`/api/app/approvals/bot/${botProposal.id}`)).json()).toMatchObject({
+				id: botProposal.id,
+				name: "Gardener",
+				state: "declined",
+			});
+
+			for (const kind of ["program", "mail", "bot"] as const) {
+				expect((await h.call(`/api/app/approvals/${kind}/not-an-id`)).status).toBe(400);
+				expect((await h.call(`/api/app/approvals/${kind}/999999`)).status).toBe(404);
+				expect((await h.call(`/api/app/approvals/${kind}/1`, { method: "PUT" })).status).toBe(405);
+			}
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("corrupt pending proposals fail the approval and attention requests rather than disappear", async () => {
 		const h = harness();
 		try {

@@ -615,6 +615,8 @@ export interface AppMailDraft {
 	sentId: string | null;
 }
 
+export type AppMailApprovalDetail = Omit<AppMailDraft, "body">;
+
 export interface AppApprovalsResponse {
 	programs: AppProgramProposal[];
 	mail: AppMailDraft[];

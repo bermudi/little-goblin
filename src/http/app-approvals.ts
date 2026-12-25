@@ -9,7 +9,10 @@ import { log } from "../log.ts";
 import { programChanges } from "./app-program-diff.ts";
 import { NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
-import type { AppActionDecisionResponse, AppApprovalDecisionResponse, AppApprovalsResponse, AppMailDecisionResponse } from "./app-wire.ts";
+import type { AppActionDecisionResponse, AppApprovalDecisionResponse, AppApprovalsResponse, AppMailApprovalDetail, AppMailDecisionResponse, AppProgramProposal } from "./app-wire.ts";
+import type { OutboxEntry } from "../mail-outbox.ts";
+import type { ProgramProposal } from "../program-proposals.ts";
+import type { ProgramApproval } from "../program-approval.ts";
 import { versionedJson } from "./live-version.ts";
 import { noticeMessage } from "../app-approvals.ts";
 import { parsePublicLookupArgs } from "../public-brief.ts";
@@ -39,46 +42,73 @@ function approvalUnavailable(): Response {
 	);
 }
 
+const approvalIdSchema = z
+	.string()
+	.regex(/^\d+$/)
+	.transform(Number)
+	.pipe(z.number().int().positive().max(Number.MAX_SAFE_INTEGER));
+
+function approvalId(text: string): number | null {
+	const parsed = approvalIdSchema.safeParse(text);
+	return parsed.success ? parsed.data : null;
+}
+
+function badId(): Response {
+	return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
+}
+
+function programView(
+	owner: Pick<ProgramApproval, "base" | "candidate">,
+	proposal: ProgramProposal,
+): AppProgramProposal {
+	const candidate = owner.candidate(proposal);
+	const base = owner.base(proposal);
+	return {
+		id: proposal.id,
+		kind: proposal.kind,
+		targetId: proposal.targetId,
+		target: proposal.target,
+		state: proposal.state,
+		createdAt: proposal.createdAt,
+		decidedAt: proposal.decidedAt,
+		decidedBy: proposal.decidedBy,
+		activatedId: proposal.activatedId,
+		candidate,
+		changes: candidate !== null && base !== null ? programChanges(base, candidate) : null,
+	};
+}
+
+function mailView(row: OutboxEntry) {
+	return {
+		id: row.id,
+		...(row.sender === null ? {} : { from: row.sender.address, draftVersion: mailDraftVersion(row) }),
+		...(row.status === "sending" ? { sendCheck: sendCheck(row, "unresolved") } : {}),
+		to: row.to,
+		cc: row.cc,
+		subject: row.subject,
+		replyToId: row.replyToId,
+		target: row.target,
+		status: row.status,
+		createdAt: row.createdAt,
+		expiresAt: row.expiresAt,
+		decidedAt: row.decidedAt,
+		decidedBy: row.decidedBy,
+		sentId: row.sentId,
+	};
+}
+
+function mailDetail(row: OutboxEntry): AppMailApprovalDetail {
+	return mailView(row);
+}
+
 export function approvalsBody(
 	deps: Pick<AppChannelDeps, "approvals" | "store">,
 ): AppApprovalsResponse | null {
 	if (deps.approvals === undefined) return null;
 	const owner = deps.approvals.program;
 	return {
-		programs: owner.pending().map((proposal) => {
-			const candidate = owner.candidate(proposal);
-			const base = owner.base(proposal);
-			return {
-				id: proposal.id,
-				kind: proposal.kind,
-				targetId: proposal.targetId,
-				target: proposal.target,
-				state: proposal.state,
-				createdAt: proposal.createdAt,
-				decidedAt: proposal.decidedAt,
-				decidedBy: proposal.decidedBy,
-				activatedId: proposal.activatedId,
-				candidate,
-				changes: candidate !== null && base !== null ? programChanges(base, candidate) : null,
-			};
-		}),
-		mail: deps.approvals.mail.pending().map((row) => ({
-			id: row.id,
-			...(row.sender === null ? {} : { from: row.sender.address, draftVersion: mailDraftVersion(row) }),
-			...(row.status === "sending" ? { sendCheck: sendCheck(row, "unresolved") } : {}),
-			to: row.to,
-			cc: row.cc,
-			subject: row.subject,
-			body: row.body,
-			replyToId: row.replyToId,
-			target: row.target,
-			status: row.status,
-			createdAt: row.createdAt,
-			expiresAt: row.expiresAt,
-			decidedAt: row.decidedAt,
-			decidedBy: row.decidedBy,
-			sentId: row.sentId,
-		})),
+		programs: owner.pending().map((proposal) => programView(owner, proposal)),
+		mail: deps.approvals.mail.pending().map((row) => ({ ...mailView(row), body: row.body })),
 		bots: deps.approvals.bot?.pending() ?? [],
 		actions: deps.approvals.action?.pending().map((request) => ({
 			id: request.id,
@@ -148,16 +178,25 @@ export async function handleApprovalsRoute(
 		return Response.json({ ok: true, closed: outcome === "closed" }, { headers: NO_STORE });
 	}
 
-	const programApprovalMatch = path.match(/^\/api\/app\/approvals\/program\/(\d+)$/);
+	const programApprovalMatch = path.match(/^\/api\/app\/approvals\/program\/([^/]+)$/);
 	if (programApprovalMatch) {
-		if (req.method !== "POST") {
+		if (req.method !== "POST" && req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
 		if (deps.approvals === undefined) return approvalUnavailable();
+		const id = approvalId(programApprovalMatch[1] ?? "");
+		if (id === null) return badId();
+		if (req.method === "GET") {
+			const proposal = deps.approvals.program.get(id);
+			if (proposal === null) {
+				return Response.json({ error: "program proposal not found" }, { status: 404, headers: NO_STORE });
+			}
+			return Response.json(programView(deps.approvals.program, proposal), { headers: NO_STORE });
+		}
 		const body = await parsedJson(req, programDecisionBody);
 		if (body instanceof Response) return body;
 		const outcome = await deps.approvals.program.decide(
-			Number(programApprovalMatch[1]),
+			id,
 			body.action,
 			APP_ACTOR,
 		);
@@ -187,16 +226,25 @@ export async function handleApprovalsRoute(
 		});
 	}
 
-	const mailApprovalMatch = path.match(/^\/api\/app\/approvals\/mail\/(\d+)$/);
+	const mailApprovalMatch = path.match(/^\/api\/app\/approvals\/mail\/([^/]+)$/);
 	if (mailApprovalMatch) {
-		if (req.method !== "POST") {
+		if (req.method !== "POST" && req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
 		if (deps.approvals === undefined) return approvalUnavailable();
+		const id = approvalId(mailApprovalMatch[1] ?? "");
+		if (id === null) return badId();
+		if (req.method === "GET") {
+			const row = deps.approvals.mail.get(id);
+			if (row === null) {
+				return Response.json({ error: "mail draft not found" }, { status: 404, headers: NO_STORE });
+			}
+			return Response.json(mailDetail(row), { headers: NO_STORE });
+		}
 		const body = await parsedJson(req, mailDecisionBody);
 		if (body instanceof Response) return body;
 		const outcome = await deps.approvals.mail.decide(
-			Number(mailApprovalMatch[1]),
+			id,
 			body.action === "answer" ? { formId: body.formId, choice: body.choice } : body.action,
 			APP_ACTOR,
 			body.action === "send" && body.draftVersion !== undefined ? { draftVersion: body.draftVersion } : undefined,
@@ -208,18 +256,34 @@ export async function handleApprovalsRoute(
 		return Response.json(response, { headers: NO_STORE });
 	}
 
-	const botApprovalMatch = path.match(/^\/api\/app\/approvals\/bot\/(\d+)$/);
+	const botApprovalMatch = path.match(/^\/api\/app\/approvals\/bot\/([^/]+)$/);
 	if (botApprovalMatch !== null) {
-		if (req.method !== "POST") {
+		if (req.method !== "POST" && req.method !== "GET") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		if (deps.approvals?.bot === undefined) return approvalUnavailable();
+		const botApprovals = deps.approvals?.bot;
+		if (botApprovals === undefined) return approvalUnavailable();
+		const id = approvalId(botApprovalMatch[1] ?? "");
+		if (id === null) return badId();
+		if (req.method === "GET") {
+			const proposal = botApprovals.get(id);
+			if (proposal === null) {
+				return Response.json({ error: "bot proposal not found" }, { status: 404, headers: NO_STORE });
+			}
+			return Response.json(proposal, { headers: NO_STORE });
+		}
 		const body = await parsedJson(req, botDecisionBody);
 		if (body instanceof Response) return body;
-		const id = Number(botApprovalMatch[1]);
-		const outcome = body.action === "approve"
-			? deps.approvals.bot.approve(id)
-			: deps.approvals.bot.decline(id);
+		let outcome: ReturnType<typeof botApprovals.approve> | ReturnType<typeof botApprovals.decline>;
+		try {
+			outcome = body.action === "approve"
+				? botApprovals.approve(id)
+				: botApprovals.decline(id);
+		} catch (err) {
+			if (!(err instanceof BotNameTakenError)) throw err;
+			log.info("app bot proposal decision refused", { proposal: id, action: body.action, reason: "name-taken" });
+			return Response.json({ error: BOT_NAME_TAKEN }, { status: 409, headers: NO_STORE });
+		}
 		log.info("app bot proposal decision", { proposal: id, action: body.action, outcome: outcome.kind });
 		const response: AppApprovalDecisionResponse =
 			outcome.kind === "approved"
@@ -238,11 +302,8 @@ export async function handleApprovalsRoute(
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
 		if (deps.approvals?.action === undefined) return approvalUnavailable();
-		const idText = actionApprovalMatch[1] ?? "";
-		if (!/^\d+$/.test(idText) || !Number.isSafeInteger(Number(idText)) || Number(idText) < 1) {
-			return Response.json({ error: "bad id" }, { status: 400, headers: NO_STORE });
-		}
-		const id = Number(idText);
+		const id = approvalId(actionApprovalMatch[1] ?? "");
+		if (id === null) return badId();
 		if (req.method === "GET") {
 			const request = deps.approvals.action.get(id);
 			if (request === null || deps.store.get(request.conversationId) === null) {

@@ -936,6 +936,17 @@ buttons (non-chat page layout rule), drawn by the same `DiffView` and
 schedule reads in plain words with the cron beside it ("Daily 07:00 →
 Weekdays 06:30"); shapes `src/cron-words.ts` does not cover show the raw cron.
 
+**A decided approval keeps its name and result (operator, 2026-12-25, #1252).**
+A program, mail or bot card that left the pending list asks for its decided
+item by the same authenticated door and id checks as the action route:
+`GET /api/app/approvals/{program,mail,bot}/<id>`. The settled card shows the
+program or bot name (or the mail subject, never the body) and its stored
+state in plain words — Approved, Declined or Rejected, Sent, Cancelled,
+Expired, Uncertain, or Changed for a superseded proposal. A row a chat
+delete rejected says Rejected, never Approved; a missing row keeps
+`Approval #N is no longer available.` A failed read keeps the same error and
+Try again as an action.
+
 **Telegram rings.** Every completed background turn that is not an agent
 child pings the *current* DM — `<title>: <head of the reply>` plus a
 link, appended as an assistant event (answerable in chat) and counted

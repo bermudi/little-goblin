@@ -6,6 +6,7 @@ import { parsePublicLookupArgs } from "../../src/public-brief.ts";
 import type {
 	AppApprovalDecisionResponse,
 	AppApprovalsResponse,
+	AppMailApprovalDetail,
 	AppMailDraft,
 	AppMailDecisionInput,
 	AppMailDecisionResponse,
@@ -14,7 +15,7 @@ import type {
 	AppBotProposal,
 	AppActionRequest,
 } from "../../src/http/app-wire.ts";
-import { ApiError, decideActionApproval, getActionApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
+import { ApiError, decideActionApproval, getActionApproval, getBotApproval, getMailApproval, getProgramApproval, decideBotApproval, decideMailApproval, decideProgramApproval } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
 import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
@@ -52,7 +53,6 @@ export function ApprovalCard({
 	const approvals = useApprovals();
 	if (approvals.loading) return <div className="approval-card empty">Loading approval…</div>;
 	if (approvals.data === null) return <div className="approval-card error">{approvals.err}</div>;
-	const settled = <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
 	if (kind === "action") {
 		const item = approvals.data?.actions.find((a) => a.id === id);
 		if (item === undefined) return <SettledActionApprovalCard token={token} id={id} />;
@@ -60,17 +60,143 @@ export function ApprovalCard({
 	}
 	if (kind === "bot") {
 		const item = approvals.data?.bots.find((p) => p.id === id);
-		if (item === undefined) return settled;
+		if (item === undefined) return <SettledApprovalCard token={token} kind="bot" id={id} />;
 		return <BotApprovalCard token={token} proposal={item} onDone={approvals.refresh} />;
 	}
 	if (kind === "program") {
 		const item = approvals.data?.programs.find((p) => p.id === id);
-		if (item === undefined) return settled;
+		if (item === undefined) return <SettledApprovalCard token={token} kind="program" id={id} />;
 		return <ProgramApprovalCard token={token} proposal={item} onDone={approvals.refresh} />;
 	}
 	const item = approvals.data?.mail.find((m) => m.id === id);
-	if (item === undefined) return settled;
+	if (item === undefined) return <SettledApprovalCard token={token} kind="mail" id={id} />;
 	return <MailApprovalCard token={token} draft={item} onDone={approvals.refresh} />;
+}
+
+type DecidedApproval =
+	| { kind: "program"; proposal: AppProgramProposal }
+	| { kind: "mail"; draft: AppMailApprovalDetail }
+	| { kind: "bot"; proposal: AppBotProposal };
+
+function programStateWords(state: AppProgramProposal["state"]): string {
+	switch (state) {
+		case "approved":
+			return "Approved";
+		case "rejected":
+			return "Rejected";
+		case "superseded":
+			return "Changed — replaced by a newer proposal";
+		case "pending":
+			return "Pending";
+	}
+}
+
+function botStateWords(state: AppBotProposal["state"]): string {
+	switch (state) {
+		case "approved":
+			return "Approved";
+		case "declined":
+			return "Declined";
+		case "pending":
+			return "Pending";
+	}
+}
+
+function mailStateWords(status: AppMailApprovalDetail["status"]): string {
+	switch (status) {
+		case "sent":
+			return "Sent";
+		case "cancelled":
+			return "Cancelled";
+		case "expired":
+			return "Expired";
+		case "sending":
+			return "Uncertain — send outcome unresolved";
+		case "pending":
+			return "Pending";
+	}
+}
+
+function SettledApprovalCard({
+	token,
+	kind,
+	id,
+}: {
+	token: string | null;
+	kind: "program" | "mail" | "bot";
+	id: number;
+}) {
+	const [item, setItem] = useState<DecidedApproval | null | undefined>(undefined);
+	const [failure, setFailure] = useState<string | null>(null);
+	const [attempt, setAttempt] = useState(0);
+	useEffect(() => {
+		let live = true;
+		setFailure(null);
+		setItem(undefined);
+		const load: Promise<DecidedApproval> =
+			kind === "program"
+				? getProgramApproval(token, id).then((proposal) => ({ kind: "program" as const, proposal }))
+				: kind === "mail"
+					? getMailApproval(token, id).then((draft) => ({ kind: "mail" as const, draft }))
+					: getBotApproval(token, id).then((proposal) => ({ kind: "bot" as const, proposal }));
+		load
+			.then((value) => { if (live) setItem(value); })
+			.catch((err: unknown) => {
+				if (!live) return;
+				if (err instanceof ApiError && err.status === 404) setItem(null);
+				else setFailure(describe(err));
+			});
+		return () => { live = false; };
+	}, [kind, id, token, attempt]);
+	if (failure !== null)
+		return (
+			<div className="approval-card error">
+				Couldn't load approval #{id}: {failure}{" "}
+				<button type="button" className="pill" onClick={() => setAttempt((n) => n + 1)}>
+					Try again
+				</button>
+			</div>
+		);
+	if (item === undefined) return <div className="approval-card empty">Loading approval result…</div>;
+	if (item === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
+	if (item.kind === "program") {
+		const name = item.proposal.candidate?.name ?? null;
+		const title =
+			name === null
+				? `Program proposal #${item.proposal.id}`
+				: item.proposal.kind === "create"
+					? `New program “${name}”`
+					: `Program “${name}” — update`;
+		return (
+			<article className="approval-card">
+				<div className="op-item-head">
+					<span className="op-item-title">{title}</span>
+					<span className="pill">{programStateWords(item.proposal.state)}</span>
+				</div>
+			</article>
+		);
+	}
+	if (item.kind === "bot") {
+		return (
+			<article className="approval-card">
+				<div className="op-item-head">
+					<span className="op-item-title">New bot “{item.proposal.name}”</span>
+					<span className="pill">{botStateWords(item.proposal.state)}</span>
+				</div>
+			</article>
+		);
+	}
+	return (
+		<article className="approval-card">
+			<div className="op-item-head">
+				<span className="op-item-title">Mail draft #{item.draft.id}</span>
+				<span className="pill">{mailStateWords(item.draft.status)}</span>
+			</div>
+			<div className="approval-facts">
+				<span>Subject: {item.draft.subject || "(no subject)"}</span>
+			</div>
+		</article>
+	);
 }
 
 function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {

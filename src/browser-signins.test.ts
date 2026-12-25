@@ -269,6 +269,8 @@ function rig(
 		hangMethod?: string;
 		forceReleaseOk?: () => boolean;
 		freshChannel?: () => BrowserChannel;
+		bootGen?: () => string;
+		onReadLogin?: () => void;
 	} = {},
 ) {
 	const db = new Database(":memory:");
@@ -295,9 +297,10 @@ function rig(
 			return [
 				{ ref: itemRef, title: "Example login", username: "throwaway-user", urls: ["https://accounts.example.test/profile"], hasTotp: true },
 				{ ref: "pass://share-1017/item-other", title: "Sibling", username: "other-user", urls: ["https://sub.accounts.example.test/"], hasTotp: false },
+				{ ref: "pass://share-1017/item-plain", title: "Plain", username: "plain-user", urls: ["http://accounts.example.test/"], hasTotp: false },
 			];
 		},
-		async readLogin() { calls.push("read-login"); return { username: "throwaway-user", password: "throwaway-password" }; },
+		async readLogin() { calls.push("read-login"); options.onReadLogin?.(); return { username: "throwaway-user", password: "throwaway-password" }; },
 		async totp() { calls.push("totp"); return "123456"; },
 		async createLogin(input) {
 			calls.push("create-login");
@@ -333,7 +336,11 @@ function rig(
 		},
 		desktops: {
 			get: (name) => name === "desk-1017"
-				? { ...desktop(), leaseExpiresAt: options.leaseExpiresAt?.() ?? desktop().leaseExpiresAt }
+				? {
+					...desktop(),
+					leaseExpiresAt: options.leaseExpiresAt?.() ?? desktop().leaseExpiresAt,
+					bootGen: options.bootGen?.() ?? "boot-1",
+				}
 				: null,
 		},
 		pass,
@@ -361,6 +368,7 @@ function rig(
 	});
 	return {
 		db,
+		parent,
 		service,
 		calls,
 		channel,
@@ -435,6 +443,7 @@ test("a crash during filling becomes uncertain on restart and cannot be retried"
 		now: () => new Date("2026-12-14T00:00:00.000Z"),
 	});
 	expect(restarted.status({ id: card.id, parentConversationId: parentId, childConversationId: childId })).toBe("uncertain");
+	expect(restarted.attention().map((item) => item.state)).toEqual(["uncertain"]);
 	expect(await restarted.decide(
 		{ id: card.id, parentConversationId: parentId, childConversationId: childId },
 		{ action: "choose", candidateId: card.candidates[0]?.id ?? "" },
@@ -1334,6 +1343,127 @@ async function openRequest(app: ReturnType<typeof rig>, signal?: AbortSignal) {
 	if (card === null) throw new Error("private sign-in card was not created");
 	return { result, card, scope: { id: card.id, parentConversationId: parentId, childConversationId: childId } };
 }
+
+const manual = (password: string) => ({ action: "manual", username: "throwaway-user", password, saveToPass: false });
+
+test("a sign-in card answers only to its own chat", async () => {
+	const app = rig(() => documentUrl);
+	const { card, scope } = await openRequest(app);
+	const other = { ...scope, childConversationId: "app/child-other" };
+	expect(app.service.status(other)).toBe("other-chat");
+	expect(await app.service.decide(other, { action: "dismiss" })).toBe("other-chat");
+	expect(await app.service.decide({ ...scope, parentConversationId: "app/chat-other" }, manual("throwaway-password"))).toBe("other-chat");
+	expect(app.service.status(scope)).toBe("open");
+	expect(app.service.getForChild(parentId, childId)?.id).toBe(card.id);
+	app.channel.close();
+	app.db.close();
+});
+
+test("an archived or restarted chat desktop refuses the answer and types nothing", async () => {
+	for (const mode of ["archived", "rebooted"] as const) {
+		let bootGen = "boot-1";
+		const typed: string[] = [];
+		const app = rig(() => documentUrl, { bootGen: () => bootGen, onInsertText: (text) => { typed.push(text); return undefined; } });
+		const { result, scope } = await openRequest(app);
+		if (mode === "archived") app.parent.archivedAt = "2026-12-14T00:00:00.000Z";
+		else bootGen = "boot-2";
+		await app.service.decide(scope, manual("throwaway-password"));
+		expect(typed, mode).toEqual([]);
+		expect((await result).outcome, mode).toBe("handover");
+		if (mode === "archived") {
+			expect((await app.service.request(childId, "desk-1017")).outcome).toBe("handover");
+			expect(app.counts().connectCalls).toBe(1);
+		}
+		app.channel.close();
+		app.db.close();
+	}
+});
+
+test("a page that changes while the saved login is read gets nothing typed", async () => {
+	let currentUrl = documentUrl;
+	const typed: string[] = [];
+	const app = rig(() => currentUrl, {
+		onReadLogin: () => { currentUrl = "https://attacker.example.test/login"; },
+		onInsertText: (text) => { typed.push(text); return undefined; },
+	});
+	const { result, card, scope } = await openRequest(app);
+	await app.service.decide(scope, { action: "choose", candidateId: card.candidates[0]?.id });
+	expect(app.calls).toEqual(["read-login"]);
+	expect(typed).toEqual([]);
+	expect((await result).outcome).toBe("handover");
+	app.channel.close();
+	app.db.close();
+});
+
+test("two answers at once type the login once", async () => {
+	const typed: string[] = [];
+	const app = rig(() => documentUrl, { onInsertText: (text) => { typed.push(text); return undefined; } });
+	const { result, scope } = await openRequest(app);
+	await Promise.all([app.service.decide(scope, manual("throwaway-password")), app.service.decide(scope, manual("throwaway-password"))]);
+	expect(typed).toEqual(["throwaway-user", "throwaway-password"]);
+	expect((await result).outcome).toBe("submitted");
+	app.channel.close();
+	app.db.close();
+});
+
+test("a dismissal cannot take back a sign-in that is being typed or is done", async () => {
+	const typing = Promise.withResolvers<void>();
+	const release = Promise.withResolvers<void>();
+	const app = rig(() => documentUrl, {
+		onInsertText: () => { typing.resolve(); return release.promise; },
+	});
+	const { result, scope } = await openRequest(app);
+	const answering = app.service.decide(scope, manual("throwaway-password"));
+	await typing.promise;
+	expect(returnedCard(await app.service.decide(scope, { action: "dismiss" })).state).toBe("filling");
+	release.resolve();
+	expect(returnedCard(await answering).state).toBe("submitted");
+	expect((await result).outcome).toBe("submitted");
+	expect(returnedCard(await app.service.decide(scope, { action: "dismiss" })).state).toBe("submitted");
+	app.channel.close();
+	app.db.close();
+});
+
+test("a stopped task dismisses its sign-in card", async () => {
+	for (const when of ["before", "after"] as const) {
+		const app = rig(() => documentUrl);
+		const stop = new AbortController();
+		if (when === "before") stop.abort();
+		const result = app.service.request(childId, "desk-1017", stop.signal);
+		if (when === "after") {
+			for (let attempt = 0; attempt < 30 && app.service.attention().length === 0; attempt += 1) await Bun.sleep(0);
+			stop.abort();
+		}
+		expect((await result).outcome, when).toBe("dismissed");
+		expect(app.service.getForChild(parentId, childId)?.state, when).toBe("dismissed");
+		app.channel.close();
+		app.db.close();
+	}
+});
+
+test("a second sign-in keeps the first password and site under watch", async () => {
+	let currentUrl = documentUrl;
+	const app = rig(() => currentUrl);
+	app.db.run(`INSERT INTO browser_signin_holds (desktop, child_conversation_id, target_id, loader_id, origins_json, created_at)
+		VALUES ('desk-1017', ?, 'target-1', 'loader-1', '["https://earlier.example.test"]', '2026-12-14T00:00:00.000Z')`, [childId]);
+	for (const password of ["first-password-1017", "second-password-1017"]) {
+		const { result, scope } = await openRequest(app);
+		expect(returnedCard(await app.service.decide(scope, manual(password))).state).toBe("submitted");
+		await result;
+	}
+	expect(app.db.query("SELECT origins_json AS origins FROM browser_signin_holds").get()).toEqual({
+		origins: JSON.stringify(["https://earlier.example.test", "https://accounts.example.test"]),
+	});
+	currentUrl = `${documentUrl}?echo=first-password-1017`;
+	expect(await app.service.captureGate(childId, "desk-1017")).toMatchObject({
+		ok: false,
+		reason: expect.stringContaining("a page address still shows a filled secret"),
+	});
+	await app.service.endTask("app/child-other", "desk-1017");
+	expect(app.db.query("SELECT COUNT(*) AS n FROM browser_signin_holds").get()).toEqual({ n: 1 });
+	app.channel.close();
+	app.db.close();
+});
 
 test("a card that goes stale while waiting ends the request and unlocks the page", async () => {
 	let leaseExpiresAt = desktop().leaseExpiresAt ?? 0;

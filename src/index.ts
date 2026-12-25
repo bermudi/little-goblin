@@ -106,7 +106,7 @@ import {
 } from "./tg/notify.ts";
 import { postProgramApproval } from "./tg/program-approval.ts";
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
-import { appendInterruptedProgress } from "./turn/unlanded-progress.ts";
+import { appendInterruptedProgress, ringCutChats } from "./turn/unlanded-progress.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
@@ -907,6 +907,10 @@ async function boot() {
 				return sendMailNotice(api, address, text);
 			},
 		}),
+	});
+
+	void ringCutChats(turnJournal, appPush).catch((err: unknown) => {
+		log.warn("interrupted reply pushes not sent — stay owed", err);
 	});
 
 	// ---------- deferred telegram attach ----------

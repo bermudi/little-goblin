@@ -3,10 +3,12 @@ import { randomUUID } from "node:crypto";
 import { readUIMessageStream } from "ai";
 import type { Message, MessageChunk } from "../message.ts";
 import { z } from "zod";
+import type { AppPush } from "../app-push.ts";
 import type { ConversationStore } from "../conversation.ts";
 import type { UnlandedTurnMetadata } from "../http/app-wire.ts";
 import { log } from "../log.ts";
-import type { TurnRun, TurnToolCall } from "../turn-journal.ts";
+import { isScheduleFire } from "../tags.ts";
+import type { TurnJournal, TurnRun, TurnToolCall } from "../turn-journal.ts";
 
 const TEXT_TAIL_CHARS = 2000;
 const ARGS_PREVIEW_CHARS = 160;
@@ -21,12 +23,15 @@ export type UnlandedOutcome =
 	| { kind: "aborted"; cause: string }
 	| { kind: "interrupted" };
 
+export const STOPPED_CAUSE =
+	"stopped by /stop, superseded by a settings change, or fenced by an operator action";
+
 const partialSchema = z.array(z.object({ content: z.union([z.string(), z.array(z.unknown())]) }));
 const textPartSchema = z.object({ type: z.literal("text"), text: z.string() });
 
-function partialText(partial: unknown): string {
+function partialSteps(partial: unknown): string[] {
 	const parsed = partialSchema.safeParse(partial);
-	if (!parsed.success) return "";
+	if (!parsed.success) return [];
 	const chunks: string[] = [];
 	for (const message of parsed.data) {
 		if (typeof message.content === "string") {
@@ -40,8 +45,10 @@ function partialText(partial: unknown): string {
 		}
 		chunks.push(step);
 	}
-	return chunks.filter((c) => c.length > 0).join("\n");
+	return chunks.filter((c) => c.length > 0);
 }
+
+const partialText = (partial: unknown): string => partialSteps(partial).join("\n");
 
 const clip = (text: string, chars: number): string => text.slice(0, chars).toWellFormed();
 
@@ -168,7 +175,7 @@ export interface UnlandedProgressEventMeta {
 	reply: Message | null;
 }
 
-export function unlandedProgressEvent(text: string, meta: UnlandedProgressEventMeta): Message {
+export function unlandedProgressEvent(text: string | null, meta: UnlandedProgressEventMeta): Message {
 	const metadata = {
 		unlanded: {
 			kind: meta.kind,
@@ -180,7 +187,7 @@ export function unlandedProgressEvent(text: string, meta: UnlandedProgressEventM
 	return {
 		id: meta.reply?.id ?? randomUUID(),
 		role: "system",
-		parts: [{ type: "text", text }],
+		parts: text === null ? [] : [{ type: "text", text }],
 		metadata,
 	};
 }
@@ -243,46 +250,107 @@ export function appendUnrecordedFailure(
 	}
 }
 
+function wordsSoFar(partial: unknown): Message | null {
+	const parts = partialSteps(partial)
+		.filter((text) => text.trim() !== "")
+		.map((text) => ({ type: "text" as const, text }));
+	return parts.length === 0 ? null : { id: randomUUID(), role: "assistant", parts };
+}
+
+const recordedRunSchema = z.object({ unlanded: z.object({ runId: z.string() }) });
+
+function keepsItsOwnNotice(store: ConversationStore, run: TurnRun): boolean {
+	const conv = store.get(run.conversationId);
+	if (conv === null || conv.agentType !== null || conv.persona === "guest") return true;
+	const inputs = new Set(run.ownedInputSeqs ?? [run.anchorSeq]);
+	return store.historyDetail(conv.id).some((entry) => inputs.has(entry.seq) && isScheduleFire(entry.message));
+}
+
 export function appendInterruptedProgress(
 	store: ConversationStore,
 	run: TurnRun,
 	calls: readonly TurnToolCall[],
-): void {
+): boolean {
 	if (run.replyLanded) {
 		log.info("interrupted run's reply already landed — no progress event", {
 			conversation: run.conversationId,
 			run: run.runId,
 		});
-		return;
+		return false;
 	}
+	const recorded = store
+		.historyDetail(run.conversationId)
+		.some((entry) => recordedRunSchema.safeParse(entry.message.metadata).data?.unlanded.runId === run.runId);
+	if (recorded) {
+		log.info("interrupted run already has its record — no second one", {
+			conversation: run.conversationId,
+			run: run.runId,
+		});
+		return false;
+	}
+	const outcome: UnlandedOutcome = run.stopped
+		? { kind: "aborted", cause: STOPPED_CAUSE }
+		: { kind: "interrupted" };
 	const rendered = renderUnlandedTurnProgress({
 		runId: run.runId,
-		outcome: { kind: "interrupted" },
+		outcome,
 		calls,
 		partial: run.partial,
 		reply: null,
 	});
-	if (rendered === null) return;
 	let anchor: number | null = null;
 	for (const seq of run.ownedInputSeqs ?? []) {
 		if (anchor === null || seq > anchor) anchor = seq;
 	}
 	if (anchor === null) anchor = run.anchorSeq;
-	const event = unlandedProgressEvent(rendered.text, {
-		kind: "interrupted",
+	const reply = wordsSoFar(run.partial);
+	const event = unlandedProgressEvent(rendered?.text ?? null, {
+		kind: outcome.kind,
 		runId: run.runId,
-		reply: null,
+		reply,
 	});
+	const ring = !run.stopped && !keepsItsOwnNotice(store, run);
 	store.append(run.conversationId, [event], { anchorSeq: anchor });
 	log.info("unlanded-turn progress recorded", {
-		outcome: "interrupted",
+		outcome: outcome.kind,
 		anchorSeq: anchor,
 		conversation: run.conversationId,
 		run: run.runId,
-		calls: rendered.calls,
-		unknown: rendered.unknown,
-		textChars: rendered.textChars,
-		replyParts: 0,
+		calls: rendered?.calls ?? 0,
+		unknown: rendered?.unknown ?? 0,
+		textChars: rendered?.textChars ?? 0,
+		replyParts: reply?.parts.length ?? 0,
 		eventId: event.id,
+		ring,
 	});
+	return ring;
+}
+
+export function isBareInterruption(message: Message): boolean {
+	return message.role === "system" && message.parts.length === 0 && recordedRunSchema.safeParse(message.metadata).success;
+}
+
+const INTERRUPTED_PUSH_TEXT = "Your reply was interrupted";
+
+export async function ringCutChats(
+	journal: Pick<TurnJournal, "pendingRings" | "markRung">,
+	push: Pick<AppPush, "notifyNotice">,
+): Promise<void> {
+	const chats = new Map<string, string[]>();
+	for (const { conversationId, runId } of journal.pendingRings()) {
+		chats.set(conversationId, [...(chats.get(conversationId) ?? []), runId]);
+	}
+	await Promise.all(
+		[...chats].map(async ([conversationId, runIds]) => {
+			try {
+				await push.notifyNotice(conversationId, {
+					key: `interrupted:${runIds.at(-1)}`,
+					body: INTERRUPTED_PUSH_TEXT,
+				});
+				journal.markRung(runIds);
+			} catch (err) {
+				log.warn("interrupted reply push failed — stays owed", err, { conversation: conversationId });
+			}
+		}),
+	);
 }

@@ -18,7 +18,7 @@ import type { TurnState } from "./turn/state.ts";
 import { emitChunk } from './turn/stream.ts';
 import type { LiveChunks } from './turn/stream.ts';
 import type { ToolAuthority } from "./turn/tool-authority.ts";
-import { replyFromWire } from "./turn/unlanded-progress.ts";
+import { replyFromWire, STOPPED_CAUSE } from "./turn/unlanded-progress.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 
 export type AttemptOutcome =
@@ -61,7 +61,7 @@ export interface AttemptScope {
 function fencedCause(a: AttemptScope): string {
 	return a.shuttingDown()
 		? "the process was shutting down"
-		: "stopped by /stop, superseded by a settings change, or fenced by an operator action";
+		: STOPPED_CAUSE;
 }
 
 export async function journalFaultRail(a: AttemptScope, fault: unknown): Promise<AttemptOutcome> {

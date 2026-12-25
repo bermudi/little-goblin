@@ -628,6 +628,16 @@ export class Runtime {
 		});
 	}
 
+	private noteStopped(convId: string): void {
+		try {
+			this.deps.turnJournal?.noteStopped(convId);
+		} catch (err) {
+			log.error("stop not journaled — a restart before it settles reads as interrupted", err, {
+				conversation: convId,
+			});
+		}
+	}
+
 	private cancelFenced(convId: string, epoch: number): Cancellation {
 		if (
 			!Number.isSafeInteger(epoch) ||
@@ -638,6 +648,7 @@ export class Runtime {
 				`cannot cancel conversation ${convId}: committed epoch ${epoch} no longer matches`,
 			);
 		}
+		if (!this.closed) this.noteStopped(convId);
 		const dropped = this.lanes.dropAll(convId);
 		const notSent = dropped.turns
 			.filter((turn) => turn.pending !== undefined)

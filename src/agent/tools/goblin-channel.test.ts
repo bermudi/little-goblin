@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { openStore } from "../../conversation.ts";
+import { localTime } from "../../local-time.ts";
 import { setLogFile } from "../../log.ts";
 import { openNotes } from "../../notes.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
@@ -194,7 +195,7 @@ describe("goblin command channel at the bash boundary", () => {
 			const note = h.notes.create({ title: "Shopping", body: "eggs and rye bread", conversation: "" }, "agent");
 			const shown = await run(h, `goblin note read --id ${note.id}`);
 			expect(shown.output).toContain("eggs and rye bread");
-			expect(shown.output).toContain(`"updated": "${note.updatedAt}"`);
+			expect(shown.output).toContain(`"updated": "${localTime(note.updatedAt)}"`);
 			const piped = await run(h, `goblin note read --id ${note.id} 2>/dev/null | grep -c updated`);
 			expect(piped.output).toStartWith("0\n");
 		} finally {

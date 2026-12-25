@@ -431,6 +431,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 	});
 
 	test("a second quick change carries the first one with it", async () => {
+		const saved = Promise.withResolvers<void>();
 		const base = globalThis.fetch;
 		const sent: unknown[] = [];
 		const config = { model: "prov/model", thinking: "off", favorites: ["prov/other"], catalog: [], thinkingLevels: ["off", "high"] };
@@ -439,7 +440,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			if (url !== "/api/app/conversations/c1/config") return base(input, init);
 			if (init?.method === "PATCH") {
 				sent.push(JSON.parse(String(init.body)));
-				await new Promise((resolve) => setTimeout(resolve, 5));
+				await saved.promise;
 			}
 			return jsonResponse(config);
 		}) as typeof fetch;
@@ -455,7 +456,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			thinking.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
 		});
 		expect(sent).toEqual([{ model: "prov/other" }, { model: "prov/other", thinking: "high" }]);
-		await act(async () => { await new Promise((resolve) => setTimeout(resolve, 20)); });
+		await act(async () => { saved.resolve(); await new Promise((resolve) => setTimeout(resolve, 20)); });
 	});
 
 	test("the model menu is used with the arrow keys and hands focus back", async () => {

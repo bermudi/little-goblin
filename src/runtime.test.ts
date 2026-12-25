@@ -137,6 +137,8 @@ test("chat note pins add durable tail notices without resending the note", async
 		expect(store.chatNotePins.set(conv.id, note.id, true)).toBe(true);
 		const repinned = await turn("Pinned again");
 		expect(repinned.split("Note pinned.")).toHaveLength(3);
+		expect(repinned).not.toContain("While not pinned");
+		expect(store.chatNotePins.view(conv.id, null).pins[0]?.changes).toEqual([]);
 
 		notes.setArchived(note.id, true);
 		notes.setArchived(note.id, false);

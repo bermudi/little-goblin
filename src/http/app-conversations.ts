@@ -4,6 +4,7 @@ import { providerFailureMessage } from "../agent/provider-errors.ts";
 import { estimatePartTokens, estimateTokens } from "../agent/compaction.ts";
 import { lastInputTokensOf } from "../conversation-read.ts";
 import { z } from "zod";
+import { forPerson, refusalText } from "./refusal-words.ts";
 import { contextLimitCached } from "../agent/models-dev.ts";
 import { codexContextWindow } from "../agent/codex/models.ts";
 import { agentTypeUncapped } from "../agent-types.ts";
@@ -67,7 +68,7 @@ const createBody = z.strictObject({
 	initialModelSettings: modelSettingsBody.optional(),
 	pinnedNoteIds: z
 		.array(z.string().min(1).max(200))
-		.max(50)
+		.max(50, forPerson("A chat can pin at most 50 notes."))
 		.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
 		.optional(),
 }) satisfies z.ZodType<AppConversationCreateRequest>;
@@ -455,7 +456,7 @@ export async function handleConversationsRoute(
 			const parsed = createBody.safeParse(json);
 			if (!parsed.success) {
 				return Response.json(
-					{ error: z.prettifyError(parsed.error) },
+					{ error: refusalText(parsed.error) },
 					{ status: 422, headers: NO_STORE },
 				);
 			}

@@ -54,7 +54,7 @@ const chatBody = z
 		initialModelSettings: modelSettingsBody.optional(),
 		pinnedNoteIds: z
 			.array(z.string().min(1).max(200))
-			.max(50)
+			.max(50, forPerson("A chat can pin at most 50 notes."))
 			.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
 			.optional(),
 		whenBusy: z.enum(["steer", "followUp"]).optional(),
@@ -406,7 +406,7 @@ export async function handleChatRoute(
 		const parsed = chatBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}

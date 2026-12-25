@@ -2649,6 +2649,25 @@ describe("app chat keeps what it was given", () => {
 		}
 	});
 
+	test("more notes than a chat can pin is refused in plain words", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const pinnedNoteIds = Array.from({ length: 51 }, (_, i) => `note-${i}`);
+			const words = { error: "A chat can pin at most 50 notes." };
+			const created = await call("/api/app/conversations", json({ id: "chat-01", pinnedNoteIds }));
+			expect(await created.json()).toEqual(words);
+			const sent = await call("/api/app/chat", json({
+				rolling: true,
+				pinnedNoteIds,
+				message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+			}));
+			expect(sent.status).toBe(422);
+			expect(await sent.json()).toEqual(words);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("/learn in the app sends the skill-writing request, not the bare command", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

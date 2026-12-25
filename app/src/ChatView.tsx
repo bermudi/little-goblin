@@ -1802,6 +1802,7 @@ function Chat({
                       </button>
                     </div>
                   );
+                  const cut = unlanded.kind === "interrupted";
                   const label =
                     unlanded.kind === "aborted"
                       ? "Stopped"
@@ -1813,37 +1814,42 @@ function Chat({
                       {unlanded.failure && (
                         <div className="turn-failure">{unlanded.failure}</div>
                       )}
-                      <details className="unlanded-note">
-                        <summary>
-                          {unlanded.reply !== null
-                            ? "What the next turn is told"
-                            : `Turn ${label.toLowerCase()} — record`}
-                        </summary>
-                        <MessageParts
-                          parts={m.parts}
-                          token={token}
-                          conversationId={conversationId}
-                          messages={hasUiPart(m.parts) ? displayed : undefined}
-                          onOpenNote={rowOpenNote}
-                        />
-                      </details>
+                      {m.parts.length > 0 && (
+                        <details className="unlanded-note">
+                          <summary>
+                            {unlanded.reply !== null || cut
+                              ? "What the next turn is told"
+                              : `Turn ${label.toLowerCase()} — record`}
+                          </summary>
+                          <MessageParts
+                            parts={m.parts}
+                            token={token}
+                            conversationId={conversationId}
+                            messages={hasUiPart(m.parts) ? displayed : undefined}
+                            onOpenNote={rowOpenNote}
+                          />
+                        </details>
+                      )}
                     </>
                   );
-                  if (unlanded.reply !== null) {
+                  if (unlanded.reply !== null || cut || m.parts.length === 0) {
                     const at = messageCreatedAt(m);
                     el = (
                       <div className="msg assistant unlanded" data-message-id={m.id}>
-                        <MessageParts
-                          parts={unlanded.reply}
-                          sentMedia={placedMedia.byReply.get(m.id)}
-                          token={token}
-                          conversationId={conversationId}
-                          messages={hasUiPart(unlanded.reply) ? displayed : undefined}
-                          onOpenNote={rowOpenNote}
-                          ended
-                        />
+                        {unlanded.reply !== null && (
+                          <MessageParts
+                            parts={unlanded.reply}
+                            sentMedia={placedMedia.byReply.get(m.id)}
+                            token={token}
+                            conversationId={conversationId}
+                            messages={hasUiPart(unlanded.reply) ? displayed : undefined}
+                            onOpenNote={rowOpenNote}
+                            ended
+                          />
+                        )}
                         <div className="msg-meta">
                           {label}
+                          {cut && " · Goblin restarted before it finished"}
                           {at !== null && (
                             <>
                               {" · "}

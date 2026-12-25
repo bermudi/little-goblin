@@ -11,6 +11,7 @@ import { deferred, RecordingSink, sleep, tmpDb, tmpDir, useHome, waitUntil } fro
 import type { ScriptedModel } from "./testkit/turn-script.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { openTurnJournal } from "./turn-journal.ts";
+import { appendInterruptedProgress } from "./turn/unlanded-progress.ts";
 
 function rig(deps: Partial<RuntimeDeps> = {}) {
 	useHome("goblin-runtime-lifecycle-");
@@ -491,4 +492,39 @@ describe("a reply that was cut off", () => {
 		expect(r.status()).toEqual(["running"]);
 		r.store.close();
 	});
+});
+
+test.each([
+	["stop", "aborted", 0],
+	["restart alone", "interrupted", 1],
+] as const)("a restart during a reply after %s records it as %s", async (how, kind, rings) => {
+	useHome("goblin-runtime-lifecycle-");
+	const dbPath = tmpDb("goblin-runtime-lifecycle-");
+	const store = openStore(dbPath);
+	const conv = store.resolve(appAddress("cut"), "/w");
+	const script = sdkScript();
+	const runtime = new Runtime({
+		store,
+		engines: script.engines,
+		buildStep: () => script.step(),
+		turnJournal: openTurnJournal(store.db),
+	});
+	runtime.mount({ makeTools: () => ({}) });
+	const held = hold(script, "half");
+	runtime.submit(conv, say("go"), new RecordingSink());
+	await held.entered;
+	if (how === "stop") runtime.stop(conv.id);
+	const down = runtime.shutdown();
+	held.release();
+	await down;
+	store.close();
+
+	const next = openStore(dbPath);
+	const journal = openTurnJournal(next.db, {
+		onInterrupted: (run, calls) => appendInterruptedProgress(next, run, calls),
+	});
+	const records = next.history(conv.id).filter((message) => message.role === "system");
+	expect(records.map((message) => message.metadata)).toMatchObject([{ unlanded: { kind } }]);
+	expect(journal.pendingRings()).toHaveLength(rings);
+	next.close();
 });

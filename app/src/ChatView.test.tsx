@@ -1277,28 +1277,59 @@ describe("unlanded turn records (issue #408)", () => {
       );
     });
 
-    test("a record without a reply stays a plain system message with the fold", async () => {
+    test("a reply cut by a restart shows its words, says why and offers Retry", async () => {
+      fakeFetch([
+        { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+        {
+          id: "a2",
+          role: "system",
+          parts: [{ type: "text", text: "The previous turn was interrupted" }],
+          metadata: { unlanded: { kind: "interrupted", runId: "r2", reply: [{ type: "text", text: "half a sent" }] } },
+        },
+      ]);
+      await mount();
+      const card = dom.container.querySelector(".msg.assistant.unlanded");
+      expect(card?.textContent).toContain("half a sent");
+      expect(card?.querySelector(".msg-meta")?.textContent).toBe("Interrupted · Goblin restarted before it finished");
+      expect(card?.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    });
+
+    test("a turn cut before any words still shows the line and Retry", async () => {
+      fakeFetch([
+        { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+        { id: "a2", role: "system", parts: [], metadata: { unlanded: { kind: "interrupted", runId: "r2" } } },
+      ]);
+      await mount();
+      const card = dom.container.querySelector(".msg.assistant.unlanded");
+      expect(card?.querySelector(".msg-meta")?.textContent).toBe("Interrupted · Goblin restarted before it finished");
+      expect(card?.querySelector("details.unlanded-note")).toBeNull();
+      expect(card?.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    });
+
+    test("a turn stopped before any words, then cut, says Stopped and offers Retry", async () => {
+      fakeFetch([
+        { id: "u1", role: "user", parts: [{ type: "text", text: "hi" }] },
+        { id: "a2", role: "system", parts: [], metadata: { unlanded: { kind: "aborted", runId: "r2" } } },
+      ]);
+      await mount();
+      const card = dom.container.querySelector(".msg.assistant.unlanded");
+      expect(card?.querySelector(".msg-meta")?.textContent).toBe("Stopped");
+      expect(card?.querySelector('button[aria-label="Retry"]')).not.toBeNull();
+    });
+
+    test("an older interrupted record without words keeps its fold under the line", async () => {
       fakeFetch([
         {
           id: "a2",
           role: "system",
-          parts: [
-            {
-              type: "text",
-              text: "[system event: The previous turn was interrupted]",
-            },
-          ],
+          parts: [{ type: "text", text: "[system event: The previous turn was interrupted]" }],
           metadata: { unlanded: { kind: "interrupted", runId: "r2" } },
         },
       ]);
       await mount();
-      expect(dom.container.querySelector(".msg.system")).not.toBeNull();
-      expect(dom.container.querySelector(".msg.assistant.unlanded")).toBeNull();
-      const note = dom.container.querySelector("details.unlanded-note");
-      expect(note).not.toBeNull();
-      expect(note?.querySelector("summary")?.textContent).toBe(
-        "Turn interrupted — record",
-      );
+      const card = dom.container.querySelector(".msg.assistant.unlanded");
+      expect(card?.querySelector(".msg-meta")?.textContent).toBe("Interrupted · Goblin restarted before it finished");
+      expect(card?.querySelector("details.unlanded-note summary")?.textContent).toBe("What the next turn is told");
     });
 
     test("a stopped turn with a start-only reply renders the marked card — no extra assistant", async () => {
@@ -2507,6 +2538,26 @@ describe("ChatView reload window (issue #79)", () => {
       });
     };
     const note = () => dom.container.querySelector(".chat-behind");
+
+    test("a chat left open through a restart shows the cut words once, with the line and Retry", async () => {
+      const server = await mountLiveReply();
+      await dropAll(server);
+      server.live = false;
+      server.stored = [
+        userMsg("u1", "hello"),
+        {
+          id: "cut-1",
+          role: "system",
+          parts: [{ type: "text", text: "The previous turn was interrupted" }],
+          metadata: { unlanded: { kind: "interrupted", runId: "r1", reply: [{ type: "text", text: "alpha " }] } },
+        },
+      ];
+      server.up = true;
+      await waitUntil(() => dom.container.querySelector(".msg.unlanded") !== null, 5_000);
+      expect(count("alpha")).toBe(1);
+      expect(dom.container.querySelector(".msg.unlanded .msg-meta")?.textContent).toContain("Goblin restarted before it finished");
+      expect(dom.container.querySelectorAll('button[aria-label="Retry"]')).toHaveLength(1);
+    });
 
     test("a send without confirmation keeps the draft and warns against sending twice", async () => {
       const server = await mountLiveReply();

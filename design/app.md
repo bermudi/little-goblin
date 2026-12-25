@@ -196,7 +196,8 @@ A turn whose model returned nothing rings with the chat's own line for
 that, not with "Your reply is ready".
 Background app turns notify on terminal success or failure, except agent
 children, which never ring the operator (design/agents.md → Visibility);
-fenced turns stay silent. A foreground app reply notifies at turn end only
+fenced turns stay silent. A reply cut by a restart rings once at the next
+start (Interrupted turns, below). A foreground app reply notifies at turn end only
 when no conversation `/stream` reader and no `/events` subscriber is attached
 (#678); reply streams never double-ring while someone is watching. Work
 still waiting on the operator also rings, with Telegram as the fallback
@@ -1536,10 +1537,24 @@ release opens the same database and its writes keep the index current.
 A crash leaves a turn `interrupted` in the journal (design/runtime-turn.md →
 The turn journal). There is no recovery surface: no card, no decide/resume
 routes, no `/resume`. The interrupted run's history record — the rail's
-system event — and the boot notice are the whole story; the operator
+system event — the boot notice and one push are the whole story; the operator
 continues by sending a new message, which starts an ordinary fresh turn.
 Legacy `interrupted`/`resumed`/`abandoned` rows still decode and render as
 history; nothing acts on them.
+
+**The chat shows what was written (operator, 2026-12-25, #1244).** The record
+draws the words written before the restart, the line "Interrupted · Goblin
+restarted before it finished", and Retry. The line also shows when nothing
+was written. That bare record is for the operator only: the model view skips
+it, so the next request is the same as without it. Records from before this
+change have no words to draw, so they show the line and keep their fold.
+
+Each cut chat rings the app's devices once after the start, with no reply
+text in the push. The debt is stored in the same transaction as the record,
+so a second crash neither loses it nor rings twice. A child agent, a guest
+chat and a scheduled program run do not ring here: they have their own
+notice. A turn the operator stopped just before the restart is recorded as
+Stopped and does not ring.
 
 ## Archiving (ruling 2026-10-09)
 

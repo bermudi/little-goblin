@@ -274,7 +274,7 @@ describe("DelegationsView", () => {
 	});
 
 	test("starting work is current, a Telegram question says where to answer, and a blank first line is skipped", async () => {
-		await mount([item(1, "starting", { task: "\n\nFix the roof" }), item(2, "needs_input"), item(3, "failed")]);
+		await mount([item(1, "starting", { task: "\n\nFix the roof" }), item(2, "needs_input"), item(3, "failed", { appConversation: "c-3" })], () => {});
 		const current = [...container.querySelectorAll(".deleg-now")].map((card) => card.textContent ?? "");
 		expect(current).toHaveLength(2);
 		expect(current[0]).toContain("Waiting for your answer in its Telegram chat.");

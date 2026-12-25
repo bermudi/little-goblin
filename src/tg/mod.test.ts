@@ -6,6 +6,7 @@ import type { Api } from "grammy";
 import { type Config, memoryConfigSchema } from "../config-schema.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
 import { tmpDb, useHome, waitUntil } from "../testkit.ts";
+import { localTime } from "../local-time.ts";
 import { COMMANDS, type CommandMemoryDeps, DM_COMMANDS } from "./commands.ts";
 import { guestRefusalText, openGuestStore } from "./guest.ts";
 import { accessGate } from "./access-gate.ts";
@@ -1051,7 +1052,7 @@ describe("rich messages", () => {
 		expect(h.pushed[0]!.parts).toEqual([
 			{
 				type: "text",
-				text: "[Forwarded from Sam at 1970-01-01T00:00:00.000Z]\nTwo trains\n1. 07:10\n2. at 09:40",
+				text: `[Forwarded from Sam at ${localTime("1970-01-01T00:00:00.000Z")}]\nTwo trains\n1. 07:10\n2. at 09:40`,
 			},
 		]);
 		h.store.close();
@@ -2504,7 +2505,7 @@ describe("rolling dm", () => {
 		await h.env.intake.get("dm:7");
 		expect(h.pushed[0]!.parts[0]).toEqual({
 			type: "text",
-			text: "[Forwarded from Announce at 2023-11-14T22:13:20.000Z]\nlook at this",
+			text: `[Forwarded from Announce at ${localTime("2023-11-14T22:13:20.000Z")}]\nlook at this`,
 		});
 		h.store.close();
 	});

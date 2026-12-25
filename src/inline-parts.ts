@@ -65,6 +65,14 @@ function skillProseName(data: Record<string, unknown>): string {
 	return "";
 }
 
+export function mentionName(part: MessagePart): string | null {
+	const data = partData(part);
+	if (data === null) return null;
+	if (part.type === "data-skill") return skillMarkerText(inlineChipLabel("skill", skillProseName(data)));
+	if (part.type === "data-note") return `[note: ${inlineChipLabel("note", noteProseTitle(data))}]`;
+	return null;
+}
+
 export function proseOf(parts: readonly MessagePart[]): string {
 	let out = "";
 	for (const part of parts) {

@@ -474,6 +474,44 @@ describe("UiPart + MessageParts (happy-dom)", () => {
 		expect(actions.length).toBe(1);
 	});
 
+	test("an interface still arriving cannot be tapped or submitted", async () => {
+		const actions: string[] = [];
+		await mount(
+			<UiPart
+				part={uiPart({ state: "input-streaming", input: { root: ["pick", "ride"], elements: pick("pick", "ride") } })}
+				onAction={(t) => actions.push(t)}
+			/>,
+		);
+		for (const button of [".ui-choice", ".ui-submit"])
+			expect(container.querySelector<HTMLButtonElement>(button)?.disabled).toBe(true);
+		expect(actions).toEqual([]);
+	});
+
+	test("a form waits for the running turn, by its button and by Enter", async () => {
+		const actions: string[] = [];
+		await mount(
+			<UiPart
+				part={uiPart({ state: "output-available", input: { root: "ride", elements: pick("ride") }, output: "shown" })}
+				onAction={(t) => actions.push(t)}
+				busy={true}
+			/>,
+		);
+		expect(container.querySelector<HTMLButtonElement>(".ui-submit")?.disabled).toBe(true);
+		const form = container.querySelector("form.ui-form")!;
+		await act(async () => {
+			form.dispatchEvent(new (window.Event)("submit", { bubbles: true, cancelable: true }));
+		});
+		expect(actions).toEqual([]);
+	});
+
+	test("a ui call that failed shows its tool row, not the controls it asked for", () => {
+		const html = renderToStaticMarkup(
+			<UiPart part={uiPart({ state: "output-error", input: { root: "pick", elements: pick("pick") }, errorText: "no" })} />,
+		);
+		expect(html).toContain("tool-run");
+		expect(html).not.toContain("ui-choice");
+	});
+
 	test("a form submit reports field=value pairs in order", async () => {
 		const actions: string[] = [];
 		await mount(

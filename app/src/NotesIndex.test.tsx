@@ -130,13 +130,14 @@ test("a note that changed after it was selected is sent with the version the per
 	try {
 		await waitFor(() => titles()[0] === "milk" && goblinLive.feed !== null, "the list and the live feed");
 		await select("milk");
-		lists.active = { notes: [summary("n1", "oat milk", { stateRev: 2 })], truncated: false };
+		lists.active = { notes: [summary("n1", "oat milk", { stateRev: 2 }), summary("n3", "bread")], truncated: false };
 		await act(async () => emitLiveVersions({ notes: "changed" }));
 		await waitFor(() => titles()[0] === "oat milk", "the changed row");
+		await press(container.querySelector('[aria-label="Select all shown notes"]'));
 		writeReply = () => json({ error: "a note changed; select it again" }, 409);
 		await press(button("Archive"));
 		await waitFor(() => alert() !== undefined, "the refusal");
-		expect(writes).toEqual([{ url: "/api/app/notes/batch", body: { selection: [{ id: "n1", stateRev: 1 }], change: { action: "archive" } } }]);
+		expect(writes).toEqual([{ url: "/api/app/notes/batch", body: { selection: [{ id: "n1", stateRev: 1 }, { id: "n3", stateRev: 1 }], change: { action: "archive" } } }]);
 		expect(alert()).toContain("a note changed; select it again");
 	} finally {
 		stop();

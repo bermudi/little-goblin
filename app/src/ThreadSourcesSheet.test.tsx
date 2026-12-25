@@ -670,4 +670,62 @@ describe("ThreadSourcesSheet", () => {
 		]);
 		expect(settled.every((b) => (b as HTMLButtonElement).disabled)).toBe(false);
 	});
+
+	test("a failed discard says why and leaves the draft to be decided again", async () => {
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === "POST") return json({ error: "draft changed" }, 409);
+			if (url.includes("/skills")) return json(SKILLS);
+			return json({ items: [], total: 0 });
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await click(btn("Discard"));
+		await flush();
+		expect(container.querySelector('.skill-row [role="alert"]')?.textContent).toContain("draft changed");
+		expect((btn("Discard") as HTMLButtonElement).disabled).toBe(false);
+	});
+
+	test("Forget everything stops when the memories cannot be forgotten", async () => {
+		const posts: string[] = [];
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === "POST") {
+				posts.push(url);
+				return json({ error: "memory is down" }, 500);
+			}
+			if (url.includes("/skills")) return json({ items: [] });
+			return json({ items: [DOC], total: 1 });
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await click(btn("Forget everything"));
+		await approveForget();
+		await flush();
+		expect(posts).toHaveLength(1);
+		expect(container.textContent).toContain("memory is down");
+	});
+
+	test("a slow list from the thread that was open before does not appear under this one", async () => {
+		let release = () => {};
+		const held = new Promise<void>((resolve) => { release = resolve; });
+		globalThis.fetch = (async (input: RequestInfo | URL) => {
+			const url = String(input);
+			if (url.includes("/skills")) return json({ items: [] });
+			if (url.includes("app%2F1")) {
+				await held;
+				return json({ items: [DOC], total: 1 });
+			}
+			return json({ items: [], total: 0 });
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await act(async () => {
+			root?.render(<ThreadSourcesSheet token={null} conversationId="app/2" title="taxes" onClose={() => {}} onOpenDraft={() => {}} />);
+		});
+		await flush();
+		await act(async () => release());
+		await flush();
+		expect(container.textContent).toContain("Nothing retained.");
+	});
 });

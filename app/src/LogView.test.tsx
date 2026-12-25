@@ -205,4 +205,32 @@ describe("LogView", () => {
 		expect(hint.length).toBeGreaterThan(0);
 		expect(hint.length).toBeLessThanOrEqual(24);
 	});
+
+	test("the same message at two levels stays two rows, and an error field leads the row", async () => {
+		mount();
+		await land(null, body([line("debug", "tick"), line("info", "tick", { a: 1, error: "boom" })]));
+		expect(msgs()).toEqual(["tick", "tick"]);
+		expect(container.querySelector(".log-fields")?.textContent).toStartWith("error=boom");
+	});
+
+	test("a search is asked for after a pause, and a log that cannot load says why", async () => {
+		const asked: (string | null)[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const q = new URL(String(input), "http://localhost").searchParams.get("q");
+			asked.push(q);
+			return Promise.resolve(q === null ? body([]) : new Response(JSON.stringify({ error: "log unreadable" }), { status: 500 }));
+		}) as typeof fetch;
+		mount();
+		const input = container.querySelector<HTMLInputElement>('input[aria-label="text filter"]')!;
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, " chat-7 ");
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "7" }) as unknown as Event);
+		});
+		expect(asked).toEqual([null]);
+		for (let i = 0; i < 100 && asked.length < 2; i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+		expect(asked).toEqual([null, "chat-7"]);
+		expect(container.textContent).toContain("Log unreadable");
+	});
 });

@@ -490,3 +490,11 @@ describe("makeTools ui gate", () => {
 		expect(makeTools({ cwd: "/tmp" })).not.toHaveProperty("ui");
 	});
 });
+
+test("the ui tool takes input it can repair and refuses input it cannot", () => {
+	const input = uiTool().input;
+	const repaired = input.safeParse({ root: "a", elements: '{"a":{"type":"text","props":{"md":"hi"}}}' });
+	expect(repaired.success).toBe(true);
+	expect(repaired.data).toMatchObject({ elements: { a: { type: "text" } } });
+	expect(input.safeParse({ root: "missing", elements: {} }).success).toBe(false);
+});

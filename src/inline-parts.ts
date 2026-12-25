@@ -1,5 +1,6 @@
 import type { Message, MessagePart } from "./message.ts";
 import { isObject } from "./narrow.ts";
+import { headOf } from "./text-head.ts";
 
 const LABEL_CAP = 120;
 
@@ -28,7 +29,7 @@ export function inlineChipLabel(kind: "file" | "note" | "skill", name: string): 
 		.replace(/\s+/g, " ")
 		.trim();
 	if (cleaned === "") return kind;
-	return cleaned.length <= LABEL_CAP ? cleaned : (cleaned.slice(0, LABEL_CAP));
+	return headOf(cleaned, LABEL_CAP);
 }
 
 function partData(part: MessagePart): Record<string, unknown> | null {

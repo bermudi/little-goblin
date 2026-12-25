@@ -4,9 +4,10 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { withLive } from "./testkit.ts";
 import { tzAbbrev } from "../../src/cron-words.ts";
-import type { AppProgramProposal } from "../../src/http/app-wire.ts";
+import type { AppBotProposal, AppMailDraft, AppProgramProposal } from "../../src/http/app-wire.ts";
 import type { AppActionRequest } from "../../src/http/app-wire.ts";
-import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
+import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, BotApprovalCard, MailApprovalCard, ProgramApprovalCard, useApprovals } from "./Approvals.tsx";
+import { ts } from "./opsShared.tsx";
 import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
 import { sdkDomGlobals } from "./sdkDom.ts";
@@ -704,4 +705,251 @@ test("rotating an approved webhook retires its first URL and keeps other program
 		await act(async () => done.click());
 	}
 	expect(shown()).toEqual([]);
+});
+
+test("a mail draft shows when it expires in local words, not a raw UTC time", async () => {
+	const expiresAt = "2026-12-24T18:21:04.973Z";
+	root = createRoot(container);
+	await act(async () => root?.render(
+		<MailApprovalCard
+			token={null}
+			onDone={async () => {}}
+			draft={{
+				id: 3,
+				to: ["a@example.com"],
+				cc: [],
+				subject: "Report",
+				body: "body",
+				replyToId: null,
+				target: "app/chat-01",
+				status: "pending",
+				createdAt: "2026-12-23T18:21:04.973Z",
+				expiresAt,
+				decidedAt: null,
+				decidedBy: null,
+				sentId: null,
+			}}
+		/>,
+	));
+	const pill = container.querySelector(".pill.pending")?.textContent;
+	expect(pill).not.toContain("T18:21");
+	expect(pill).toBe(`expires ${ts(expiresAt)}`);
+});
+
+test("a failed approvals refresh keeps the cards on screen and says why", async () => {
+	let down = false;
+	globalThis.fetch = Object.assign(
+		async () =>
+			down
+				? Response.json({ error: "server restarting" }, { status: 503 })
+				: Response.json({ programs: [PROPOSAL], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () =>
+		root?.render(withLive(<><Page /><ApprovalCard token={null} kind="program" id={7} /></>, store)),
+	);
+	const cards = [...container.querySelectorAll(".approval-card")];
+	expect(cards).toHaveLength(2);
+	down = true;
+	await act(async () => store.refresh("approvals"));
+	const after = [...container.querySelectorAll(".approval-card")];
+	expect(after).toHaveLength(2);
+	expect(after[0] === cards[0]).toBe(true);
+	expect(after[1] === cards[1]).toBe(true);
+	expect(container.textContent).toContain("Server restarting");
+});
+
+test("deciding an action in the panel keeps the keyboard on its card after the list drops it", async () => {
+	let decided = false;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({ programs: [], bots: [], mail: [], actions: decided ? [] : [ACTION], serverTimeZone: "UTC" });
+			}
+			if (init?.method === "POST") {
+				decided = true;
+				return Response.json({ status: "done" });
+			}
+			return Response.json({});
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />, store)));
+	await act(async () => cardButton("Approve")?.click());
+	await act(async () => store.refresh("approvals"));
+	const card: unknown = container.querySelector(".approval-card");
+	const focused: unknown = win.document.activeElement;
+	expect(cardButton("Approve")).toBeUndefined();
+	expect(focused === card).toBe(true);
+});
+
+const DRAFT: AppMailDraft = {
+	id: 3,
+	draftVersion: "v2",
+	to: ["a@example.test"],
+	cc: ["b@example.test"],
+	subject: "Hello",
+	body: "Body",
+	replyToId: null,
+	target: "app/chat-01",
+	status: "pending",
+	createdAt: "2026-12-01T00:00:00Z",
+	expiresAt: "2026-12-02T00:00:00Z",
+	decidedAt: null,
+	decidedBy: null,
+	sentId: null,
+};
+
+const BOT: AppBotProposal = {
+	id: 4,
+	conversationId: "app/chat-01",
+	name: "Gardener",
+	instructions: "Water things.",
+	model: null,
+	thinking: null,
+	state: "pending",
+	createdAt: "2026-12-01T00:00:00Z",
+	decidedAt: null,
+	botId: null,
+};
+
+const plainButton = (label: string) =>
+	[...container.querySelectorAll("button")].find((el) => el.textContent === label) as HTMLButtonElement;
+
+test.each([
+	["approve", "Approve", "activated", "approved"],
+	["decline", "Decline", "rejected", "declined"],
+] as const)("a new bot can be told to %s, and a refusal leaves it undecided with the reason", async (action, label, status, pill) => {
+	const posts: string[] = [];
+	let refuses = true;
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") return Response.json({});
+		posts.push(`${String(input)} ${String(init.body)}`);
+		return refuses
+			? Response.json({ error: "the name is taken" }, { status: 409 })
+			: Response.json({ status, message: "done" });
+	}) as unknown as typeof fetch;
+	let done = 0;
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<BotApprovalCard token={null} proposal={BOT} onDone={async () => { done++; }} />)));
+	expect(container.querySelector('[aria-label="Instructions"]')?.textContent).toBe("Water things.");
+	await act(async () => plainButton(label).click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("the name is taken");
+	expect(plainButton(label).disabled).toBe(false);
+	expect(done).toBe(0);
+	refuses = false;
+	await act(async () => plainButton(label).click());
+	expect(posts[1]).toContain(action === "approve" ? "approve" : "decline");
+	expect(container.querySelector(".pill")?.textContent).toBe(pill);
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+	expect(plainButton(label)).toBeUndefined();
+	expect(done).toBe(1);
+});
+
+test("a send shows everyone it goes to, posts the version read, and keeps its card while Gmail asks", async () => {
+	const posts: unknown[] = [];
+	let release = () => {};
+	const held = new Promise<void>((resolve) => { release = resolve; });
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") return Response.json({});
+		posts.push(JSON.parse(String(init.body)));
+		await held;
+		return Response.json({ status: "form", message: "", formId: "f1", form: { title: "Send it?", message: "Really", choices: [{ value: "ALLOW_ONCE", label: "Allow" }] } });
+	}) as unknown as typeof fetch;
+	let done = 0;
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<MailApprovalCard token={null} draft={DRAFT} onDone={async () => { done++; }} />)));
+	expect(container.querySelector(".approval-facts")?.textContent).toContain("Cc: b@example.test");
+	await act(async () => plainButton("Send").click());
+	await act(async () => plainButton("Send").click());
+	expect(plainButton("Cancel").disabled).toBe(true);
+	await act(async () => release());
+	expect(posts).toEqual([{ action: "send", draftVersion: "v2" }]);
+	expect(container.querySelector("h3")?.textContent).toBe("Send it?");
+	expect(plainButton("Allow")).toBeDefined();
+	expect(done).toBe(0);
+});
+
+test("a proposal whose program is gone cannot be approved, only rejected", async () => {
+	globalThis.fetch = (async () => Response.json({})) as unknown as typeof fetch;
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(
+		<ProgramApprovalCard token={null} proposal={{ ...PROPOSAL, kind: "update", candidate: null }} onDone={async () => {}} />,
+	)));
+	expect(plainButton("Approve").disabled).toBe(true);
+	expect(plainButton("Reject").disabled).toBe(false);
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("target program is gone");
+});
+
+test("an action decision the server refuses says why and can be tried again", async () => {
+	let posts = 0;
+	let release = () => {};
+	const held = new Promise<void>((resolve) => { release = resolve; });
+	globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") return Response.json({});
+		posts++;
+		await held;
+		return Response.json({ error: "the chat is gone" }, { status: 500 });
+	}) as unknown as typeof fetch;
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ActionApprovalCard token={null} request={ACTION} />)));
+	await act(async () => plainButton("Approve").click());
+	await act(async () => plainButton("Decline").click());
+	expect(posts).toBe(1);
+	await act(async () => release());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("the chat is gone");
+	expect(plainButton("Approve").disabled).toBe(false);
+});
+
+test("the error from a failed decision goes away when the next try works", async () => {
+	let posts = 0;
+	globalThis.fetch = Object.assign(
+		async () => ++posts === 1
+			? Response.json({ error: "gateway timeout" }, { status: 504 })
+			: Response.json({ status: "declined", message: "Declined." }),
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(<ActionApprovalCard token={null} request={ACTION} />));
+	await act(async () => cardButton("Decline")?.click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("gateway timeout");
+	await act(async () => cardButton("Decline")?.click());
+	expect(container.querySelector('[role="alert"]')).toBeNull();
+});
+
+test("a failed reload does not claim there is nothing to approve", async () => {
+	let reads = 0;
+	globalThis.fetch = Object.assign(
+		async () => ++reads === 1
+			? Response.json({ programs: [], mail: [] })
+			: Response.json({ error: "approvals unavailable" }, { status: 500 }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />, store)));
+	expect(container.textContent).toContain("No pending approvals.");
+	await act(async () => store.refresh("approvals"));
+	expect(container.textContent).toContain("Couldn't load approvals.");
+	expect(container.textContent).not.toContain("No pending approvals.");
+});
+
+test("an update says when nothing changes, and a removed schedule reads as none", async () => {
+	let changes: NonNullable<AppProgramProposal["changes"]> = [];
+	globalThis.fetch = Object.assign(
+		async () => Response.json({ programs: [{ ...PROPOSAL, kind: "update", targetId: 3, changes }], mail: [] }),
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />, store)));
+	expect(container.textContent).toContain("No fields change");
+	changes = [{ field: "cron", label: "Schedule", before: "0 9 * * *", after: "none", lines: null }];
+	await act(async () => store.refresh("approvals"));
+	expect(container.querySelector(".approval-changes")?.textContent).toContain("→ none");
 });

@@ -7,14 +7,18 @@ import { describe, expect, test } from "bun:test";
 import {
 	chmodSync,
 	existsSync,
+	mkdirSync,
 	mkdtempSync,
 	readFileSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { codexCredentials } from "./auth.ts";
+import { isTransientTurnFailure } from "../provider-errors.ts";
+import { paths } from "../../home-layout.ts";
+import { useHome } from "../../testkit.ts";
+import { codexCredentials, resolveCodexAuthFile } from "./auth.ts";
 
 const b64 = (o: object) => Buffer.from(JSON.stringify(o)).toString("base64url");
 const jwt = (exp: number) => `${b64({ alg: "none" })}.${b64({ exp })}.sig`;
@@ -79,6 +83,18 @@ describe("codexCredentials — oauth refresh write-back", () => {
 		await expect(
 			codexCredentials(path, async () => new Response("nope", { status: 401 })),
 		).rejects.toThrow("codex login");
+	});
+
+	test("a sign-in server outage is retryable and does not ask for a new login", async () => {
+		for (const status of [429, 503]) {
+			const path = authDir({ access_token: jwt(PAST), refresh_token: "rt" });
+			const error = await codexCredentials(path, async () => new Response("down", { status })).then(
+				() => null,
+				(err: unknown) => err,
+			);
+			expect(String(error)).not.toContain("codex login");
+			expect(isTransientTurnFailure(error)).toBe(true);
+		}
 	});
 
 	test("a lost refresh race adopts the sibling's fresh pair instead of demanding re-login", async () => {
@@ -193,5 +209,44 @@ describe("codexCredentials — oauth refresh write-back", () => {
 		// Two overlapping turns must not both POST the single-use token.
 		expect(fetches).toBe(1);
 		expect(a.tokens.access_token).toBe(b.tokens.access_token);
+	});
+});
+
+describe("codex sign-in file across refreshes", () => {
+	const answer = (body: Record<string, unknown>) => async () => new Response(JSON.stringify(body));
+
+	test("a token about to expire is refreshed before it is sent", async () => {
+		const soon = Math.floor(Date.now() / 1000) + 20;
+		const path = authDir({ access_token: jwt(soon), refresh_token: "rt" });
+		const auth = await codexCredentials(path, answer({ access_token: jwt(FUTURE) }));
+		expect(auth.tokens.access_token).toBe(jwt(FUTURE));
+	});
+
+	test("the next expiry refreshes again, keeping what the server did not replace", async () => {
+		const path = authDir({ access_token: jwt(PAST), refresh_token: "keep", note: "cli-field" });
+		let calls = 0;
+		const stale = async () => {
+			calls += 1;
+			return new Response(JSON.stringify({ access_token: jwt(PAST) }));
+		};
+		await codexCredentials(path, stale);
+		await codexCredentials(path, stale);
+		expect(calls).toBe(2);
+		expect(JSON.parse(readFileSync(path, "utf8")).tokens).toMatchObject({
+			refresh_token: "keep",
+			note: "cli-field",
+		});
+	});
+
+	test("a pinned file wins, then goblin's own sign-in, then the CLI's", () => {
+		useHome("goblin-codex-home-");
+		expect(resolveCodexAuthFile("~/pinned.json")).toEqual({
+			path: join(homedir(), "pinned.json"),
+			source: "custom",
+		});
+		expect(resolveCodexAuthFile().source).toBe("codex-cli");
+		mkdirSync(join(paths.codexAuth(), ".."), { recursive: true });
+		writeFileSync(paths.codexAuth(), "{}");
+		expect(resolveCodexAuthFile()).toEqual({ path: paths.codexAuth(), source: "goblin" });
 	});
 });

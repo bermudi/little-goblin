@@ -23,6 +23,7 @@ function status(over: Partial<OperatorStatusResponse["memory"]>, hints: string[]
 			lastSaveAt: null,
 			blockedConversations: [],
 			blockedCauses: [],
+			outageSince: null,
 			retry: null,
 			...over,
 		},
@@ -52,5 +53,20 @@ test("failing recall is broken; count-only parts say no signal", () => {
 	const s = status({ state: "degraded", lastRecallOk: false, detail: "recall failed" });
 	expect(verdict(s).title).toBe("Something is broken");
 	const pills = statusParts(s).filter((p) => p.name !== "Memory" && p.name !== "Service");
-	expect(pills.map((p) => p.pill)).toEqual(["no signal", "no signal"]);
+	expect(pills.map((p) => p.pill)).toEqual(["no signal", "off"]);
+});
+
+test("delegation that is off says so, like the Delegations page", () => {
+	const part = statusParts(status({})).find((p) => p.name === "Delegations");
+	expect(part).toMatchObject({ pill: "off", line: "Delegation is off. Add a coding agent in Settings → Delegation." });
+});
+
+test("memory lines read as sentences, like the other parts", () => {
+	const line = (over: Partial<OperatorStatusResponse["memory"]>) =>
+		statusParts(status(over)).find((p) => p.name === "Memory")?.line;
+	expect(line({ state: "disabled", detail: "memory is not configured" })).toBe("Memory is not configured.");
+	expect(line({ state: "pending", detail: "2 retentions draining" })).toBe("2 retentions draining.");
+	expect(line({ state: "degraded", lastRecallOk: false, detail: "last recall failed" })).toBe(
+		"Last recall failed. Open Memory to retry or dismiss.",
+	);
 });

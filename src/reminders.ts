@@ -2,7 +2,7 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import { makeAppRollDestination } from "./conversation-app-rolling.ts";
 import { log } from "./log.ts";
-import { nextFire } from "./programs.ts";
+import { checkNewCron } from "./programs.ts";
 import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import type { Rhythm } from "./reminder-rhythm.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
@@ -67,7 +67,7 @@ function parseRow(row: unknown): Reminder {
 export class ReminderRefusal extends Error {}
 
 export interface ReminderDelivery {
-	exists(conversationId: string): boolean;
+	chatFor(conversationId: string): string | null;
 	append(conversationId: string, text: string): void;
 }
 
@@ -130,7 +130,7 @@ export function checkSchedule(cron: string, until: string | null, now: Date, fro
 	let first: Date;
 	let pair: [Date, Date] | null;
 	try {
-		first = nextFire(cron, start);
+		first = checkNewCron(cron, start);
 		pair = closePair(cron, { ...every, anchor: first.toISOString() }, first, until === null ? null : new Date(until));
 	} catch (err) {
 		const detail = err instanceof Error ? err.message : String(err);
@@ -228,8 +228,8 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 			}
 			const next = upcoming !== null && (end === null || upcoming.getTime() <= end) ? upcoming : null;
 			const finished = next === null;
-			const target = makeAppRollDestination(db)(current.conversationId);
-			if (!delivery.exists(target)) {
+			const target = delivery.chatFor(current.conversationId);
+			if (target === null) {
 				db.query("UPDATE repeating_reminders SET state='cancelled', cancelled_at=? WHERE id=?").run(at.toISOString(), current.id);
 				log.warn("repeating reminder cancelled — its chat is gone", { reminder: current.id, conversation: current.conversationId });
 				return null;

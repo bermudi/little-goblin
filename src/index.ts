@@ -44,6 +44,7 @@ import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
 import { makeGitHub } from "./github.ts";
+import { reminderChat } from "./reminder-chat.ts";
 import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
@@ -383,6 +384,7 @@ async function boot() {
 		noteRevision: (id) => notes.get(id)?.rev ?? null,
 		sources,
 		enforceRuleOfTwo: () => configRef.current.ruleOfTwo?.enforce !== false,
+		operators: () => configRef.current.operators,
 		turnJournal,
 		// First match wins: the claude engine accepts ClaudeSteps, the
 		// ai-sdk engine everything else (turn/engine.ts pickEngine).
@@ -550,7 +552,7 @@ async function boot() {
 	});
 	delivery.firingDeps.flushReminders = () => {
 		const fired = reminders.deliverDue({
-			exists: (id) => store.get(id) !== null,
+			chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
 			append: (id, text) => void store.append(id, [noticeMessage(text)]),
 		});
 		for (const { id, conversationId, scheduledFor } of fired) {
@@ -721,6 +723,7 @@ async function boot() {
 		showThread: (thread, messages) => t3.showThread(thread, messages),
 		readPr: (repository, number) => github.readPr(repository, number),
 		now: wallClock,
+		chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
 	});
 	const OBSERVE_MS = 60_000;
 	const watchTicker = every(OBSERVE_MS, "watch observe", () => watchObserver.observe(), { unref: true });

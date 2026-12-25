@@ -35,6 +35,7 @@ export function askTool(deps: AskToolDeps) {
 				const result = deps.asks.close(parsed.id!, "goblin", deps.conversationId);
 				if (result === "closed") return { closed: true };
 				if (result === "already") return { closed: false, note: "already closed" };
+				if (result === "operator-only") return { error: "only the operator can close this question, from its card" };
 				return { error: result === "missing" ? "question not found" : "question is outside this chat" };
 			}
 			const result = deps.asks.open({

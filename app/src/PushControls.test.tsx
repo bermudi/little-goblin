@@ -68,8 +68,9 @@ describe("PushControls", () => {
 		});
 	};
 
-	function installBrowser() {
+	function installBrowser(opts: { otherServerKey?: boolean } = {}) {
 		let unsubscribed = false;
+		let fresh = false;
 		const subscription = {
 			endpoint: ENDPOINT,
 			expirationTime: null,
@@ -83,12 +84,22 @@ describe("PushControls", () => {
 				return Promise.resolve(true);
 			},
 		};
+		const replaced = () => opts.otherServerKey === true && !fresh;
 		const calls: { key?: unknown }[] = [];
 		const registration = {
 			pushManager: {
 				getSubscription: () => Promise.resolve(unsubscribed ? null : subscription),
-				subscribe: (opts: { applicationServerKey?: unknown }) => {
-					calls.push({ key: opts.applicationServerKey });
+				subscribe: (request: { applicationServerKey?: unknown }) => {
+					calls.push({ key: request.applicationServerKey });
+					if (replaced() && !unsubscribed)
+						return Promise.reject(
+							new DOMException(
+								"A subscription with a different applicationServerKey already exists.",
+								"InvalidStateError",
+							),
+						);
+					unsubscribed = false;
+					fresh = true;
 					return Promise.resolve(subscription);
 				},
 			},
@@ -184,6 +195,41 @@ describe("PushControls", () => {
 			expirationTime: null,
 			keys: { p256dh: "device-p256dh", auth: "device-auth" },
 		});
+		expect(container.textContent).toContain("on this device");
+	});
+
+	test("a subscription made for an older server key is replaced, not left stuck", async () => {
+		const browser = installBrowser({ otherServerKey: true });
+		let registered = false;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			const path = new URL(url, "http://localhost").pathname;
+			if (path === "/api/app/push")
+				return Promise.resolve(
+					json({
+						configured: true,
+						subscriptions: registered
+							? [{ endpointHash: HASH, userAgent: "test", createdAt: "2026-01-01T00:00:00Z", updatedAt: "2026-01-01T00:00:00Z" }]
+							: [],
+					}),
+				);
+			if (path === "/api/app/push/public-key") return Promise.resolve(json({ publicKey: "bmV3LWtleQ" }));
+			if (path === "/api/app/push/subscription" && init?.method === "POST") {
+				registered = true;
+				return Promise.resolve(json({ endpointHash: HASH }));
+			}
+			return Promise.resolve(json({ error: "unmapped" }, 404));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		await click(
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "Enable on this device"),
+		);
+		await flush();
+		expect(container.querySelector('[role="alert"]')?.textContent ?? "").toBe("");
+		expect(registered).toBe(true);
+		expect(browser.calls).toHaveLength(2);
 		expect(container.textContent).toContain("on this device");
 	});
 

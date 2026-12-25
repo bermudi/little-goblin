@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { useHome } from "../../testkit.ts";
 import { paths } from "../../home-layout.ts";
-import { artifactTool } from "./artifact.ts";
+import { ARTIFACT_MAX_BYTES, artifactTool } from "./artifact.ts";
+import { BoundaryError } from "../../boundary-error.ts";
+import { SandboxError } from "../../sandboxes.ts";
 
 let home: string;
 let workspace: string;
@@ -116,3 +118,49 @@ describe("artifact — sandbox source", () => {
 		expect(readFileSync(a.path).toString()).toBe("hi");
 	});
 });
+
+describe("artifact — failures and approval", () => {
+	const boxWith = (catFile: () => Promise<{ path: string; data: Uint8Array }>) =>
+		artifactTool({ conversation: "app/x", workspace, sandboxes: { catFile } as never });
+	const boxed = { source: { target: "sandbox" as const, path: "/work/x.txt" } };
+
+	test.each([
+		["an oversized file", async () => ({ path: "x", data: new Uint8Array(ARTIFACT_MAX_BYTES + 1) }), "artifact cap"],
+		["a container error", async () => {
+			throw new SandboxError("no such file in the sandbox");
+		}, "no such file"],
+		["podman being down", async () => {
+			throw new BoundaryError("podman", "transient", "daemon down");
+		}, "retry may succeed"],
+	])("%s is an error result and nothing is published", async (_name, catFile, message) => {
+		const out = await exec(boxWith(catFile), boxed);
+		expect(out.error).toContain(message);
+		expect(existsSync(paths.attachments())).toBe(false);
+	});
+
+	test("an approved publish sends the bytes the operator approved, not the file as it is now", async () => {
+		writeFileSync(join(workspace, "a.txt"), "approved");
+		const tool = artifactTool({ conversation: "app/x", workspace });
+		const input = { source: { target: "workspace" as const, path: "a.txt" } };
+		const approval = await tool.approvalSnapshot!(input);
+		writeFileSync(join(workspace, "a.txt"), "changed afterwards");
+		const out = await tool.executeApprovedSnapshot!(input, approval.snapshot, { toolCallId: "t" } as never);
+		expect(readFileSync(artifactOf(out as { artifact?: unknown }).path, "utf8")).toBe("approved");
+	});
+
+	test("a stopped turn publishes nothing", async () => {
+		writeFileSync(join(workspace, "a.txt"), "a");
+		const tool = artifactTool({ conversation: "app/x", workspace });
+		await expect(
+			tool.execute!({ source: { target: "workspace", path: "a.txt" } }, { toolCallId: "t", abortSignal: AbortSignal.abort() } as never) as Promise<unknown>,
+		).rejects.toThrow();
+		expect(existsSync(paths.attachments())).toBe(false);
+	});
+
+	test("the model is told a filed approval is pending", async () => {
+		const tool = artifactTool({ conversation: "app/x", workspace });
+		const pending = { pending: 3, note: "Filed for approval." };
+		expect(await tool.toModelOutput!({ output: pending, toolCallId: "t", input: { source: { target: "workspace", path: "a.txt" } } })).toEqual({ type: "json", value: pending });
+	});
+});
+

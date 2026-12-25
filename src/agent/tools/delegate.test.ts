@@ -13,6 +13,7 @@ import { openSources } from "../../sources.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
 import { defineTool } from "../../tool.ts";
 import { tmpDb } from "../../testkit.ts";
+import { localTime } from "../../local-time.ts";
 
 
 let dirs: string[] = [];
@@ -292,6 +293,49 @@ describe("delegate tool", () => {
 		expect(out.error).not.toContain("agent screen");
 		expect(h.closed).toEqual(["g1-x"]);
 		expect(h.store.get(1)!.status).toBe("failed");
+	});
+
+	test("a failed start that shows the screen marks the chat before a later action", async () => {
+		const h = harness({ code: "spawn_failed", message: "binary not found" });
+		const convStore = openStore(tmpDb("goblin-delegate-failed-"));
+		try {
+			const conversation = convStore.resolve({ kind: "dm", chatId: 83 }, "/w");
+			const sources = openSources(convStore.db);
+			let writes = 0;
+			const tools = fenceTools({
+				tools: {
+					delegate: h.tool,
+					write_file: defineTool({
+						description: "write",
+						input: z.object({}),
+						execute: () => {
+							writes++;
+							return { ok: true };
+						},
+					}),
+				},
+				convId: conversation.id,
+				epoch: conversation.epoch,
+				journal: undefined,
+				checkAuthority: () => {},
+				sources,
+			});
+			const call = async (name: string, input: unknown) => {
+				const tool = tools[name];
+				if (tool === undefined || !("execute" in tool)) throw new Error(`${name} is not executable`);
+				return tool.execute(input, { toolCallId: name } as never);
+			};
+			const failed = await call("delegate", { action: "start", harness: "codex", task: "do it", name: "x" });
+			expect(JSON.stringify(failed)).toContain("agent screen");
+			expect(sources.isMarked(conversation.id)).toBe(true);
+			expect(await call("write_file", {})).toMatchObject({
+				error: expect.stringContaining("needs the operator's approval"),
+			});
+			expect(writes).toBe(0);
+		} finally {
+			await h.lifecycle.stopTicker();
+			convStore.close();
+		}
 	});
 
 	test("a startup-blocked launch parks needs_input — the row keeps its workspace and owes the task", async () => {
@@ -673,6 +717,12 @@ describe("delegate tool", () => {
 		expect(row.threadId).toBeNull();
 	});
 
+	test("a chat name taken from the task does not end in half an emoji", async () => {
+		const h = harness();
+		await exec(h.tool, { action: "start", harness: "codex", task: `${"x".repeat(39)}🎉 and the rest` });
+		expect(h.pinned).toEqual(["x".repeat(39)]);
+	});
+
 	test("a parked spin-off still renders moved_to_app — the fork is kept, not orphaned", async () => {
 		const h = harness({
 			code: "agent_not_ready",
@@ -834,4 +884,55 @@ describe("delegate without responsibilities", () => {
 		expect(props).not.toContain("responsibility");
 		expect(h.tool.description).not.toContain("responsibility");
 	});
+});
+
+test("a relative working folder under a home-based workspace stays home-based", async () => {
+	const h = harness();
+	const launched: string[] = [];
+	const lifecycle = {
+		launch: async (input: { cwd: string; name: string }) => {
+			launched.push(input.cwd, input.name);
+			return { kind: "stopped", delegation: { id: 1, name: input.name, agentName: "a" } };
+		},
+	} as unknown as DelegationLifecycle;
+	const tool = delegateTool({ ...h.deps, lifecycle, workspaceDir: "~/" });
+	await tool.execute!(
+		{ action: "start", harness: "codex", task: "fix the build\nthen push", cwd: "." },
+		{ toolCallId: "t" },
+	);
+	expect(launched).toEqual(["~/.", "fix the build"]);
+});
+
+test("list keeps every live delegation and only the ten latest finished ones, and read asks for 60 lines", async () => {
+	const h = harness();
+	const row = (id: number, status: string) => ({ id, name: `d${id}`, status, harness: "codex", cwd: "/w" });
+	const rows = [
+		row(1, "needs_input"),
+		row(2, "running"),
+		row(3, "starting"),
+		...Array.from({ length: 14 }, (_, i) => row(10 + i, "done")),
+	];
+	const asked: number[] = [];
+	const lifecycle = {
+		list: () => rows,
+		reportPath: (id: number) => `/r/${id}`,
+		read: async (id: number, lines: number) => {
+			asked.push(lines);
+			return { kind: "no row", id };
+		},
+	} as unknown as DelegationLifecycle;
+	const tool = delegateTool({ ...h.deps, lifecycle });
+	const out = (await tool.execute!({ action: "list" }, { toolCallId: "t" })) as { delegations: { id: number }[] };
+	expect(out.delegations.map((d) => d.id)).toEqual([1, 2, 3, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23]);
+	await tool.execute!({ action: "read", id: 1 }, { toolCallId: "t" });
+	expect(asked).toEqual([60]);
+});
+
+test("delegation times read in the operator's zone", async () => {
+	const h = harness();
+	const rows = [{ id: 1, name: "d1", status: "done", harness: "codex", cwd: "/w", createdAt: "2027-01-01T03:00:00.000Z", finishedAt: null }];
+	const lifecycle = { list: () => rows, reportPath: () => "/r/1" } as unknown as DelegationLifecycle;
+	const tool = delegateTool({ ...h.deps, lifecycle });
+	const out = (await tool.execute!({ action: "list" }, { toolCallId: "t" })) as { delegations: unknown[] };
+	expect(out.delegations[0]).toMatchObject({ created_at: localTime("2027-01-01T03:00:00.000Z"), finished_at: null });
 });

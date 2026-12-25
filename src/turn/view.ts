@@ -41,13 +41,14 @@ import {
 	type TurnInsert,
 	type TurnInsertItem,
 } from "../agent/turn-inserts.ts";
-import { compactionSummaryId } from "../tags.ts";
+import { compactionSummaryId, isMachineryMessage } from "../tags.ts";
 import {
 	HANDOVER_PART,
 	HANDOVER_STOP_PART,
 	HANDOVER_WORK_PART,
 	isHandoverCard,
 } from "../handover-message.ts";
+import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import type { SourceKind } from "../sources.ts";
 
 export interface ViewContext {
@@ -58,6 +59,7 @@ export interface ViewContext {
 	modalities: Set<string> | undefined;
 	carries: (mediaType: string, position: MediaPosition) => boolean;
 	keepProviderExecuted?: boolean;
+	quoteForeign?: (text: string) => string;
 	toolsInInput?: boolean;
 	pendingToolChange?: ToolChange | null;
 	skillRef: (
@@ -149,11 +151,21 @@ function unconvertiblePlaceholder(m: Message): Message {
 	};
 }
 
-function systemEventAsUser(m: Message): Message {
+function systemEventAsUser(ctx: ViewContext, m: Message): Message {
+	const text = messageText(m);
 	return {
 		id: m.id,
 		role: "user",
-		parts: [{ type: "text", text: `[system event: ${messageText(m)}]` }],
+		parts: [{ type: "text", text: `[system event: ${ctx.quoteForeign?.(text) ?? text}]` }],
+	};
+}
+
+function quoteMachinery(ctx: ViewContext, original: Message, rendered: Message): Message {
+	const quote = ctx.quoteForeign;
+	if (quote === undefined || original.role !== "user" || !isMachineryMessage(original)) return rendered;
+	return {
+		...rendered,
+		parts: rendered.parts.map((p) => (p.type === "text" ? { ...p, text: quote(p.text) } : p)),
 	};
 }
 
@@ -176,13 +188,14 @@ function contextPartAsText(ctx: ViewContext, m: Message): Message {
 
 function notePartsAsText(ctx: ViewContext, m: Message): Message {
 	if (!m.parts.some((p) => p.type === NOTE_PART || p.type === CHAT_NOTE_NOTICE_PART)) return m;
+	const quote = ctx.quoteForeign ?? ((text: string) => text);
 	return {
 		...m,
 		parts: m.parts.map((p) => {
 			if (p.type === CHAT_NOTE_NOTICE_PART) {
 				const parsed = chatNoteNoticeDataSchema.safeParse(p.data);
-				if (parsed.success) return { type: "text" as const, text: parsed.data.text };
-				if (typeof p.data === "string") return { type: "text" as const, text: p.data };
+				if (parsed.success) return { type: "text" as const, text: quote(parsed.data.text) };
+				if (typeof p.data === "string") return { type: "text" as const, text: quote(p.data) };
 				return { type: "text" as const, text: "[chat note update could not be rendered]" };
 			}
 			if (p.type !== NOTE_PART) return p;
@@ -201,7 +214,7 @@ function notePartsAsText(ctx: ViewContext, m: Message): Message {
 			const title = d.title.replace(/"/g, "'");
 			return {
 				type: "text" as const,
-				text: `Attached note "${title}" (id ${d.id}, rev ${d.rev} as of this message):\n${noteFence(d)}`,
+				text: quote(`Attached note "${title}" (id ${d.id}, rev ${d.rev} as of this message):\n${noteFence(d)}`),
 			};
 		}),
 	};
@@ -513,15 +526,15 @@ export async function buildModelView(
 		}
 		if (slots[i]?.dataOnly) continue;
 		const handover = isHandoverCard(m.parts);
-		if (m.role === "system" && (handover || m.parts.some((part) => part.type === HANDOVER_STOP_PART))) continue;
+		if (m.role === "system" && (handover || isEmptyAnswerNotice(m) || m.parts.some((part) => part.type === HANDOVER_STOP_PART))) continue;
 		const entrySeq = seqByIndex[i] ?? null;
 		const includeBody = entrySeq !== null && m.role === "user" && owned.has(entrySeq);
 		const { message: skillMarked, invocations } = skillPartsAsText(
 			ctx,
-			m.role === "system" ? systemEventAsUser(m) : m,
+			m.role === "system" ? systemEventAsUser(ctx, m) : m,
 			includeBody,
 		);
-		const rendered = contextPartAsText(ctx, notePartsAsText(ctx, skillMarked));
+		const rendered = quoteMachinery(ctx, m, contextPartAsText(ctx, notePartsAsText(ctx, skillMarked)));
 		rendered.parts = rendered.parts.filter(
 			(part) => part.type !== TOOLS_PART && part.type !== INSERTS_PART,
 		);
@@ -702,7 +715,7 @@ function injectedBodies(ctx: ViewContext, invocations: SkillInvocation[]): Promp
 			source: inv.source ?? (isTempSkillRef(inv.ref) ? new URL(inv.ref.url).host : "local"),
 			bytes: inv.skillBytes ?? Buffer.byteLength(inv.body, "utf8"),
 		});
-		bodies.push({ role: "user", content: inv.body });
+		bodies.push({ role: "user", content: ctx.quoteForeign?.(inv.body) ?? inv.body });
 	}
 	return bodies;
 }
@@ -724,7 +737,7 @@ export async function convertSteeredMessage(
 		const { message: skillMarked, invocations } = skillPartsAsText(ctx, m, true);
 		out.push(
 			...(await convertToModelMessages(
-				[contextPartAsText(ctx, notePartsAsText(ctx, skillMarked))],
+				[quoteMachinery(ctx, m, contextPartAsText(ctx, notePartsAsText(ctx, skillMarked)))],
 				{
 					tools: sdkTools,
 					ignoreIncompleteToolCalls: true,

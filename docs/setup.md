@@ -5,11 +5,8 @@ true, answering messages on Telegram.
 There is no setup wizard: two operator-created files plus a non-interactive
 installer. Provisioning credentials and optional services is your responsibility.
 
-**Integration status:** this is the approved first-delivery onboarding contract,
-not a claim that production has been updated. Shared diagnostics, safe parser
-errors, threshold-independent startup logging and launcher bootstrap are
-integrated on the feature branch. Source-work approval
-is not approval to install units, publish a live client, restart, or deploy.
+Approval to work on the source is not approval to install units, publish a
+live client, restart, or deploy.
 
 ## What you need
 
@@ -21,7 +18,6 @@ is not approval to install units, publish a live client, restart, or deploy.
   state and workspace writes need space and inodes in the home.
 - [Bun](https://bun.sh) in the **target service PATH**, not only your interactive
   shell. The declared minimum is 1.1; it is not a certified compatibility floor.
-  The currently installed development version is 1.4.2.
 - Online access for `bun install --frozen-lockfile` and the client build's
   dependencies, plus runtime access to Telegram (when enabled) and your chosen
   providers.
@@ -58,7 +54,7 @@ they do not retain facts in a memory bank.
 | Browser | Install `agent-browser` and Chromium separately; the browser skill alone does not install them. |
 | Gmail / Workspace | Install `gws`, perform its scoped login, and provision configured send/[System One](../design/system1.md) auth refs. See [Mail design](../design/mail.md). |
 | Goblin's own mailbox | Set the `mailbox` block and provision its local key reference. See [Dedicated mailbox](#dedicated-mailbox). |
-| Delegation | Install T3 Code (`t3`) and the configured harness providers on this machine, with their own logins. Diagnostics do not start threads or launch agents. |
+| Delegation | Install the configured harness CLIs on this machine, with their own logins. Goblin downloads its pinned hc core at the first start of a run. Diagnostics do not launch agents. |
 | Long-term memory | Hindsight is a separate service, not Goblin's SQLite store. Choose an existing endpoint or follow the separately approved [memory setup](memory.md). A local stack needs rootless Podman/user units and subuid/subgid; local embeddings additionally need configured Ollama/model/relay access. No automatic memory deployment or embedding-model change. |
 | Remote app / Settings access | Configure a reverse proxy or tailnet HTTPS door and `publicUrl`. Loopback acceptance does not verify the public route. Public exposure requires app bearer auth (`appToken`); trust mode is only appropriate for a trusted private door. |
 
@@ -102,7 +98,7 @@ Edit the copy:
   name in `allowedUsers` gets a sandboxed guest lane, and everyone else is
   refused. `operators: []` is valid only with `telegram.enabled: false` for an
   app-only install.
-- `providers`: the registry has **four** kinds, including `responses`; see
+- `providers`: the registry has **five** kinds, including `responses`; see
   [Configuration](configuration.md#providers).
 - Root `model`/`thinking`: app defaults for **new** standalone conversations,
   the first Rolling chat roll, and a bot's first main conversation; later
@@ -140,9 +136,7 @@ A value starting with `!` is a credential command. For Proton Pass use
 `!pass-keys get goblin-dev ZAI_API_KEY` after explicit provisioning. `get`
 reads only the encrypted local snapshot; there is no network fallback.
 Direct `pass-cli` auth commands are refused because they could use the
-owner's unscoped session. The example file's legacy `!pass show ...` comment
-is a password-store command, not the scoped Pass snapshot mechanism; use
-this runbook's `pass-keys` form instead. See
+owner's unscoped session. See
 [Proton Pass](../design/auth.md#proton-pass-2026-09-26).
 
 **Parser safety:** shared CONFIG/AUTH source fixes now construct safe locations
@@ -414,8 +408,7 @@ an idempotent update/repair command. Existing-target reinstall or repair
 requires separate explicit operator authority; prod updates use the approved
 `bun scripts/release.ts` rollout instead.
 
-Once the shared integration above is complete, and installation itself is
-explicitly authorized, run from the selected checkout:
+When installation is explicitly authorized, run from the selected checkout:
 
 ```sh
 GOBLIN_HOME="$HOME/goblin" scripts/install.sh
@@ -443,9 +436,9 @@ The required executable order is:
 6. Validate rendered user units, then install/reload/enable them and start
    the approved target with linger established.
 7. Run `scripts/check-startup.ts`: within a bounded deadline require the
-   **current invocation's** boot-complete (`goblin up`) and
-   `long polling started` events, plus actual loopback `/app/` HTML and its
-   referenced local assets. Old events, merely active status, restarts,
+   **current invocation's** boot-complete (`goblin up`) event and, while
+   Telegram is enabled, `long polling started`, plus actual loopback `/app/`
+   HTML and its referenced local assets. Old events, merely active status, restarts,
    missing evidence or failed HTTP/assets cannot pass. Report only safe
    event metadata/failure categories, never raw journal bodies.
    Only those two lifecycle events bypass the normal log threshold; there
@@ -477,7 +470,7 @@ $GOBLIN_HOME/
 │   ├── SOUL.md             # identity template
 │   ├── AGENTS.md           # operating-notes stub
 │   ├── USER.md             # operator-model stub
-│   ├── skills/             # browser/pass-cli/mcp/gws seeds, then agent-owned
+│   ├── skills/             # browser/pass-cli/mcp/gws/bots seeds, then agent-owned
 │   └── attachments/        # incoming files
 └── state/
     ├── goblin.sqlite       # durable conversations/history and local state
@@ -491,22 +484,22 @@ Home shims are refreshed as symlinks on boot; real-file collisions are
 reported, not overwritten. Optional caches/wrapper state appear when used.
 Hindsight holds optional long-term memory separately from this SQLite DB.
 
-For final acceptance, **you** must message the bot from the allowed Telegram
-account and confirm an actual reply, then open `/app/` and confirm a working
-conversation. Exercise any configured optional capability you intend to rely
+For final acceptance, **you** must open `/app/` and confirm a working
+conversation and, while Telegram is enabled, message the bot from the allowed
+account and confirm an actual reply. Exercise any configured optional capability you intend to rely
 on, and check the public route separately if configured. Local diagnostics do
 not resolve arbitrary credential commands or make a paid model-generation test;
 they cannot prove provider/model access or the correctness of your user id.
 
 Edit `workspace/SOUL.md` to taste. The system prompt refreshes at a **prompt
-snapshot boundary** (new conversation/DM roll, compaction or spin-off), not
+snapshot boundary** (new conversation or roll, compaction or spin-off), not
 on the next message of an existing conversation. Read tools can see disk edits
 immediately; no restart is needed just to edit identity notes.
 
 ## If it doesn't answer
 
-Check service status and, once integrated, run the installed Doctor from the
-intended checkout/home. Findings give safe metadata and manual remedies; they
+Check service status and run the installed Doctor from the intended
+checkout/home. Findings give safe metadata and manual remedies; they
 do not repair or restart. Consult [Troubleshooting](operations.md#troubleshooting).
 Keep raw logs private; old deployed code/logs may still contain parser fragments.
 

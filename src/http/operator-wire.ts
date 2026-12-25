@@ -208,6 +208,7 @@ export interface MemoryStatusResponse {
 	blockedConversations: MemoryConversationCount[];
 	blockedCauses: { error: string | null; count: number }[];
 	retry: MemoryRetryProgress | null;
+	outageSince: string | null;
 }
 
 export interface MemoryBlockedResponse {
@@ -300,6 +301,7 @@ export interface ThreadSkillItem {
 	// state, which installed wins: an installed skill can still carry an
 	// undecided update proposal.
 	pending: boolean;
+	fingerprint: string | null;
 	kind: "reviewer" | "turn";
 	firstAt: string;
 	lastAt: string;
@@ -399,6 +401,7 @@ export interface OperatorStatusResponse {
 export interface SkillDecideBody {
 	name: string;
 	action: "install" | "discard";
+	fingerprint: string | null;
 }
 
 export interface SkillForgetBody {

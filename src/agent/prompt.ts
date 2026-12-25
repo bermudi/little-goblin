@@ -140,13 +140,13 @@ function readCapped(source: string, path: string, cap: number, opener?: typeof o
 	if (file === null) return null;
 	if (!file.truncated) return { text: file.content, realPath: file.realPath };
 	const headLen = Math.min(file.content.length, Math.floor(cap * 0.7));
-	const head = file.content.slice(0, headLen);
+	const head = file.content.slice(0, headLen).toWellFormed();
 	if (file.tail !== null) {
 		// The middle's char count is unknowable without decoding the
 		// whole file — the notice reports bytes, an estimate (exact for
 		// valid UTF-8).
 		const tailLen = Math.min(file.tail.length, Math.floor(cap * 0.2));
-		const tail = tailLen > 0 ? file.tail.slice(-tailLen) : "";
+		const tail = tailLen > 0 ? file.tail.slice(-tailLen).toWellFormed() : "";
 		const droppedBytes = file.bytes - Buffer.byteLength(head) - Buffer.byteLength(tail);
 		log.warn("prompt file truncated", {
 			file: source,
@@ -169,7 +169,7 @@ function readCapped(source: string, path: string, cap: number, opener?: typeof o
 		// fully read file only truncates when over cap — always dropped > 0.
 		return { text: `${file.content}\n\n… (${source} longer than the read bound — read the file for the rest)`, realPath: file.realPath };
 	}
-	const tail = tailLen > 0 ? file.content.slice(-tailLen) : "";
+	const tail = tailLen > 0 ? file.content.slice(-tailLen).toWellFormed() : "";
 	return { text: `${head}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — read the file for the rest) …\n${tail}`, realPath: file.realPath };
 }
 
@@ -184,8 +184,8 @@ function capPromptText(source: string, text: string, cap: number): string {
 		cap,
 		dropped,
 	});
-	const tail = tailLen > 0 ? text.slice(-tailLen) : "";
-	return `${text.slice(0, headLen)}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — the bot page holds the rest) …\n${tail}`;
+	const tail = tailLen > 0 ? text.slice(-tailLen).toWellFormed() : "";
+	return `${text.slice(0, headLen).toWellFormed()}\n\n… (${source} truncated at ${cap} chars — kept the first ${headLen} and last ${tailLen}, dropped ${dropped} from the middle — the bot page holds the rest) …\n${tail}`;
 }
 
 export interface ChatPromptScope {

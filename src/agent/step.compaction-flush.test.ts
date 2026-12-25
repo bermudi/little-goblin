@@ -149,7 +149,7 @@ test.each([
 		if (expected) {
 			expect(sources.lookupKey("note", created[0]!.id).trust).toBe("trusted");
 		}
-		expect(requestBodies.length).toBeGreaterThan(0);
+		expect(requestBodies.length).toBe(2);
 	} finally {
 		store.close();
 	}

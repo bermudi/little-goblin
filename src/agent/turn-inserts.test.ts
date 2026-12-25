@@ -33,4 +33,16 @@ describe("stored turn inserts", () => {
 			"conv-1",
 		)).toThrow("malformed data-inserts part in conversation conv-1, message a1");
 	});
+
+	test("only the assistant's own messages carry inserts, and an empty insert is damage", () => {
+		const entry = (role: string, items: unknown[]) => ({
+			message: {
+				id: "m1",
+				role,
+				parts: [{ type: INSERTS_PART, data: { inserts: [{ step: 1, items }] } }],
+			} as never,
+		});
+		expect(storedTurnInserts([entry("user", [{ kind: "text", text: "x" }])], "conv-1")).toEqual([]);
+		expect(() => storedTurnInserts([entry("assistant", [])], "conv-1")).toThrow("malformed");
+	});
 });

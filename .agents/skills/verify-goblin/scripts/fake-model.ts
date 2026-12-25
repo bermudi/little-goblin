@@ -4,6 +4,7 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
+import { durableWriteFile } from "../../../../src/durable.ts";
 import { fakeGmailMcp } from "../../../../src/testkit/fake-gmail-mcp.ts";
 import { makeFakeGmailApi } from "./fake-gmail-api.ts";
 import { makeFakeMailbox } from "./fake-mailbox.ts";
@@ -748,6 +749,13 @@ const server = Bun.serve({
 		}
 		const headers = { "content-type": "text/event-stream" };
 		const controls = toolAfterLastUser && toolMarker !== null ? markerText : reply;
+		if (controls.includes("[quota]")) {
+			const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+			return Response.json(
+				{ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt } },
+				{ status: 429 },
+			);
+		}
 		const slow = controls.includes("[slow]");
 		const fail = controls.includes("[fail]");
 		const hold = controls.includes("[hold]");
@@ -785,4 +793,4 @@ const server = Bun.serve({
 		return new Response(body, { headers });
 	},
 });
-writeFileSync(portFile, String(server.port));
+durableWriteFile(portFile, String(server.port));

@@ -253,6 +253,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 	async function ensureLocked(
 		conv: string,
 		signal?: AbortSignal,
+		offAsked = false,
 	): Promise<{ container: string; note?: string }> {
 		signal?.throwIfAborted();
 		const name = nameFor(conv);
@@ -269,7 +270,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 					conversationId: conv,
 					container: name,
 					image: ins.image,
-					network: ins.networks.includes(networkName),
+					network: !offAsked && ins.networks.includes(networkName),
 					createdAt: at,
 					lastUsedAt: at,
 				};
@@ -322,7 +323,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			// prior filesystem is gone.
 			await createContainer(name, row.image, row.network, conv, undefined, signal);
 			store.touch(conv, at);
-			const note = "sandbox container was gone — recreated fresh; its previous contents are lost";
+			const note = `sandbox container was gone — recreated fresh; its previous contents are lost${row.network ? "; its network is ON" : ""}`;
 			log.info("sandbox recreated", { conversation: conv, container: name });
 			return {
 				container: name,
@@ -471,7 +472,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 					});
 				}
 				requireOurs(ensured.container, inspect);
-				if (inspect.state !== "running" || inspect.networks.includes(networkName)) {
+				if (inspect.state !== "running" || inspect.networks.length > 0) {
 					throw new SandboxError("this call's effects can't be bounded; the operator must do it");
 				}
 				const generation = generationOf(conv);
@@ -504,7 +505,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		if (r.killed) {
 			const why =
 				r.outputCapped === true
-					? "ran past its output cap"
+					? `printed more than ${opts.maxOutput / 1024} KiB`
 					: r.timedOut
 						? "outlived its deadline"
 						: opts.abortSignal?.aborted === true
@@ -529,7 +530,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				outcome,
 				reason: why,
 			});
-			note = mergeNote(note, recovery);
+			note = mergeNote(note, r.outputCapped === true ? `${recovery}. Send large output to a file and read parts of it.` : recovery);
 		}
 		store.touch(conv, now());
 		return { result: r, ...(note !== undefined ? { note } : {}) };
@@ -629,7 +630,9 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			opts?.abortSignal?.throwIfAborted();
 			const out = await lane(conv, async () => {
 				store.touch(conv, now());
-				const ready = await ensureLocked(conv, opts?.abortSignal);
+				opts?.abortSignal?.throwIfAborted();
+				if (!enabled) store.setNetwork(conv, false);
+				const ready = await ensureLocked(conv, opts?.abortSignal, !enabled);
 				opts?.abortSignal?.throwIfAborted();
 				await applyNetwork(ready.container, enabled, conv, opts?.abortSignal);
 				// The toggle already dispatched and verified — the row
@@ -669,6 +672,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				// incumbent survives.
 				const prepared = await prepareContainer(target, conv, opts?.abortSignal);
 				opts?.abortSignal?.throwIfAborted();
+				store.setNetwork(conv, false);
 				if (ins.state !== "missing") {
 					await podman.rm(name, conv);
 					bumpGeneration(conv);

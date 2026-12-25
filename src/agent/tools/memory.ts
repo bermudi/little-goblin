@@ -42,9 +42,11 @@ export const memorySearchTool = (deps: MemorySearchDeps) =>
 				.describe("Search effort (defaults to the configured budget)"),
 		}),
 		execute: async ({ query, maxTokens, budget }, options) => {
-			if (deps.isExcluded()) {
+			const excluded = () => {
+				options?.noteRead?.({ trust: "trusted", origins: [] });
 				return { error: "memory is excluded in this conversation" };
-			}
+			};
+			if (deps.isExcluded()) return excluded();
 			try {
 				const facts = await deps.client.recall(query, {
 					timeoutMs: deps.timeoutMs ?? MEMORY_DEFAULTS.searchTimeoutMs,
@@ -58,7 +60,7 @@ export const memorySearchTool = (deps: MemorySearchDeps) =>
 						? { budget: BUDGET_ORDER[budget] > BUDGET_ORDER[deps.budget] ? deps.budget : budget }
 						: { budget: deps.budget }),
 				});
-				if (deps.isExcluded()) return { error: "memory is excluded in this conversation" };
+				if (deps.isExcluded()) return excluded();
 				const bound = Math.min(maxTokens ?? deps.maxTokens, deps.maxTokens);
 				const visible = deps.limitGoblinFoundFacts
 					? capGoblinFoundFacts(facts, deps.maxGoblinFoundFacts ?? MEMORY_DEFAULTS.maxGoblinFoundFacts)
@@ -69,7 +71,9 @@ export const memorySearchTool = (deps: MemorySearchDeps) =>
 					bound,
 					true,
 				);
-				if (rendered.sources.length === 0) {
+				if (visible.length === 0) {
+					options?.noteRead?.({ trust: "trusted", origins: [] });
+				} else if (rendered.sources.length === 0) {
 					options?.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
 				} else {
 					for (const source of rendered.sources) {
@@ -88,6 +92,7 @@ export const memorySearchTool = (deps: MemorySearchDeps) =>
 			} catch (err) {
 				if (err instanceof HindsightError) {
 					if (err.kind !== "cancelled") deps.noteRecall(false);
+					options?.noteRead?.({ trust: "trusted", origins: [] });
 					return {
 						error: "memory unavailable",
 						retryable: err.retryable,

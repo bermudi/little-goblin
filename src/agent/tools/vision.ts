@@ -10,6 +10,7 @@ import { askVision, visionDestinationIsLocal } from "../vision.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { sniffImage } from "./read.ts";
 import { fenceUntrusted } from "./web.ts";
+import { shellQuote } from "./truncate.ts";
 
 export interface VisionToolDeps {
 	configRef: ConfigRef;
@@ -82,7 +83,7 @@ export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = 
 				return {
 					error:
 						`image is ${st.size} bytes, over the ${INLINE_ITEM_MAX_BYTES} byte cap — ` +
-						`downscale it first, e.g. ffmpeg -i ${path} -vf "scale=1280:-1" /tmp/small.jpg`,
+						`downscale it first, e.g. ffmpeg -i ${shellQuote(path)} -vf "scale=1280:-1" /tmp/small.jpg`,
 				};
 			}
 

@@ -21,7 +21,7 @@ default** — plain text stays the normal answer.
 
 1. **Only in the app.** When a turn runs in an app conversation, the server
    adds the `ui` tool to the model's toolbox
-   (`src/agent/turn-tools.ts`: `ui: channelOf(conv.id) === "app"`). Telegram
+   (`src/agent/turn-tools.ts`: `ui: channel === "app"`). Telegram
    and guest turns never get it.
 
 2. **The model decides.** The tool's *description* coaches it: text is the
@@ -126,7 +126,7 @@ default** — plain text stays the normal answer.
 | Channel gating (app only) | `src/agent/turn-tools.ts`, `src/agent/tools/mod.ts` |
 | Tool-part → widget dispatch | `app/src/ui/UiPart.tsx` |
 | The widgets themselves | `app/src/ui/blocks.tsx`, `Chart.tsx`, `HtmlFrame.tsx` |
-| Inline placement in the transcript (never inside the "Worked" fold) | `app/src/ChatView.tsx` |
+| Inline placement in the transcript (never inside the "Worked" fold) | `app/src/chat/MessageParts.tsx`, `app/src/ChatView.tsx` |
 | The formal design ruling | `design/app.md` → "Intelligent UI" |
 
 ---

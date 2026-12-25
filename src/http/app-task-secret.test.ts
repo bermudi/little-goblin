@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
-import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { bashTool } from "../agent/tools/bash.ts";
@@ -10,6 +10,7 @@ import { makeTaskPass } from "../task-pass.ts";
 import { deferred, waitUntil } from "../testkit.ts";
 import { fakeTaskShare, prepareFakeTaskPass } from "../testkit/prepare-fake-task-pass.ts";
 import { sdkScript } from "../testkit/turn-script-sdk.ts";
+import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 import type { AppAttentionResponse } from "./app-wire.ts";
 
@@ -252,6 +253,30 @@ test("a branched chat cannot act on the copied key request; real Proton Pass unv
 	}
 });
 
+test("saving a key leaves the asking chat able to use it with the shell; real Proton Pass unverified", async () => {
+	let state = "";
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: (home) => {
+			state = join(home, "state");
+			mkdirSync(state, { recursive: true });
+			return { ...unusedTaskPassMethods, prepare: async () => ({ create: async () => stubRef }) };
+		},
+	}, () => ({ bash: bashTool(state) }));
+	try {
+		const path = await app.request("asked");
+		app.model.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "bash", input: { command: "echo shell-ran-$((40 + 2))" } }] },
+			{ kind: "reply", parts: [{ type: "text", text: "Done." }] },
+		);
+		expect((await app.call(path, post({ action: "submit", value: makeKey() }))).status).toBe(200);
+		await waitUntil(() => app.model.calls() === 4 && !app.runtime.busy(app.conv.id), "the saved key continuation finishes");
+		expect(app.model.requests()[3]).toContain("shell-ran-42");
+	} finally {
+		await app.close();
+	}
+});
+
 test("dismissal and transcript rewinds revoke a key submission held in preflight; real Proton Pass unverified", async () => {
 	let given = deferred();
 	let release = deferred();
@@ -325,4 +350,27 @@ test("stopping a chat during a Pass write does not restart it; real Proton Pass 
 		release.resolve();
 		await app.close();
 	}
+});
+
+test("a key form from another chat, or a blank or oversized key, stores nothing", async () => {
+	let submitted = 0;
+	let status: "open" | "other-chat" = "open";
+	const owner = {
+		status: () => status,
+		submit: async () => {
+			submitted++;
+			return "saved";
+		},
+		dismiss: () => "dismissed",
+		attention: () => [],
+	} as unknown as Parameters<typeof handleTaskSecretRoute>[2];
+	const send = (body: unknown) => {
+		const url = new URL(`http://x/api/app/task-secrets/${randomUUID()}?conversationId=app/weather`);
+		return handleTaskSecretRoute(new Request(url.href, post(body)), url, owner);
+	};
+	expect((await send({ action: "submit", value: "   " }))?.status).toBe(422);
+	expect((await send({ action: "submit", value: "k".repeat(40_000) }))?.status).toBe(413);
+	status = "other-chat";
+	expect((await send({ action: "submit", value: "fake-key" }))?.status).toBe(403);
+	expect(submitted).toBe(0);
 });

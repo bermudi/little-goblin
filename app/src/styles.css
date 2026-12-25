@@ -1177,6 +1177,10 @@ header:has(> .header-title-editor) .header-tools > :not(.goblin-panel-toggle) {
 .chatlist-search {
 	margin: 0.15rem 1rem 0.55rem;
 }
+.chatlist-screen > .rail-archived {
+	width: auto;
+	margin-inline: 0.5rem;
+}
 .chatlist-screen > .rail-you {
 	margin: auto 1rem 0;
 	padding: 0.75rem;
@@ -1925,7 +1929,8 @@ h6.md-h {
 
 .msg-actions {
 	display: flex;
-	gap: 0.9rem;
+	flex-wrap: wrap;
+	gap: 0.15rem 0.9rem;
 	margin-top: 0.35rem;
 	opacity: 0;
 	transition: opacity 100ms;
@@ -1937,8 +1942,12 @@ h6.md-h {
 .msg-actions:has(.msg-err) {
 	opacity: 1;
 }
+.msg-actions.record-actions {
+	opacity: 1;
+}
 .msg-actions button {
 	font-size: 11px;
+	white-space: nowrap;
 	color: var(--app-fg-subtle);
 	padding: 0.1rem 0.2rem;
 	border-radius: 4px;
@@ -1956,8 +1965,8 @@ h6.md-h {
 }
 
 /* The operator's own bubble carries copy/edit, revealed on hover like a
-   reply's actions. Touch has no hover to discover them, so they stay
-   visible there. */
+   reply's actions. Touch has no hover to discover either, and a hidden
+   button still takes the tap, so both stay visible there. */
 .msg.user .msg-actions {
 	justify-content: flex-end;
 	margin-top: 0.15rem;
@@ -1967,7 +1976,7 @@ h6.md-h {
 	opacity: 1;
 }
 @media (hover: none) {
-	.msg.user .msg-actions {
+	.msg .msg-actions {
 		opacity: 1;
 	}
 }
@@ -2104,6 +2113,11 @@ h6.md-h {
 @keyframes quote-source-flash {
 	from { background: color-mix(in oklab, var(--app-accent) 24%, transparent); }
 	to { background: transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+	.msg.quote-source-flash {
+		background: color-mix(in oklab, var(--app-accent) 16%, transparent);
+	}
 }
 
 .msg-meta {
@@ -2422,6 +2436,12 @@ h6.md-h {
    spacing between them. */
 .worked li .reasoning-fold {
 	margin: 0;
+}
+
+.ask-tool-error {
+	list-style: none;
+	margin: 0;
+	padding: 0;
 }
 
 /* One fold per tool run: collapsed shows icon + name + a one-line
@@ -2769,13 +2789,14 @@ button.pathchip:hover svg {
 }
 /* Voice notes stay in place instead of becoming a detached download. */
 .attachment.audio {
+	flex-wrap: wrap;
 	border-radius: 14px;
 	padding: 0.2rem 0.6rem;
 }
 .attachment.audio audio {
 	display: block;
-	width: 12rem;
-	max-width: 42vw;
+	width: 16rem;
+	max-width: 100%;
 	height: 1.9rem;
 }
 /* A name that opens the file is a button wearing the name's look. */
@@ -2835,6 +2856,19 @@ button.pathchip:hover svg {
    (the same emphatic mix as the quote/details borders). */
 .composer:focus-within {
 	border-color: color-mix(in oklab, var(--app-fg) 22%, transparent);
+}
+@media (max-height: 240px) {
+	main > header:has(+ .chat),
+	.chat > .rolling-history-bar,
+	.chat > .outline {
+		display: none;
+	}
+	.chat > .transcript {
+		padding-block: 0;
+	}
+	.chat > .composer {
+		margin-block: 0;
+	}
 }
 .composer textarea {
 	display: block;
@@ -3749,6 +3783,18 @@ button.pathchip:hover svg {
 .dt-cell.dt-status {
 	display: flex;
 }
+.dt-cell[data-label] {
+	position: relative;
+}
+.dt-cell[data-label]:not(:first-child)::before {
+	content: attr(data-label) ": ";
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	overflow: hidden;
+	clip-path: inset(50%);
+	white-space: nowrap;
+}
 @container (max-width: 40rem) {
 	.dt-head {
 		display: none;
@@ -3779,7 +3825,10 @@ button.pathchip:hover svg {
 		overflow-wrap: anywhere;
 	}
 	.dt-cell[data-label]:not(:first-child)::before {
-		content: attr(data-label) ": ";
+		position: static;
+		width: auto;
+		height: auto;
+		clip-path: none;
 		color: var(--app-fg-subtle);
 	}
 	.dt-row > .dt-hide-m {
@@ -4485,6 +4534,7 @@ button.pathchip:hover svg {
 	flex-wrap: wrap;
 	gap: 0.35rem 0.5rem;
 }
+.chain-head .fav-name,
 .chain-head .fav-ref {
 	white-space: normal;
 	overflow-wrap: anywhere;
@@ -4903,12 +4953,90 @@ button.pathchip:hover svg {
 	}
 }
 
+.photo-viewer {
+	position: fixed;
+	inset: 0;
+	width: 100%;
+	height: 100dvh;
+	max-width: none;
+	max-height: none;
+	margin: 0;
+	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+	border: 0;
+	overflow: hidden;
+	display: flex;
+	flex-direction: column;
+	background: #000;
+	color: #fff;
+}
+.photo-bar {
+	display: flex;
+	align-items: center;
+	gap: 0.5rem;
+	padding: 0.25rem 0.5rem 0.25rem 0.9rem;
+}
+.photo-bar .photo-name {
+	flex: 1;
+	min-width: 0;
+	margin: 0;
+	font-size: 13px;
+	font-weight: 600;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.photo-download,
+.photo-close,
+.photo-retry {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	flex: none;
+	min-width: 2.75rem;
+	min-height: 2.75rem;
+	padding: 0 0.5rem;
+	color: #fff;
+	font-size: 13px;
+	text-decoration: none;
+}
+.photo-close {
+	font-size: 22px;
+}
+.photo-note {
+	margin: auto;
+	padding: 1.5rem;
+	text-align: center;
+	font-size: 13.5px;
+}
+.photo-zoom {
+	display: flex;
+	flex: 1;
+	align-items: center;
+	justify-content: center;
+	min-height: 0;
+	width: 100%;
+	padding: 0;
+	overflow: hidden;
+	touch-action: none;
+	cursor: zoom-in;
+}
+.photo-zoom[aria-label="Zoom out"] {
+	cursor: zoom-out;
+}
+.photo-zoom img {
+	max-width: 100%;
+	max-height: 100%;
+	pointer-events: none;
+	user-select: none;
+}
+
 /* ---------- confirm sheet (confirm.tsx) ----------
    window.confirm's replacement — a question in the app's own chrome. It
    opens in the top layer, so it stands over every sheet and the undo
    toast. The neutral skin is scoped :not(.danger) so a destructive
    confirm keeps the shared .danger look declared further down. */
 .confirm-sheet {
+	height: fit-content;
 	max-width: 26rem;
 }
 .confirm-body {
@@ -5313,6 +5441,11 @@ button.pathchip:hover svg {
 	padding: 0.1rem 0.55rem;
 	color: var(--app-fg-muted);
 }
+a.pill {
+	display: inline-flex;
+	align-items: center;
+	text-decoration: none;
+}
 .pill.on,
 .pill.st-running {
 	color: var(--app-success);
@@ -5454,6 +5587,7 @@ button.pathchip:hover svg {
 
 .approval-card {
 	border: 1px solid var(--app-divider);
+	overflow-wrap: anywhere;
 	border-radius: 10px;
 	background: var(--app-gray-50);
 	padding: 0.7rem 0.8rem;
@@ -6421,6 +6555,55 @@ select.ui-input option {
 		position: absolute;
 		inset: -0.6rem -0.4rem;
 	}
+	.title-trigger,
+	.approval-actions button,
+	.ui-choice,
+	.goblin-profile-header nav a,
+	.log-controls :is(button, select, input[type="search"]),
+	.log-fold,
+	.msg-edit-tools button,
+	.msg-edit-actions button,
+	.queue-btn {
+		min-height: 2.25rem;
+	}
+	details.unlanded-note summary {
+		padding-block: 0.6rem;
+	}
+	.note-fmt .note-fmt-btn {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.note-fmt .note-fmt-block,
+	.note-edit-reason {
+		min-height: 2.25rem;
+	}
+	.codeblock-head {
+		height: 2.25rem;
+	}
+	.codeblock-btn {
+		width: 2.25rem;
+		height: 2.25rem;
+	}
+	.goblin-profile-header nav a {
+		display: inline-flex;
+		align-items: center;
+	}
+	details.status-raw summary {
+		padding-block: 0.6rem;
+	}
+	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title, .note-select) {
+		position: relative;
+	}
+	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title)::after {
+		content: "";
+		position: absolute;
+		inset: -0.5rem 0;
+	}
+	.note-select::after {
+		content: "";
+		position: absolute;
+		inset: -0.6rem;
+	}
 	.conv-actions button {
 		min-width: 1.85rem;
 		min-height: 1.85rem;
@@ -6604,6 +6787,10 @@ select.ui-input option {
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
+}
+.notice-message {
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .undo-action {
 	font-weight: 600;
@@ -7035,7 +7222,7 @@ button.note-card-append:hover {
 	width: 2.75rem;
 }
 .notes-table th:nth-child(3) {
-	width: clamp(6rem, 24%, 12rem);
+	width: 10rem;
 }
 .notes-table th:last-child {
 	width: 6rem;
@@ -7121,6 +7308,9 @@ button.note-card-append:hover {
 @container (max-width: 440px) {
 	.notes-table .note-updated {
 		display: none;
+	}
+	.notes-table th:nth-child(3) {
+		width: 7rem;
 	}
 }
 
@@ -7218,6 +7408,12 @@ button.note-card-append:hover {
 }
 .note-pop {
 	position: relative;
+}
+.notepage:focus,
+.archivepage:focus,
+.note-versions:focus,
+.doc-body:focus {
+	outline: none;
 }
 .note-conflict {
 	display: flex;
@@ -7767,6 +7963,14 @@ button.link:hover {
 	max-width: min(100%, 48rem);
 	margin: 0.25rem 0 0.6rem;
 }
+.attach-photo {
+	align-self: flex-start;
+	max-width: min(100%, 48rem);
+	cursor: zoom-in;
+}
+.file-detail .attach-photo .attach-preview {
+	max-width: 100%;
+}
 .file-meta .kv-k {
 	width: auto;
 }
@@ -8125,6 +8329,21 @@ button.link:hover {
 	max-width: 100%;
 	max-height: 100%;
 	padding: 1rem;
+}
+.doc-photo,
+.attach-photo,
+.photo-zoom {
+	background: none;
+}
+.photo-zoom:where(:active) {
+	filter: none;
+}
+.doc-photo {
+	display: flex;
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	cursor: zoom-in;
 }
 .doc-note {
 	padding: 1.5rem 1.1rem;
@@ -9368,6 +9587,10 @@ button.link:hover {
 	margin: 0;
 	overflow-wrap: anywhere;
 }
+.bot-settings-fields dt {
+	color: var(--app-fg-muted);
+	font-size: 12px;
+}
 .bot-settings [data-slot="tabs-list"] {
 	margin-top: 0;
 }
@@ -9422,6 +9645,9 @@ a.addbtn {
 	.bot-settings-fields {
 		grid-template-columns: minmax(0, 1fr);
 		gap: 0.4rem;
+	}
+	.bot-settings-fields dd {
+		margin-bottom: 0.5rem;
 	}
 }
 .goblin-avatar img {
@@ -9722,6 +9948,9 @@ a.addbtn {
 	color: var(--app-fg-muted);
 	font-size: 0.75rem;
 	font-weight: 500;
+}
+.goblin-need-row {
+	overflow-wrap: anywhere;
 }
 button.goblin-need-row,
 button.goblin-panel-row {

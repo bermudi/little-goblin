@@ -52,7 +52,8 @@ models require the locale form, while `whisper-1` and `qwen3-asr-flash`
 detect without it). Long
 files are segmented automatically whatever the kind; openrouter warns
 of ~60 s upstream processing per request, so prefer whistle or groq
-for hour-long recordings.
+for hour-long recordings. One file can be at most 1 h 52 min; cut a longer
+one first.
 
 When the primary engine can fail in a way a retry fixes — a quota, an
 outage — `fallbacks` lists the backups, tried in order after the
@@ -194,12 +195,9 @@ Three ways to hear the bot:
    to the audio.
 2. **The 🔊 button** — every finished text reply (when speech is configured)
    carries a 🔊 button that reads the *whole* reply aloud, not just one
-   bubble. The whole-reply view comes from a small, per-process in-memory
-   cache and never survives a restart. Once a reply has scrolled out of
-   the cache (or after a restart), the button falls back to reading only
-   the tapped bubble — the one carrying the button, so for a multi-bubble
-   reply that's its last part alone. Code blocks and long URLs are left out of the button's audio too;
-   the original text remains in chat.
+   bubble, also after a restart. If the full reply can no longer be found,
+   it reads the tapped bubble and says so. Code blocks and long URLs are
+   left out of the button's audio too; the original text remains in chat.
 3. **Ask for it** — "read me this document" and the bot synthesizes the
    file straight from disk (no re-typing it) and sends voice notes inline.
    Long input is split at sentence boundaries automatically.

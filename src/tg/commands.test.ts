@@ -59,6 +59,7 @@ function setup(overrides?: { compact?: Runtime["compact"] }) {
 			...(overrides?.compact ? { compact: overrides.compact } : {}),
 		} as unknown as Runtime,
 		botUsername: "goblin",
+		runOwned: async () => {},
 	};
 	return { store, conv, sent, stopped, deps };
 }
@@ -200,6 +201,25 @@ describe("commands", () => {
 		store.close();
 	});
 
+	test("/voice off never turns voice on, and /voice on never turns it off", () => {
+		const { store, conv, sent, deps } = setup();
+		deps.configRef.current = { ...config, tts: { kind: "edge", voice: "en-US-AriaNeural" } };
+		handleCommand(deps, store.get(conv.id)!, "/voice off");
+		expect(store.get(conv.id)!.voice).toBe(false);
+		handleCommand(deps, store.get(conv.id)!, "/voice on");
+		handleCommand(deps, store.get(conv.id)!, "/voice on");
+		expect(store.get(conv.id)!.voice).toBe(true);
+		handleCommand(deps, store.get(conv.id)!, "/voice loud");
+		expect(store.get(conv.id)!.voice).toBe(true);
+		expect(sent).toEqual([
+			"voice replies → off",
+			"voice replies → on",
+			"voice replies → on",
+			"usage: /voice on|off",
+		]);
+		store.close();
+	});
+
 	for (const make of [claudeScript, sdkScript]) {
 		test(`${make === claudeScript ? "claude-code" : "ai-sdk"}: /voice mid-turn neither fences nor holds the turn; the next reply speaks`, async () => {
 			const store = openStore(tmpDb("goblin-cmd-voice-"));
@@ -225,7 +245,7 @@ describe("commands", () => {
 					return [new Uint8Array([1])];
 				},
 			};
-			const deps: CommandDeps = { api, configRef, store, runtime, botUsername: "goblin" };
+			const deps: CommandDeps = { api, configRef, store, runtime, botUsername: "goblin", runOwned: async () => {} };
 			const turn = (c: Conversation, text: string) => {
 				const sink = makeConversationDeliverySink(api, c, sinkDeps);
 				const done = deferred<TurnDone>();
@@ -457,7 +477,7 @@ describe("memory commands", () => {
 		expect(sent[0]).toContain("memory: healthy\n");
 		expect(sent[0]).toContain("queue: 0 queued · 1 retained");
 		expect(sent[0]).toContain("last recall: never");
-		expect(sent[0]).toContain("this topic: included");
+		expect(sent[0]).toContain("this conversation: included");
 		expect(sent[0]).toContain("forget with /forget <query>");
 		// The killed redundancy: "memory: healthy — memory healthy".
 		expect(sent[0]).not.toContain("memory healthy");
@@ -520,6 +540,18 @@ describe("memory commands", () => {
 		expect(sent[0]).toContain("memory: pending");
 		expect(sent[0]).toContain("queue: 2 queued · 0 retained");
 		expect(sent[0]).toMatch(/last recall: \d{2}:\d{2} \(ok\)/);
+		store.close();
+	});
+
+	test("/memory names the day of a recall that was not today", () => {
+		const { store, conv, sent, deps } = setupMemory();
+		deps.memory = {
+			...deps.memory!,
+			lastRecallOk: () => true,
+			lastRecallAt: () => new Date(Date.now() - 3 * 86_400_000).toISOString(),
+		};
+		expect(handleCommand(deps, conv, "/memory")).toBe(true);
+		expect(sent[0]).toMatch(/last recall: [A-Z][a-z]{2} \d{1,2}, \d{2}:\d{2} \(ok\)/);
 		store.close();
 	});
 
@@ -1271,14 +1303,6 @@ describe("forget delete against in-flight retention", () => {
 	});
 });
 
-// #340 drift guard: every command COMMAND_RE recognizes must be handled
-// exactly once — by handleCommand's switch below, or by the
-// interceptions handleMessage (src/tg/intake.ts) runs before it: /new
-// and /back (dm navigation), /skill /learn /curator (async doors,
-// rulings 2026-10-21 and 2026-11-16; folding them into the switch is
-// #462). A listed command with neither is silently treated as ordinary
-// text; a switch case nothing lists is dead. Both drift directions fail
-// here.
 describe("command surface drift (#340)", () => {
 	test("recognized commands are exactly the switch cases plus the documented interceptions", () => {
 		const source = readFileSync(join(import.meta.dir, "commands.ts"), "utf8");
@@ -1286,7 +1310,8 @@ describe("command surface drift (#340)", () => {
 		const alternation = COMMAND_RE.source.match(/^\^\\\/\(([^)]+)\)/)?.[1] ?? "";
 		expect(alternation).not.toBe("");
 		const recognized = alternation.split("|").map((name) => `/${name}`);
-		const intercepted = ["/new", "/back", "/skill", "/learn", "/curator"];
+		const intercepted = ["/new", "/back"];
+		expect(recognized).toEqual(expect.arrayContaining(intercepted));
 		expect([...switchCases].sort()).toEqual(
 			[...recognized].filter((cmd) => !intercepted.includes(cmd)).sort(),
 		);

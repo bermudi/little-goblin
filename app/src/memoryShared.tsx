@@ -57,8 +57,16 @@ export function useMemoryDocSheet(
 	view: ReactNode;
 } {
 	const [detail, setDetail] = useState<MemoryDocDetailResponse | null>(null);
-	const [detailErr, setDetailErr] = useState<string | null>(null);
-	const [forgetting, setForgetting] = useState(false);
+	const [loadErr, setLoadErr] = useState<string | null>(null);
+	const [forgetFailed, setForgetFailed] = useState<{ id: string; message: string } | null>(null);
+	const [forgetting, setForgetting] = useState<ReadonlySet<string>>(new Set<string>());
+	const markForgetting = (id: string, busy: boolean) =>
+		setForgetting((prev) => {
+			const next = new Set(prev);
+			if (busy) next.add(id);
+			else next.delete(id);
+			return next;
+		});
 	const detailSeq = useRef(0);
 	// The open sheet's document id, separate from `detail`: while the
 	// sheet's GET is still in flight detail is null, and a forget that
@@ -70,7 +78,8 @@ export function useMemoryDocSheet(
 		const seq = ++detailSeq.current;
 		openDocId.current = id;
 		setDetail(null);
-		setDetailErr(null);
+		setLoadErr(null);
+		setForgetFailed((prev) => (prev?.id === id ? null : prev));
 		void getMemoryDocument(token, id).then(
 			(d) => {
 				if (seq !== detailSeq.current) return;
@@ -78,7 +87,7 @@ export function useMemoryDocSheet(
 			},
 			(err: unknown) => {
 				if (seq !== detailSeq.current) return;
-				setDetailErr(describe(err));
+				setLoadErr(describe(err));
 			},
 		);
 	};
@@ -99,11 +108,12 @@ export function useMemoryDocSheet(
 			}))
 		)
 			return;
-		setForgetting(true);
-		setDetailErr(null);
+		markForgetting(id, true);
+		setLoadErr(null);
+		setForgetFailed(null);
 		void forgetMemoryDocument(token, id).then(
 			() => {
-				setForgetting(false);
+				markForgetting(id, false);
 				// A forget that resolves late must not dump a document the
 				// operator opened in the meantime — and must not skip
 				// invalidation just because the forgotten doc's own sheet is
@@ -117,16 +127,20 @@ export function useMemoryDocSheet(
 				onForgotten(id);
 			},
 			(err: unknown) => {
-				setForgetting(false);
-				setDetailErr(describe(err));
+				markForgetting(id, false);
+				setForgetFailed({ id, message: describe(err) });
 			},
 		);
 	};
 
+	const shownId = detail?.document.id ?? null;
+	const forgetErr =
+		forgetFailed !== null && (shownId === null || shownId === forgetFailed.id) ? forgetFailed.message : null;
+
 	return {
 		detail,
-		detailErr,
-		forgetting,
+		detailErr: loadErr ?? forgetErr,
+		forgetting: shownId !== null && forgetting.has(shownId),
 		open,
 		close,
 		forget: (id: string) => {
@@ -171,7 +185,7 @@ export function MemoryDocDetail({
 				>
 					{forgetting ? "Forgetting…" : "Forget this exchange"}
 				</button>
-				{detailErr !== null && <p className="error">{detailErr}</p>}
+				{detailErr !== null && <p className="error" role="alert">{detailErr}</p>}
 			</div>
 			<h2 className="ops-h2">Facts ({detail.factsTotal})</h2>
 			<div className="card">

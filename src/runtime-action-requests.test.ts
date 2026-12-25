@@ -5,6 +5,8 @@ import { z } from "zod";
 import { openActionRequests } from "./action-requests.ts";
 import { editFileTool } from "./agent/tools/edit.ts";
 import { writeFileTool } from "./agent/tools/write.ts";
+import { sendFileTool } from "./agent/tools/send.ts";
+import { appMediaSink, composeTurnSinks } from "./app-media.ts";
 import { artifactTool } from "./agent/tools/artifact.ts";
 import { noteTool } from "./agent/tools/note.ts";
 import { postTool } from "./agent/tools/post.ts";
@@ -22,7 +24,7 @@ import { openNotes } from "./notes.ts";
 import { makePosts } from "./posts.ts";
 import { makeWatches } from "./watches.ts";
 import { makeReminders } from "./reminders.ts";
-import { appAddress } from "./conversation-address.ts";
+import { appAddress, type ConversationAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
 import { Runtime, userMessage } from "./runtime.ts";
@@ -241,6 +243,19 @@ describe("runtime action requests", () => {
 				parts: [{ type: "data-approval", data: { kind: "action", id: rows[0]!.id } }],
 			}));
 			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("Tools are off now");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a request with characters the card cannot show is not filed", async () => {
+		const r = rig();
+		const path = join(tmpDir("goblin-action-target-"), "not-written.txt");
+		try {
+			await submitTool(r, { path, content: `not yet${String.fromCodePoint(0xe0041, 0xe0042)}` });
+			expect(pending(r)).toHaveLength(0);
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("cannot show");
 		} finally {
 			await r.runtime.shutdown();
 			r.store.close();
@@ -1045,5 +1060,225 @@ describe("runtime action requests", () => {
 			await r.runtime.shutdown();
 			r.store.close();
 		}
+	});
+
+	test("an approved note edit expires when the note changed after filing", async () => {
+		let runs = 0;
+		const r = rig({
+			toolMaker: () => ({
+				note: defineTool({
+					description: "note",
+					input: z.object({ action: z.literal("edit"), id: z.string() }),
+					execute: () => { runs++; return { ok: true }; },
+				}),
+			}),
+		});
+		try {
+			(r.runtime as unknown as { deps: { noteRevision: (id: string) => number } }).deps.noteRevision = () => 4;
+			const request = requestFor(r, "note", { action: "edit", id: "groceries" }, { note: "groceries", rev: 3 });
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(r.actionRequests.get(request.id)?.reason).toBe("the target changed");
+			expect(runs).toBe(0);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("an approved artifact publishes the bytes it checked, not what the workspace holds afterwards", async () => {
+		const workspace = paths.workspace();
+		mkdirSync(workspace, { recursive: true });
+		const path = join(workspace, "artifact-source-race.md");
+		writeFileSync(path, "reviewed bytes");
+		let approving = false;
+		const r = rig({
+			toolMaker: (conversationId) => {
+				const real = artifactTool({ conversation: conversationId, workspace });
+				if (isHosted(real) || real.approvalSnapshot === undefined) throw new Error("artifact tool has no snapshot");
+				const snapshot = real.approvalSnapshot;
+				return {
+					artifact: {
+						...real,
+						approvalSnapshot: async (input: Parameters<typeof snapshot>[0]) => {
+							const checked = await snapshot(input);
+							if (approving) writeFileSync(path, "swapped bytes");
+							return checked;
+						},
+					},
+				};
+			},
+		});
+		try {
+			await submitTool(r, { source: { target: "workspace", path }, title: "Report" }, "artifact-race", "artifact");
+			const request = pending(r)[0]!;
+			approving = true;
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+			const artifact = z.object({ artifact: z.object({ path: z.string() }) }).parse(r.actionRequests.get(request.id)?.outcome).artifact;
+			expect(readFileSync(artifact.path, "utf8")).toBe("reviewed bytes");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a request withdrawn while its target is checked does not run", async () => {
+		let runs = 0;
+		let withdraw = () => {};
+		const r = rig({
+			toolMaker: () => {
+				const base = defineTool({
+					description: "artifact",
+					input: z.object({ title: z.string() }),
+					execute: () => { runs++; return { ok: true }; },
+				});
+				return {
+					artifact: {
+						...base,
+						approvalSnapshot: async () => {
+							withdraw();
+							return { target: { kind: "artifact", sha256: "same" }, snapshot: "bytes" };
+						},
+						executeApprovedSnapshot: async () => { runs++; return { ok: true }; },
+					},
+				};
+			},
+		});
+		try {
+			const request = requestFor(r, "artifact", { title: "Report" }, { kind: "artifact", sha256: "same" });
+			withdraw = () => { r.actionRequests.expire(request.id, "the chat was deleted"); };
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("settled");
+			expect(runs).toBe(0);
+			expect(r.actionRequests.get(request.id)?.reason).toBe("the chat was deleted");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a huge approved result reaches the chat cut short and still readable", async () => {
+		const r = rig({
+			toolMaker: () => ({
+				write_file: defineTool({
+					description: "write",
+					input: z.object({ path: z.string(), content: z.string() }),
+					execute: () => ({ text: `${"a".repeat(1_990)}😀${"b".repeat(5_000)}` }),
+				}),
+			}),
+		});
+		try {
+			{
+				const request = requestFor(r, "write_file", { path: "/tmp/huge", content: "x" });
+				expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+			}
+			const notices = r.store.history(r.conv.id).map((message) => JSON.stringify(message));
+			for (const notice of notices) {
+				expect(notice.length).toBeLessThan(2_600);
+				expect(notice).not.toMatch(/\\ud[89ab][0-9a-f]{2}(?!\\ud[c-f])/i);
+			}
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+});
+
+describe("send_file from a marked chat", () => {
+	const OPERATOR = 712;
+	const GROUP = -100712;
+
+	async function sendFrom(
+		address: ConversationAddress,
+		options: {
+			persona?: "guest";
+			agentType?: string;
+			parent?: boolean;
+			viaScript?: boolean;
+			removedMidTurn?: boolean;
+		} = {},
+	) {
+		useHome("goblin-own-chat-send-");
+		const store = openStore(tmpDb("goblin-own-chat-send-"));
+		const conv = store.resolve(address, paths.workspace());
+		if (options.persona !== undefined) store.setMeta(conv.id, { persona: options.persona });
+		if (options.agentType !== undefined) {
+			store.db.run("UPDATE conversations SET agent_type = ? WHERE id = ?", [options.agentType, conv.id]);
+		}
+		if (options.parent === true) {
+			const parent = store.resolve(appAddress("own-chat-parent"), paths.workspace());
+			store.db.run("UPDATE conversations SET parent_conversation_id = ? WHERE id = ?", [parent.id, conv.id]);
+		}
+		const sources = openSources(store.db);
+		sources.markConversation(conv.id, ["web:example.test"]);
+		const script = sdkScript();
+		const operators = [OPERATOR];
+		const runtime = new Runtime({
+			store,
+			sources,
+			actionRequests: openActionRequests(store.db, () => new Date()),
+			operators: () => operators,
+			engines: script.engines,
+			buildStep: () => script.step(),
+		});
+		const workdir = tmpDir("goblin-own-chat-files-");
+		writeFileSync(join(workdir, "report.txt"), "the report");
+		const delivered: string[] = [];
+		runtime.mount({
+			makeTools: (_conv, _voice, _recording, deliverFile) => {
+				if (options.removedMidTurn === true) operators.length = 0;
+				const tools: Tools = {
+					send_file: sendFileTool(workdir, async (file, callId) => {
+						delivered.push(file.filename);
+						await deliverFile?.(file, callId);
+					}),
+				};
+				return options.viaScript === true ? withScript(tools, { conversation: conv.id, maxCalls: 5 }) : tools;
+			},
+		});
+		script.script(
+			{
+				kind: "reply",
+				parts: [options.viaScript === true
+					? { type: "tool-call", toolName: "script", input: { code: 'return await tools.send_file({ path: "report.txt" })' }, toolCallId: "send" }
+					: { type: "tool-call", toolName: "send_file", input: { path: "report.txt" }, toolCallId: "send" }],
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+		);
+		const stream = new RecordingSink();
+		const sink = composeTurnSinks(
+			stream,
+			appMediaSink(conv.id, { append: (messages, opts) => store.append(conv.id, messages, opts) }),
+		);
+		runtime.submit(store.get(conv.id)!, userMessage([{ type: "text", text: "send me the report" }]), sink);
+		await stream.done;
+		const files = store.history(conv.id).flatMap((message) =>
+			message.parts.filter((part) => part.type === "data-attachment"),
+		);
+		return { delivered, files, results: JSON.stringify(store.history(conv.id)) };
+	}
+
+	test.each([
+		["an app chat", appAddress("own-chat")],
+		["the operator's Telegram chat", { kind: "dm", chatId: OPERATOR }],
+		["a topic of the operator's Telegram chat", { kind: "topic", chatId: OPERATOR, threadId: 4 }],
+	] as const)("the file reaches %s", async (_name, address) => {
+		const sent = await sendFrom(address);
+		expect(sent.delivered).toEqual(["report.txt"]);
+		expect(sent.files).toHaveLength(1);
+	});
+
+	test.each([
+		["a Telegram group", { kind: "dm", chatId: GROUP }, {}],
+		["a topic of a Telegram group", { kind: "topic", chatId: GROUP, threadId: 4 }, {}],
+		["another person's Telegram chat", { kind: "dm", chatId: 999 }, {}],
+		["a guest chat", { kind: "guest", chatId: OPERATOR, userId: OPERATOR }, {}],
+		["a guest persona", appAddress("own-chat-guest"), { persona: "guest" }],
+		["an agent child", appAddress("own-chat-child"), { agentType: "computer" }],
+		["a child of another chat", appAddress("own-chat-nested"), { parent: true }],
+		["a script", appAddress("own-chat-script"), { viaScript: true }],
+		["the chat of an operator removed during the turn", { kind: "dm", chatId: OPERATOR }, { removedMidTurn: true }],
+	] as const)("nothing is sent from %s", async (_name, address, options) => {
+		const sent = await sendFrom(address, options);
+		expect(sent.delivered).toEqual([]);
+		expect(sent.files).toHaveLength(0);
 	});
 });

@@ -394,3 +394,90 @@ describe("whistle artifact auto-fetch", () => {
 		);
 	});
 });
+
+describe("whistle failures", () => {
+	test("two voice notes arriving together share one download", async () => {
+		const dir = tmpDir("goblin-whistle-");
+		let fetches = 0;
+		const engine = whistleEngine(
+			{},
+			{
+				arch: "x64",
+				platform: "linux",
+				cacheDir: join(dir, "cache"),
+				fetchFn: (async () => {
+					fetches += 1;
+					return new Response("down", { status: 503 });
+				}) as unknown as typeof fetch,
+			},
+		);
+		const both = await Promise.allSettled([
+			engine.transcribe(audioFile(dir)),
+			engine.transcribe(audioFile(dir)),
+		]);
+		expect(both.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+		expect(fetches).toBe(1);
+	});
+
+	test("a failed download is tried again on the next voice note", async () => {
+		const dir = tmpDir("goblin-whistle-");
+		const statuses: number[] = [];
+		const deps: WhistleDeps = {
+			arch: "x64",
+			platform: "linux",
+			cacheDir: join(dir, "cache"),
+			fetchFn: (async () => {
+				statuses.push(503);
+				return new Response("down", { status: 503 });
+			}) as unknown as typeof fetch,
+		};
+		const engine = whistleEngine({}, deps);
+		await expect(engine.transcribe(audioFile(dir))).rejects.toThrow("HTTP 503");
+		await expect(engine.transcribe(audioFile(dir))).rejects.toThrow("HTTP 503");
+		expect(statuses).toHaveLength(2);
+	});
+
+	test("an oversized download is refused, whether it says its size or not", async () => {
+		const dir = tmpDir("goblin-whistle-");
+		const from = (response: () => Response): WhistleDeps => ({
+			arch: "x64",
+			platform: "linux",
+			cacheDir: join(dir, "cache"),
+			fetchFn: (async () => response()) as unknown as typeof fetch,
+		});
+		const declared = whistleEngine(
+			{},
+			from(() => new Response("tiny", { headers: { "content-length": String(65 * 1024 * 1024) } })),
+		);
+		await expect(declared.transcribe(audioFile(dir))).rejects.toThrow("declares");
+		const block = new Uint8Array(1024 * 1024);
+		let sent = 0;
+		const streamed = whistleEngine(
+			{},
+			from(
+				() =>
+					new Response(
+						new ReadableStream<Uint8Array>({
+							pull(controller) {
+								if (sent++ < 100) controller.enqueue(block);
+								else controller.close();
+							},
+						}),
+					),
+			),
+		);
+		await expect(streamed.transcribe(audioFile(dir))).rejects.toThrow("download over");
+		expect(existsSync(join(dir, "cache", "needle"))).toBe(false);
+	});
+
+	test("engine output of the wrong shape fails instead of reading as silence", async () => {
+		const dir = tmpDir("goblin-whistle-");
+		const stub = join(dir, "odd.sh");
+		writeFileSync(stub, `#!/bin/sh\necho '{"transcript":"hi"}'\n`, { mode: 0o755 });
+		const engine = whistleEngine(
+			{ engine: stub, weights: weightsStub(dir) },
+			offlineDeps("", ""),
+		);
+		await expect(engine.transcribe(audioFile(dir))).rejects.toThrow("unexpected engine output");
+	});
+});

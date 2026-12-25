@@ -13,7 +13,7 @@ import type {
 } from "../../src/http/operator-wire.ts";
 import { decideSkill, getSkillFile } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, LoadFailed, ts } from "./opsShared.tsx";
+import { bytes, describe, KV, LoadFailed, ts, useReturnTo } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 function plural(n: number, one: string): string {
@@ -36,6 +36,7 @@ function useSkillFile(
 	origin: Origin,
 	skill: OperatorSkillItem,
 	autoOpen: boolean,
+	fingerprint: string | null = null,
 ) {
 	const [file, setFile] = useState<string | null>(null);
 	const [content, setContent] = useState<string | null>(null);
@@ -71,7 +72,7 @@ function useSkillFile(
 		return () => {
 			requestId.current += 1;
 		};
-	}, [open, first]);
+	}, [open, first, fingerprint]);
 
 	return { file, content, err, open };
 }
@@ -92,6 +93,7 @@ function FileList({
 					key={f}
 					type="button"
 					className={current === f ? "skill-file on" : "skill-file"}
+					aria-current={current === f ? "true" : undefined}
 					onClick={() => onOpen(f)}
 				>
 					{f}
@@ -101,23 +103,31 @@ function FileList({
 	);
 }
 
-// SKILL.md's frontmatter is metadata the card and table already show —
-// the source view skips it. An unterminated block strips nothing.
-const FRONTMATTER = /^---[^\n]*\n[\s\S]*?\n---[ \t]*\n/;
+const FRONTMATTER = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*\n/;
+
+function unsaid(content: string, { name, description }: OperatorSkillItem): string {
+	const block = FRONTMATTER.exec(content);
+	const said = new Set([`name: ${name}`, `description: ${description ?? ""}`, ""]);
+	return block?.[1]?.split("\n").every((line) => said.has(line)) === true
+		? content.slice(block[0].length)
+		: content;
+}
 
 function FileSource({
+	skill,
 	file,
 	content,
 	err,
 }: {
+	skill: OperatorSkillItem;
 	file: string | null;
 	content: string | null;
 	err: string | null;
 }) {
-	const shown = file === "SKILL.md" && content !== null ? content.replace(FRONTMATTER, "") : content;
+	const shown = file === "SKILL.md" && content !== null ? unsaid(content, skill) : content;
 	return (
 		<>
-			{err !== null && <p className="error">{err}</p>}
+			{err !== null && <p className="error" role="alert">{err}</p>}
 			{shown !== null && (
 				<div className="codeblock skill-source" data-file={file ?? undefined}>
 					<pre>{shown}</pre>
@@ -198,19 +208,27 @@ export function ProposalCard({
 	focusable?: boolean;
 }) {
 	const isUpdate = proposal.diff?.kind === "update";
-	const reader = useSkillFile(token, "proposed", proposal, proposal.diff?.kind === "new");
-	const [deciding, setDeciding] = useState(false);
+	const reader = useSkillFile(
+		token,
+		"proposed",
+		proposal,
+		proposal.diff?.kind === "new",
+		proposal.fingerprint,
+	);
+	const [decidingOn, setDecidingOn] = useState<{ draft: string | null } | null>(null);
+	const deciding = decidingOn !== null && decidingOn.draft === proposal.fingerprint;
 	const [err, setErr] = useState<string | null>(null);
 
 	const decide = (action: "install" | "discard") => {
 		if (deciding) return;
-		setDeciding(true);
+		setDecidingOn({ draft: proposal.fingerprint });
 		setErr(null);
-		decideSkill(token, proposal.name, action).then(
+		decideSkill(token, proposal.name, action, proposal.fingerprint).then(
 			() => onDecided(),
 			(e: unknown) => {
-				setDeciding(false);
+				setDecidingOn(null);
 				setErr(describe(e));
+				onDecided();
 			},
 		);
 	};
@@ -222,7 +240,7 @@ export function ProposalCard({
 					<div className="op-item-head">
 						<span className="op-item-title">{proposal.name}</span>
 					</div>
-					<p className="error">{proposal.unreadable}</p>
+					<p className="error" role="alert">{proposal.unreadable}</p>
 					{children}
 					<div className="approval-actions skill-decide">
 						<button type="button" disabled={deciding} onClick={() => decide("discard")}>
@@ -230,7 +248,7 @@ export function ProposalCard({
 						</button>
 						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
-					{err !== null && <p className="error">{err}</p>}
+					{err !== null && <p className="error" role="alert">{err}</p>}
 				</>
 			) : (
 				<>
@@ -244,7 +262,7 @@ export function ProposalCard({
 					{proposal.truncated && <p className="empty">file list truncated — the diff is incomplete</p>}
 					<SkillDiffPanel diff={proposal.diff} />
 					<FileList files={proposal.files} current={reader.file} onOpen={reader.open} />
-					<FileSource file={reader.file} content={reader.content} err={reader.err} />
+					<FileSource skill={proposal} file={reader.file} content={reader.content} err={reader.err} />
 					{children}
 					<div className="approval-actions skill-decide">
 						<button type="button" disabled={deciding} onClick={() => decide("install")}>
@@ -255,7 +273,7 @@ export function ProposalCard({
 						</button>
 						{deciding && <span className="cap" role="status">Working…</span>}
 					</div>
-					{err !== null && <p className="error">{err}</p>}
+					{err !== null && <p className="error" role="alert">{err}</p>}
 				</>
 			)}
 		</div>
@@ -264,17 +282,19 @@ export function ProposalCard({
 
 const SKILL_COLS = cssVars({
 	"--dt-cols":
-		"minmax(9rem, 1.2fr) minmax(14rem, 4fr) 4.5rem minmax(6rem, 1fr) minmax(8rem, 1fr)",
+		"minmax(6rem, 1.2fr) minmax(10rem, 4fr) 2.5rem minmax(3rem, 1fr) minmax(7.5rem, 1fr)",
 });
 
 function SkillTable({
 	skills,
 	usage,
 	onOpen,
+	returnTo,
 }: {
 	skills: OperatorSkillItem[];
 	usage: Map<string, SkillUsageRow>;
 	onOpen: (name: string) => void;
+	returnTo: string | null;
 }) {
 	return (
 		<div className="dtable skills-table" style={SKILL_COLS}>
@@ -288,12 +308,12 @@ function SkillTable({
 			{skills.map((s) => {
 				const u = usage.get(s.name);
 				return (
-					<button type="button" className="dt-row" key={s.name} onClick={() => onOpen(s.name)}>
+					<button type="button" className="dt-row" key={s.name} autoFocus={s.name === returnTo} onClick={() => onOpen(s.name)}>
 						<span className="dt-cell dt-main">{s.name}</span>
 						<span className="dt-cell skill-what" data-label="What it does">
 							<Description skill={s} />
 						</span>
-						<span className="dt-cell dt-hide-m">
+						<span className="dt-cell dt-hide-m" data-label="Files">
 							{s.truncated ? `${s.files.length}+` : s.files.length}
 						</span>
 						<span className="dt-cell" data-label="Usage">
@@ -335,11 +355,11 @@ function SkillDetail({
 	token: string | null;
 	onBack: () => void;
 }) {
-	const reader = useSkillFile(token, "skills", skill, true);
+	const reader = useSkillFile(token, "skills", skill, true, `${skill.updatedAt} ${skill.sizeBytes}`);
 	return (
 		<div className="ops skills-page">
 			<div className="ops-back">
-				<button type="button" className="ghost" onClick={onBack}>
+				<button type="button" className="ghost" autoFocus onClick={onBack}>
 					‹ Skills
 				</button>
 			</div>
@@ -358,7 +378,7 @@ function SkillDetail({
 			{skill.truncated && <p className="empty">file list truncated — size is a floor</p>}
 			<h2 className="ops-h2">Files</h2>
 			<FileList files={skill.files} current={reader.file} onOpen={reader.open} />
-			<FileSource file={reader.file} content={reader.content} err={reader.err} />
+			<FileSource skill={skill} file={reader.file} content={reader.content} err={reader.err} />
 		</div>
 	);
 }
@@ -375,6 +395,7 @@ export function SkillsView({
 	const store = useLiveStore();
 	const { data, error, refresh } = useLive("skills");
 	const [openName, setOpenName] = useState<string | null>(null);
+	const [returnTo, setReturnTo] = useReturnTo(openName);
 	const cardRefs = useRef(new Map<string, HTMLDivElement>());
 	const handledFocus = useRef<{ name: string } | null>(null);
 	const stopTracking = useRef<(() => void) | null>(null);
@@ -457,7 +478,10 @@ export function SkillsView({
 		return (
 			<>
 				{error !== null && <LoadFailed what="skills" reason={describe(error)} onRetry={refresh} />}
-				<SkillDetail key={open.name} skill={open} token={token} onBack={() => setOpenName(null)} />
+				<SkillDetail key={open.name} skill={open} token={token} onBack={() => {
+					setReturnTo(openName);
+					setOpenName(null);
+				}} />
 			</>
 		);
 	}
@@ -497,7 +521,7 @@ export function SkillsView({
 			{d.skills.length === 0 ? (
 				<p className="empty">No skills installed.</p>
 			) : (
-				<SkillTable skills={d.skills} usage={usage} onOpen={setOpenName} />
+				<SkillTable skills={d.skills} usage={usage} onOpen={setOpenName} returnTo={returnTo} />
 			)}
 			{(d.archived ?? []).length > 0 && (
 				<>

@@ -139,21 +139,6 @@ export function ftsTerms(query: string): string[] {
 		.map((t) => `"${t}"`);
 }
 
-// Single-line labels for list titles/previews — markdown furniture comes
-// off, or a reply that opens on a code block titles the row
-// "```typescript const slug = …".
-export function flatLine(text: string): string {
-	return text
-		.replace(/```+[ \t]*[^\s`\n]*/g, " ")
-		.replace(/`([^`]*)`/g, "$1")
-		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-		.replace(/(\*\*|__|~~)(.+?)\1/g, "$2")
-		.replace(/(\*|_)([^\s*_][^*_]*?[^\s*]|[^\s*_])\1/g, "$2")
-		.replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, "")
-		.replace(/\s+/g, " ")
-		.trim();
-}
-
 // Null when unreadable — history degrades to a placeholder, search and
 // context skip. Warns either way: a silent skip would hide corruption.
 export function parseEvent(

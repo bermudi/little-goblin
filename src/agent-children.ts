@@ -7,6 +7,7 @@
 
 import type { Database } from "bun:sqlite";
 import { z } from "zod";
+import { LITTLE_GOBLIN_BOT_ID, type BotStore } from "./bots.ts";
 import type { ThinkingLevel } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
@@ -199,6 +200,26 @@ export interface AgentChildren {
 	recoverAtBoot(): void;
 }
 
+export function scopedAgentChildren(
+	engine: AgentChildren,
+	bots: Pick<BotStore, "membership">,
+	callerId: string,
+): AgentChildren {
+	const reaches = (childId: string): boolean => {
+		const caller = bots.membership(callerId)?.botId ?? LITTLE_GOBLIN_BOT_ID;
+		if (caller === LITTLE_GOBLIN_BOT_ID) return true;
+		const parent = engine.get(childId)?.parentConversationId ?? null;
+		return parent !== null && bots.membership(parent)?.botId === caller;
+	};
+	const unknown = (id: string) => ({ error: `no agent child ${id}` });
+	return {
+		...engine,
+		read: (id) => (reaches(id) ? engine.read(id) : null),
+		send: (id, text) => (reaches(id) ? engine.send(id, text) : unknown(id)),
+		stop: (id) => (reaches(id) ? engine.stop(id) : unknown(id)),
+	};
+}
+
 export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 	const { store, runtime } = deps;
 	// Ensured here, not in conversation-schema.ts: hooking it there would
@@ -268,7 +289,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	function capResult(text: string): string {
 		if (text.length <= RESULT_CAP) return text;
-		return `${text.slice(0, RESULT_CAP)}\n\n… (result capped at ${RESULT_CAP} chars)`;
+		return `${text.slice(0, RESULT_CAP).toWellFormed()}\n\n… (result capped at ${RESULT_CAP} chars)`;
 	}
 
 	function fencedResult(text: string): string {
@@ -332,18 +353,29 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				? { child: child.conversationId, type: child.type, status, access: "public" }
 				: { child: child.conversationId, type: child.type, status },
 			origin: "agent",
+			replay: true,
 		});
 	}
 
 	// Record-then-CAS: the durable wake lands before the row goes
 	// terminal, so a fault between them leaves a `running` row that boot
 	// recovery re-notifies (at-least-once), never a silent loss.
-	function settle(conversationId: string, status: AgentChildStatus, result: string | null): Settlement | null {
+	function settle(
+		conversationId: string,
+		status: AgentChildStatus,
+		result: string | null,
+		submitted?: AgentChild,
+	): Settlement | null {
 		const child = get(conversationId);
 		if (child === null) {
 			log.warn("agent child settle found no row — conversation deleted mid-run?", {
 				child: conversationId,
 			});
+			if (submitted !== undefined) {
+				const gone: AgentChild = { ...submitted, status: "stopped", settledAt: nowIso() };
+				resolveWaiters(gone, null);
+				releaseChildLeases(gone);
+			}
 			return null;
 		}
 		if (child.status !== "running") return { child, result };
@@ -401,7 +433,8 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 		}
 	}
 
-	function settleFromDone(conversationId: string, done: TurnDone): void {
+	function settleFromDone(submitted: AgentChild, done: TurnDone): void {
+		const { conversationId } = submitted;
 		try {
 			// Every submit owes exactly one onDone; the row settles only
 			// when the LAST pending turn of the child ends — a send's
@@ -424,20 +457,20 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 				// parent must answer (design/agents.md → agent).
 				const ask = qPendingAsk.get(conversationId)?.pending_ask ?? null;
 				if (ask !== null) {
-					settle(conversationId, "needs-input", ask);
+					settle(conversationId, "needs-input", ask, submitted);
 				} else {
 					const last = store.lastEntry(conversationId, "assistant");
 					const result = last === null ? null : messageText(last.message);
-					settle(conversationId, "done", result);
+					settle(conversationId, "done", result, submitted);
 				}
 			} else if (done.kind === "fenced") {
 				if (done.shutdown === true) {
-					settle(conversationId, "failed", "the child's turn was cut by a restart");
+					settle(conversationId, "failed", "the child's turn was cut by a restart", submitted);
 				} else {
-					settle(conversationId, "stopped", null);
+					settle(conversationId, "stopped", null, submitted);
 				}
 			} else {
-				settle(conversationId, "failed", done.message);
+				settle(conversationId, "failed", done.message, submitted);
 			}
 		} catch (err) {
 			log.error("agent child settlement failed — row stays running for boot recovery", err, {
@@ -449,13 +482,13 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 
 	// ---------- submission ----------
 
-	function childSink(conv: Conversation): TurnSink {
+	function childSink(child: AgentChild, conv: Conversation): TurnSink {
 		const settlement: TurnSink = {
 			delivery: "headless",
 			onTextDelta() {},
 			onReasoningDelta() {},
 			onToolCall() {},
-			onDone: (done) => settleFromDone(conv.id, done),
+			onDone: (done) => settleFromDone(child, done),
 		};
 		return composeTurnSinks(deps.bell(conv), settlement);
 	}
@@ -476,7 +509,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			return;
 		}
 		pendingTurns.set(conv.id, (pendingTurns.get(conv.id) ?? 0) + 1);
-		const sink = childSink(conv);
+		const sink = childSink(child, conv);
 		try {
 			const access = sources.accessOf(conv.id);
 			if (access.kind === "public") {
@@ -744,7 +777,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const tail = store
 				.historyEntries(child.conversationId)
 				.slice(-12)
-				.map((e) => ({ role: e.message.role, text: messageText(e.message).slice(0, 2000) }));
+				.map((e) => ({ role: e.message.role, text: messageText(e.message).slice(0, 2000).toWellFormed() }));
 			return { child, messages: tail };
 		},
 
@@ -759,6 +792,9 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			}
 			if (child.status === "stopped") {
 				return { error: `agent child ${conversationId} was stopped — spawn a new one` };
+			}
+			if (child.status === "failed" && child.startedAt === null) {
+				return { error: `agent child ${conversationId} never started, so it has no task — spawn a new one` };
 			}
 			// A settled child (done / needs-input / failed) runs a fresh
 			// turn on the follow-up; a running child takes the submit as a

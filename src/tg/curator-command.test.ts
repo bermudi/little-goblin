@@ -51,6 +51,26 @@ describe("/curator", () => {
 		expect(text).toContain("📌");
 	});
 
+	test("a status longer than one Telegram message is split, nothing lost", async () => {
+		const { deps, fake } = harness(undefined);
+		const file = readSkillUsage(paths.skillUsage());
+		for (let i = 0; i < 200; i++) file.skills[`skill-number-${i}`] = freshUsageRecord(ago(3));
+		writeSkillUsage(paths.skillUsage(), file);
+		await handleCuratorCommand(deps, "/curator status");
+		expect(fake.texts.length).toBeGreaterThan(1);
+		expect(fake.texts.every((t) => t.length <= 4096)).toBe(true);
+		const all = fake.texts.join("");
+		expect(all).toContain("skill-number-199");
+		expect(all).toContain("curator: off");
+	});
+
+	test("pin, unpin and restore without a name answer usage", async () => {
+		const { deps, fake } = harness({});
+		for (const sub of ["pin", "unpin", "restore"]) await handleCuratorCommand(deps, `/curator ${sub}`);
+		expect(fake.texts).toHaveLength(3);
+		expect(fake.texts.every((t) => t.startsWith("usage: /curator"))).toBe(true);
+	});
+
 	test("run refuses when off, runs when on", async () => {
 		const { deps: offDeps, fake: offFake } = harness(undefined);
 		expect(await handleCuratorCommand(offDeps, "/curator run")).toBe(true);

@@ -50,13 +50,7 @@ public class GoblinPushPlugin extends Plugin {
     }
 
     private boolean trustedPage() {
-        String url = getBridge().getWebView().getUrl();
-        String saved = ServerAddress.saved(getContext());
-        if (url == null || saved == null) {
-            return false;
-        }
-        String origin = ServerAddress.originOf(saved);
-        return origin != null && origin.equals(ServerAddress.originOf(url));
+        return ServerAddress.isSavedServer(getContext(), getBridge().getWebView().getUrl());
     }
 
     @PluginMethod

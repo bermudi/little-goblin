@@ -7,7 +7,7 @@ import { describe, expect, test } from "bun:test";
 import { COMPUTER_AGENT_TYPE, GENERAL_AGENT_TYPE, PUBLIC_CHILD_TYPE } from "./agent-types.ts";
 import { z } from "zod";
 import { defineTool, type Tools } from "./tool.ts";
-import { startAgentChildren, type AgentChildren, type AgentChild } from "./agent-children.ts";
+import { scopedAgentChildren, startAgentChildren, type AgentChildren, type AgentChild } from "./agent-children.ts";
 import { DesktopError, type Desktops } from "./desktops.ts";
 import { BoundaryError } from "./boundary-error.ts";
 import { holderId, type DesktopRow, type LeaseHolder } from "./desktops-store.ts";
@@ -327,6 +327,36 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.recorded).toHaveLength(2);
 	});
 
+	test("a capped child result never cuts an emoji in half", async () => {
+		const r = rig();
+		r.queue.push(reply(`${"a".repeat(16 * 1024 - 1)}\u{1F600}${"b".repeat(10)}`));
+		const { child } = await spawn(r, "long");
+		await r.engine.awaitSettlement(child.conversationId);
+		expect(r.recorded[0]!.text).toContain("result capped");
+		expect(r.recorded[0]!.text.isWellFormed()).toBe(true);
+	});
+
+	test("deleting a running child's chat releases the caller that waits for it", async () => {
+		const r = rig();
+		const gate = gated("NEVER SEEN");
+		r.queue.push(gate.calls);
+		const { child } = await spawn(r, "a");
+		const waiting = r.engine.awaitSettlement(child.conversationId);
+		await waitUntil(() => r.model.calls() === 1, "child model call");
+		r.runtime.stop(child.conversationId);
+		r.store.deleteConversationTree(child.conversationId);
+		gate.release();
+		await waitUntil(() => !r.runtime.busy(child.conversationId), "child lane drains");
+		const settlement = await Promise.race([
+			waiting,
+			new Promise<null>((resolve) => setTimeout(() => resolve(null), 200)),
+		]);
+		expect(settlement?.child.status).toBe("stopped");
+		expect(r.recorded).toHaveLength(0);
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
 	test("stop closes a running child and a queued one, with no parent wake", async () => {
 		const r = rig({ maxRunning: 1 });
 		const gate = gated("NEVER SEEN");
@@ -585,6 +615,11 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		// and nothing settles again.
 		expect(r.recorded).toHaveLength(0);
 		expect(r.engine.get(child.conversationId)!.status).toBe("failed");
+		expect(r.engine.send(child.conversationId, "try again")).toEqual({
+			error: `agent child ${child.conversationId} never started, so it has no task — spawn a new one`,
+		});
+		expect(r.engine.get(child.conversationId)!.status).toBe("failed");
+		expect(r.store.history(child.conversationId)).toEqual([]);
 	});
 
 	test("a transient desktop claim keeps the computer run alive", async () => {
@@ -1203,3 +1238,73 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 	});
 });
 }
+
+describe("agent children — reach and restart", () => {
+	test("a bot's chat reaches only its own bot's children; Little Goblin reaches all", async () => {
+		const r = createRig({}, sdkScript);
+		const config = { model: "fake/parent", thinking: "low" } as Config;
+		const bot = (name: string) =>
+			r.store.bots.create(
+				{
+					id: name,
+					name,
+					instructions: "",
+					folder: "/w",
+					model: null,
+					thinking: null,
+					createdAt: new Date("2026-11-16T00:00:00.000Z"),
+				},
+				{ model: "fake/parent", thinking: "low" },
+			);
+		const reach = (caller: string) => scopedAgentChildren(r.engine, r.store.bots, caller);
+		const alpha = bot("alpha");
+		const beta = bot("beta");
+		r.queue.push(createReply("ALPHA ONLY"));
+		const { child } = await r.engine.spawn({
+			parent: r.store.get(alpha.mainConversationId)!,
+			type: GENERAL_AGENT_TYPE,
+			task: "look",
+			tools: ["read_file"],
+		});
+		const id = child.conversationId;
+		await r.engine.awaitSettlement(id);
+
+		const other = reach(beta.mainConversationId);
+		expect(other.read(id)).toBeNull();
+		expect(other.send(id, "tell me")).toEqual({ error: `no agent child ${id}` });
+		expect(other.stop(id)).toEqual({ error: `no agent child ${id}` });
+
+		const rolled = r.store.rollBotMain(alpha.id, config);
+		expect(reach(rolled.id).read(id)?.messages.at(-1)?.text).toBe("ALPHA ONLY");
+		expect(reach(r.parent.id).read(id)?.child.conversationId).toBe(id);
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
+	test("a restart after a child's notice landed but its row stayed open still boots", async () => {
+		let wakes: ReturnType<typeof openWakeStore> | null = null;
+		let cut = true;
+		const r = createRig(
+			{
+				onRecord: (input) => {
+					wakes!.record(input);
+					if (cut) throw new Error("cut after the notice");
+				},
+			},
+			sdkScript,
+		);
+		wakes = openWakeStore(r.store.db);
+		r.queue.push(createReply("RESULT"));
+		const { child } = await spawn(r, "do it");
+		await waitUntil(
+			() => r.recorded.length === 1 && !r.runtime.busy(child.conversationId),
+			"first settle attempt",
+		);
+		expect(r.engine.get(child.conversationId)?.status).toBe("running");
+		cut = false;
+		r.engine.recoverAtBoot();
+		expect(r.engine.get(child.conversationId)?.status).toBe("failed");
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+});

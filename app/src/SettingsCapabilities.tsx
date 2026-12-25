@@ -32,7 +32,7 @@ const CAPS: {
 	{
 		key: "reviewer",
 		label: "Learn skills automatically",
-		cap: "Reviews and installs new skills on its own.",
+		cap: "Reviews finished turns and proposes new skills for you to approve.",
 		tag: "restart",
 	},
 ];

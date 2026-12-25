@@ -159,3 +159,31 @@ describe("streamText integration", () => {
 		expect(secondPrompt).toContain("InvalidToolInputError");
 	});
 });
+
+describe("calls repair must leave alone", () => {
+	const slip = '{"a": 1,}';
+
+	test("a call to a tool that does not exist, or another kind of failure, is not rewritten", async () => {
+		const unknown = new NoSuchToolError({ toolName: "probe" });
+		expect(await repair(opts(slip, { a: { type: "number" } }, unknown))).toBeNull();
+		const other = new Error("something else") as unknown as RepairOptions["error"];
+		expect(await repair(opts(slip, { a: { type: "number" } }, other))).toBeNull();
+	});
+
+	test("an object hidden inside oneOf still substitutes", async () => {
+		const out = await repair(
+			opts('{"cfg": "{\\"k\\": true}"}', { cfg: { oneOf: [{ type: "string" }, { type: "object" }] } }),
+		);
+		expect(JSON.parse(out!.input)).toEqual({ cfg: { k: true } });
+	});
+
+	test("a tool whose schema can not be read still gets its syntax repaired", async () => {
+		const out = await repair({
+			...opts(slip, {}),
+			inputSchema: async () => {
+				throw new Error("schema broke");
+			},
+		});
+		expect(JSON.parse(out!.input)).toEqual({ a: 1 });
+	});
+});

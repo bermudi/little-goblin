@@ -8,7 +8,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
-import { compareHistoryIds, HistoryExpiredError, type MailHit } from "./mail.ts";
+import { compareHistoryIds, HistoryExpiredError, mailCheckpoint, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
 import { envelope, fakeGws, msgGet } from "./testkit/fake-gws.ts";
 
@@ -56,6 +56,65 @@ describe("gws mail reader", () => {
 		await expect(poll(makeRunner((id) => id === "m1" ? 503 : null), "from:test", "100")).rejects.toMatchObject({
 			boundary: "gws", kind: "transient",
 		});
+	});
+	test("a metadata read that times out keeps the cursor, so the mail is read again", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: (p) => msgGet(String(p.id)),
+		});
+		const slow: GwsRunner = async (args) => args[3] === "get"
+			? { code: 143, stdout: "", stderr: "gws timed out after 30000ms", timedOut: true }
+			: run(args);
+		await expect(poll(slow, "from:test", "100")).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.id)).toEqual(["m1"]);
+	});
+	test("a metadata read refused for rate keeps the cursor, so the mail is read again", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: (p) => msgGet(String(p.id)),
+		});
+		for (const reason of ["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]) {
+			const limited: GwsRunner = async (args) => args[3] === "get"
+				? { code: 1, stdout: JSON.stringify({ error: { code: 403, message: "Rate Limit Exceeded", reason } }), stderr: "error[api]: Rate Limit Exceeded" }
+				: run(args);
+			await expect(poll(limited, "from:test", "100")).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
+		}
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.id)).toEqual(["m1"]);
+	});
+	test("a fired mail or a late one never moves the position past mail still to fire", async () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `m${i}`);
+		const { run } = fakeGws({
+			history: () => ({
+				history: [...ids, "late"].map((id, i) => ({ id: String(101 + i), messagesAdded: [{ message: { id } }] })),
+				historyId: "200",
+			}),
+			list: () => ({ messages: [...ids].reverse().map((id) => ({ id })) }),
+		});
+		const capped = await poll(run, "from:test", "100");
+		expect(capped.hits.map((hit) => hit.id)).toEqual(ids.slice(0, 10));
+		expect(capped.historyId).toBe("110");
+
+		const { run: gone } = fakeGws({
+			history: () => ({
+				history: ["old", "next"].map((id, i) => ({ id: String(110 + i), messagesAdded: [{ message: { id } }] })),
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "next" }] }),
+		});
+		expect((await poll(gone, "from:test", mailCheckpoint("100", ["old"]))).historyId).toBe("120");
+	});
+
+	test("an encoded subject is readable, and output cut off early is a passing failure", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: () => ({ id: "m1", threadId: "t", payload: { headers: [{ name: "Subject", value: "=?UTF-8?Q?Reuni=C3=B3n?=" }] } }),
+		});
+		expect((await poll(run, "from:test", "100")).hits[0]?.subject).toBe("Reunión");
+		const cut: GwsRunner = async () => ({ code: 0, stdout: '{"historyId":', stderr: "", truncated: true });
+		await expect(makeGwsReader(cut).profileHistoryId()).rejects.toMatchObject({ boundary: "gws", kind: "transient" });
 	});
 	test("classifies API status and malformed data errors", async () => {
 		for (const [code, kind] of [[404, "missing"], [429, "transient"], [503, "transient"], [403, "fatal"]] as const) {
@@ -301,7 +360,7 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("200");
 	});
 
-	test("a single record over the cap fires cap-many, skips the rest, and warns", async () => {
+	test("a single record over the cap fires cap-many and keeps the rest ahead of the cursor", async () => {
 		const ids = Array.from({ length: 12 }, (_, i) => `m${i + 1}`);
 		const { run } = fakeGws({
 			history: () => ({
@@ -310,27 +369,13 @@ describe("gws mail reader", () => {
 			}),
 			list: () => ({ messages: [...ids].reverse().map((id) => ({ id })) }),
 		});
-		const captured: string[] = [];
-		setLogFile("gws-poll-collapse-test.log");
-		setLogWriter((_path, line) => {
-			captured.push(line);
-		});
-		let out: { hits: MailHit[]; historyId: string };
-		try {
-			out = await poll(run, "from:bank", "100");
-		} finally {
-			setLogFile(null);
-			setLogWriter(null);
-		}
-		expect(out.hits.map((h) => h.id)).toEqual(ids.slice(0, 10));
-		expect(out.historyId).toBe("150");
-		const warns = captured
-			.map((l) => JSON.parse(l) as Record<string, unknown>)
-			.filter(
-				(l) => l.msg === "Gmail collapsed a burst into one history record — 2 matches skipped",
-			);
-		expect(warns).toHaveLength(1);
-		expect(warns[0]).toMatchObject({ level: "warn", filter: "from:bank", matched: 12, firing: 10 });
+		const first = await poll(run, "from:bank", "100");
+		expect(first.hits.map((h) => h.id)).toEqual(ids.slice(0, 10));
+		expect(first).toMatchObject({ historyId: "100", fired: ids.slice(0, 10) });
+		const second = await poll(run, "from:bank", mailCheckpoint(first.historyId, first.fired));
+		expect(second.hits.map((h) => h.id)).toEqual(ids.slice(10));
+		expect(second.historyId).toBe("200");
+		expect(second.fired).toBeUndefined();
 	});
 
 	test("a full filter list page warns — older matches may be invisible to the intersection", async () => {
@@ -458,7 +503,7 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("110");
 	});
 
-	test("a record holding an already fired message does not hold the cursor below it", async () => {
+	test("a record holding an already fired and an unconfirmed message stays ahead without refiring", async () => {
 		const record = (id: string, messages: string[]) => ({
 			id,
 			messagesAdded: messages.map((m) => ({ message: { id: m } })),
@@ -475,8 +520,8 @@ describe("gws mail reader", () => {
 		});
 		const first = await poll(run, "is:unread", "100");
 		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
-		expect(compareHistoryIds(first.historyId, "111")).toBeGreaterThanOrEqual(0);
-		const second = await poll(run, "is:unread", first.historyId);
+		expect(first).toMatchObject({ historyId: "110", fired: ["m1"] });
+		const second = await poll(run, "is:unread", mailCheckpoint(first.historyId, first.fired));
 		expect(second.hits).toEqual([]);
 	});
 
@@ -644,6 +689,22 @@ describe("gws mail reader", () => {
 		);
 	});
 
+	test("a snippet reads as written, not HTML-escaped as Gmail sends it", async () => {
+		const { run } = fakeGws({
+			history: () => ({ history: [{ id: "110", messagesAdded: [{ message: { id: "m1" } }] }], historyId: "120" }),
+			list: () => ({ messages: [{ id: "m1" }] }),
+			get: () => ({
+				id: "m1",
+				threadId: "t",
+				snippet: "We&#39;re &quot;open&quot; &amp; ready &lt;now&gt;. &amp;lt; stays",
+				payload: { headers: [] },
+			}),
+		});
+		expect((await poll(run, "from:test", "100")).hits.map((hit) => hit.snippet)).toEqual([
+			`We're "open" & ready <now>. &lt; stays`,
+		]);
+	});
+
 	test("profileHistoryId returns the baseline checkpoint", async () => {
 		const { run, calls } = fakeGws({ profile: () => ({ historyId: "999", messagesTotal: 1 }) });
 		expect(await makeGwsReader(run).profileHistoryId()).toBe("999");
@@ -673,6 +734,12 @@ describe("gws mail reader", () => {
 			stderr: "",
 		});
 		expect(await makeGwsReader(ghost).threadFor("ghost")).toBeNull();
+		const malformed: GwsRunner = async () => ({
+			code: 1,
+			stdout: JSON.stringify({ error: { code: 400, message: "Invalid id value" } }),
+			stderr: "",
+		});
+		expect(await makeGwsReader(malformed).threadFor("<not-a-gmail-id@x>")).toBeNull();
 	});
 
 	test("Message-ID is not RFC 2047 decoded and invalid values are rejected", async () => {

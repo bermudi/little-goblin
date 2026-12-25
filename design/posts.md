@@ -1,8 +1,8 @@
 # Feed posts — goblin design
 
-Issue #845. A [post](../GLOSSARY.md#post) is a short note Goblin writes
+Issue #845. A [post](../GLOSSARY.md) is a short note Goblin writes
 to the operator with the `post` tool. Posts show in the Activity tab of
-the [Goblin panel](../GLOSSARY.md#goblin-panel).
+the [Goblin panel](../GLOSSARY.md).
 
 ## Rulings this lands
 
@@ -57,7 +57,7 @@ the [Goblin panel](../GLOSSARY.md#goblin-panel).
   delegations and program runs) and sort by time with them, under the
   running rows. A post row shows its full text with line breaks, "Post"
   below, and its age at the right. It opens its source chat; a post from a
-  [roll](../GLOSSARY.md#roll) opens the Rolling chat. A post with no app
+  [roll](../GLOSSARY.md) opens the Rolling chat. A post with no app
   source (Telegram, a deleted chat) is not a button.
 - **See all.** The Activity tab shows eight rows. When it hides any, its
   footer shows "See all" beside "All delegations". "See all" opens the
@@ -67,7 +67,7 @@ the [Goblin panel](../GLOSSARY.md#goblin-panel).
   "Show older" button loads 50 more until none are left. Finished work
   older than the oldest loaded post waits for the next page, so the time
   order never skips a post. Posts that arrive while the page is open come
-  in with the panel's 10 s poll (#892).
+  in through the app's live feed (#892).
 
 ## Rejected alternatives
 
@@ -75,8 +75,8 @@ the [Goblin panel](../GLOSSARY.md#goblin-panel).
 |---|---|
 | Derive the feed from work state (delegations, programs) | The operator ruled against it: that is code deciding what matters. |
 | A separate feed page now | Ruled out until posts get rich (#862). |
-| A separate posts route for the panel | The panel already polls `/api/app/activity` every 10 s; one more field costs no extra request. `/api/app/posts` exists only for paging on the Activity page. |
-| All 500 posts in the activity poll | Up to 250 KB every 10 s, for rows the panel never shows. |
+| A separate posts route for the panel | The panel already reads `/api/app/activity`; one more field costs no extra request. `/api/app/posts` exists only for paging on the Activity page. |
+| All 500 posts in the activity poll | Up to 250 KB on every change, for rows the panel never shows. |
 | Expand the panel in place | The panel must stay short beside the chat (#892). |
 | Title plus body | The panel row has no place for a body. One short text fits the row and needs no detail view. |
 | Markdown | Plain text is enough for a row. Rich posts are the trigger for a feed page. |

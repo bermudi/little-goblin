@@ -53,9 +53,36 @@ const alertSchema = z.object({
 	target_outside: z.number(),
 	target_origins: z.string().nullable(),
 	home: z.string().nullable(),
+	chat_gone: z.number(),
 });
 
 type AlertRow = z.infer<typeof alertSchema>;
+
+function homeChatSql(candidate: string): string {
+	return `(SELECT h.id FROM conversations h
+		WHERE h.id = ${candidate}
+		  AND h.id GLOB 'app/*'
+		  AND h.archived_at IS NULL
+		  AND NOT EXISTS (
+		      SELECT 1 FROM bot_chats owner
+		      WHERE owner.conversation_id = h.id AND owner.bot_id <> '${LITTLE_GOBLIN_BOT_ID}'
+		  ))`;
+}
+
+export function programRunHomeChat(db: Database, runId: number): string | null {
+	const tables = db
+		.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE type = 'table' AND name IN ('programs', 'program_runs')")
+		.get();
+	if (tables?.n !== 2) return null;
+	const row = db
+		.query<{ home: string | null }, [number]>(
+			`SELECT ${homeChatSql(appRollDestinationOf("p.target"))} AS home
+			 FROM program_runs r JOIN programs p ON p.id = r.program_id
+			 WHERE r.id = ?`,
+		)
+		.get(runId);
+	return row?.home ?? null;
+}
 
 const ALERT_DETAIL = `WITH ran AS (
 		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
@@ -72,14 +99,7 @@ const ALERT_DETAIL = `WITH ran AS (
 			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
 			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
 			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name,
-			(SELECT h.id FROM conversations h
-			 WHERE h.id = ran.home_candidate
-			   AND h.id GLOB 'app/*'
-			   AND h.archived_at IS NULL
-			   AND NOT EXISTS (
-			       SELECT 1 FROM bot_chats owner
-			       WHERE owner.conversation_id = h.id AND owner.bot_id <> '${LITTLE_GOBLIN_BOT_ID}'
-			   )) AS home
+			${homeChatSql("ran.home_candidate")} AS home
 		FROM ran
 	)
 	SELECT a.run_id, a.program_id, a.scheduled_for, a.problem, a.program_exists,
@@ -95,7 +115,8 @@ const ALERT_DETAIL = `WITH ran AS (
 		CASE WHEN a.on_record AND c.sources_tracked = 1
 			AND c.outside_mark_seq IS NULL AND c.memory_excluded = 0
 			THEN r.reason END AS reason,
-		c.id IS NOT NULL AS run_chat_exists
+		c.id IS NOT NULL AS run_chat_exists,
+		COALESCE(a.target GLOB 'app/*' AND r.conversation_id IS NULL AND t.id IS NULL, 0) AS chat_gone
 	FROM alert a
 	LEFT JOIN program_runs r ON r.id = a.run_id
 	LEFT JOIN conversations c ON c.id = r.conversation_id AND c.program_run_id = r.id
@@ -141,7 +162,8 @@ function oneLine(text: string): string {
 
 function plainName(text: string): string {
 	return oneLine(text)
-		.replace(/[[\]`*_~<>]/g, "")
+		.replace(/[[\]`*~<>]/g, "")
+		.replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "")
 		.replaceAll('"', "'")
 		.trim();
 }
@@ -178,6 +200,13 @@ function closeOpenFence(text: string): string {
 		}
 	}
 	return open === null ? text : `${text}\n${open}`;
+}
+
+const BLOCK_START = /^ {0,3}(?:#{1,6} |[-*+] |\d{1,9}[.)] |> |\||```|~~~)/;
+
+function afterLabel(text: string): string {
+	const closed = closeOpenFence(text);
+	return BLOCK_START.test(closed) ? `\n\n${closed}` : ` ${closed}`;
 }
 
 function cutReport(reply: string, bot: string): string {
@@ -223,8 +252,9 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string | null 
 	const name = programName(row);
 	if (problem === "message" && said !== null && name !== "") {
 		const link = chatLink("See the run");
-		return `**${name}:** ${said}${link === null ? "" : `\n\n${link}`}`;
+		return `**${name}:**${afterLabel(said)}${link === null ? "" : `\n\n${link}`}`;
 	}
+	const orphaned = problem === "submit_failed" && row.chat_gone === 1 && row.program_exists === 1;
 	const at = new Date(row.scheduled_for);
 	const when = at.toLocaleString("en-US", { dateStyle: "medium", timeStyle: "short" });
 	const zone = tzAbbrev(Intl.DateTimeFormat().resolvedOptions().timeZone, at);
@@ -232,9 +262,12 @@ function alertText(row: AlertRow, publicUrl: string | undefined): string | null 
 	const link = chatLink("Open the run's chat");
 	if (link !== null) next.push(`${link}.`);
 	if (row.program_exists === 0) next.push("It will not run again.");
+	else if (orphaned) next.push("Delete it in Programs and ask for it again.");
 	else if (wantsReason && detail === null) next.push("Open Programs to read the reason.");
 	else next.push("Open Programs for its run history.");
-	return `${programLabel(row)} ${descriptions[problem]}${prior}${detail === null ? "." : `: ${detail}`}\n\n${next.join(" ")}`;
+	const cause = orphaned ? ": its chat was deleted" : "";
+	const told = said === null ? (detail === null ? "." : `: ${detail}`) : `:${afterLabel(said)}`;
+	return `${programLabel(row)} ${descriptions[problem]}${cause}${prior}${told}\n\n${next.join(" ")}`;
 }
 
 const originsSchema = z.array(z.string());

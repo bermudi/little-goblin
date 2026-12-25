@@ -1,3 +1,4 @@
+import { headOf } from "../../src/text-head.ts";
 import { useEffect, useId, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
@@ -7,11 +8,12 @@ import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { relTime } from "./opsShared.tsx";
 import { ts } from "./opsShared.tsx";
-import { runSummary, triggerWords } from "./ProgramsView.tsx";
+import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
-import { getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
+import { ApiError, getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
+import { capitalized, yearIfOther } from "./opsShared.tsx";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
 type GoblinPanelTab = "activity" | "scheduled" | "memory" | "library";
@@ -155,7 +157,7 @@ export function activityTime(iso: string, now = Date.now()): string {
 	const timestamp = Date.parse(iso);
 	if (Number.isNaN(timestamp)) return "";
 	if (now - timestamp < 24 * 60 * 60 * 1000) return relTime(iso, now);
-	return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+	return new Date(timestamp).toLocaleDateString(undefined, { month: "short", day: "numeric", ...yearIfOther(timestamp, now) });
 }
 
 function at(iso: string | null): number {
@@ -261,7 +263,7 @@ export function activityRows(
 		return current;
 	};
 	const chatLabel = (conversation: AppConversationListItem, fallback: string): string =>
-		flatTitle(conversation.title) ?? (flatLine(conversation.preview).slice(0, 60) || fallback);
+		flatTitle(conversation.title) ?? (headOf(flatLine(conversation.preview), 60) || fallback);
 	const subagentItem = (conversation: AppConversationListItem): ActivityItem => ({
 		key: `subagent:${conversation.id}`,
 		at: at(conversation.updatedAt),
@@ -467,13 +469,16 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const { data } = props;
 	const [tab, setTab] = useState<GoblinPanelTab>(loadTab);
 	const [botMemory, setBotMemory] = useState<{ path: string | null; text: string | null } | null>(null);
-	const [botMemoryError, setBotMemoryError] = useState(false);
+	const [botMemoryError, setBotMemoryError] = useState<string | null>(null);
 	const [hindsight, setHindsight] = useState<{ id: string; text: string }[] | null>(null);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
-		setBotMemoryError(false);
-		const failed = () => { if (active) setBotMemoryError(true); };
+		setBotMemoryError(null);
+		const failed = (err: unknown) => {
+			if (!active) return;
+			setBotMemoryError(err instanceof ApiError && err.status === 503 ? `${capitalized(err.message)}.` : "Couldn't load memory.");
+		};
 		if (props.botId !== undefined) {
 			setBotMemory(null);
 			void getBotMemory(props.token ?? null, props.botId).then((value) => { if (active) setBotMemory(value); }, failed);
@@ -620,12 +625,12 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				</TabsPanel>
 				<TabsPanel value="memory">
 					{props.botId !== undefined
-						? botMemoryError ? <p className="empty">Couldn't load memory.</p>
+						? botMemoryError !== null ? <p className="empty">{botMemoryError}</p>
 							: botMemory === null ? <p className="empty">Loading memory…</p>
 								: botMemory.path === null ? <p className="empty">This bot has no folder, so it has no memory file.</p>
 									: botMemory.text === null ? <p className="empty">No MEMORY.md yet. The bot writes it as it learns.</p>
 										: <pre className="goblin-panel-memory">{botMemory.text.split("\n").slice(0, 12).join("\n")}</pre>
-						: botMemoryError ? <p className="empty">Couldn't load memory.</p>
+						: botMemoryError !== null ? <p className="empty">{botMemoryError}</p>
 							: hindsight === null ? <p className="empty">Loading memory…</p>
 								: hindsight.length === 0 ? <p className="empty">No memories yet.</p>
 									: hindsight.map((item) => <p key={item.id} className="goblin-panel-memory-item">{item.text}</p>)}
@@ -644,7 +649,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 									key: String(p.id),
 									label: p.name,
 									detail: p.enabled
-										? `${triggerWords(p)}${p.nextRun !== null ? ` · next ${ts(p.nextRun)}` : ""}`
+										? `${scheduleLabel(p, data.serverTimeZone)}${p.nextRun !== null ? ` · next ${ts(p.nextRun, data.serverTimeZone)}` : ""}`
 										: "paused",
 									action: () => props.onOpenPage("programs"),
 								}}
@@ -674,7 +679,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 							/>
 						))}
 						{props.notesError ? (
-							<p className="error">Couldn't load notes.</p>
+							<p className="error" role="alert">Couldn't load notes.</p>
 						) : notes.length === 0 && (
 							<p className="empty">No notes yet.</p>
 						)}

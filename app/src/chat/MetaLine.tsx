@@ -1,6 +1,7 @@
 // Per-message turn stats and actions: quota narrowing, finish metadata
 // (MetaLine), fold marks, and the copy/read/rate/edit action bars.
 
+import { headOf } from "../../../src/text-head.ts";
 import type { UIMessage } from "ai";
 import { isObject } from "../../../src/narrow.ts";
 import { hasInlineParts, proseOf } from "../../../src/inline-parts.ts";
@@ -192,7 +193,7 @@ export function foldStartExcerpt(mark: AppCompactionMark, messages: UIMessage[])
 	if (text === null) return null;
 	const collapsed = text.replace(/\s+/g, " ").trim();
 	if (collapsed === "") return null;
-	return collapsed.length > 80 ? `${collapsed.slice(0, 80)}…` : collapsed;
+	return collapsed.length > 80 ? `${headOf(collapsed, 80)}…` : collapsed;
 }
 
 // Compact stat formatting — "1.2k", "340", "4.2s".
@@ -283,7 +284,6 @@ export function FoldMark({
 
 export function ActionBar({
 	message,
-	isLastAssistant,
 	busy,
 	onRetry,
 	token,
@@ -297,9 +297,8 @@ export function ActionBar({
 	branchError = null,
 }: {
 	message: UIMessage;
-	isLastAssistant: boolean;
 	busy: boolean;
-	onRetry: () => void;
+	onRetry: (() => void) | null;
 	token: string | null;
 	rateable: boolean;
 	rating: AppReplyRating | null;
@@ -364,7 +363,7 @@ export function ActionBar({
 				)}
 				{speech.err !== null && <span className="msg-err">{speech.err}</span>}
 				{ratingError !== null && <span className="msg-err">{ratingError}</span>}
-				{isLastAssistant && !busy && (
+				{onRetry !== null && !busy && (
 					<button type="button" onClick={onRetry} aria-label="Retry">
 						↻ Retry
 					</button>

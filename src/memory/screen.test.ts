@@ -51,6 +51,41 @@ describe("memory credential screening", () => {
 		expect(input).toContain(token);
 	});
 
+	test("screens each provider's token shape on its own", () => {
+		const fill = (length: number) => "Ab1".repeat(length).slice(0, length);
+		for (const token of [
+			`AKIA${"ABCD1234".repeat(2)}`,
+			`AIza${fill(35)}`,
+			`hf_${fill(24)}`,
+			`gsk_${fill(24)}`,
+			`glpat-${fill(24)}`,
+			`github_pat_${fill(24)}`,
+			`ghp_${fill(36)}`,
+		]) {
+			expect(screenMemoryText(`use ${token} for it`, "test")).toBe("use [REDACTED:credential] for it");
+		}
+		expect(screenMemoryText(`use eyJ${fill(12)}.${fill(12)}.${fill(12)} for it`, "test"))
+			.toBe("use [REDACTED:jwt] for it");
+		for (const name of ["passwd", "refresh_token", "client-secret"]) {
+			expect(screenMemoryText(`${name}=opaque-value`, "test")).not.toContain("opaque-value");
+		}
+		expect(screenMemoryText("see postgresql://u:opaque-value@db/x", "test"))
+			.toBe("see postgresql://[REDACTED:url_credentials]@db/x");
+	});
+
+	test("screens chat bot, workspace and live payment keys", () => {
+		const fill = (length: number) => "Ab1".repeat(length).slice(0, length);
+		const bot = `${"1234567890".slice(0, 9)}:AA${fill(33)}`;
+		for (const token of [bot, `xoxb-${"123456789012"}-${fill(24)}`, `sk_live_${fill(24)}`, `rk_live_${fill(24)}`]) {
+			expect(screenMemoryText(`use ${token} for it`, "test")).toBe("use [REDACTED:credential] for it");
+		}
+		expect(screenMemoryText(`https://api.telegram.org/bot${bot}/getMe`, "test"))
+			.toBe("https://api.telegram.org/bot[REDACTED:credential]/getMe");
+		for (const ordinary of ["order 123456789:AAB", "the 09:30 to 17:45 shift", "sk_live_ keys are the real ones", "xoxo-bear-hugs-forever"]) {
+			expect(screenMemoryText(ordinary, "test")).toBe(ordinary);
+		}
+	});
+
 	test("screens assignments, quoted JSON, authorization, URLs and private keys", () => {
 		const opaque = "synthetic-only-value";
 		for (const input of [
@@ -71,6 +106,28 @@ describe("memory credential screening", () => {
 		const ordinary =
 			"Operator: Prefer quiet mornings. Decision: ship at 08:00.\nSource: exchange/dm:1/42/a. The secret garden is a book.";
 		expect(screenMemoryText(ordinary, "test")).toBe(ordinary);
+	});
+
+	test("keeps everyday English after the words basic and bearer", () => {
+		for (const ordinary of [
+			"I want a basic explanation of the tax rules.",
+			"Basic information. Basic requirements, basic day-to-day stuff.",
+			"She was the bearer of unwelcome news.",
+			"BASIC TRAINING starts Monday; the basic/advanced split is fine.",
+		]) {
+			expect(screenMemoryText(ordinary, "test")).toBe(ordinary);
+		}
+		for (const [input, value] of [
+			["curl -H 'Authorization: Bearer onlylowercaseletters'", "onlylowercaseletters"],
+			["Authorization: Basic dXNlcjpwYXNzd29yZA==", "dXNlcjpwYXNzd29yZA"],
+			["Basic dXNlcjpwYXNz", "dXNlcjpwYXNz"],
+			["use bearer a1b2c3d4e5f6 for it", "a1b2c3d4e5f6"],
+			["use bearer qkzvwmhtrplxbncdfgjs for it", "qkzvwmhtrplxbncdfgjs"],
+		] as const) {
+			const result = screenMemoryText(input, "test");
+			expect(result).not.toContain(value);
+			expect(result).toContain("[REDACTED:authorization]");
+		}
 	});
 
 	test("keeps ordinary speech after secret keys and screens long mixed bare values", () => {

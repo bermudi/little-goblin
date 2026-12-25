@@ -115,6 +115,57 @@ assetlinks verification cannot pass on a tailnet-only domain. PWA and APK
 are one channel in two shells with separate notification registrations.
 The APK is in `apk/`; [apk/README.md](../apk/README.md) has the build and the link setup.
 
+**Downloads in the Android app (ruling 2026-12-24).** The WebView ignores a
+page's download links, so every Download button hands the bytes to a native
+bridge in pieces and the app saves them to the phone's Downloads. The page
+says "Saving…", then the name the file got, or why it failed. The page does
+the server request, so the native side never sees the app token or a URL. It
+takes only a file name from the page, makes it safe, and never writes outside
+Downloads. Two files of one name are both kept. A failed save removes the
+half file. Browsers keep their own downloads.
+
+**Photos open inside the app (ruling 2026-12-24).** A tap on a photo (in
+the chat, on a composer or sent chip, in the document reader, on the Files
+page) opens one viewer on top of the page. Nothing under it unmounts, so
+typed text, a recording and an upload carry on. Close, Escape and Back close
+it and focus returns to what opened it. The viewer holds one history entry
+so a browser's Back closes it instead of leaving the chat. A tap or a pinch
+zooms; its Download button is the same one as everywhere else. A modified
+click on a chat photo still opens a browser tab. The Android app hides the
+reader's new-tab button for images, because a new tab there replaces the app.
+
+**Take a photo (ruling 2026-12-24).** In the Android app the add menu has
+"Take a photo" next to "Attach a file"; the wide layout and the message
+editor have the same action. It is a plain `capture` file input, so the
+app's own camera takes the picture and it uploads like any attached file.
+Android asks for the camera once. A refusal is said in the composer, with
+where to allow it, like the microphone line. Phone browsers get no extra
+item: their file picker already offers the camera. An installed app built
+before this gets no "Take a photo", and a refused microphone there says to
+install the newest app: that app asks Android for neither.
+
+**Never lose a recording (ruling 2026-12-24).** Three things could destroy
+a voice note.
+
+- *A new release.* The reload waits while the app records, while anything
+  uploads, and while a voice note that failed to upload is still kept.
+- *A notification tap.* The running app switches to the linked chat itself:
+  the service worker posts the link to the page, and the Android shell
+  calls `window.goblinOpen`. A page that does not answer is loaded as
+  before.
+- *Leaving the app or the chat.* A hidden page stops the recording and
+  uploads it into that chat's message box; it is not sent. Switching chats
+  does the same. A hidden browser tab counts. A failed upload keeps the note
+  with "Try again" and "Discard"; it does not survive closing the app. When
+  the rolling chat starts a new conversation, the note goes with it, like
+  the draft.
+
+**Android Back.** Back closes an open sheet, menu or dialog first. Then it
+goes to the previous page. With no earlier page it goes to the chats screen,
+and only from there does it leave the app. The WebView does not send Back to
+the page, so the shell asks the page through `window.goblinBack` and uses
+WebView history when the page does not take it.
+
 **Offline shell (ruling 2026-11-03, operator ask).** The service worker
 precaches the app shell only — the static `/app/` file list stamped per
 build as `goblin-shell-<hash>` (`app/sw-precache.ts`, injected at
@@ -128,15 +179,21 @@ worker reloads when a replacement worker takes control after a deploy;
 the first worker to control a page does not cause that reload. While the
 page is open, it asks the browser to check for that replacement every five
 seconds. This keeps an online SPA from running an old client against the
-new backend.
+new backend. That reload waits until no recording and no upload is running
+(ruling 2026-12-24).
 
 **App-native Web Push (ruling 2026-10-22, operator ask: closed-app app
 turns must ring without Telegram).** Enablement is explicit per browser on
 the Attention page — it is device state, not server-wide configuration.
+Each app open hands the server the subscription the browser holds, so a
+rotated or lost one heals without a visit to that page, and one made for
+an older server key is replaced.
 The VAPID pair is generated lazily and lives only in `auth.jsonl`;
 subscriptions and sent markers live in SQLite; API state exposes endpoint
 hashes, never endpoints or subscription keys. Payloads are generic
 (title/body + `/app/c/<id>`) and contain no reply text or authority.
+A turn whose model returned nothing rings with the chat's own line for
+that, not with "Your reply is ready".
 Background app turns notify on terminal success or failure, except agent
 children, which never ring the operator (design/agents.md → Visibility);
 fenced turns stay silent. A foreground app reply notifies at turn end only
@@ -271,7 +328,7 @@ too (below).
 **Chips sit in the text (ruling 2026-11-25, #942; replaces "text only" of
 2026-10-20).** A file, a note or a skill added to a message is a chip at the
 cursor, cut, pasted and deleted like one character. A [quote
-chip](../GLOSSARY.md#quote-chip) works the same way (ruling 2026-11-26,
+chip](../GLOSSARY.md) works the same way (ruling 2026-11-26,
 #954). Click its text to see the quote and go to its source. Its comment
 box starts closed and only opens from the pencil on the chip (operator,
 2026-12-01, #950). On send, the chip becomes the #182 text
@@ -322,7 +379,7 @@ the latter matched by its `.composer-pick` class since its state lives
 in the gauge — while any dialog is open, and on phone widths,
 where focus() pops the on-screen keyboard over a thread the operator
 just opened to read. The conversation-less composers keep their
-explicit paths (the focusSignal of the sidebar's "New chat"), and the
+explicit paths (the focusSignal of the sidebar's "New side chat"), and the
 Rolling chat's "New conversation" takes that path once for the roll it
 lands in (below) — stealing is a thread-view property, opt-in per
 mount.
@@ -499,15 +556,15 @@ Projects no longer exist in the app. Old chats keep their links and now
 show as side chats or on Archive. See the
 [retirement decision](decisions/bots-and-side-chats.md).
 
-## [Rolling chat](../GLOSSARY.md#rolling-chat) (ruling 2026-11-21, #840)
+## [Rolling chat](../GLOSSARY.md) (ruling 2026-11-21, #840)
 
 > **Amended (operator, 2026-11-27; built in #978):** the Rolling chat becomes
-> [Little Goblin](../GLOSSARY.md#little-goblin)'s main chat, and loose chats
+> [Little Goblin](../GLOSSARY.md)'s main chat, and loose chats
 > become its side chats ([decision](decisions/bots-and-side-chats.md)).
 
 The chat list keeps all existing chats and adds one Rolling chat entry. The
 DM's quiet-gap routing rule is shared in `src/rolling.ts` (`routeLane`). Each
-[roll](../GLOSSARY.md#roll) is an ordinary `app/` conversation tracked in
+[roll](../GLOSSARY.md) is an ordinary `app/` conversation tracked in
 `app_rolls`, but it is hidden from the ordinary chat list. The gap reuses
 `telegram.dmGapMinutes`. A roll starts a fresh conversation; it does not
 rewrite the previous conversation's events or prompt prefix. The client shows
@@ -620,8 +677,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   fresh id and draws as a plain system message; either way exactly one
   record shows, immediately and after reload. The record draws as the
   reply the operator watched, marked Stopped / Failed / Interrupted, with
-  the model-facing text in a closed fold and no actions; a tool part
-  with no result reads "no result recorded", never a running shimmer.
+  the model-facing text in a closed fold; a tool part with no result
+  reads "no result recorded", never a running shimmer. Its one action is
+  Retry, below (Editing a prompt & branching).
   Stop answers after the turn settled (`settled` in the response, false
   only past the 5 s bound) and the client refreshes then.
 - **Conversation subscription (#678 PR1/PR2).** The `/events` subscription
@@ -663,8 +721,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   `apps/p2/plugins/chat/web.tsx`.
 - **Stop gives waiting input back (ruling 2026-11-25, #941).** Stop used to
   move unclaimed input to history without running it: it looked sent, and
-  nothing answered it. Now Stop, shutdown and a crash all leave the row
-  where it is. A row with no turn in the lane is **Not sent**. The status
+  nothing answered it. Now Stop, shutdown, a crash and a claim that cannot
+  be written all leave the row where it is. A row with no turn in the lane
+  is **Not sent**. The status
   is derived, never stored, so no restart can make it wrong, and no later
   turn claims it. The client that pressed Stop puts every returned message
   in its input box, in send order and ahead of newer text, and deletes the
@@ -912,6 +971,14 @@ box cannot show ride into the replacement unchanged.
 Retry is an edit with the same text: the same rewind, so the reply it
 replaces is deleted, not kept above the new one (operator, 2026-11-21).
 
+**Retry sits on what the newest message got (ruling 2026-12-24).** That
+is its reply, or the Stopped, Failed or Interrupted record of a turn that
+ended without one, because Retry always runs the newest message again. The
+record's button is always shown, not only on hover: it is the way on from a
+dead end. An older answer above such a record has no Retry: there it read
+as "redo this answer", and it did not. A message with neither a reply nor a
+record has no Retry; Edit, then **Save and resend**, does the same.
+
 After a Retry or Edit commits its rewind, the conversation event stream
 sends `rewound` with the cut message id and its replacement id. Other open
 views drop the deleted tail and reload history, so the old reply does not
@@ -970,9 +1037,7 @@ channel addresses.
 > **Amended (operator, 2026-11-27):** the left list holds only
 > Little Goblin and the bots, with side chats under the open bot. Projects
 > and the Chats section go. The right panel shows the open bot
-> ([decision](decisions/bots-and-side-chats.md)). Built so far (#978): the
-> Chats section is gone and loose chats show under Little Goblin. Bots, the
-> per-bot right panel and the removal of Projects are not built.
+> ([decision](decisions/bots-and-side-chats.md)). Built.
 
 Goblin is someone you message. The chat is the main surface, and one panel
 shows Goblin itself. This replaces the glyph gutter and thumb bar of
@@ -988,13 +1053,14 @@ chats screen or of New chat stays there: its history entry already carries the
 app's tag.
 
 **Desktop.** No glyph gutter. Three columns:
-- Left list: search and New side chat on top; then Little Goblin,
-  [Active](../GLOSSARY.md#active) and Bots (see [Home
-  screen](#home-screen-rulings-2026-11-23-919)). A **You** control at the
+- Left list: search on top; then Little Goblin,
+  [Active](../GLOSSARY.md) and Bots (see [Home
+  screen](#home-screen-rulings-2026-11-23-919)). New side chat sits under
+  Little Goblin's side chats. A **You** control at the
   bottom opens a menu with Settings and Archive. The sidebar toggle still
   hides the whole list.
 - Centre: the chat, unchanged.
-- Right: the [Goblin panel](../GLOSSARY.md#goblin-panel), beside chat pages
+- Right: the [Goblin panel](../GLOSSARY.md), beside chat pages
   only. Non-chat pages keep the full pane width (#168). The panel can be
   hidden; open or hidden is a per-device preference in localStorage, like
   the chat width. An open desktop pane (below) takes its place.
@@ -1005,13 +1071,14 @@ app's tag.
   (a running turn, queued input or a compaction: `runtime.busyConversations()`)
   plus delegations that are starting, running or need input. Under
   `prefers-reduced-motion` the ring stands still.
-- [Needs you](../GLOSSARY.md#needs-you): the Attention items, newest first like
+- [Needs you](../GLOSSARY.md): the Attention items, newest first like
   the sidebar (operator, 2026-12-10, #1089). "See all" opens the Attention
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
-- Three tabs. Activity: busy conversations, delegations, program runs and
-  [feed posts](posts.md) (#845). Scheduled: programs. Library: notes and
+- Four tabs. Activity: busy conversations, delegations, program runs and
+  [feed posts](posts.md) (#845). Scheduled: programs. Memory: recent
+  memories, or a bot's `MEMORY.md` (#1005). Library: notes and
   files. Each tab ends with a link to its full page. Activity shows eight
   rows; when it hides any, "See all" opens the Activity page
   (`/app/activity`), which lists every row and pages through older posts
@@ -1021,7 +1088,7 @@ app's tag.
   "Running" and "Earlier" group the rows. A mark shows running (a spinner),
   needs input, or failed (red); words under the name say the same. A short time
   sits at the right. A program row opens Programs.
-- The avatar opens [Goblin's profile](../GLOSSARY.md#goblins-profile): the
+- The avatar opens [Goblin's profile](../GLOSSARY.md): the
   Status, Memory, Skills and Log pages under one header that links them.
 - No Computer tab: a desktop shows from its Browser card instead (#863).
 
@@ -1069,9 +1136,9 @@ is now the home screen, and the avatar means only the agent.
 
 - **Order.** The Little Goblin row (always first), its side chats when open,
   Active, Bots.
-- **[Active](../GLOSSARY.md#active)** holds items that need the operator
+- **[Active](../GLOSSARY.md)** holds items that need the operator
   and do not belong to a listed chat. It shows only when there is an item.
-- **[Needs you](../GLOSSARY.md#needs-you)** (amber `!`). The second line is
+- **[Needs you](../GLOSSARY.md)** (amber `!`). The second line is
   what waits. It stays until answered; opening the chat does not clear it. An
   approval or delegation question without a chat is a row of its own and opens
   its target. A memory problem is not a row: it has no answer to give, it
@@ -1091,7 +1158,7 @@ is now the home screen, and the avatar means only the agent.
   unfinished reply is not "new", and an unread one is not hidden by work
   behind it.
 - **The list item carries `busy` and `newReply` together**, from one read, so
-  a chat does not fall out of Active between "working" and "new reply".
+  a chat does not drop its mark between "working" and "new reply".
 - **A row you open stays where it is until you leave it.** The client holds
   the place the row had when it was opened. Pinning and archiving still
   act at once.
@@ -1103,7 +1170,7 @@ is now the home screen, and the avatar means only the agent.
   2026-11-26): a subagent has no place without its parent.
 - **The Little Goblin row** shows the mark of any of its rolls (the newest 50)
   and opens the roll that has it, otherwise the newest.
-- **[Side chats](../GLOSSARY.md#side-chat) (2026-11-27, #978).** Every chat
+- **[Side chats](../GLOSSARY.md) (2026-11-27, #978).** Every chat
   outside the main chat and other bots is a side chat of Little Goblin.
   Side chats show under their bot's row only while the row is open. Marked side chats come first, by mark and
   then newest; then pinned chats; then the rest, newest first.
@@ -1140,8 +1207,8 @@ moment before the open one marks it read.
 
 A chat whose last reply asked the operator something looked like any other
 new reply, and opening it cleared the mark. Goblin now asks with the `ask`
-tool, and an [open question](../GLOSSARY.md#open-question) marks its chat
-as [needs you](../GLOSSARY.md#needs-you) until it is closed.
+tool, and an [open question](../GLOSSARY.md) marks its chat
+as [needs you](../GLOSSARY.md) until it is closed.
 
 - **The model decides.** Code shows, keeps and closes questions. When a
   question is worth asking this way is Goblin's call, tuned by the operator
@@ -1149,7 +1216,7 @@ as [needs you](../GLOSSARY.md#needs-you) until it is closed.
   does, not when to use it, as for `post`.
 - **The tool.** `ask` has three actions. `open {question, options?}` adds a
   question to this chat, with up to four buttons. `list` shows the open
-  questions of this chat; in a [roll](../GLOSSARY.md#roll), those of every
+  questions of this chat; in a [roll](../GLOSSARY.md), those of every
   roll. `close {id}` closes one from the same set. App turns only, never a
   subagent, never a guest.
 - **The card.** The question shows at the end of the reply that asked it,
@@ -1162,7 +1229,8 @@ as [needs you](../GLOSSARY.md#needs-you) until it is closed.
 - **Closing.** A question stays open until a tap, "No answer needed", or
   Goblin's `close`. A message about something else does not close it. In
   the Rolling chat a plain send goes to the newest roll, so a question
-  asked in an older roll is closed from the newest one.
+  asked in an older roll is closed from the newest one. A bot's main chat
+  days count as one chat in the same way.
 - **The mark.** Each open question is a Needs you item, `Asks: <question>`,
   that opens its chat. Archiving hides it; unarchiving brings it back.
   Deleting the chat deletes it. Editing or retrying drops the questions that
@@ -1438,6 +1506,28 @@ reconciliation doesn't cover loaded pages; copy, branch and rating work
 anywhere. Loading a page shifts scrollTop by the added height so the view
 doesn't jump.
 
+**A search hit opens at its message (ruling 2026-12-24).** A hit names its
+message id. The app opens the chat, scrolls to that message and tints it
+for a moment. A message above the loaded window is read with
+`?before=<cursor>&through=<id>`, which serves one page from the found
+message (and a few rows before it) up to the cursor, so the loaded range
+stays one unbroken run and nothing new is on screen. A fold needs no
+special case: the app keeps folded messages in the transcript. A message
+that an Edit or Retry removed opens the chat with "That message is no
+longer in this chat." A failed read says so and offers "Try again".
+Rejected: a separate view around the hit, which needs a second way to page
+and to rejoin the live end. Accepted: a hit far back in a very long chat
+loads everything after it.
+
+**Chat search matches the start of each word (ruling 2026-12-24),** as note
+search does: `groc` finds "groceries". The app's search reads a second index
+that keeps words as written (`events_word_fts`), then fills any places left
+from the stemmed index, so "walking" still finds "walked". Words as typed
+come first. It is not substring search. The `history` tool's search is
+unchanged. The first start after the upgrade builds the index from stored
+messages (measured: 1.3 s and 19 MB for 50,000 made-up messages). An older
+release opens the same database and its writes keep the index current.
+
 ## Interrupted turns (ruling 2026-11-16, #594)
 
 A crash leaves a turn `interrupted` in the journal (design/runtime-turn.md →
@@ -1495,7 +1585,9 @@ a time; a newer action settles the older one, so only the latest is
 undoable. Archive undo is an ordinary unarchive PATCH. Delete is
 irreversible server-side, so the client holds it back: the row hides at
 once, `DELETE` fires when the toast settles (timeout, × button, a newer
-toast, `pagehide`), and Undo just un-hides the row — no request. On
+toast, `pagehide`), and Undo just un-hides the row — no request. The six
+seconds keep running while the window has no focus or the tab is hidden,
+and under the pointer, so a confirmed delete cannot wait there unsent. On
 success the row leaves local state before the hold lifts (it can't flash
 back while the refresh runs, or stay if it fails), and a chat reopened
 during the window (search, history) is closed with the selection of that
@@ -1530,8 +1622,8 @@ Missing delivery evidence is not permission to try again. See the
 ## Pinning (ruling 2026-10-10)
 
 Pin is the rail's anchor action, archive's complement: a pinned conversation
-floats above the activity stream in Chats (while it has a mark it is in
-[Active](../GLOSSARY.md#active) instead, #919), so a slow thread the operator always
+floats above the other side chats, below the ones with a mark (#978), so a
+slow thread the operator always
 wants reachable stops sinking. Pinning changes a row's group, never its
 position inside it; **pins survive activity** (the exact opposite of
 archive's auto-unarchive), and **archiving clears the pin** — a row hidden
@@ -1552,12 +1644,14 @@ not by digging through global tabs. The chat header gains its first action
   from shared components, not duplicated.
 - **Skills from this thread** (provenance ruling: design/skills.md → Skill
   provenance) — name, state, when first written here; rows with a parked
-  proposal carry install/discard buttons (ruling 2026-10-17 — the sheet
-  mutates now), the same buttons as the global Skills view; plain
-  installed/gone are read-only. A parked proposal on an installed skill —
-  an update awaiting a decision — shows both chips and keeps its buttons
-  (amended 2026-10-20: `pending` rides beside the installed-wins state
-  word; the collapse had hidden the decide row entirely).
+  proposal carry a Discard button (ruling 2026-10-17 — the sheet mutates
+  now) and a Review link; plain installed/gone are read-only. The sheet
+  shows no draft text, so it does not install: Review opens the draft on
+  the Skills page, where the text and Install are (ruling 2026-12-24). A
+  parked proposal on an installed skill — an update awaiting a decision —
+  shows both chips and keeps both controls (amended 2026-10-20: `pending`
+  rides beside the installed-wins state word; the collapse had hidden the
+  decide row entirely).
 
 App conversations only, by the channel rule: Telegram threads keep the
 global Memories tab — a per-thread view would be cross-surface reading. A

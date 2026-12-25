@@ -15,7 +15,15 @@ import {
 	type CompactionStore,
 } from "./compaction.ts";
 import { attachmentPart } from "./attachments.ts";
-import { auditSummary } from "./compaction-summary.ts";
+import {
+	auditSummary,
+	composeSummary,
+	correctiveInstruction,
+	extractIdentifiers,
+	mergeCodeMade,
+	operatorText,
+	parseSummary,
+} from "./compaction-summary.ts";
 import { setLogFile } from "../log.ts";
 import { useHome } from "../testkit.ts";
 
@@ -79,6 +87,34 @@ describe("chooseBoundary", () => {
 			}),
 		);
 		expect(serializeSpan([event])).toContain("[attachment: /workspace/attachments/a.pdf]");
+	});
+
+	test("an attached note, a skill and a pin notice leave a trace in the folded span", () => {
+		const event = ev(1, "user", "book these");
+		event.message.parts.push(
+			{ type: "data-note", data: { id: "note-7", title: "Trip plan", rev: 3, body: "private body", projectId: null } },
+			{ type: "data-skill", data: { name: "book-travel" } },
+			{ type: "data-chat-note-notices", data: { text: "Note pinned. \"Packing\" (note-9)", noteIds: ["note-9"] } },
+		);
+		const text = serializeSpan([event]);
+		expect(text).toContain('[attached note "Trip plan" (id note-7, rev 3)]');
+		expect(text).toContain("[skill invoked: book-travel]");
+		expect(text).toContain('Note pinned. "Packing" (note-9)');
+		expect(text).not.toContain("private body");
+	});
+
+	test("a clipped tool result never cuts an emoji in half", () => {
+		const event = ev(1, "assistant", "");
+		event.message.parts.push({
+			type: "tool-bash",
+			toolCallId: "t1",
+			state: "output-available",
+			input: { command: "cat" },
+			output: `${"a".repeat(7_999)}\u{1F600}more`,
+		} as Message["parts"][number]);
+		const text = serializeSpan([event]);
+		expect(text).toContain("[truncated]");
+		expect(text.isWellFormed()).toBe(true);
 	});
 
 	test("tool summaries retain bounded command and result evidence", () => {
@@ -147,6 +183,18 @@ describe("chooseBoundary", () => {
 		const choice = chooseBoundary(sample(), { tailTokenBudget: 1, previousBoundary: null });
 		const boundary = choice?.boundarySeq ?? null;
 		expect(boundary).toBe(4);
+	});
+
+	test("Chinese and Japanese text counts about one token a character, so it folds in time", () => {
+		expect(estimateTokens("今日はいい天気ですね".repeat(100))).toBeGreaterThanOrEqual(1000);
+		expect(estimateTokens("오늘 날씨 좋네요".repeat(100))).toBeGreaterThanOrEqual(600);
+		const detail = [
+			ev(1, "user", "予定を教えて".repeat(100)),
+			ev(2, "assistant", "明日は会議です".repeat(100), 1),
+			ev(3, "user", "ありがとう"),
+			ev(4, "assistant", "どういたしまして", 3),
+		];
+		expect(chooseBoundary(detail, { tailTokenBudget: 600, previousBoundary: null })?.boundarySeq).toBe(2);
 	});
 
 	test("a huge budget keeps everything — nothing to compact", () => {
@@ -1499,6 +1547,55 @@ describe("summary contents (design/compaction.md → The summary)", () => {
 		expect(writes).toHaveLength(1);
 	});
 
+	test("a model that copies the carried block into its summary does not break later folds", async () => {
+		const headings =
+			"## Decisions\n## Open TODOs\n## Constraints/Rules\n## Pending user asks\nnothing\n## Exact identifiers";
+		const copied = `${headings}\n\n<!-- code-made below: carried verbatim across folds, never summarized -->\n## Operator messages, verbatim (newest first)\n- the earlier rename request`;
+		const first = fakeStore(sample());
+		await runCompaction("dm:1", first.store, "m", async () => copied, opts, signal());
+		const stored = first.writes[0]!.summary;
+		const next = [...sample(), ev(7, "user", `more${pad}`), ev(8, "assistant", `ok${pad}`, 7), ev(9, "user", "last")];
+		const second = fakeStore(next, { boundarySeq: 4, summary: stored });
+		const outcome = await runCompaction("dm:1", second.store, "m", async () => headings, opts, signal());
+		expect(outcome.kind).toBe("compacted");
+		expect(second.writes[0]!.summary).toContain("and now");
+	});
+
+	test("a stored summary holding a copied block still folds", async () => {
+		const marker = "<!-- code-made below: carried verbatim across folds, never summarized -->";
+		const stored = `text\n\n${marker}\n## Operator messages, verbatim (newest first)\n- not quoted\n\n${marker}\n## Operator messages, verbatim (newest first)\n- "keep this"`;
+		const next = [...sample(), ev(7, "user", `more${pad}`), ev(8, "assistant", `ok${pad}`, 7), ev(9, "user", "last")];
+		const { store, writes } = fakeStore(next, { boundarySeq: 4, summary: stored });
+		const outcome = await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async (_s, prompt) => foldSummary("s", prompt),
+			opts,
+			signal(),
+		);
+		expect(outcome.kind).toBe("compacted");
+		expect(writes[0]!.summary).toContain('- "keep this"');
+	});
+
+	test("the words of a voice note are quoted, those of an audio file are not", async () => {
+		const voice = ev(1, "user", "");
+		voice.message.parts = [
+			attachmentPart({ path: "/a/v.ogg", filename: "v.ogg", mediaType: "audio/ogg", size: 9, speech: true, transcript: "cancel the Friday booking" }),
+		];
+		const file = ev(3, "user", "listen to this");
+		file.message.parts.push(
+			attachmentPart({ path: "/a/s.mp3", filename: "s.mp3", mediaType: "audio/mpeg", size: 9, transcript: "lyrics of a song" }),
+		);
+		const detail = [voice, ev(2, "assistant", `ok${pad}`, 1), file, ev(4, "assistant", "ok", 3), ev(5, "user", "next"), ev(6, "assistant", "ready", 5)];
+		const { store, writes } = fakeStore(detail);
+		await runCompaction("dm:1", store, "m", async (_s, prompt) => foldSummary("s", prompt), opts, signal());
+		const quoted = writes[0]!.summary.split("## Operator messages, verbatim (newest first)")[1]!.split("## Identifier index")[0]!;
+		expect(quoted).toContain('- "cancel the Friday booking"');
+		expect(quoted).toContain('- "listen to this"');
+		expect(quoted).not.toContain("lyrics of a song");
+	});
+
 	test("operator words and identifiers survive a later fold verbatim, machinery and resumes do not count", async () => {
 		const first = [
 			ev(1, "user", "don't drop Herbert from the invite list, ever"),
@@ -1863,4 +1960,272 @@ test("a flush that ignores its abort still times out and the fold lands", async 
 	);
 	expect(outcome.kind).toBe("compacted");
 	expect(writes).toHaveLength(1);
+});
+
+describe("compaction promises", () => {
+	const complete = (text: string) => validPrefixSummary(text);
+	const bounds = { tailTokenBudget: 1, inputTokenBudget: 32_000 };
+	const bigTurn = (): CompactionEvent[] => [
+		ev(1, "user", "research the deploy"),
+		stepReplyEvent(2, 1, [
+			{ text: `ticket #4242 ${"x".repeat(40_000)}` },
+			{ text: "y".repeat(10_000) },
+			{ text: "z".repeat(4_000) },
+		]),
+	];
+
+	test("a good summary arriving after the chat was fenced off is not saved", async () => {
+		const { store, writes } = fakeStore(sample());
+		let revoked = false;
+		await expect(
+			runCompaction(
+				"dm:1",
+				store,
+				"m",
+				async () => {
+					revoked = true;
+					return complete("late");
+				},
+				{
+					...bounds,
+					assertAuthority: () => {
+						if (revoked) throw new Error("turn fenced");
+					},
+				},
+				signal(),
+			),
+		).rejects.toThrow("turn fenced");
+		expect(writes).toHaveLength(0);
+	});
+
+	test("a chat fenced off during the note save spends no summary call on the model's own request", async () => {
+		const { store, writes } = fakeStore(sample());
+		let revoked = false;
+		let calls = 0;
+		await expect(
+			runCompaction(
+				"dm:1",
+				store,
+				"m",
+				async () => complete("text"),
+				{
+					...bounds,
+					flush: async () => ({ noteCalls: 0 }),
+					prefix: async () => ({
+						call: async () => {
+							calls++;
+							return complete("prefix");
+						},
+						flush: async () => {
+							revoked = true;
+							return 0;
+						},
+					}),
+					assertAuthority: () => {
+						if (revoked) throw new Error("turn fenced");
+					},
+				},
+				signal(),
+			),
+		).rejects.toThrow("turn fenced");
+		expect(calls).toBe(0);
+		expect(writes).toHaveLength(0);
+	});
+
+	test("a short chat is not split in half just because its first reply had several steps", () => {
+		const detail = [
+			ev(1, "user", "research the deploy"),
+			stepReplyEvent(2, 1, [{ text: "x".repeat(4_000) }, { text: "y".repeat(400) }]),
+		];
+		expect(chooseBoundary(detail, { tailTokenBudget: 50_000, previousBoundary: null })).toBeNull();
+	});
+
+	test("what a failed tool said survives the fold", () => {
+		const text = renderEventText({
+			id: "m1",
+			role: "assistant",
+			parts: [
+				{ type: "tool-bash", toolCallId: "t1", state: "output-error", input: { command: "ls" }, errorText: "denied" },
+			],
+		});
+		expect(text).toContain("result: denied");
+	});
+
+	test("a note save too big for the model keeps the newest words, not the oldest", async () => {
+		const detail = [
+			ev(1, "user", `oldest-words ${"a".repeat(40_000)}`),
+			ev(2, "assistant", "noted", 1),
+			ev(3, "user", `${"b".repeat(2_000)} newest-words`),
+			ev(4, "assistant", "noted", 3),
+			ev(5, "user", "c".repeat(400)),
+			ev(6, "assistant", "noted", 5),
+		];
+		const { store } = fakeStore(detail);
+		let offered = "";
+		await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async () => complete("text"),
+			{
+				tailTokenBudget: 1,
+				inputTokenBudget: 2_000,
+				flush: async (span) => {
+					offered = span;
+					return { noteCalls: 0 };
+				},
+			},
+			signal(),
+		);
+		expect(offered).toContain("newest-words");
+		expect(offered).not.toContain("oldest-words");
+		expect(offered).toContain("older chars omitted");
+	});
+
+	test("the folded half of a split turn is offered to the note save and keeps its identifiers", async () => {
+		const { store, writes } = fakeStore(bigTurn());
+		let offered = "";
+		await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async () => complete("folded"),
+			{
+				tailTokenBudget: 5_000,
+				inputTokenBudget: 32_000,
+				flush: async (span) => {
+					offered = span;
+					return { noteCalls: 0 };
+				},
+			},
+			signal(),
+		);
+		expect(offered).toContain("ticket #4242");
+		expect(writes[0]?.summary).toContain('- "#4242"');
+	});
+
+	test("a split checkpoint the model's own request cannot make is made as plain text", async () => {
+		const { store, writes } = fakeStore(bigTurn());
+		let prefixCalls = 0;
+		await runCompaction(
+			"dm:1",
+			store,
+			"m",
+			async () => "PLAIN CHECKPOINT",
+			{
+				tailTokenBudget: 5_000,
+				inputTokenBudget: 32_000,
+				prefix: async () => ({
+					call: async () => {
+						if (++prefixCalls === 2) throw new Error("replay refused");
+						return complete("history");
+					},
+				}),
+			},
+			signal(),
+		);
+		expect(writes[0]?.summary).toContain("PLAIN CHECKPOINT");
+	});
+
+	test("the operator's words are kept newest first, and the mark says how many messages stayed", async () => {
+		const { store, writes } = fakeStore(sample());
+		await runCompaction("dm:1", store, "m", async () => complete("folded"), bounds, signal());
+		const summary = writes[0]?.summary ?? "";
+		expect(summary.indexOf("do a thing")).toBeGreaterThan(-1);
+		expect(summary.lastIndexOf('- "do a thing')).toBeLessThan(summary.lastIndexOf('- "hello'));
+		expect(writes[0]?.tailEvents).toBe(2);
+	});
+
+	test("a later fold counts only the messages after it as staying", async () => {
+		const { store, writes } = fakeStore(sample(), { boundarySeq: 2, summary: "earlier" });
+		await runCompaction("dm:1", store, "m", async () => complete("folded"), bounds, signal());
+		expect(writes[0]?.tailEvents).toBe(2);
+	});
+
+	for (const [when, fencedAt, detail, tail] of [
+		["the summary", 1, sample, 1],
+		["the split checkpoint", 2, bigTurn, 5_000],
+	] as const) {
+		test(`a chat fenced off while the model's own request made ${when} saves nothing`, async () => {
+			const { store, writes } = fakeStore(detail());
+			let calls = 0;
+			let revoked = false;
+			await expect(
+				runCompaction(
+					"dm:1",
+					store,
+					"m",
+					async () => complete("text"),
+					{
+						tailTokenBudget: tail,
+						inputTokenBudget: 32_000,
+						prefix: async () => ({
+							call: async () => {
+								if (++calls === fencedAt) revoked = true;
+								return complete("prefix");
+							},
+						}),
+						assertAuthority: () => {
+							if (revoked) throw new Error("turn fenced");
+						},
+					},
+					signal(),
+				),
+			).rejects.toThrow("turn fenced");
+			expect(writes).toHaveLength(0);
+		});
+	}
+});
+
+describe("what a fold carries forward by code", () => {
+	const none = { quotes: [], identifiers: [] };
+
+	test("only the operator's own messages are quoted", () => {
+		const message = (role: "user" | "assistant") => ({ id: "m", role, parts: [{ type: "text" as const, text: "hi" }] });
+		expect(operatorText(message("user"))).toBe("hi");
+		expect(operatorText(message("assistant"))).toBeNull();
+	});
+
+	test("identifiers are listed once each, newest first", () => {
+		expect(extractIdentifiers(["see #11 and #22", "then #22 again and #33"])).toEqual(["#22", "#33", "#11"]);
+	});
+
+	test("the newest words come first and the oldest fall off when the list is full", () => {
+		const old = Array.from({ length: 100 }, (_, i) => `old ${i} ${"o".repeat(400)}`);
+		const merged = mergeCodeMade({ quotes: ["new words"], identifiers: [] }, { quotes: old, identifiers: [] });
+		expect(merged.quotes[0]).toBe("new words");
+		expect(merged.quotes.length).toBeLessThan(old.length);
+		expect(merged.quotes.join("").length).toBeLessThanOrEqual(16_000);
+	});
+
+	test("one huge message is kept cut short, never through the middle of an emoji", () => {
+		const huge = `${"a".repeat(15_959)}😀${"b".repeat(5_000)}`;
+		const [kept] = mergeCodeMade({ quotes: [huge], identifiers: [] }, none).quotes;
+		expect(kept).toEndWith("… [truncated]");
+		expect(kept?.isWellFormed()).toBe(true);
+		expect(kept?.length).toBeLessThan(huge.length);
+	});
+
+	test("quoted words and identifiers come back unchanged from a stored summary", () => {
+		const parts = { quotes: ['say "hi"\nto them', "plain"], identifiers: ["/tmp/a b", "#7"] };
+		const stored = composeSummary("the summary", parts);
+		expect(parseSummary(stored)).toEqual({ modelText: "the summary", parts });
+	});
+
+	test("a marker copied into the model's text does not survive into the new summary", () => {
+		const earlier = composeSummary("earlier", { quotes: ["q"], identifiers: [] });
+		const stored = composeSummary(earlier, { quotes: ["real"], identifiers: [] });
+		expect(stored.match(/code-made below/g)).toHaveLength(1);
+		expect(parseSummary(stored).parts.quotes).toEqual(["real"]);
+	});
+
+	test("a heading counts only as a line of its own, however the line ends", () => {
+		const headings = ["## Decisions", "## Open TODOs", "## Constraints/Rules", "## Pending user asks", "## Exact identifiers"];
+		expect(auditSummary(headings.join("  \r\n"))).toEqual([]);
+		expect(auditSummary(`I left out ${headings.join(" and ")}.`)).toHaveLength(5);
+	});
+
+	test("a retry reminds the model of the operator's latest request", () => {
+		expect(correctiveInstruction(["missing section ## Decisions"], "book the table")).toContain("book the table");
+	});
 });

@@ -65,6 +65,47 @@ function holdFileStats(file: string, count: number) {
 }
 
 describe("bash", () => {
+	test("what a command prints to stderr is in the output", async () => {
+		const out = (await bashTool(home).execute!({ command: "echo out; echo oops >&2; exit 3" }, opts)) as BashResult;
+		expect(out.exit_code).toBe(3);
+		expect(out.output).toContain("out");
+		expect(out.output).toContain("oops");
+	});
+
+	test("a command that names a SKILL.md under ~ records the read of the home file", async () => {
+		const seen: string[] = [];
+		await bashTool(home, home, { onRead: (abs) => seen.push(abs) }).execute!(
+			{ command: "true ~/goblin-test-skill/SKILL.md" },
+			opts,
+		);
+		expect(seen).toEqual([join(homedir(), "goblin-test-skill/SKILL.md")]);
+	});
+
+	test("a failed skill provenance record loses neither the result nor the other records", async () => {
+		const skills = join(home, "skills");
+		for (const name of ["first", "second"]) {
+			mkdirSync(join(skills, name), { recursive: true });
+			writeFileSync(join(skills, name, "SKILL.md"), "one");
+		}
+		const tried: string[] = [];
+		const out = (await bashTool(home, home, {
+			skillWrites: {
+				dirs: [skills],
+				conversation: "c",
+				record: (name) => {
+					tried.push(name);
+					throw new Error("database is locked");
+				},
+			},
+		}).execute!(
+			{ command: `for f in '${skills}'/*/SKILL.md; do echo two >> "$f"; done; echo done` },
+			opts,
+		)) as BashResult;
+		expect(out.exit_code).toBe(0);
+		expect(out.output).toContain("done");
+		expect(tried.toSorted()).toEqual(["first", "second"]);
+	});
+
 	test("advertises the read-only doctor — the workspace form keeps ../doctor, other cwds get the shim absolute", () => {
 		// The workspace form: ../doctor resolves from the deployment
 		// workspace only.
@@ -310,7 +351,7 @@ describe("bash", () => {
 		// The reader kills at the cap; its partial capture must not read as complete.
 		expect(Date.now() - started).toBeLessThan(15_000);
 		expect(out.truncated).toBe(true);
-		expect(out.output).toContain("output exceeded the capture cap or was cut");
+		expect(out.output).toContain("more than the 4 MiB capture cap and was stopped");
 		expect(out.output).toContain("incomplete");
 		// The capture still spills — the model gets a window plus the file.
 		expect(out.output).toContain("[TRUNCATED");
@@ -395,12 +436,77 @@ describe("bash", () => {
 			expect(out.exit_code).toBe(0);
 			expect(process.kill(pid, 0)).toBe(true);
 			expect(out.truncated).toBe(true);
-			expect(out.output).toContain("incomplete");
-			expect(out.output).toContain("background processes may still be running");
+			expect(out.output).toContain("later output is not captured");
+			expect(out.output).toContain("may still be running");
 			expect(out.output).not.toContain("the process was stopped");
 		} finally {
 			process.kill(pid, "SIGTERM");
 		}
+	});
+
+	test("a long single line can be paged to its middle with the command the footer names", async () => {
+		const t = bashTool("/tmp");
+		const first = (await t.execute!(
+			{ command: "head -c 30000 /dev/zero | tr '\\0' a; printf MIDDLE; head -c 30000 /dev/zero | tr '\\0' b" },
+			opts,
+		)) as BashResult;
+		expect(first.output).not.toContain("MIDDLE");
+		const paging = /(tail -c \+1 '[^']+' \| head -c (\d+))/.exec(first.output!);
+		expect(paging).not.toBeNull();
+		const [, command, size] = paging!;
+		let found = false;
+		for (let from = 1; from < 60_006 && !found; from += Number(size)) {
+			const page = (await t.execute!({ command: command!.replace("+1 ", `+${from} `) }, opts)) as BashResult;
+			expect(page.truncated).toBeUndefined();
+			found = page.output!.includes("MIDDLE");
+		}
+		expect(found).toBe(true);
+	});
+
+	test("a letter cut at the edge of one page is whole on the next page the footer names", async () => {
+		const t = bashTool("/tmp");
+		const first = (await t.execute!(
+			{ command: "head -c 11999 /dev/zero | tr '\\0' a; printf 'é'; head -c 11994 /dev/zero | tr '\\0' b; printf '🙂'; head -c 30000 /dev/zero | tr '\\0' c" },
+			opts,
+		)) as BashResult;
+		const footer = /(tail -c \+1 '[^']+' \| head -c \d+) \(then \+(\d+), \+(\d+), and so on/.exec(first.output!);
+		expect(footer).not.toBeNull();
+		const [, command, second, third] = footer!;
+		const pages = await Promise.all(
+			["1", second!, third!].map(async (from) => (await t.execute!({ command: command!.replace("+1 ", `+${from} `) }, opts)) as BashResult),
+		);
+		expect(pages.some((page) => page.output!.includes("aéb"))).toBe(true);
+		expect(pages.some((page) => page.output!.includes("b🙂c"))).toBe(true);
+	});
+
+	test("a command that leaves a server running is not reported as over the output cap", async () => {
+		const t = bashTool("/tmp");
+		const out = (await t.execute!({ command: "sleep 10 & echo $!" }, opts)) as BashResult;
+		const pid = Number(out.output!.split("\n")[0]);
+		try {
+			expect(out.output).not.toContain("capture cap");
+			expect(out.output).toContain("still held its output open");
+			expect(out.output).toContain("redirect");
+		} finally {
+			process.kill(pid, "SIGTERM");
+		}
+	});
+
+	test("a command stopped at its time limit says the limit and how to get more time", async () => {
+		const t = bashTool("/tmp");
+		const out = (await t.execute!({ command: "echo started; sleep 60", timeout_ms: 1500 }, opts)) as BashResult;
+		expect(out.output).toContain("started");
+		expect(out.output).toContain("after 1.5 s");
+		expect(out.output).toContain("timeout_ms");
+		expect(out.output).toContain("600000");
+	});
+
+	test("a working folder that is gone is named, not reported as a missing shell", async () => {
+		const gone = join(home, "gone");
+		const t = bashTool(gone);
+		const out = (await t.execute!({ command: "echo hi" }, opts)) as { error?: string };
+		expect(out.error).toContain(gone);
+		expect(out.error).toContain("does not exist");
 	});
 
 	test("a SIGTERM-ignoring process is escalated to SIGKILL", async () => {

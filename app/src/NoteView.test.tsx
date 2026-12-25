@@ -9,6 +9,7 @@ import { ts } from "./opsShared.tsx";
 import { LiveStore } from "./live.ts";
 import { NotesIndex } from "./NotesIndex.tsx";
 import { rawNoteDraft, writeNoteDraft } from "./noteDraft.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 import type { AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
 import { emitLiveVersions, goblinFeedResponse, goblinLive, withLive } from "./testkit.ts";
 
@@ -89,6 +90,9 @@ describe("main branch regressions", () => {
 		] as const) {
 			const value = Reflect.get(win as unknown as Record<string, unknown>, name);
 			if (value !== undefined) installGlobal(name, value);
+		}
+		for (const [name, value] of sdkDomGlobals(win)) {
+			if (!(name in globalThis)) installGlobal(name, value);
 		}
 		installGlobal("dispatchEvent", win.dispatchEvent.bind(win));
 		installGlobal("addEventListener", win.addEventListener.bind(win));
@@ -201,10 +205,287 @@ describe("main branch regressions", () => {
 			root!.render(withLive(<NoteView token={null} noteId={note.id} onChat={async () => {}} onDeleted={() => {}} />));
 		});
 		await settle();
-		expect(container.textContent).toContain("Couldn't load the note. database busy");
+		expect(container.textContent).toContain("Couldn't load the note. Database busy");
 		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
 		for (let i = 0; i < 30 && container.querySelector(".ProseMirror") === null; i++) await settle();
 		expect(container.querySelector(".ProseMirror")).not.toBeNull();
+	});
+
+	const typeTitle = async (value: string) => {
+		const title = container.querySelector<HTMLInputElement>("input.note-title")!;
+		await act(async () => {
+			title.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(title, value);
+			title.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			title.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event);
+		});
+		return title;
+	};
+	const commitTitle = async (title: HTMLInputElement) => {
+		await act(async () => {
+			title.dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter" }) as unknown as Event);
+		});
+		await settle();
+	};
+	test("Enter that only finishes an input method word does not save the title", async () => {
+		await mount(async () => {});
+		let saves = 0;
+		const pageFetch = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method === "PATCH") saves++;
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		) as typeof fetch;
+		const title = await typeTitle("half typ");
+		await act(async () => {
+			title.dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter", isComposing: true }) as unknown as Event);
+		});
+		await settle();
+		expect(saves).toBe(0);
+		await commitTitle(title);
+		expect(saves).toBe(1);
+	});
+
+	const holdPatches = () => {
+		const pageFetch = globalThis.fetch;
+		const held: (() => void)[] = [];
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "PATCH") return pageFetch(input, init);
+				const gate = Promise.withResolvers<void>();
+				held.push(gate.resolve);
+				return gate.promise.then(() => pageFetch(input, init));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		return held;
+	};
+	const refocus = async () => {
+		await act(async () => win.dispatchEvent(new win.Event("focus")));
+		await settle();
+	};
+
+	test("an emptied title goes back to the old one and sends nothing", async () => {
+		await mount(async () => {});
+		const title = await typeTitle("   ");
+		await commitTitle(title);
+		expect(title.value).toBe("Shopping");
+		expect(patches).toHaveLength(0);
+	});
+
+	test("a second rename typed while the first is saving is saved too", async () => {
+		const held = holdPatches();
+		await mount(async () => {});
+		await commitTitle(await typeTitle("First"));
+		await commitTitle(await typeTitle("Second"));
+		for (let i = 0; i < 2; i++) {
+			await act(async () => held[i]?.());
+			await settle();
+		}
+		expect(patches.map((p) => p.body.title)).toEqual(["First", "Second"]);
+	});
+
+	test("a chat started during a rename waits for the new name", async () => {
+		const held = holdPatches();
+		const started: string[] = [];
+		await mount(async (n) => void started.push(n.title));
+		await commitTitle(await typeTitle("Renamed"));
+		await click(chatButton());
+		expect(started).toEqual([]);
+		await act(async () => held[0]?.());
+		await settle();
+		expect(started).toEqual(["Renamed"]);
+	});
+
+	test("a rename made elsewhere keeps the title being typed, and leaving the field sends nothing", async () => {
+		await mount(async () => {});
+		const title = await typeTitle("My own name");
+		remoteRename();
+		await refocus();
+		expect(container.querySelector(".note-conflict")).not.toBeNull();
+		expect(title.value).toBe("My own name");
+		await commitTitle(title);
+		expect(patches).toHaveLength(0);
+	});
+
+	test("a failed rename says so and keeps what was typed", async () => {
+		const pageFetch = globalThis.fetch;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) =>
+				init?.method === "PATCH" ? Promise.resolve(jsonResponse({ error: "title refused" }, 422)) : pageFetch(input, init),
+			{ preconnect: realFetch.preconnect },
+		);
+		await mount(async () => {});
+		const title = await typeTitle("Refused");
+		await commitTitle(title);
+		expect(alertText()).toContain("Couldn't save the title");
+		expect(title.value).toBe("Refused");
+	});
+
+	test("a note title cannot be typed past the length the server takes", async () => {
+		await mount(async () => {});
+		expect(container.querySelector<HTMLInputElement>('input[aria-label="Note title"]')!.maxLength).toBe(200);
+	});
+
+	test("unsaved words that cannot be saved stop both the chat and the archive", async () => {
+		const pageFetch = globalThis.fetch;
+		const sent: unknown[] = [];
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "PATCH") return pageFetch(input, init);
+				sent.push(JSON.parse(String(init.body)));
+				return Promise.resolve(jsonResponse({ error: "body refused" }, 422));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		let chats = 0;
+		await mount(async () => void chats++);
+		await editBody("cannot be saved");
+		await click(chatButton());
+		expect(chats).toBe(0);
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Archive")!);
+		expect(sent.some((body) => (body as { archived?: boolean }).archived === true)).toBe(false);
+		expect(container.textContent).toContain("before archiving");
+	});
+
+	const press = async (label: string, within: ParentNode = container) => {
+		await click([...within.querySelectorAll("button")].find((b) => b.textContent === label)!);
+	};
+
+	const open = async (props: { onDeleted?: () => void; onChanged?: () => void } = {}) => {
+		root = createRoot(container);
+		await act(async () => {
+			root!.render(
+				withLive(
+					<NoteView token={null} noteId={note.id} onChat={async () => {}} onDeleted={() => {}} {...props} />,
+				),
+			);
+		});
+		await settle();
+		await settle();
+	};
+
+	test("Delete can be cancelled, says why when refused, and then leaves the page", async () => {
+		stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z" };
+		const pageFetch = globalThis.fetch;
+		let deletes = 0;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "DELETE") return pageFetch(input, init);
+				deletes += 1;
+				return Promise.resolve(
+					deletes === 1 ? jsonResponse({ error: "database busy" }, 500) : jsonResponse({ ok: true }),
+				);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		let left = 0;
+		await open({ onDeleted: () => void left++ });
+		await press("Delete");
+		await press("Cancel");
+		expect(deletes).toBe(0);
+		await press("Delete");
+		await press("Delete", container.querySelector('[role="alertdialog"]')!);
+		expect(alertText()).toContain("Couldn't delete");
+		expect(left).toBe(0);
+		await press("Delete");
+		await press("Delete", container.querySelector('[role="alertdialog"]')!);
+		expect(left).toBe(1);
+	});
+
+	test("a slow refresh from before your rename does not put the old name back", async () => {
+		await mount(async () => {});
+		const before = { ...stored };
+		const pageFetch = globalThis.fetch;
+		const gate = Promise.withResolvers<void>();
+		let holding = true;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (!holding || init?.method === "PATCH" || !String(input).includes(note.id)) return pageFetch(input, init);
+				holding = false;
+				return gate.promise.then(() => jsonResponse(before));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await refocus();
+		const title = await typeTitle("Renamed");
+		await commitTitle(title);
+		await act(async () => gate.resolve());
+		await settle();
+		expect(title.value).toBe("Renamed");
+		expect(container.querySelector(".note-conflict")).toBeNull();
+	});
+
+	test("an archive made elsewhere while you type raises the conflict bar", async () => {
+		await mount(async () => {});
+		await editBody("still typing");
+		stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z", stateRev: 2 };
+		await refocus();
+		expect(container.querySelector(".note-conflict")).not.toBeNull();
+		expect(container.querySelector(".ProseMirror")?.textContent).toContain("still typing");
+	});
+
+	test("closing a note with a typed title releases the leave guard", async () => {
+		const reports: boolean[] = [];
+		root = createRoot(container);
+		await act(async () => {
+			root!.render(
+				withLive(
+					<NoteView
+						token={null}
+						noteId={note.id}
+						onChat={async () => {}}
+						onDeleted={() => {}}
+						onDirtyChange={(dirty) => void reports.push(dirty)}
+					/>,
+				),
+			);
+		});
+		for (let i = 0; i < 30 && container.querySelector(".ProseMirror") === null; i++) await settle();
+		await typeTitle("half typed");
+		expect(reports.at(-1)).toBe(true);
+		await act(async () => root!.unmount());
+		root = null;
+		expect(reports.at(-1)).toBe(false);
+	});
+
+	test("pinning tells the list it changed", async () => {
+		let changes = 0;
+		await open({ onChanged: () => void changes++ });
+		await press("Pin");
+		expect(changes).toBe(1);
+	});
+
+	test("an archived note says when its stored draft cannot be read", async () => {
+		stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z" };
+		win.localStorage.setItem("goblin.note-draft.v1:n-shopping", "{");
+		await open();
+		expect(container.querySelector(".note-draft-error")?.textContent).toContain("couldn't be read");
+	});
+
+	test("Archive right after typing saves the words first and raises no conflict", async () => {
+		const pageFetch = globalThis.fetch;
+		const order: string[] = [];
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				const sent = init?.method === "PATCH" ? (JSON.parse(String(init.body)) as { body?: string; archived?: boolean }) : null;
+				if (sent?.body !== undefined) order.push(sent.body.trim());
+				if (sent?.archived !== true) return pageFetch(input, init);
+				order.push("archive");
+				stored = { ...stored, archivedAt: "2026-10-10T00:00:00.000Z", stateRev: stored.stateRev + 1 };
+				return Promise.resolve(jsonResponse(stored));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await mount(async () => {});
+		await editBody("milk and eggs");
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Archive")!);
+		await settle();
+		expect(order).toEqual(["milk and eggs", "archive"]);
+		expect(container.querySelector(".note-conflict")).toBeNull();
+		expect(container.textContent).toContain("Unarchive");
 	});
 
 	test("discard retires the owned durable draft and a late ack or unload cannot revive it", async () => {
@@ -237,6 +518,139 @@ describe("main branch regressions", () => {
 		await settle();
 		expect(patches).toHaveLength(1);
 		expect(rawNoteDraft(note.id)).toBeNull();
+	});
+
+	const remoteRename = () => {
+		stored = { ...stored, title: "Groceries", body: "bread", rev: 2, stateRev: 2 };
+	};
+
+	const keepMine = async () => {
+		const button = [...container.querySelectorAll<HTMLButtonElement>("button")].find(
+			(b) => b.textContent === "Keep mine",
+		)!;
+		await click(button);
+	};
+
+	const titleField = () => container.querySelector<HTMLInputElement>(".note-title")!;
+
+	test("Keep mine keeps a rename made elsewhere when only the body was edited", async () => {
+		await mount(async () => {});
+		await editBody("milk and eggs");
+		remoteRename();
+		await act(async () => {
+			win.dispatchEvent(new win.Event("focus"));
+		});
+		await settle();
+		expect(titleField().value).toBe("Groceries");
+		await keepMine();
+		expect(stored.title).toBe("Groceries");
+		expect(stored.body.trim()).toBe("milk and eggs");
+	});
+
+	test("Keep mine keeps a rename made elsewhere after a save was refused", async () => {
+		await mount(async () => {});
+		const pageFetch = globalThis.fetch;
+		let refused = false;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (!refused && init?.method === "PATCH") {
+					refused = true;
+					remoteRename();
+					return Promise.resolve(jsonResponse({ error: "conflict", note: stored }, 409));
+				}
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await editBody("milk and eggs");
+		await act(async () => {
+			win.document.dispatchEvent(new win.Event("pagehide"));
+			win.dispatchEvent(new win.Event("pagehide"));
+		});
+		await settle();
+		expect(titleField().value).toBe("Groceries");
+		await keepMine();
+		expect(stored.title).toBe("Groceries");
+		expect(stored.body.trim()).toBe("milk and eggs");
+	});
+
+	test("Keep mine after your own restore keeps the title you saw", async () => {
+		const restoring = Promise.withResolvers<void>();
+		const served = globalThis.fetch;
+		const seen = stored.title;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url.endsWith("/versions/2/restore")) {
+					stored = { ...stored, title: "Old", body: "old body", rev: stored.rev + 1, stateRev: stored.stateRev + 1 };
+					const reply = jsonResponse(stored);
+					return restoring.promise.then(() => reply);
+				}
+				if (url.endsWith("/versions/2"))
+					return Promise.resolve(jsonResponse({ rev: 2, source: "app", title: "Old", body: "old body", conversation: null, at: "2026-11-07T16:04:34.783Z", bytes: 12 }));
+				if (url.endsWith("/versions"))
+					return Promise.resolve(jsonResponse({ versions: [{ rev: 2, source: "app", conversation: null, at: "2026-11-07T16:04:34.783Z", bytes: 12 }] }));
+				return served(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await mount(async () => {});
+		const press = async (name: string) => {
+			await click([...container.querySelectorAll("button")].find((b) => b.textContent?.startsWith(name))!);
+			await settle();
+		};
+		await press("Versions");
+		await press("rev 2");
+		await press("Restore");
+		await editBody("milk and eggs");
+		restoring.resolve();
+		await settle();
+		expect(titleField().value).toBe(seen);
+		await keepMine();
+		expect(stored.title).toBe(seen);
+		expect(stored.body.trim()).toBe("milk and eggs");
+	});
+
+	const button = (label: string): HTMLButtonElement =>
+		[...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent === label)!;
+
+	const failOnce = (matches: (init: RequestInit | undefined) => boolean) => {
+		const pageFetch = globalThis.fetch;
+		let failed = false;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (!failed && matches(init)) {
+					failed = true;
+					return Promise.resolve(jsonResponse({ error: "database busy" }, 500));
+				}
+				return pageFetch(input, init);
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+	};
+
+	test("a failed refresh stops saying so once a later refresh works", async () => {
+		await mount(async () => {});
+		failOnce((init) => init?.method === undefined);
+		const focus = async () => {
+			await act(async () => {
+				win.dispatchEvent(new win.Event("focus"));
+			});
+			await settle();
+		};
+		await focus();
+		expect(alertText()).toContain("Couldn't refresh");
+		await focus();
+		expect(alertText()).toBeNull();
+	});
+
+	test("a failed pin stops saying so once the retry works", async () => {
+		await mount(async () => {});
+		failOnce((init) => init?.method === "PATCH");
+		await click(button("Pin"));
+		expect(alertText()).toContain("Couldn't pin the note");
+		await click(button("Pin"));
+		expect(alertText()).toBeNull();
 	});
 
 	test("an edit and immediate retype of discarded text re-arms durable capture and save", async () => {
@@ -428,6 +842,9 @@ describe("quiet harbor regressions", () => {
 			] as const) {
 				installGlobal(name, value);
 			}
+			for (const [name, value] of sdkDomGlobals(win)) {
+				if (!(name in globalThis)) installGlobal(name, value);
+			}
 			installGlobal("dispatchEvent", win.dispatchEvent.bind(win));
 			installGlobal("addEventListener", win.addEventListener.bind(win));
 			installGlobal("removeEventListener", win.removeEventListener.bind(win));
@@ -525,6 +942,13 @@ describe("quiet harbor regressions", () => {
 			expect(chatted).toBe(false);
 		});
 
+		test("an opened note takes the keyboard when the row that opened it is gone", async () => {
+			await mount(
+				<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
+			);
+			expect(win.document.activeElement?.classList.contains("notepage")).toBe(true);
+		});
+
 		test("the versions list shows a readable time, not the stored ISO stamp", async () => {
 			await mount(
 				<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />,
@@ -540,7 +964,68 @@ describe("quiet harbor regressions", () => {
 			const iso = container.querySelector(".note-versions time")?.getAttribute("datetime") ?? "";
 			expect(row).toBe(`${ts(iso)} · 12 B`);
 			expect(row).not.toContain(iso);
+			const panel = container.querySelector(".note-versions");
+			expect(panel?.getAttribute("role")).toBe("dialog");
+			expect(panel?.getAttribute("aria-label")).toBe("Versions");
 		});
+
+		test("focus stays in the versions panel after Close and after Restore", async () => {
+			const served = globalThis.fetch;
+			globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url === `/api/app/notes/${note.id}/versions/2`)
+					return Promise.resolve(jsonResponse({ rev: 2, source: "app", title: "Old", body: "old body", conversation: null, at: "2026-11-07T16:04:34.783Z", bytes: 12 }));
+				if (url.startsWith(`/api/app/notes/${note.id}/restore`) || url.startsWith(`/api/app/notes/${note.id}/versions/2/restore`))
+					return Promise.resolve(jsonResponse({ ...note, rev: 4, body: "old body" }));
+				return served(input, init);
+			}) as typeof fetch;
+			await mount(<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />);
+			const button = (name: string) =>
+				[...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith(name));
+			const press = async (name: string) => {
+				const target = button(name);
+				target?.focus();
+				await act(async () => target?.click());
+				await settle();
+			};
+			await press("Versions");
+			await waitFor(() => container.querySelector(".note-versions li") !== null, "the versions");
+			const panel = () => container.querySelector(".note-versions");
+			for (const leave of ["Close", "Restore"]) {
+				await press("rev 2");
+				await waitFor(() => container.querySelector(".note-version-preview") !== null, "the preview");
+				await press(leave);
+				await waitFor(() => container.querySelector(".note-version-preview") === null, "the preview to close");
+				expect(panel()?.contains(win.document.activeElement as unknown as Node)).toBe(true);
+			}
+		});
+
+	test("Close diff gives keyboard focus back to the edit that opened it", async () => {
+		const edits = `/api/app/notes/${note.id}/edits`;
+		const stubbed = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === edits)
+				return Promise.resolve(jsonResponse({ edits: [{ rev: 3, author: "operator", at: note.updatedAt, what: null, reason: null }], before: null }));
+			if (url === `${edits}/3`)
+				return Promise.resolve(jsonResponse({ rev: 3, author: "operator", at: note.updatedAt, what: null, reason: null, title: null, body: { before: "a", after: "b" } }));
+			return stubbed(input, init);
+		}) as typeof fetch;
+		const button = (label: string) => [...container.querySelectorAll("button")].find(
+			(el) => el.textContent === label,
+		);
+		await mount(<NoteView token={null} noteId="n1" onChat={() => {}} onDeleted={() => {}} />);
+		await act(async () => button("Versions")!.click());
+		await waitFor(() => button("View diff · rev 3") !== undefined, "revision 3");
+		const opener = button("View diff · rev 3")!;
+		opener.focus();
+		await act(async () => opener.click());
+		await waitFor(() => button("Close diff") !== undefined, "the diff");
+		const close = button("Close diff")!;
+		close.focus();
+		await act(async () => close.click());
+		expect((win.document.activeElement as unknown as Element) === opener).toBe(true);
+	});
 
 	test("earlier edits arriving late do not replace refreshed history", async () => {
 		const refresh = Promise.withResolvers<Response>();
@@ -772,6 +1257,9 @@ describe("quiet harbor regressions", () => {
 			] as const) {
 				installGlobal(name, value);
 			}
+			for (const [name, value] of sdkDomGlobals(win)) {
+				if (!(name in globalThis)) installGlobal(name, value);
+			}
 			installGlobal("dispatchEvent", win.dispatchEvent.bind(win));
 			installGlobal("addEventListener", win.addEventListener.bind(win));
 			installGlobal("removeEventListener", win.removeEventListener.bind(win));
@@ -904,6 +1392,65 @@ describe("quiet harbor regressions", () => {
 			} finally {
 				stop();
 			}
+		});
+
+		test("opening the list asks for it at once; only typing waits", async () => {
+			const urls: string[] = [];
+			const listFetch = globalThis.fetch;
+			globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url.startsWith("/api/app/notes")) urls.push(url);
+				return listFetch(input, init);
+			}) as typeof fetch;
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(withLive(<NotesIndex token={null} onOpen={() => {}} />));
+			});
+			await settle();
+			expect(urls).toHaveLength(1);
+			const search = container.querySelector<HTMLInputElement>('input[aria-label="Search notes"]')!;
+			await act(async () => {
+				search.focus();
+				Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(search, "milk");
+				search.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+				search.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "k" }) as unknown as Event);
+			});
+			await settle();
+			expect(urls).toHaveLength(1);
+			await waitFor(() => urls.some((url) => url.includes("q=milk")), "the search request");
+		});
+
+		test.each([
+			[1, "This deletes the note and all its versions."],
+			[2, "This deletes the notes and all their versions."],
+		])("deleting %d archived notes forever names them correctly", async (count, sentence) => {
+			const gone = { ...SUMMARY, archivedAt: "2026-10-11T00:00:00Z" };
+			listBodies = {
+				active: { notes: [SUMMARY], truncated: false },
+				archived: {
+					notes: [
+						{ ...gone, id: "n2", title: "gone" },
+						{ ...gone, id: "n3", title: "also gone" },
+					].slice(0, count),
+					truncated: false,
+				},
+			};
+			await mount(<NotesIndex token={null} onOpen={() => {}} />);
+			const status = container.querySelector<HTMLSelectElement>('select[aria-label="Filter notes by status"]')!;
+			await act(async () => {
+				status.value = "archived";
+				status.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await waitFor(() => container.querySelector(".note-list-title")?.textContent === "gone", "an archived note row");
+			await act(async () => {
+				container.querySelector<HTMLElement>('[aria-label="Select all shown notes"]')!.click();
+			});
+			await act(async () => {
+				[...container.querySelectorAll<HTMLButtonElement>("button")]
+					.find((button) => button.textContent === "Delete…")!
+					.click();
+			});
+			expect(document.querySelector(".note-batch-dialog")?.textContent).toContain(sentence);
 		});
 
 		test("a complete list carries no truncation notice", async () => {

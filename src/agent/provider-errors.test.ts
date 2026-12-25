@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { RetryError } from "ai";
 import { APICallError } from "@ai-sdk/provider";
 import { fromSdkError } from "./sdk-errors.ts";
+import { missReason } from "./model-fallback.ts";
 import {
 	isContentFilter as sortContentFilter,
 	isContextOverflow as sortContextOverflow,
@@ -240,6 +241,10 @@ describe("isContentFilter", () => {
 // by goblin; these are the node/undici error codes and fetch failure
 // surfaces a provider call can die on.
 describe("isTransientTurnFailure", () => {
+	test("a request that timed out on a silent connection", () => {
+		expect(isTransientTurnFailure(new DOMException("The operation timed out.", "TimeoutError"))).toBe(true);
+	});
+
 	test.each([
 		["econnrefused", new Error("connect ECONNREFUSED 127.0.0.1:443")],
 		["econnreset", new Error("request failed", { cause: new Error("read ECONNRESET") })],
@@ -365,6 +370,22 @@ describe("isTransientTurnFailure", () => {
 		});
 		expect(isTransientTurnFailure(err)).toBe(false);
 		expect(quotaExhausted(err)).toEqual({});
+	});
+
+	test("a used-up ChatGPT subscription window is a quota wall, not a one-minute throttle", () => {
+		for (const code of ["usage_limit_reached", "usage_not_included"]) {
+			const err = new APICallError({
+				message: "The usage limit has been reached",
+				url: "https://chatgpt.com/backend-api/codex/responses",
+				requestBodyValues: {},
+				statusCode: 429,
+				responseBody: `{"error":{"type":"${code}","message":"The usage limit has been reached","resets_in_seconds":7200}}`,
+				isRetryable: true,
+			});
+			expect(quotaExhausted(fromSdkError(err))).toEqual({});
+			expect(isTransientTurnFailure(fromSdkError(err))).toBe(false);
+			expect(providerFailureMessage(fromSdkError(err))).toStartWith("The provider quota is exhausted");
+		}
 	});
 
 	test("the truth hiding under a RetryError's errors still classifies", () => {
@@ -573,5 +594,88 @@ describe("providerFailureMessage", () => {
 		).toBeNull();
 		expect(providerFailureMessage("plain string")).toBeNull();
 		expect(providerFailureMessage(null)).toBeNull();
+	});
+});
+
+describe("what goblin's own failure shape is sorted as", () => {
+	const failed = (message: string, facts: { body?: string } = {}) => new ProviderError(message, facts);
+
+	test("an overflow under several wrappers is still found", () => {
+		const wrapped = [1, 2, 3].reduce<Error>(
+			(cause, n) => new Error(`layer ${n}`, { cause }),
+			failed("prompt is too long"),
+		);
+		expect(sortContextOverflow(wrapped)).toBe(true);
+	});
+
+	test("a provider's capital letters do not hide an overflow", () => {
+		expect(sortContextOverflow(failed("Prompt Is Too Long"))).toBe(true);
+	});
+
+	test("z.ai's code alone marks an overflow", () => {
+		expect(sortContextOverflow(failed("Bad Request", { body: '{"error":{"code":"1261"}}' }))).toBe(true);
+	});
+
+	test("a required reasoning mode is not mistaken for a full context", () => {
+		const message = "Reasoning is mandatory for this model; its context window exceeds nothing";
+		expect(sortContextOverflow(failed(message))).toBe(false);
+	});
+
+	test("naming the context window is not by itself an overflow", () => {
+		expect(sortContextOverflow(failed("unknown context window for this model"))).toBe(false);
+		expect(sortContextOverflow(failed("the request exceeds the context window"))).toBe(true);
+	});
+
+	test("a failed compaction asks to compact again, not to send", () => {
+		const outage = new ProviderError("down", { status: 503 });
+		expect(providerFailureMessage(outage, "compact")).toContain("compact again");
+		expect(providerFailureMessage(outage)).toContain("send again");
+	});
+});
+
+describe("a used-up quota says when it returns", () => {
+	const now = new Date(2026, 11, 24, 14, 0).getTime();
+	const at = (day: number, hour: number, minute = 0, second = 0) => new Date(2026, 11, day, hour, minute, second).getTime();
+	const wall = (quotaResetsAt: number | undefined) =>
+		new ProviderError("limit", { verdict: "quota", quotaResetsAt });
+	const codexBody = (resetsAt: number) =>
+		JSON.stringify({ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt / 1000 } });
+	const noTime =
+		"The provider quota is exhausted. Wait for it to reset, check the account plan or balance, or switch models.";
+
+	test("the time today, the date on another day, rounded up to the minute", () => {
+		expect(providerFailureMessage(wall(at(24, 17)), "send", now)).toBe(
+			"The provider quota is exhausted. Try again after 17:00, or switch models.",
+		);
+		expect(providerFailureMessage(wall(at(26, 9, 30, 12)), "compact", now)).toBe(
+			"The provider quota is exhausted. Try again after Dec 26, 09:31, or switch models.",
+		);
+		expect(missReason(wall(at(24, 17)), now)).toBe("quota exhausted, try again after 17:00");
+	});
+
+	test("nothing when the time is unknown or has passed", () => {
+		for (const err of [wall(undefined), wall(at(24, 13))]) {
+			expect(providerFailureMessage(err, "send", now)).toBe(noTime);
+			expect(missReason(err, now)).toBe("quota exhausted");
+		}
+		const zai = new ProviderError("429", {
+			status: 429,
+			body: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-12-28 08:50:34",
+		});
+		expect(providerFailureMessage(zai, "send", now)).toBe(noTime);
+	});
+
+	test("Codex states it in the refused request and in the stream", () => {
+		const refused = fromSdkError(new APICallError({
+			message: "The usage limit has been reached",
+			url: "https://chatgpt.com/backend-api/codex/responses",
+			requestBodyValues: {},
+			statusCode: 429,
+			responseBody: codexBody(at(24, 17)),
+		}));
+		const streamed = fromSdkError(JSON.parse(codexBody(at(24, 17))));
+		for (const err of [refused, streamed]) {
+			expect(providerFailureMessage(err, "send", now)).toContain("Try again after 17:00");
+		}
 	});
 });

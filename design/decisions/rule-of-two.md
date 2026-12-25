@@ -1,6 +1,7 @@
 # Code enforces the Rule of Two
 
-**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105); off switch 2026-12-19 (#1172). Not shipped.
+**Status:** Decided by the operator, 2026-12-01 ([rulings][rulings]); build rulings 2026-12-02, 2026-12-12 and 2026-12-13 ([build rulings][build-rulings], [sign-off][signoff]); access contexts 2026-12-15 (#1105); off switch 2026-12-19 (#1172). The gate, action requests and the off switch
+are in the code; #1012 tracks the rest.
 
 ## Context
 
@@ -10,7 +11,7 @@ session: process untrusted input, access private data or sensitive systems,
 and change state or send data out. If a task needs all three in the same
 context, it needs supervision. The [operator's direction on #1012][direction]
 (2026-12-01):
-code enforces the rule; [System One](../../GLOSSARY.md#system-one) watches and
+code enforces the rule; [System One](../../GLOSSARY.md) watches and
 may tighten it but never loosen it. Every personal Goblin turn starts on
 the private side of the rule. [`buildSystemPrompt`](../../src/agent/prompt.ts)
 loads `USER.md`, `AGENTS.md` and, for a configured bot with a memory file,
@@ -47,7 +48,7 @@ requires a separate tap to create the bot. Proposed skills have their own
 `data-approval` marker. These checks govern their owners, not arbitrary
 host effects. The skill install decision does not make a writable host
 skills folder a security boundary. [`delegate`](../../src/agent/tools/delegate.ts)
-states [the ask-first rule](../../GLOSSARY.md#ask-first-harness) in its
+states [the ask-first rule](../../GLOSSARY.md) in its
 prompt but launches without checking for a tap.
 
 ## Decision
@@ -135,6 +136,14 @@ Bookkeeping controlled by code (a journal row, read cache, private approval
 record or the plain-text reply to the operator in the same chat) is not a
 task action. This is not an exemption for model-chosen destinations, active
 content, cross-chat delivery, or background retention of untrusted material.
+A [`send_file`](../../src/agent/tools/send.ts) into the chat the call was
+made in is such a private reply when that chat is the operator's own: an app
+chat, or a Telegram private chat or topic of a listed operator, with a
+personal persona and not an agent child (ruling 2026-12-24). It runs in a
+marked chat with no card. Code reads the stored chat and the operator list
+at dispatch. A group, another person's chat, a guest chat, a child and a
+script keep the refusal. The path is resolved once, so a link changed after
+the check does not change which file is delivered.
 Network reads can send data too: a lookup is only a read where the adapter
 can constrain the destination and outbound data. A string in a URL, query
 or form is not made safe by a GET or a “read-only” credential. If the
@@ -163,9 +172,9 @@ also be an action, as called out below. Each link names the current owner.
 | [`bot`](../../src/agent/tools/bot.ts) | No outside read in `propose`. | A private proposal may be staged; creating the bot and giving it instructions is a separate approved action. |
 | [`watch`](../../src/agent/tools/watch.ts) | `list` reads saved records. `add` may fetch a remote baseline; outside errors and later wake contents must retain provenance. | `add` schedules future work, and `cancel` changes it. |
 | [`post`](../../src/agent/tools/post.ts) | No outside read. | Writes a durable Activity item outside the current reply, even without a notification. |
-| [`delegate`](../../src/agent/tools/delegate.ts) | `read` returns screen/report material; later [notices](../../src/delegation-notices.ts) carry outside text. Separate code-owned list fields from names or reports with unknown sources. | `start`, `send`, `answer` and `stop` act on another process. A prompt said to come from the operator is not proof of approval. |
+| [`delegate`](../../src/agent/tools/delegate.ts) | `read` and a failed `start` return screen/report material; later [notices](../../src/delegation-notices.ts) carry outside text. Separate code-owned list fields from names or reports with unknown sources. | `start`, `send`, `answer` and `stop` act on another process. A prompt said to come from the operator is not proof of approval. |
 | [`mail`](../../src/agent/tools/mail.ts) | Tool stages sends only. Bash reads through `goblin-mail` count as untrusted, as do mail wakes ([scheduler](../../src/scheduler.ts)). | A private local draft is an approval record only. Creating a remote draft, sending mail, changing labels and other mailbox writes are actions, regardless of how called. |
-| [`send_file`](../../src/agent/tools/send.ts) | Does not put the file bytes in model context; any inspected bytes or names retain their source. | Delivers a file and optional caption. Destination and exact file snapshot matter. |
+| [`send_file`](../../src/agent/tools/send.ts) | Does not put the file bytes in model context; any inspected bytes or names retain their source. | Delivers a file and optional caption. Destination and exact file snapshot matter. Delivery into the operator's own chat passes a marked chat (ruling 2026-12-24). |
 | [`artifact`](../../src/agent/tools/artifact.ts) | The service copies workspace or sandbox bytes; the model receives metadata, not those bytes. | Publishes an immutable attachment for the app to open. This is not a plain reply; publication and later viewing of active content are distinct from reading it into the model. |
 | [`memory_search`](../../src/agent/tools/memory.ts) | Recalled evidence may derive from untrusted inputs; no trust reset at the memory service. | A read only within an explicitly approved private processing boundary; sending the query elsewhere is an action. |
 | [`memory_reflect`](../../src/agent/tools/memory-reflect.ts) | A synthesis and its evidence inherit their inputs' sources. | The service receives the query and current context and may invoke another model. Gate egress beyond the approved processing boundary. |
@@ -201,6 +210,10 @@ code-built lines, so it does not mark the chat. A fire with trigger
 chat or Telegram. Webhook and mail fires still mark `webhook` and `mail`
 because their event payload is outside content, before the message is
 appended. Metadata `goblinOrigin` still records where a wake came from.
+
+The continuation after a saved API key is code-built too: the request id and
+the `pass://` reference. It does not mark the chat, so the shell that was
+asked to use the key can still run.
 
 `HANDOVER_WORK_PART` holds only code-built chain ids (`program:<id>`,
 watch roots) and never shows as text, so view admission no longer marks
@@ -308,9 +321,11 @@ scratch shell. Refuse shell commands whose effects cannot be reviewed.
 ### Operator approval and waiting
 
 Put the approval card in the app chat that owns the request, visible from
-[Needs you](../../GLOSSARY.md#needs-you). The card shows the proposed effect,
+[Needs you](../../GLOSSARY.md). The card shows the proposed effect,
 target, relevant data or command, and why a tap is needed, with outside
-material displayed as evidence, never instructions. Telegram is
+material displayed as evidence, never instructions. Text that a card
+cannot show (invisible tag characters, direction overrides, hidden runs) is
+refused before the card exists ([check](../../src/hidden-text.ts)). Telegram is
 [frozen to fixes](../telegram.md); keep existing approval flows, but add
 no new Telegram buttons. A Telegram turn with no app card it can safely
 address must stop and ask the operator to continue in the app; a chat
@@ -383,7 +398,7 @@ applies the [2026-12-02 and 2026-12-12 rulings][build-rulings] and the
 
 ### Marked chats
 
-A [marked chat](../../GLOSSARY.md#marked-chat) has let untrusted content
+A [marked chat](../../GLOSSARY.md) has let untrusted content
 into its model view. The conversation row stores the mark: the seq at
 which it was set and the origins that set it. The mark is set before the
 bytes reach the model (see "Enforce it at the boundary"). It is cleared
@@ -399,7 +414,7 @@ chose this over refusing host `bash` on a clean chat.
 
 ### Source records
 
-A [source record](../../GLOSSARY.md#source-record) says where a piece of
+A [source record](../../GLOSSARY.md) says where a piece of
 content came from. One table holds them, keyed by kind and content:
 
 | Kind | Key | Written when |
@@ -438,9 +453,10 @@ the conversation and time that wrote it.
   trusted. `memory_search` marks the chat unless every returned document
   has a trusted record. `memory_reflect` always marks it: its synthesis
   can draw on facts, mental models and directives it does not return, so
-  its full sources are unknown. `history_search` marks it unless every row it returns (each hit,
-  each context row and each recovered tool result) lies in an unmarked
-  range.
+  its full sources are unknown. `history_search` marks it unless every row
+  it returns (each hit, each context row and each recovered tool result)
+  lies in an unmarked range. A search that finds nothing, an outage and a
+  refusal in Goblin's own words bring in nothing and mark nothing.
 - **Prompt inputs count too.** At admission, every input
   [`buildSystemPrompt`](../../src/agent/prompt.ts) loads is looked up:
   `SOUL.md`, `AGENTS.md`, `USER.md`, the skills catalog section, and for
@@ -459,7 +475,7 @@ the conversation and time that wrote it.
 
 ### Action requests
 
-An [action request](../../GLOSSARY.md#action-request) is one exact effect
+An [action request](../../GLOSSARY.md) is one exact effect
 waiting for the operator. The gate writes it when a marked chat (or a
 browser child, below) calls an action. The tool call returns
 `{ pending: "<request id>" }`, and the turn ends with a short status
@@ -497,16 +513,16 @@ result, decline or expiry in the owning chat.
 
 ### Access contexts in code (#1105 shared access layer)
 
-Code works out a conversation's [access context](../../GLOSSARY.md#access-context)
+Code works out a conversation's [access context](../../GLOSSARY.md)
 (the table above) from stored state for that conversation id, at every
 point of action. An unmarked chat is private action and a
-[marked chat](../../GLOSSARY.md#marked-chat) is private analysis, with
-the same behaviour as before. A [public grant](../../GLOSSARY.md#public-grant)
+[marked chat](../../GLOSSARY.md) is private analysis, with
+the same behaviour as before. A [public grant](../../GLOSSARY.md)
 row makes a conversation public work and wins over a mark. A revoked
 grant keeps the conversation public and inactive; it never falls back to
 a private context.
 
-The [public child](../../GLOSSARY.md#public-child) is the only public
+The [public child](../../GLOSSARY.md) is the only public
 context today. Trusted server code starts it with
 `AgentChildren.spawnPublic(parent, brief)`, which takes the brief the
 operator already approved, byte for byte. The operator-facing path is
@@ -519,7 +535,7 @@ steer, branch, queued work or a notice.
 
 - **Start.** One transaction creates the child, writes the brief, and
   writes the grant with the brief's SHA-256, its row number and the
-  parent's [epoch](../../GLOSSARY.md#epoch). The child is an ordinary
+  parent's [epoch](../../GLOSSARY.md). The child is an ordinary
   agent child: the same runtime, queue, `agents.maxRunning` cap, journal
   and stop.
 - **One brief, one run.** A queued child is released only while its
@@ -662,7 +678,7 @@ form is on. The browser gets a second, code-only channel:
 ### Sign-in card
 
 The browser child calls `request_login` instead of typing credentials.
-The call files a [sign-in card](../../GLOSSARY.md#sign-in-card) in the
+The call files a [sign-in card](../../GLOSSARY.md) in the
 chat that owns the Browser card and ends the child's turn.
 
 1. **Match.** Trusted code reads the page URL over the code-only channel

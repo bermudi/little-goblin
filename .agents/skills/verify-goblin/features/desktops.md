@@ -107,7 +107,10 @@ still runs to test authority loss at the next claim or settlement.
   `keyboard type` writes into the app's last text field, not the canvas.
 - While you have control, make the child act
   (`[tool agent {"action":"send","id":"<child>","text":"[tool inspect {}]"}]`):
-  goblin.log has `desktop refused … controlled by operator`.
+  goblin.log has `desktop refused … controlled by operator`. The child's
+  report marks the parent chat, so the rule-of-two gate refuses `agent` there.
+  For this step only, add `"ruleOfTwo": { "enforce": false }` to the throwaway
+  `goblin.json5`, run `try restart`, and remove it afterwards.
 - **Done, hand back** closes the control stream (code 4001), clears the
   lease, and posts `[desktop <name>-shop] The operator took control …` to the
   parent chat.

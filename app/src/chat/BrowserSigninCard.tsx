@@ -22,7 +22,7 @@ export function BrowserSigninCard({
 	const [password, setPassword] = useState("");
 	const [saveToPass, setSaveToPass] = useState(false);
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
+	const [unconfirmedId, setUnconfirmedId] = useState<string | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
 	const usernameInput = useRef<HTMLInputElement>(null);
 	const passwordInput = useRef<HTMLInputElement>(null);
@@ -68,7 +68,7 @@ export function BrowserSigninCard({
 	) => {
 		if (busy || card === null || parentConversationId === null || childConversationId === null) return;
 		setBusy(true);
-		setError(null);
+		setUnconfirmedId(null);
 		setUsername("");
 		setPassword("");
 		setSaveToPass(false);
@@ -78,7 +78,7 @@ export function BrowserSigninCard({
 			const updated = await decideBrowserSignin(token, parentConversationId, childConversationId, card.id, body);
 			setCard(updated);
 		} catch {
-			setError("Couldn't confirm the sign-in result. Do not retry if the page may have submitted.");
+			setUnconfirmedId(card.id);
 		} finally {
 			setBusy(false);
 		}
@@ -100,8 +100,8 @@ export function BrowserSigninCard({
 			{card.state === "open" && !busy && (
 				<>
 					{card.candidates.some((candidate) => card.stage === "password" || candidate.hasTotp) && (
-						<Field>
-							<FieldLabel>{card.stage === "totp" ? "Saved one-time code" : "Saved Proton Pass login"}</FieldLabel>
+						<Field className="ui-field">
+							<FieldLabel className="ui-field-label">{card.stage === "totp" ? "Saved one-time code" : "Saved Proton Pass login"}</FieldLabel>
 							<div className="browser-signin-choices">
 								{card.candidates.filter((candidate) => card.stage === "password" || candidate.hasTotp).map((candidate) => (
 									<Button
@@ -120,9 +120,10 @@ export function BrowserSigninCard({
 						event.preventDefault();
 						void send({ action: "manual", username, password, saveToPass });
 					}}>
-						<Field name="username">
-							<FieldLabel>Username</FieldLabel>
+						<Field className="ui-field" name="username">
+							<FieldLabel className="ui-field-label">Username</FieldLabel>
 							<Input
+								className="ui-input"
 								ref={usernameInput}
 								autoComplete="username"
 								required
@@ -130,9 +131,10 @@ export function BrowserSigninCard({
 								onValueChange={setUsername}
 							/>
 						</Field>
-						<Field name="password">
-							<FieldLabel>Password</FieldLabel>
+						<Field className="ui-field" name="password">
+							<FieldLabel className="ui-field-label">Password</FieldLabel>
 							<Input
+								className="ui-input"
 								ref={passwordInput}
 								type="password"
 								autoComplete="current-password"
@@ -165,7 +167,9 @@ export function BrowserSigninCard({
 			{card.state === "handover" && <p className="ask-error" role="status">Sign-in stopped: {card.reason ?? "it needs you to take a look"}.</p>}
 			{card.state === "uncertain" && <p className="ask-error" role="status">The sign-in result is uncertain. Do not retry.</p>}
 			{card.state === "dismissed" && <p className="ask-closed" role="status">Sign-in request dismissed.</p>}
-			{error !== null && <p className="ask-error" role="alert">{error}</p>}
+			{unconfirmedId === card.id && (card.state === "open" || card.state === "filling") && (
+				<p className="ask-error" role="alert">Couldn't confirm the sign-in result. Do not retry if the page may have submitted.</p>
+			)}
 		</section>
 	);
 }

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import type { Message, MessagePart } from "./message.ts";
 import {
 	hasInlineParts,
+	inlineChipLabel,
 	inlineMentions,
 	isInlinePart,
 	proseOf,
@@ -215,4 +216,8 @@ describe("inlineMentions", () => {
 			"[temp skill: deploy (example.com)]",
 		);
 	});
+});
+
+test("a long chip name is cut between characters", () => {
+	expect(inlineChipLabel("note", `${"a".repeat(119)}😀 plan`).isWellFormed()).toBe(true);
 });

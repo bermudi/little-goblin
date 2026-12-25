@@ -9,6 +9,7 @@ import { openStore, type ConversationStore } from "./conversation.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
 import type { JournalStatus } from "./turn-journal.ts";
 import { openWakeStore } from "./wake-store.ts";
+import { openPublicGrantWriter } from "./sources.ts";
 import type { Config } from "./config-schema.ts";
 
 const dirs: string[] = [];
@@ -571,6 +572,7 @@ describe("wake store", () => {
 		const wErr = open({ link: "run-err" });
 		const wInt = open({ link: "run-int" });
 		const wRes = open({ link: "run-res" });
+		const wGone = open({ link: "run-gone" });
 		seq += 1;
 		const wPending = wakes.record({
 			sourceKey: `poll:${seq}`,
@@ -586,13 +588,14 @@ describe("wake store", () => {
 			["run-err", "error"],
 			["run-int", "interrupted"],
 			["run-res", "resumed"],
+			["run-gone", "abandoned"],
 		]);
 		const plan = wakes.reconcile(new Date().toISOString(), (runId) => statuses.get(runId) ?? null);
 		expect(plan.toAppend.map((w) => w.wakeId)).toEqual([wPending]);
 		expect(plan.toResubmit.map((w) => w.wakeId).sort()).toEqual([wResubmit, wDue].sort());
 		expect(plan.waitingBackoff.map((w) => w.wakeId)).toEqual([wBackoff]);
 		expect(plan.toSettle.map((w) => w.wakeId)).toEqual([wDone]);
-		expect(plan.toFail.map((w) => w.wakeId).sort()).toEqual([wErr, wInt].sort());
+		expect(plan.toFail.map((w) => w.wakeId).sort()).toEqual([wErr, wInt, wGone].sort());
 		expect(plan.preserved.map((w) => w.wakeId)).toEqual([wRes]);
 		expect(plan.toSettle[0]!.runId).toBe("run-done");
 	});
@@ -853,5 +856,65 @@ describe("wake store", () => {
 			.get(rec.wakeId);
 		second.close();
 		expect(row).toEqual({ state: "claimed", history_seq: 1, message_id: messageId });
+	});
+
+	const record = (
+		wakes: ReturnType<typeof setup>["wakes"],
+		conversationId: string,
+		sourceKey: string,
+		extra: { kind?: string; facts?: unknown; separate?: true } = {},
+	) =>
+		wakes.record(
+			{ sourceKey, conversationId, kind: extra.kind ?? "poll", text: sourceKey, facts: extra.facts ?? {}, origin: "test" },
+			extra.separate === true ? { separate: true } : undefined,
+		);
+
+	test("a development asked to stand alone does not join the one already waiting", () => {
+		const { store, conv, wakes } = setup();
+		const first = record(wakes, conv.id, "poll:1");
+		const alone = record(wakes, conv.id, "handover:1", { separate: true });
+		expect(alone.wakeId).not.toBe(first.wakeId);
+		store.close();
+	});
+
+	test("a watch wake names each handed-over piece of work once, and itself when it has none", () => {
+		const { store, conv, wakes } = setup();
+		const first = record(wakes, conv.id, "watch:a", { kind: "watch", facts: { handoverRoots: ["root-1"] } });
+		record(wakes, conv.id, "watch:b", { kind: "watch", facts: { handoverRoots: ["root-1"] } });
+		const own = record(wakes, conv.id, "watch:c", { kind: "watch" });
+		expect(wakes.get(first.wakeId)!.watchHandoverRoots).toEqual(["root-1", `watch:${own.eventId}`]);
+		store.close();
+	});
+
+	test("a failed wake keeps the reason, and a linked wake is not closed as never started", () => {
+		const { store, conv, wakes } = setup();
+		const { append } = appendInto(store, conv.id);
+		const failed = record(wakes, conv.id, "poll:1");
+		wakes.commit(failed.wakeId, append);
+		wakes.linkRun(failed.wakeId, "run-1");
+		expect(wakes.failUnlinked(failed.wakeId, "turn failed before its run started")).toBe(false);
+		expect(wakes.get(failed.wakeId)!.state).toBe("claimed");
+		wakes.settle(failed.wakeId, "failed", { error: "turn run run-1 ended error" });
+		expect(wakes.get(failed.wakeId)!.lastError).toBe("turn run run-1 ended error");
+		store.close();
+	});
+
+	test("a chat that became a public lookup takes no wake, before or after the trigger is written", () => {
+		const { store, conv, other, wakes } = setup();
+		const grants = openPublicGrantWriter(store.db);
+		const open = (conversationId: string) => {
+			const at = new Date().toISOString();
+			grants.insert({ conversationId, parentConversationId: other.id, brief: "b", briefSeq: 1, parentEpoch: 0, createdAt: at });
+		};
+		const written = record(wakes, conv.id, "poll:1");
+		const { calls, append } = appendInto(store, conv.id);
+		wakes.commit(written.wakeId, append);
+		const waiting = record(wakes, conv.id, "poll:2");
+		open(conv.id);
+		const plan = wakes.reconcile(new Date().toISOString(), () => null);
+		expect(plan.toFail.map((w) => w.wakeId)).toEqual([written.wakeId]);
+		expect(wakes.commit(waiting.wakeId, append).state).toBe("failed");
+		expect(calls).toHaveLength(1);
+		store.close();
 	});
 });

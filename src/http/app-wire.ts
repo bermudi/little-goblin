@@ -311,6 +311,7 @@ export interface AppConversationPatch {
 export interface AppSearchHit {
 	conversationId: string;
 	title: string | null;
+	messageId: string;
 	seq: number;
 	role: string;
 	text: string;

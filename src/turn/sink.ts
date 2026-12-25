@@ -5,13 +5,15 @@ import type { ForcedKind } from "./state.ts";
 
 export type TurnDone =
 	| { kind: "completed"; forced?: ForcedKind; fallback?: FallbackNote }
-	| { kind: "fenced"; shutdown?: true }
+	| { kind: "fenced"; shutdown?: true; withdrawn?: true }
 	| { kind: "error"; message: string; modelCalls?: number; transient?: boolean };
 
 interface SinkCore {
 	scheduledRunId?: number;
+	withdrawn?(): string | null;
 	onTextDelta(delta: string): void;
 	onReasoningDelta(delta: string): void;
+	onRetract?(lost: { text: number; reasoning: number }): void;
 	onToolCall(toolName: string, input: unknown): void;
 	onVoiceNote?: (audio: Uint8Array, toolCallId?: string) => Promise<void>;
 	onFile?: (file: OutgoingFile, toolCallId?: string) => Promise<void>;

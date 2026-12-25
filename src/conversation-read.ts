@@ -184,8 +184,6 @@ export interface ConversationReads {
 	// and the pruning scan's dedupe set. Empty for a never-pruned
 	// conversation.
 	eventProjections(id: string): { seq: number; toolCallId: string; replacement: string }[];
-	// Seq of the newest user event — a turn's response anchors to it.
-	lastUserSeq(id: string): number | null;
 	// Anchor of the newest assistant event — the durable reply identity
 	// the rating buttons' callback payload carries. Null when no reply
 	// has landed yet.
@@ -215,4 +213,9 @@ export interface ConversationReads {
 	// The stored pair with defaults filling gaps — no clamp, no write.
 	// Missing/non-app ids throw.
 	readAppSettings(id: string, defaults: ModelSettings): ModelSettings;
+}
+
+export function landedBy(message: Message, at: string): boolean {
+	const metadata = message.metadata;
+	return isObject(metadata) && typeof metadata.createdAt === "string" && metadata.createdAt <= at;
 }

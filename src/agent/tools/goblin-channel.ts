@@ -53,6 +53,12 @@ interface CommandBinding {
 }
 const commandBindings = new WeakMap<object, CommandBinding>();
 
+function besideContent(result: unknown): string {
+	if (typeof result !== "object" || result === null || typeof (result as { content?: unknown }).content !== "string") return "";
+	const beside = Object.entries(result).filter(([key, value]) => key !== "content" && typeof value === "object" && value !== null);
+	return beside.length === 0 ? "" : `${JSON.stringify(Object.fromEntries(beside), null, 2)}\n`;
+}
+
 export function withGoblinCommands(tools: Tools, conversation?: string): Tools {
 	if (tools.bash === undefined || isHosted(tools.bash)) return tools;
 	const out: Tools = {};
@@ -203,7 +209,10 @@ export function commandRuntime(opts: {
 				for (let i = 0; i < argv.length; i += 2) {
 					const flag = argv[i]!;
 					const raw = argv[i + 1];
-					if (!flag.startsWith("--") || raw === undefined) throw new Error(`invalid option ${flag}`);
+					if (!flag.startsWith("--")) throw new Error(`unexpected "${flag}". Quote a value that has spaces, and put an option name before each value. Run goblin ${name} --help`);
+					const equals = flag.indexOf("=");
+					if (equals !== -1) throw new Error(`invalid option ${flag}: write the value after a space: ${flag.slice(0, equals)} ${flag.slice(equals + 1)}`);
+					if (raw === undefined) throw new Error(`${flag} needs a value. A yes/no option takes true or false. Run goblin ${name} --help`);
 					const inputKey = flag.slice(2);
 					if (inputKey === "json") {
 						const value: unknown = JSON.parse(raw);
@@ -217,7 +226,7 @@ export function commandRuntime(opts: {
 					);
 					const property = key === undefined ? undefined : properties[key];
 					const type = typeOf(property);
-					if (key === undefined || type === undefined || key === "action") throw new Error(`unknown option ${flag}`);
+					if (key === undefined || type === undefined || key === "action") throw new Error(`unknown option ${flag}. Run goblin ${name} --help for the options`);
 					const value = raw === "-" && req.stdin !== undefined ? req.stdin : raw;
 					if (raw === "null" && nullable(property)) args[key] = null;
 					else if (type === "array") {
@@ -291,7 +300,7 @@ export function commandRuntime(opts: {
 						error: text.slice(0, 300),
 					});
 				}
-				return respond(failed ? { stdout: "", stderr: `${text}\n`, code: 1 } : { stdout: `${text}\n`, stderr: "", code: 0 });
+				return respond(failed ? { stdout: "", stderr: `${text}\n`, code: 1 } : { stdout: `${text}\n`, stderr: besideContent(result), code: 0 });
 			} catch (err) {
 				const text = err instanceof Error ? err.message : String(err);
 				if (invoked) calls.push({ tool: name, args: summarize(args, 200), ok: false, result: summarize(text, 300) });

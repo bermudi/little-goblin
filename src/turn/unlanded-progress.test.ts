@@ -373,3 +373,34 @@ describe("unlanded reply in the body and the event", () => {
 		);
 	});
 });
+
+test("clipped unlanded progress never cuts an emoji in half", () => {
+	const rendered = renderUnlandedTurnProgress({
+		runId: "r",
+		outcome: { kind: "failed", failure: "f" },
+		calls: [{
+			toolCallId: "c",
+			name: "bash",
+			args: { command: "x" },
+			state: "completed",
+			result: `${"a".repeat(239)}\u{1F600}tail`,
+		} as Parameters<typeof renderUnlandedTurnProgress>[0]["calls"][number]],
+		partial: [{ role: "assistant", content: `\u{1F600}${"z".repeat(1_999)}` }],
+		reply: null,
+	});
+	expect(rendered!.text.isWellFormed()).toBe(true);
+});
+
+describe("unlanded-turn progress text", () => {
+	test("a long reply is recorded by its end, where the work stopped", () => {
+		const rendered = renderUnlandedTurnProgress({
+			runId: "r-1",
+			outcome: { kind: "aborted", cause: "stopped" },
+			calls: [],
+			partial: null,
+			reply: wireReply("m1", `OPENING ${"x".repeat(5000)} LAST-THING-SAID`),
+		});
+		expect(rendered?.text).toContain("LAST-THING-SAID");
+		expect(rendered?.text).not.toContain("OPENING");
+	});
+});

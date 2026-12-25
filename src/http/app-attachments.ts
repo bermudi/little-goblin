@@ -39,8 +39,11 @@ export async function handleAttachmentsRoute(
 			);
 		}
 		const file = form.get("file");
-		if (typeof file !== "object" || file === null || file.size === 0) {
+		if (typeof file !== "object" || file === null) {
 			return Response.json({ error: "no file in upload" }, { status: 400, headers: NO_STORE });
+		}
+		if (file.size === 0) {
+			return Response.json({ error: "the file is empty" }, { status: 400, headers: NO_STORE });
 		}
 		if (file.size > UPLOAD_CAP) {
 			return Response.json({ error: "attachment too large" }, { status: 413, headers: NO_STORE });

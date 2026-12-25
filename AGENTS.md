@@ -8,16 +8,16 @@ Goblin is the operator's personal assistant, in one place
 ([decision](design/decisions/one-assistant.md), operator, 2026-11-24).
 
 - **One chat.** The operator brings everything to the
-  [Rolling chat](GLOSSARY.md#rolling-chat): book this, track that, make the
+  [Rolling chat](GLOSSARY.md): book this, track that, make the
   appointment. Results and questions come back there.
 - **Errands and lasting work.** Goblin does errands itself. Work that lasts
-  gets its own [bot](GLOSSARY.md#bot).
+  gets its own [bot](GLOSSARY.md).
 - **Goblin reads every bot.** Bots may hand work to each other, but only
   Goblin reads their chats and memory
   ([decision](design/decisions/bots-and-side-chats.md)).
 - **Ask first.** Goblin asks before it spends money or sends mail.
 - **Elsewhere.** Coding stays in T3 Code; Goblin starts and watches threads.
-- **Frozen.** Telegram and [delegation](GLOSSARY.md#delegation) get fixes,
+- **Frozen.** Telegram and [delegation](GLOSSARY.md) get fixes,
   not features.
 
 ## Goblin Is A Loop With Tools And Connectors. That's It.

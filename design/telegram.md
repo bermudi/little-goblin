@@ -65,7 +65,9 @@ apply next turn without interrupting the current answer.
   window **500ms** (ruling 2026-09-25; measured on a live 7-chunk paste:
   worst inter-chunk gap 167ms ≈ one public-API long-poll RTT ~185ms — 3×
   the observed worst); 200–300ms is safe only LAN-side (self-hosted
-  bot-api). The first update that fills a lane's buffer (empty →
+  bot-api). The window does not close while another message of the same
+  lane is still being downloaded or transcribed, so an album is one turn;
+  the 10s max wait still applies. The first update that fills a lane's buffer (empty →
   non-empty) pings `sendChatAction typing` once at intake — the buffer's
   empty→non-empty edge, so a held burst still shows liveness while it
   coalesces (2026-11-13); the delivery sink's interval owns liveness from
@@ -115,7 +117,7 @@ apply next turn without interrupting the current answer.
   `as_file` forces documents (sendPhoto re-encodes; documents byte-exact;
   GIFs documented — sendPhoto strips animation). Capped at the local
   bot-api's 2GB upload ceiling.
-- **Voice mode**: `/voice` toggles per conversation — a flag write that
+- **Voice mode**: `/voice` toggles per conversation (`/voice on|off` sets it) — a flag write that
   applies to the next reply, never a fence (ruling 2026-11-20, #820). A
   reply already streaming keeps the medium it started in, so a turn never
   switches medium mid-flight. The record keeps the text, so
@@ -144,8 +146,9 @@ apply next turn without interrupting the current answer.
   redirects to `/app/` with a *relative* Location — the #105 rule: never
   bounce off a Host the backend guessed.
 - **Commands** are few on purpose; `/model` and `/think` are retired — the
-  mini app owns model/thinking. No conversation-lifecycle commands — group
-  topics and the DM's gap rule own that. `/start` gets a canned greeting,
+  mini app owns model/thinking. Group topics have no conversation-lifecycle
+  commands; the DM's gap rule rolls it, and `/new` and `/back` steer that
+  by hand ([Rolling DM](#rolling-dm-ruling-2026-10-03)). `/start` gets a canned greeting,
   consumed before intake, never a model turn, hidden from the menu.
 - **Large files**: self-hosted `telegram-bot-api` on the prod box —
   designed, **not deployed**; nothing runs it and goblin polls the cloud Bot
@@ -165,7 +168,7 @@ forever-conversation drags stale, expensive context into unrelated questions,
 so the DM is a **rolling address**: one current conversation, split by quiet
 gaps. Every admitted class rolls (operators personal, `allowedUsers`
 standing sandbox); the gap check is routing machinery, the same for both.
-The routing rule is shared with the app's [Rolling chat](app.md#rolling-chat).
+The routing rule is shared with the app's [Rolling chat](app.md#rolling-chat-ruling-2026-11-21-840).
 
 **Why gaps, and why not just a timer.** Caching moots it — z.ai's prefix
 cache is mostly gone by ~8 minutes, fully cold past ~13 (measured
@@ -192,8 +195,9 @@ row keeps the full text — and a cut is marked `…[truncated N chars]`; a
 reply to a textless message renders `[replying to a <media kind>
 message]` (`[replying to a message]` when there is none) so the marker
 is never absent (2026-11-13). A `forward_origin` on the incoming message
-prefixes its text with `[Forwarded from <name> at <ISO date>]` — the
-model sees provenance, not unattributed words.
+prefixes its text with `[Forwarded from <name> at <date>]`, the date in
+the operator's zone with its offset — the model sees provenance, not
+unattributed words.
 (3) past the gap: with an assistant reply on record, the follow-up check decides (follow-up →
 current, new subject → fresh); with none, join. (4) no current conversation
 → fresh, no check. A fresh conversation starts empty; memory and
@@ -242,7 +246,7 @@ archived input can't roll the pin. A persistence failure stops
 acknowledgement, not silent loss; a command addressed to another bot routes
 nothing. Slash-shaped text that matches no known command is never admitted
 as chat text: in private, or when addressed `/cmd@<thisbot>` in a group,
-it earns `Unknown command /x. Try /help.` — `/model` instead points to the
+it earns `Unknown command /x. Type / to see the commands.` — `/model` instead points to the
 app (Settings → model, where the picker lives); a bare `/cmd` in a group
 is dropped silently, since it may be another bot's (2026-11-13).
 
@@ -409,6 +413,11 @@ definite 400 `can't parse entities` rejection retries that chunk once
 unformatted — it stays raw for the rest of the turn; any other send
 failure keeps the existing uncertainty handling.
 
+**A reply never makes Telegram load an outside address.** A rich message
+fetches the media its Markdown or HTML names, with no tap. A reply that embeds
+remote media is therefore sent as plain HTML, where the image is a link, with
+the link preview off ([plain replies](decisions/rule-of-two.md)).
+
 **Guest answers edit into rich (ruling 2026-10-13).** `editMessageText`'s
 `text_or_rich_message` accepts an `InputRichMessage` (`{markdown}`) with
 `inline_message_id` — the placeholder is updated in place, never replaced by
@@ -499,3 +508,7 @@ fingerprint — answers "proposal changed, review again" and applies
 nothing, so a proposal the reviewer re-parked after the notice is never
 installed unseen. No fingerprintable proposal, or data over the 64-byte
 callback cap, degrades the notice to conversational approval.
+
+The app's Install and Discard buttons follow the same rule. The listing
+carries the fingerprint of each draft, the button sends it back, and a
+draft that changed since is refused and listed again.

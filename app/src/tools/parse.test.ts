@@ -170,7 +170,8 @@ describe("small helpers", () => {
 	test("countLines counts newlines", () => {
 		expect(countLines("")).toBe(0);
 		expect(countLines("a")).toBe(1);
-		expect(countLines("a\nb\n")).toBe(3);
+		expect(countLines("a\nb\n")).toBe(2);
+		expect(countLines("a\n\n")).toBe(2);
 	});
 
 	test("clipHead keeps heads, clipTail keeps tails", () => {
@@ -330,4 +331,15 @@ describe("generic summaries", () => {
 		expect(out.endsWith("\n[… more]")).toBe(true);
 		expect(out.length).toBe(4000 + "\n[… more]".length);
 	});
+});
+
+test("cut tool lines never end in half an emoji", () => {
+	expect(firstLine(`${"a".repeat(70)}😀 and more`).isWellFormed()).toBe(true);
+	expect(clipHead(`${"a".repeat(9)}😀 and more`, 10).isWellFormed()).toBe(true);
+	expect(clipTail(`more and 😀${"a".repeat(9)}`, 10).isWellFormed()).toBe(true);
+	expect(shortJson({ a: `${"a".repeat(8)}${"😀".repeat(9)}` }, 20).isWellFormed()).toBe(true);
+});
+
+test("a search title keeps angle brackets that are not formatting", () => {
+	expect(stripHtml("<strong>std</strong>::vector<bool> and Vec<T>")).toBe("std::vector<bool> and Vec<T>");
 });

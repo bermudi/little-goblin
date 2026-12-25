@@ -136,7 +136,18 @@ export function windowEnd(body: string, start: number): number {
 	) {
 		end -= 1;
 	}
-	return end;
+	return tailShowsNothing(body, end) ? body.length : end;
+}
+
+const BLANK_TAIL_LIMIT = 100;
+
+function tailShowsNothing(body: string, end: number): boolean {
+	if (body.length - end > BLANK_TAIL_LIMIT) return false;
+	const tail = body.slice(end).trim();
+	if (tail === "") return true;
+	const open = fenceStateAfter(body.slice(0, end));
+	const last = fenceOpen(tail);
+	return open !== null && last !== null && last.info === "" && !tail.includes("\n") && last.marker.startsWith(open.marker);
 }
 
 // The plain path's chunks: boundaries snap to the last paragraph break

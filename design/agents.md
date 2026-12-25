@@ -17,7 +17,7 @@ not return; it controlled the operator's desk, not delegated runs.
 | `delegate` | Run a named external harness (codex, opencode, claude, pi, devin) | The operator only | A named terminal on Goblin's private hc core |
 
 > **Amended (operator, 2026-11-24, not built):** Goblin will also message
-> [bots](../GLOSSARY.md#bot), which outlive a run and keep their own memory
+> [bots](../GLOSSARY.md), which outlive a run and keep their own memory
 > ([decision](decisions/one-assistant.md)).
 
 There is no third tool. The routing rule the model gets is one sentence:
@@ -57,7 +57,10 @@ model catalog**.
   turn has. `script` follows the same rule: a type that lists its tools
   gets `script` only by naming it. A child never gets `agent` (depth 1), `delegate` (only the
   operator starts a harness run, and a child does not hear the operator),
-  or a tool that talks to a channel (`send`, `speak`, `ui`, `mail`).
+  a tool that talks to a channel (`send_file`, `speak`, `ui`, `mail`), a
+  memory tool or `note`, or Goblin's own machinery (`program`, `bot`,
+  `handover`). The full list is `CHILD_EXCLUDED_TOOLS` in
+  [`agent.ts`](../src/agent/tools/agent.ts).
 - **Memory.** No recall and no retention: a child's exchanges are not
   operator exchanges.
 - **Result.** The child's final reply is the result. A child settles as
@@ -65,6 +68,10 @@ model catalog**.
   notice that wakes the parent through the existing notice path. The
   result arrives fenced: it is the child's claim, which goblin checks
   before it reports.
+- **Reach.** `list` shows this chat's children. `read`, `send` and `stop`
+  take a child id: a bot's chats reach only the children of that bot's own
+  chats, and Little Goblin reaches all
+  ([only Goblin reads every bot](decisions/bots-and-side-chats.md)).
 - **Visibility.** The app's Goblin panel shows the child under its parent
   chat, never in the chat list; the operator can open it and read every step.
   A child is titled from its task's first line at spawn (#961); Goblin-given
@@ -74,10 +81,10 @@ model catalog**.
 
 ### Public child
 
-A [public child](../GLOSSARY.md#public-child) is an agent child with a
+A [public child](../GLOSSARY.md) is an agent child with a
 fixed prompt and only public search and fetch. Trusted server code starts
 it for one brief the operator approved; the `agent` tool cannot. Its
-access comes from a stored [public grant](../GLOSSARY.md#public-grant),
+access comes from a stored [public grant](../GLOSSARY.md),
 not from a type name. See
 [access contexts in code](decisions/rule-of-two.md#access-contexts-in-code-1105-shared-access-layer).
 
@@ -91,7 +98,7 @@ loud error that names the file, never a silent skip.
 ---
 description: Reads code and answers questions about it. No writes.
 model: claude-haiku        # optional; a configured model ref
-tools: [read, search, bash] # optional; absent = the default child set
+tools: [search, fetch, bash] # optional; absent = the default child set
 uncapped: true               # optional; absent = false
 ---
 System prompt for this agent type.
@@ -101,7 +108,8 @@ System prompt for this agent type.
   type with its description, so goblin can choose one.
 - Built in: `general`, which has the default child set (the parent's
   tools minus the exclusions above). An operator file with the same name
-  replaces a built-in type.
+  replaces a built-in type. `computer` ([below](#computer-use-a-computer-agent-type-operator-2026-11-16))
+  is the other built-in.
 - `uncapped: true` drops the 272k compaction cap for the child: it folds
   at its window minus 16,384 ([triggers](compaction.md#triggers)). Use it
   for a type that reads long documents. The built-ins state `false`.

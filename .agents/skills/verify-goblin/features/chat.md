@@ -24,7 +24,9 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select count(*) from conversa
 
 Proof: the reply is on screen, the conversation is in the rail, the meta line names `fake/verify-model`, the row exists, and `fake-model.log` has a `POST /v1/chat/completions`.
 
-Before sending, open the model picker and choose another model. The control
+A fresh instance has one model. Add a second one first: Settings → Models →
+**+ Add custom model**, `fake/other-model`. Then, before sending, open the model
+picker and choose it. The control
 is for this chat, not the app default. Send a message and verify the new
 conversation uses that model; Settings > Models > Default models > App chats
 must still show its prior value. An untouched composer must still use the
@@ -64,6 +66,13 @@ While compacting, the fake model answers any request that carries Goblin's
 compaction instruction with a five-heading summary that passes the audit (only
 the overflow path was driven; "Compact now" was not). The fake cannot fail a summary on purpose,
 cannot act as a fallback model, and no route injects a journal write fault.
+
+### Actions in a marked chat
+
+The fake's shell output counts as outside content, so the rule-of-two gate
+refuses the second `bash` and the `send_file` in `[sent-media]`, `[work]` and
+`[long]`. For those three, set `"ruleOfTwo": { "enforce": false }` in
+`$HOME_DIR/goblin.json5` and run `bun run try restart <name>`.
 
 ### Sent files
 
@@ -134,7 +143,7 @@ the confirmation. Verify the warning, draft and one POST. For an empty
 Rolling chat, let the new chat appear before dropping the confirmation.
 The warning should stay with the chat until the next accepted send.
 
-Hold a history response across **save & resend**. Release it after the
+Hold a history response across **Save and resend**. Release it after the
 edited reply appears. Only the corrected exchange should be visible.
 
 To fail only the first send of a new chat, use
@@ -142,7 +151,8 @@ To fail only the first send of a new chat, use
 opens with the text back in its composer. Reload: the text stays. Run
 `network unroute` and send: one chat, one user event.
 
-Edit a sent message, use `set offline on` and press **save & resend**. The
+Editing a message that has later messages asks first; press **Edit anyway**.
+Edit a sent message, use `set offline on` and press **Save and resend**. The
 edit box stays open with the new text. Use `set offline off` and save again:
 the message is replaced once. Open the same chat in a second browser
 session and retry the answer there. Check that the first session shows
@@ -175,6 +185,8 @@ proxy connect while the new answer still runs.
 The fake model takes the rail title from its own reply, so the title starts with `verify-reply:`. Tool calls can be exercised through the markers: `[agent <task>]`, `[delegate <harness> <cwd> <task>]`, `[post <text>]` (see [posts.md](posts.md)) — see [delegation.md](delegation.md).
 
 To test Stop or a failed turn, put `[slow]` in the message (one word every 400ms, so there's time to press Stop) or `[fail]` (a few words, then the connection breaks). The fake checks the last user-role message as goblin sends it, and an unlanded-turn record from a previous turn quotes that turn's text. So after a `[slow]` turn is stopped, a `[fail]` turn also streams slowly before it fails.
+
+`[quota]` ends the turn with a used-up quota: the Failed record says "Try again after" and a time 3 hours ahead, with the date if that is tomorrow. Use a new side chat after it, because its record quotes the marker.
 
 To keep a turn busy until Stop, send `[hold]` and wait for **Stop** to appear. Type a draft to show the **Queue** and **Send** controls. Clear the draft to bring **Stop** back, then press it. A later message in the same chat can hold again because it quotes the stopped turn; start a new side chat for a normal reply.
 

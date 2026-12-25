@@ -80,6 +80,7 @@ import type { ToolPolicy } from "./agent/tool-policy.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const engines = [sdkScript, claudeScript] as const;
 const engineName = (make: (typeof engines)[number]) => make === sdkScript ? "ai-sdk" : "claude-code";
@@ -605,7 +606,7 @@ describe("skill body ownership across turns", () => {
 			} as unknown as Message;
 			r.runtime.submit(r.conv, ordinary, new HeadlessSink());
 			await drain(r);
-			const secondSeq = r.store.lastUserSeq(r.conv.id)!;
+			const secondSeq = lastUserSeq(r.store, r.conv.id)!;
 			expect(secondSeq).not.toBe(firstSeq);
 			expect(script.requests()[2]).toContain("[skill: rtdemo]");
 			expect(script.requests()[2]).not.toContain("RT-BODY-AAA");
@@ -661,7 +662,7 @@ describe("skill body ownership across turns", () => {
 				],
 			} as Message;
 			r.store.append(r.conv.id, [historical]);
-			const historicalSeq = r.store.lastUserSeq(r.conv.id)!;
+			const historicalSeq = lastUserSeq(r.store, r.conv.id)!;
 			r.store.append(
 				r.conv.id,
 				[{ id: "a0", role: "assistant", parts: [{ type: "text", text: "prior" }] } as Message],
@@ -669,7 +670,7 @@ describe("skill body ownership across turns", () => {
 			);
 			const head = new RecordingSink();
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "head" }]), head);
-			const headSeq = r.store.lastUserSeq(r.conv.id)!;
+			const headSeq = lastUserSeq(r.store, r.conv.id)!;
 			await entered.promise;
 			const steer = new RecordingSink();
 			r.runtime.submit(
@@ -684,7 +685,7 @@ describe("skill body ownership across turns", () => {
 				} as Message,
 				steer,
 			);
-			const steerSeq = r.store.lastUserSeq(r.conv.id)!;
+			const steerSeq = lastUserSeq(r.store, r.conv.id)!;
 			release.resolve();
 			await Promise.all([head.done, steer.done]);
 			await drain(r);
@@ -737,13 +738,13 @@ describe("skill body ownership across turns", () => {
 		});
 		try {
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "head" }]), new HeadlessSink());
-			const headSeq = r.store.lastUserSeq(r.conv.id)!;
+			const headSeq = lastUserSeq(r.store, r.conv.id)!;
 			await entered.promise;
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "steer" }]), new HeadlessSink());
-			const steerSeq = r.store.lastUserSeq(r.conv.id)!;
+			const steerSeq = lastUserSeq(r.store, r.conv.id)!;
 			const queued = new RecordingSink();
 			r.runtime.submit(r.conv, userMessage([{ type: "text", text: "queued" }]), queued);
-			const queuedSeq = r.store.lastUserSeq(r.conv.id)!;
+			const queuedSeq = lastUserSeq(r.store, r.conv.id)!;
 			release.resolve();
 			await drain(r);
 			const runs = r.store.db
@@ -2050,6 +2051,36 @@ describe("turn authority", () => {
 		}
 	});
 
+	test("deleting a chat with a running turn logs no error", async () => {
+		const script = sdkScript();
+		const held = heldText(script, "a");
+		const store = openStore(tmpDb("goblin-rt-delete-running-"));
+		const r = rig({ script, store, deps: { turnJournal: openTurnJournal(store.db) } });
+		const logFile = join(tmpDir("goblin-rt-delete-running-log-"), "goblin.log");
+		setLogFile(logFile);
+		try {
+			const sink = submit(r, "one");
+			await held.entered;
+			await sink.firstDelta;
+			stop(r);
+			r.store.deleteConversation(r.conv.id);
+			held.release();
+			expect((await sink.done).kind).toBe("fenced");
+			await drain(r);
+			const errors = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line) as { level: string; msg: string })
+				.filter((line) => line.level === "error");
+			expect(errors).toEqual([]);
+		} finally {
+			setLogFile(null);
+			held.release();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("stop().settled resolves only after the dropped sinks' onDone settles", async () => {
 		const script = sdkScript();
 		const held = heldText(script, "a");
@@ -2550,7 +2581,7 @@ function seedExchanges(store: Store, convId: string): void {
 		store.append(
 			convId,
 			[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }
@@ -2562,7 +2593,7 @@ function seedBigExchanges(store: Store, convId: string, exchanges: number, chars
 		store.append(
 			convId,
 			[{ id: `b${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }
@@ -2602,6 +2633,27 @@ describe("context overflow recovery", () => {
 		const lastText = last.parts.find((p) => p.type === "text") as { text: string } | undefined;
 		expect(lastText?.text).toBe("the answer");
 		r.store.close();
+	});
+
+	test("a reply with empty usage does not reset the known context fill to zero", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "text", text: "first" }], usage: { input: 400, output: 1 } },
+			{ kind: "reply", parts: [{ type: "text", text: "second" }], usage: { input: 0, output: 0 } },
+			{ kind: "reply", parts: [{ type: "text", text: "third" }], usage: { input: 410, output: 1 } },
+		);
+		const r = rig({ script, step: { contextWindow: 1000 } });
+		try {
+			for (const text of ["one", "two", "three"]) {
+				expect(await submit(r, text).done).toEqual({ kind: "completed" });
+				await drain(r);
+			}
+			expect(scriptedPrompt(script, 2)).toContain("tokens used (80%)]");
+			expect(scriptedPrompt(script, 2)).not.toContain("(0%)");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
 	});
 
 	test("the resumed call's context note drops the pre-overflow usage figure", async () => {
@@ -2989,6 +3041,134 @@ describe("context overflow recovery", () => {
 		expect(scriptedPrompt(script, 1)).toContain("zzzz");
 		expect(r.store.getCompaction(r.conv.id)).toBeNull();
 		expect(sink.chunkTypes).not.toContain("error");
+		r.store.close();
+	});
+
+	for (const mode of ["a pre-empt whose fold fails", "a pre-empt", "an overflow"] as const) {
+		test(`a steer folded before ${mode} stays where the model read it`, async () => {
+			const script = sdkScript();
+			script.script(
+				{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "first" }] },
+				mode === "an overflow"
+					? overflowCall()
+					: { kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "second" }], usage: { input: 5_000, output: 1 } },
+				{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
+				{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+			);
+			let executions = 0;
+			let steer: RecordingSink | undefined;
+			const r = rig({
+				script,
+				step: { contextWindow: 8_000 },
+				tools: {
+					probe: defineTool({
+						description: "test tool",
+						input: z.object({}),
+						execute: async () => {
+							executions++;
+							if (executions === 1) {
+								steer = submit(r, "use-the-other-file");
+								return "first-result";
+							}
+							return "y".repeat(30_000);
+						},
+					}),
+				},
+				deps: {
+					compaction: {
+						modelRef: () => "m",
+						contextWindow: () => 8_000,
+						summarize: async (_c, _s, prompt) => {
+							if (mode === "a pre-empt whose fold fails") throw new Error("summarizer down");
+							return foldSummary("folded past", prompt);
+						},
+					},
+				},
+			});
+			seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+			const sink = submit(r, "run the probe");
+			expect(await sink.done).toEqual({ kind: "completed" });
+			expect(await steer!.done).toEqual({ kind: "completed" });
+			const next = submit(r, "and now");
+			expect(await next.done).toEqual({ kind: "completed" });
+			const requests = script.requests();
+			expect(requests).toHaveLength(4);
+			for (const request of requests.slice(1)) {
+				expect(request.indexOf("use-the-other-file")).toBeGreaterThan(request.indexOf("first-result"));
+			}
+			if (mode === "a pre-empt whose fold fails") {
+				expect(requests[2]!.startsWith(requests[1]!.slice(0, -1))).toBe(true);
+				expect(requests[3]!.startsWith(requests[2]!.slice(0, -1))).toBe(true);
+			}
+			r.store.close();
+		});
+	}
+
+	test("a loop warning the model already read is not sent again after a mid-turn pre-empt", async () => {
+		const script = sdkScript();
+		const probe = (id: number, input: number) => ({
+			kind: "reply" as const,
+			parts: [{ type: "tool-call" as const, toolName: "probe", input: {}, toolCallId: `call-${id}` }],
+			usage: { input, output: 1 },
+		});
+		script.script(
+			...Array.from({ length: 10 }, (_, i) => probe(i, 1)),
+			probe(10, 30_000),
+			{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
+		);
+		let executions = 0;
+		const r = rig({
+			script,
+			step: { contextWindow: 32_000 },
+			tools: {
+				probe: defineTool({
+					description: "test tool",
+					input: z.object({}),
+					execute: async () => (++executions === 11 ? "y".repeat(80_000) : "same"),
+				}),
+			},
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 32_000,
+					summarize: async () => {
+						throw new Error("summarizer down");
+					},
+				},
+			},
+		});
+		seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+		const sink = submit(r, "run the probe");
+		expect(await sink.done).toEqual({ kind: "completed" });
+		expect(script.requests()).toHaveLength(12);
+		expect(script.requests().at(-1)!.split("Loop check:")).toHaveLength(2);
+		r.store.close();
+	});
+
+	test("the context note after a fold does not quote the size from before it", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "text", text: "the landed answer" }], usage: { input: 900, output: 1 } },
+			{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 1000 },
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 1000,
+					summarize: async (_c, _s, prompt) => foldSummary("folded past", prompt),
+				},
+			},
+		});
+		seedExchanges(r.store, r.conv.id);
+		expect(await submit(r, "answer me").done).toEqual({ kind: "completed" });
+		await drain(r);
+		expect(r.store.getCompaction(r.conv.id)).not.toBeNull();
+		expect(await submit(r, "and now").done).toEqual({ kind: "completed" });
+		expect(script.requests().at(-1)).toContain("folded past");
+		expect(script.requests().at(-1)!.split("tokens used").length).toBe(script.requests()[0]!.split("tokens used").length);
 		r.store.close();
 	});
 
@@ -7402,12 +7582,12 @@ describe("unlanded-turn progress — error rail", () => {
 		try {
 			const sinkA = new RecordingSink();
 			runtime.submit(conv, userMessage([{ type: "text", text: "A" }]), sinkA);
-			const aSeq = store.lastUserSeq(conv.id)!;
+			const aSeq = lastUserSeq(store, conv.id)!;
 			await entered.promise;
 			const bMessage = userMessage([{ type: "text", text: "B" }]);
 			const sinkB = new RecordingSink();
 			runtime.submit(conv, bMessage, sinkB);
-			const bSeq = store.lastUserSeq(conv.id)!;
+			const bSeq = lastUserSeq(store, conv.id)!;
 			expect(bSeq).toBeGreaterThan(aSeq);
 			release.resolve();
 			expect((await sinkA.done).kind).toBe("error");
@@ -8118,4 +8298,32 @@ describe("tool context", () => {
 		store.close();
 	});
 	}
+});
+
+test("finished turns do not keep every chat's tool set in memory", async () => {
+	const store = openStore(tmpDb("goblin-rt-retained-tools-"));
+	const script = sdkScript();
+	const chats = 80;
+	script.script(...Array.from({ length: chats }, () => ({ kind: "reply" as const, parts: [{ type: "text" as const, text: "ok" }] })));
+	const perTurn: WeakRef<object>[] = [];
+	const runtime = new Runtime({ engines: script.engines, store, policyOf: () => runtimeFixturePolicy, buildStep: () => script.step() });
+	runtime.mount({
+		makeTools: () => {
+			const context = { turn: perTurn.length };
+			perTurn.push(new WeakRef(context));
+			return { probe: defineTool({ description: "probe", input: z.object({}), execute: () => context.turn }) };
+		},
+	});
+	for (let chatId = 1; chatId <= chats; chatId++) {
+		const conv = store.resolve({ kind: "dm", chatId }, "/w");
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "hi" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+	}
+	await Bun.sleep(10);
+	Bun.gc(true);
+	expect(perTurn).toHaveLength(chats);
+	expect(perTurn.filter((ref) => ref.deref() !== undefined).length).toBeLessThan(48);
+	await runtime.shutdown();
 });

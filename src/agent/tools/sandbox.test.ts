@@ -16,7 +16,7 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Sandboxes } from "../../sandboxes.ts";
 import { sandboxInputSchema, sandboxTool, type SandboxToolDeps } from "./sandbox.ts";
 
@@ -389,3 +389,74 @@ describe("sandbox tool — export containment", () => {
 		expect(catFileOpts[0]?.abortSignal).toBe(controller.signal);
 	});
 });
+
+describe("sandbox exec and lifecycle", () => {
+	const run = (tool: ReturnType<typeof sandboxTool>, input: unknown, options: object = {}) =>
+		(tool as unknown as { execute: (i: unknown, o: unknown) => Promise<Record<string, unknown>> }).execute(input, {
+			...opts,
+			...options,
+		});
+	const boxed = (over: Partial<Sandboxes>) =>
+		sandboxTool({
+			conversation: "dm:test",
+			workspace: workspace(),
+			sandboxes: { ...fakeSandboxes({ cpIn: [], catFile: [] }), ...over },
+		});
+	const finished = { stdout: "", stderr: "", exitCode: 0, timedOut: false, truncated: false, killed: false };
+
+	test("a command's two streams come back, marked untrusted, with its time limit capped", async () => {
+		const limits: number[] = [];
+		const reads: unknown[] = [];
+		const tool = boxed({
+			execNetworkOff: async (_conv, _command, o) => {
+				limits.push(o.timeoutMs);
+				return { result: { ...finished, stdout: "out ", stderr: "oops", exitCode: 3 } };
+			},
+		});
+		const out = await run(tool, { action: "exec", command: "x", timeout_ms: 99_000_000 }, {
+			noteRead: (read: unknown) => reads.push(read),
+		});
+		expect(out).toMatchObject({ exit_code: 3, output: "out oops" });
+		expect(limits).toEqual([600_000]);
+		expect(reads).toEqual([{ trust: "untrusted", origins: ["sandbox"] }]);
+	});
+
+	test("a stopped command has no exit code, and cut output is flagged", async () => {
+		const tool = boxed({
+			execNetworkOff: async () => ({
+				result: { ...finished, stdout: "line\n".repeat(40_000), exitCode: 137, timedOut: true },
+			}),
+		});
+		const out = await run(tool, { action: "exec", command: "x" });
+		expect(out).toMatchObject({ exit_code: null, timed_out: true, truncated: true });
+		expect(String(out.output).length).toBeLessThan(110 * 1024);
+	});
+
+	test("turning the network on warns what the sandbox can then reach; off does not", async () => {
+		const tool = boxed({});
+		expect(await run(tool, { action: "network", enabled: true })).toHaveProperty("warning");
+		expect(await run(tool, { action: "network", enabled: false })).not.toHaveProperty("warning");
+	});
+
+	test("a stopped turn reaches no container", async () => {
+		let resets = 0;
+		const tool = boxed({
+			reset: async () => {
+				resets++;
+				return {};
+			},
+		});
+		await expect(run(tool, { action: "reset" }, { abortSignal: AbortSignal.abort() })).rejects.toThrow();
+		expect(resets).toBe(0);
+	});
+
+	test("an import leaves no staged copy behind", async () => {
+		const ws = workspace();
+		writeFileSync(join(ws, "a.txt"), "a");
+		const recorded = { cpIn: [] as string[][], catFile: [] };
+		await run(rig(ws, recorded), { action: "import", from: "a.txt", to: "/work/a.txt" });
+		expect(recorded.cpIn).toHaveLength(1);
+		expect(existsSync(dirname(recorded.cpIn[0]?.[0] ?? ""))).toBe(false);
+	});
+});
+

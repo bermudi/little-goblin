@@ -8,7 +8,7 @@ import {
 	listMemorySaves,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { capitalized, describe, LoadFailed } from "./opsShared.tsx";
 import { relTimeAgo } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import type {
@@ -24,6 +24,7 @@ import type {
 // page, #163). Counters live in the footer, not the lead.
 
 const PAGE = 20;
+const MAX_PAGE = 100;
 const FACTS_SHOWN = 8;
 const SLOW_POLL_MS = 10_000;
 // While a retry drains, the page follows it closely.
@@ -48,7 +49,7 @@ type Health = { tone: "ok" | "bad" | "warn" | "off"; title: string; summary: str
 
 function healthOf(status: MemoryStatusResponse): Health {
 	if (status.state === "disabled") {
-		return { tone: "off", title: "Memory is off", summary: status.detail };
+		return { tone: "off", title: "Memory is off", summary: `${capitalized(status.detail)}.` };
 	}
 	const lastSave =
 		status.lastSaveAt === null ? "No saves recorded yet." : `Last save ${when(status.lastSaveAt)}.`;
@@ -66,9 +67,16 @@ function healthOf(status: MemoryStatusResponse): Health {
 			summary: `Last recall failed ${when(status.lastRecallAt)}. Chats continue without it. ${lastSave}`,
 		};
 	}
+	const queued = status.queued > 0 ? ` ${plural(status.queued, "exchange")} queued.` : "";
+	if (status.outageSince !== null) {
+		return {
+			tone: "warn",
+			title: "Memory can't reach its service",
+			summary: `${lastSave}${queued} Saves keep retrying on their own.`,
+		};
+	}
 	const lastRecall =
 		status.lastRecallAt === null ? "No recall yet." : `Last recall ${when(status.lastRecallAt)}.`;
-	const queued = status.queued > 0 ? ` ${plural(status.queued, "exchange")} queued.` : "";
 	return { tone: "ok", title: "Memory is working", summary: `${lastSave} ${lastRecall}${queued}` };
 }
 
@@ -177,7 +185,9 @@ export function RetryCard({ retry }: { retry: MemoryRetryProgress }) {
 			? `Saving ${plural(total, "retried exchange")}`
 			: retry.failed > 0
 				? `${retry.failed} of ${plural(total, "retried exchange")} failed again`
-				: `All ${plural(total, "retried exchange")} saved`;
+				: total === 1
+					? "1 retried exchange saved"
+					: `All ${total} retried exchanges saved`;
 	return (
 		<section className="mem-retry" aria-label="Retry progress">
 			<h2 className="ops-h2" aria-live="polite">
@@ -253,10 +263,12 @@ export function MemoryView({
 	const [listLoading, setListLoading] = useState(false);
 	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
 	const [panels, setPanels] = useState<Record<string, DocPanel>>({});
-	const [forgetting, setForgetting] = useState<string | null>(null);
+	const [forgetting, setForgetting] = useState<ReadonlySet<string>>(new Set<string>());
 	const [forgetErr, setForgetErr] = useState<string | null>(null);
 	const listSeq = useRef(0);
 	const latestFilter = useRef<SavesFilter>({ query: "", token });
+	const loadedRows = useRef<{ filter: SavesFilter | null; count: number }>({ filter: null, count: 0 });
+	loadedRows.current = { filter: loadedFilter, count: items.length };
 	const seenCompleted = useRef<number | null>(null);
 	const confirm = useConfirm();
 	const live = useLiveStoreOrNull();
@@ -313,9 +325,12 @@ export function MemoryView({
 		if (seq !== listSeq.current) return;
 		setListLoading(true);
 		const { query, token } = filter;
+		const held = loadedRows.current;
+		const limit =
+			!append && held.filter === filter ? Math.min(Math.max(held.count, PAGE), MAX_PAGE) : PAGE;
 		void listMemorySaves(
 			token,
-			query === "" ? { limit: PAGE, offset } : { q: query, limit: PAGE, offset },
+			query === "" ? { limit, offset } : { q: query, limit, offset },
 		).then(
 			(r) => {
 				if (seq !== listSeq.current) return;
@@ -386,11 +401,17 @@ export function MemoryView({
 			}))
 		)
 			return;
-		setForgetting(id);
+		setForgetting((prev) => new Set(prev).add(id));
 		setForgetErr(null);
+		const settled = () =>
+			setForgetting((prev) => {
+				const next = new Set(prev);
+				next.delete(id);
+				return next;
+			});
 		void forgetMemoryDocument(token, id).then(
 			() => {
-				setForgetting(null);
+				settled();
 				setPanels((prev) => {
 					const { [id]: _gone, ...rest } = prev;
 					return rest;
@@ -405,7 +426,7 @@ export function MemoryView({
 				);
 			},
 			(err: unknown) => {
-				setForgetting(null);
+				settled();
 				setForgetErr(describe(err));
 			},
 		);
@@ -424,7 +445,7 @@ export function MemoryView({
 		<div className="ops mem-page">
 			{confirm.view}
 			{statusErr !== null && <LoadFailed what="memory status" reason={statusErr} onRetry={readStatus} />}
-			{blockedErr !== null && <p className="error">{blockedErr}</p>}
+			{blockedErr !== null && <p className="error" role="alert">{blockedErr}</p>}
 			{status === null ? (
 				statusErr === null && <p className="empty">Loading…</p>
 			) : (
@@ -465,7 +486,7 @@ export function MemoryView({
 						if (listErr.append && canAppend && loadedFilter !== null) loadSaves(items.length, loadedFilter, true);
 						else loadSaves(0, latestFilter.current, false);
 					}} />}
-					{forgetErr !== null && <p className="error">{forgetErr}</p>}
+					{forgetErr !== null && <p className="error" role="alert">{forgetErr}</p>}
 					{items.length === 0 ? (
 						listErr === null && <p className="empty">
 							{listLoading
@@ -508,7 +529,7 @@ export function MemoryView({
 											<DocPanelView
 												doc={d}
 												panel={panel}
-												forgetting={forgetting === d.id}
+												forgetting={forgetting.has(d.id)}
 												onForget={(id) => {
 													void forget(id).catch((err: unknown) => console.error("forget memory document failed", err));
 												}}

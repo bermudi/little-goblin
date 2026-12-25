@@ -22,6 +22,9 @@ export function composeTurnSinks(...sinks: TurnSink[]): TurnSink {
 		onReasoningDelta(delta: string) {
 			for (const s of sinks) s.onReasoningDelta(delta);
 		},
+		onRetract(lost: { text: number; reasoning: number }) {
+			for (const s of sinks) s.onRetract?.(lost);
+		},
 		onToolCall(toolName: string, input: unknown) {
 			for (const s of sinks) s.onToolCall(toolName, input);
 		},

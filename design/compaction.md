@@ -87,6 +87,9 @@ re-arms at startup (goblin restarts on every release).
 | verbatim user messages | **4,000**, newest first | Hermes lean (budgeted) |
 | identifier index | **1,000** | Hermes lean |
 
+Stored history is estimated at four characters a token, and one token for
+each Chinese, Japanese or Korean character.
+
 The window is the one of the model that serves the fold (The summary).
 Small windows keep the old ratio as a ceiling: tail ≤ 25% of the window.
 OpenClaw's shrink-to-fit (tail shrinks so prompt + tools + pending input +
@@ -240,6 +243,8 @@ Implementation rulings (2026-10-25):
   a `PreemptCompactError` at the runtime boundary, and flows through
   `recoverFromOverflow` unchanged — full tail, compact reason `preempt`, one
   resume with the partial continued and journaled calls guarded.
+  The partial keeps the failed attempt's mid-turn inserts, so steers and
+  warnings replay at the step where the model read them.
 - **A failed pre-empt fold resumes unfolded — it never ends the turn.** The
   trigger fired before the window was full, so a `compact()` throw or a raced
   `noop` is not the overflow story ("context window full …") and not
@@ -420,8 +425,9 @@ never passed through a model:
    newest first, within budget. Cannot be paraphrased.
 2. **Verbatim user messages.** Every real operator message in the folded
    span, quoted exactly, newest first, within budget. Program prompts,
-   system notes and legacy resume markers are not "real". Standing instructions
-   ("don't drop Herbert") are what must never decay.
+   system notes and legacy resume markers are not "real". A voice note's
+   transcript is what the operator said; other audio is not. Standing
+   instructions ("don't drop Herbert") are what must never decay.
 3. **Recovery pointer.** The existing marker line: conversation id,
    boundary seq, `history_search action="context"`. The tool already
    exists (`src/agent/tools/history.ts`); nothing new is built.

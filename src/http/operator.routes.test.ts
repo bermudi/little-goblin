@@ -7,7 +7,9 @@ import {
 	readdirSync,
 	rmSync,
 	statSync,
+	truncateSync,
 	writeFileSync,
+	readFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -19,11 +21,19 @@ import { HindsightClient, HindsightError, type MemoryDocSummary } from "../memor
 import type { MemoryContexts } from "../memory/mod.ts";
 import type { MemoryQueue } from "../memory/queue.ts";
 import { resolveSkillProposal, type SkillDecision } from "../skill-decisions.ts";
+import { shownFingerprint } from "../skill-fingerprint.ts";
+import { listProposedSkills } from "../stateview.ts";
 import { SkillSources } from "../skill-provenance.ts";
-import { handleOperatorRoute } from "./operator.ts";
+import { appAddress } from "../conversation-address.ts";
+import { handleOperatorRoute, makeOperatorSeams } from "./operator.ts";
 import { memoryStatusResponse } from "./operator-memory.ts";
 import type { OperatorActor, OperatorDeps } from "./operator-deps.ts";
-import type { MemoryForgetThreadResponse, MemorySavesResponse, MemoryStatusResponse } from "./operator-wire.ts";
+import type {
+	MemoryForgetThreadResponse,
+	MemorySavesResponse,
+	MemoryStatusResponse,
+	OperatorStatusResponse,
+} from "./operator-wire.ts";
 
 const ACTOR: OperatorActor = { via: "app" };
 
@@ -246,6 +256,64 @@ describe("state viewer routes", () => {
 		rmSync(out, { recursive: true, force: true });
 	});
 
+	test("skills/preview says whether the site was down or the address was wrong", async () => {
+		const d = deps();
+		d.skillFetch = {
+			gate: {} as never,
+			fetchImpl: (async () => {
+				throw new Error("no route");
+			}) as unknown as typeof fetch,
+		};
+		const preview = (url: string) =>
+			handleOperatorRoute(
+				d,
+				ACTOR,
+				new Request("http://x/skills/preview", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ url }),
+				}),
+				"skills/preview",
+				new URL("http://x/skills/preview"),
+			);
+		expect((await preview("https://github.com/o/r/tree/main/demo"))?.status).toBe(502);
+		expect((await preview("https://example.com/o/r"))?.status).toBe(422);
+	});
+
+	test("a search that is too long says so in the log and memory views", async () => {
+		const log = await (await getWithQuery("log", `q=${"x".repeat(301)}`)).json();
+		expect(log).toEqual({ error: "Search is too long" });
+		for (const tail of ["memory/saves", "memory/documents"]) {
+			const base = deps();
+			const d = {
+				...base,
+				configRef: { current: { ...base.configRef.current, memory: {} as never } },
+				memory: { client: {} as never } as never,
+			};
+			const res = await handleOperatorRoute(d, ACTOR, new Request(`http://x/${tail}`), tail, new URL(`http://x/${tail}?q=${"x".repeat(257)}`));
+			expect(await res?.json()).toEqual({ error: "Search is too long" });
+		}
+	});
+
+	test("a skill link that is not an https address says so in plain words", async () => {
+		const d = deps();
+		d.skillFetch = { gate: {} as never };
+		for (const url of ["github.com/o/r", "http://github.com/o/r", `https://github.com/o/${"r".repeat(2100)}`]) {
+			const res = await handleOperatorRoute(
+				d,
+				ACTOR,
+				new Request("http://x/skills/preview", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ url }),
+				}),
+				"skills/preview",
+				new URL("http://x/skills/preview"),
+			);
+			expect(await res?.json()).toEqual({ error: "Paste the skill's full GitHub address, starting with https://." });
+		}
+	});
+
 	test("skills/preview without the gate is 503", async () => {
 		const res = handleOperatorRoute(
 			deps(),
@@ -387,6 +455,35 @@ describe("state viewer routes", () => {
 		expect(atCap.status).toBe(200);
 	});
 
+	test("log takes blank filters as none, filters by text and caps the page", async () => {
+		mkdirSync(join(home, "state"), { recursive: true });
+		writeFileSync(
+			join(home, "state/goblin.log"),
+			[
+				JSON.stringify({ ts: "t1", level: "info", msg: "apple" }),
+				JSON.stringify({ ts: "t2", level: "error", msg: "pear" }),
+				"",
+			].join("\n"),
+		);
+		const blank = await getWithQuery("log", "level=&q=");
+		expect(blank.status).toBe(200);
+		expect(((await blank.json()) as { lines: unknown[] }).lines).toHaveLength(2);
+		const some = (await (await getWithQuery("log", "q=apple")).json()) as { lines: Array<{ msg: string }> };
+		expect(some.lines.map((l) => l.msg)).toEqual(["apple"]);
+		expect((await getWithQuery("log", "limit=1001")).status).toBe(400);
+		expect((await getWithQuery("log", "limit=1000")).status).toBe(200);
+	});
+
+	test("an attachment that is hidden or too large is refused, not served", async () => {
+		const dir = join(home, "workspace/attachments");
+		mkdirSync(dir, { recursive: true });
+		writeFileSync(join(dir, ".hidden"), "x");
+		writeFileSync(join(dir, "huge.bin"), "");
+		truncateSync(join(dir, "huge.bin"), 32 * 1024 * 1024 + 1);
+		expect((await getWithQuery("attachments/file", "name=.hidden")).status).toBe(400);
+		expect((await getWithQuery("attachments/file", "name=huge.bin")).status).toBe(413);
+	});
+
 	test("attachments serves bytes with a content type", async () => {
 		mkdirSync(join(home, "workspace/attachments"), { recursive: true });
 		writeFileSync(join(home, "workspace/attachments/pic.png"), "PNG");
@@ -431,6 +528,108 @@ describe("state viewer routes", () => {
 	});
 });
 
+describe("the seams the server wires into the operator routes", () => {
+	function wired(store: ReturnType<typeof openStore>): OperatorDeps {
+		const file = join(home, "auth.jsonl");
+		const seams = makeOperatorSeams({
+			store,
+			memory: {
+				config: undefined,
+				surfaces: { client: { target: "bank" } },
+			} as unknown as Parameters<typeof makeOperatorSeams>[0]["memory"],
+			programs: undefined as never,
+			delegations: null,
+			skillSources: undefined as never,
+			auth: loadAuthFile(file),
+			paths: {
+				auth: () => file,
+				skills: () => join(home, "skills"),
+				skillsProposed: () => join(home, "proposed"),
+				skillsArchive: () => join(home, "archive"),
+				skillUsage: () => join(home, "usage.json"),
+				workspace: () => join(home, "workspace"),
+			},
+			version: "test",
+			startedAt: "2026-01-01T00:00:00Z",
+			restartHints: () => [],
+		});
+		return { ...deps(), ...seams };
+	}
+
+	test("a key stored from Settings works at once and is still there after a restart", async () => {
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const d = wired(store);
+			d.secrets!.store("groq", "gsk_test");
+			expect(d.secrets!.has("groq")).toBe(true);
+			expect(d.authNames!()).toContain("groq");
+			expect(await loadAuthFile(join(home, "auth.jsonl")).resolve("groq")).toBe("gsk_test");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("renaming a service carries a chat's own model pick along", () => {
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const d = wired(store);
+			const before = d.configRef.current;
+			const chat = store.resolve(appAddress("pinned"), join(home, "workspace"), before);
+			store.setMeta(chat.id, { model: "test/own" });
+			const after = parseConfig({
+				providers: { primary: { kind: "codex" } },
+				model: "primary/m",
+				operators: [7],
+				allowedUsers: [],
+			});
+			d.commitConfig!(before, after, { test: "primary" }, () => {});
+			expect(store.get(chat.id)?.model).toBe("primary/own");
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a chat title reaches the memory page on one line", () => {
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const d = wired(store);
+			const chat = store.resolve(appAddress("titled"), join(home, "workspace"), d.configRef.current);
+			store.setMeta(chat.id, { title: "Garden\nnotes" });
+			expect(d.memory!.conversationTitle!(chat.id)).toEqual({ title: "Garden notes" });
+			expect(d.memory!.conversationTitle!("app/never")).toBeNull();
+		} finally {
+			store.close();
+		}
+	});
+});
+
+describe("status route", () => {
+	test("reports uptime in seconds and counts what is on, not only what exists", async () => {
+		const d = deps();
+		d.service = {
+			version: "v",
+			startedAt: new Date(Date.now() - 90_000).toISOString(),
+			restartHints: () => ["restart to apply http"],
+		};
+		d.programs = {
+			list: () => [{ enabled: true }, { enabled: false }],
+		} as unknown as NonNullable<OperatorDeps["programs"]>;
+		d.delegations = {
+			list: () => [{}, {}, {}],
+			active: () => [{}],
+		} as unknown as NonNullable<OperatorDeps["delegations"]>;
+		d.memoryParkedForgets = () => 2;
+		const res = await handleOperatorRoute(d, ACTOR, new Request("http://x/status"), "status", new URL("http://x/status"));
+		const body = (await res?.json()) as OperatorStatusResponse;
+		expect(body.uptimeSec).toBeGreaterThanOrEqual(90);
+		expect(body.uptimeSec).toBeLessThan(600);
+		expect(body.programs).toEqual({ total: 2, enabled: 1 });
+		expect(body.delegations).toEqual({ total: 3, active: 1 });
+		expect(body.restartHints).toEqual(["restart to apply http"]);
+		expect(body.memory.deleting).toBe(2);
+	});
+});
+
 describe("skills/decide route", () => {
 	function postDecide(body: unknown, deps: OperatorDeps = decideDeps()): Promise<Response> {
 		return handleOperatorRoute(
@@ -450,6 +649,7 @@ describe("skills/decide route", () => {
 		return {
 			...deps(),
 			skillDecisions: {
+				fingerprint: () => null,
 				decide: () => outcome ?? { action: "install", ok: true, replaced: false },
 			},
 		};
@@ -483,10 +683,11 @@ describe("skills/decide route", () => {
 	test("a discard Goblin may not do answers 409 with a plain reason, not 500", async () => {
 		const proposed = join(home, "workspace/skills-proposed/smoke-test");
 		mkdirSync(proposed, { recursive: true });
-		writeFileSync(join(proposed, "SKILL.md"), "# smoke");
+		writeFileSync(join(proposed, "SKILL.md"), "---\nname: smoke-test\ndescription: smoke\n---\n# smoke");
 		const d: OperatorDeps = {
 			...deps(),
 			skillDecisions: {
+				fingerprint: () => null,
 				decide: (skill, action) =>
 					resolveSkillProposal(
 						{
@@ -541,13 +742,52 @@ describe("skills/decide route", () => {
 		expect((await postDecide({ name: "fine-name", action: "maybe" })).status).toBe(422);
 	});
 
+	test("a draft that changed after it was listed is not installed", async () => {
+		const proposedDir = join(home, "workspace/skills-proposed");
+		const skillsDir = join(home, "workspace/skills");
+		const draft = join(proposedDir, "smoke-test/SKILL.md");
+		mkdirSync(join(proposedDir, "smoke-test"), { recursive: true });
+		writeFileSync(draft, "---\nname: smoke-test\ndescription: smoke\n---\nshown");
+		const shown = listProposedSkills(skillsDir, proposedDir)[0]!.fingerprint;
+		writeFileSync(draft, "---\nname: smoke-test\ndescription: smoke\n---\nnever shown");
+		const d: OperatorDeps = {
+			...deps(),
+			skillDecisions: {
+				fingerprint: (skill) => shownFingerprint(proposedDir, skill),
+				decide: (skill, action) =>
+					resolveSkillProposal(
+						{ workspaceDir: join(home, "workspace"), skillsDir, proposedDir },
+						skill,
+						action,
+					),
+			},
+		};
+		for (const body of [
+			{ name: "smoke-test", action: "install", fingerprint: shown },
+			{ name: "smoke-test", action: "discard", fingerprint: shown },
+			{ name: "smoke-test", action: "install" },
+		]) {
+			const res = await postDecide(body, d);
+			expect(res.status).toBe(409);
+			expect(await res.json()).toEqual({
+				error: "This draft changed after you opened it, so nothing was done. Read it again, then decide.",
+			});
+		}
+		expect(existsSync(join(skillsDir, "smoke-test"))).toBe(false);
+		const fresh = listProposedSkills(skillsDir, proposedDir)[0]!.fingerprint;
+		const res = await postDecide({ name: "smoke-test", action: "install", fingerprint: fresh }, d);
+		expect(res.status).toBe(200);
+		expect(readFileSync(join(skillsDir, "smoke-test/SKILL.md"), "utf8")).toContain("never shown");
+	});
+
 	test("the seam composes the real disk move plus the history event", async () => {
 		mkdirSync(join(home, "workspace/skills-proposed/smoke-test"), { recursive: true });
-		writeFileSync(join(home, "workspace/skills-proposed/smoke-test/SKILL.md"), "# smoke");
+		writeFileSync(join(home, "workspace/skills-proposed/smoke-test/SKILL.md"), "---\nname: smoke-test\ndescription: smoke\n---\n# smoke");
 		const appended: { conversation: string; text: string }[] = [];
 		const d: OperatorDeps = {
 			...deps(),
 			skillDecisions: {
+				fingerprint: () => null,
 				decide: (skill, action) =>
 					resolveSkillProposal(
 						{
@@ -720,6 +960,20 @@ describe("secrets route", () => {
 		const rotated = await postSecret({ name: "lit", value: "v2" });
 		expect(await rotated?.json()).toEqual({ ok: true, name: "lit", replaced: true });
 		expect(await loadAuthFile(join(home, "auth.jsonl")).resolve("lit")).toBe("v2");
+	});
+
+	test("a pasted key loses its padding, and padding cannot smuggle a command", async () => {
+		expect((await postSecret({ name: "groq", value: "  gsk_test\n" }))?.status).toBe(200);
+		expect(await loadAuthFile(join(home, "auth.jsonl")).resolve("groq")).toBe("gsk_test");
+		expect((await postSecret({ name: "evil", value: "  !true" }))?.status).toBe(422);
+		expect(loadAuthFile(join(home, "auth.jsonl")).has("evil")).toBe(false);
+	});
+
+	test("a key that cannot be saved says why in plain words", async () => {
+		const said = async (body: unknown) => ((await (await postSecret(body))?.json()) as { error: string }).error;
+		expect(await said({ name: "z.ai", value: "k" }))
+			.toBe("A key can only be saved under a name of up to 64 letters, digits, - and _. Rename the service.");
+		expect(await said({ name: "groq", value: "k".repeat(4097) })).toBe("A key can be at most 4096 characters.");
 	});
 
 	test("bad names and bodies get typed refusals; unwired seam 503s", async () => {
@@ -1350,6 +1604,24 @@ describe("memory/status and memory/saves routes (#163)", () => {
 		return { d, store, target };
 	}
 
+	test("status reports the open save outage that Attention reports", async () => {
+		const { d, store } = wired();
+		try {
+			const read = async () =>
+				(await (await getRoute(d, "memory/status"))?.json()) as MemoryStatusResponse;
+			expect((await read()).outageSince).toBeNull();
+			d.memory!.outage = () => ({
+				startedAt: 1_700_000_000_000,
+				lastFailureAt: 1_700_000_000_000,
+				conversationId: "app/garden",
+				notified: false,
+			});
+			expect((await read()).outageSince).toBe(new Date(1_700_000_000_000).toISOString());
+		} finally {
+			store.close();
+		}
+	});
+
 	test("status reports retry progress by conversation, last save, and true blocked counts", async () => {
 		const { d, store, target } = wired();
 		try {
@@ -1525,7 +1797,7 @@ describe("memory/forget-thread route", () => {
 
 	function forgetThreadDeps(
 		items: MemoryDocSummary[],
-		failDelete?: (id: string) => HindsightError | undefined,
+		failDelete?: (id: string) => Error | undefined,
 	): { d: OperatorDeps; store: ReturnType<typeof openStore>; deleted: string[] } {
 		const store = openStore(join(home, "goblin.sqlite"));
 		const deleted: string[] = [];
@@ -1662,6 +1934,102 @@ describe("memory/forget-thread route", () => {
 				"memory unavailable — try again later",
 			]);
 			expect(body.forgotten).toBe(0);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a document held by an unreachable earlier bank is refused and left alone", async () => {
+		const { d, store, deleted } = forgetThreadDeps([summary("exchange/app/1/1/a")]);
+		d.memory!.queue = {
+			documentDestinations: () => [{ target: "old-bank", inflight: [] }],
+			markDocumentDeleting: () => 0,
+			confirmDeleted: () => 1,
+		} as unknown as MemoryQueue;
+		try {
+			const one = await handleOperatorRoute(
+				d,
+				ACTOR,
+				new Request("http://x/m", { method: "DELETE" }),
+				`memory/documents/${encodeURIComponent("exchange/app/1/1/a")}`,
+				new URL("http://x/m"),
+			);
+			expect(one?.status).toBe(409);
+			const thread = await postForgetThread({ conversation: "app/1" }, d);
+			const body = (await thread?.json()) as MemoryForgetThreadResponse;
+			expect(body.forgotten).toBe(0);
+			expect(body.failed.map((f) => f.id)).toEqual(["exchange/app/1/1/a"]);
+			expect(body.remaining).toBe(1);
+			expect(deleted).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("an unexpected failure on one document does not stop the others", async () => {
+		const { d, store, deleted } = forgetThreadDeps(
+			[summary("exchange/app/1/1/a"), summary("exchange/app/1/2/b")],
+			(id) => (id === "exchange/app/1/1/a" ? new Error("disk full") : undefined),
+		);
+		try {
+			const res = await postForgetThread({ conversation: "app/1" }, d);
+			expect(res?.status).toBe(200);
+			const body = (await res?.json()) as MemoryForgetThreadResponse;
+			expect(body.forgotten).toBe(1);
+			expect(body.failed.map((f) => f.id)).toEqual(["exchange/app/1/1/a"]);
+			expect(body.failed[0]!.error).not.toContain("disk full");
+			expect(deleted).toEqual(["exchange/app/1/2/b"]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a listing that runs short of its own total fails instead of looping or half-forgetting", async () => {
+		const { d, store, deleted } = forgetThreadDeps([]);
+		let calls = 0;
+		d.memory!.client = {
+			listDocuments: () => {
+				if (++calls > 5) return Promise.reject(new Error("kept asking"));
+				return Promise.resolve({
+					items: calls === 1 ? [summary("exchange/app/1/1/a")] : [],
+					total: 3,
+					limit: 100,
+					offset: 0,
+				});
+			},
+		} as unknown as HindsightClient;
+		try {
+			const res = await postForgetThread({ conversation: "app/1" }, d);
+			expect(res?.status).toBe(502);
+			expect(calls).toBe(2);
+			expect(deleted).toEqual([]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("opening one document reports how long its text is", async () => {
+		const { d, store } = forgetThreadDeps([]);
+		d.memory!.client = {
+			getDocument: () =>
+				Promise.resolve({
+					id: "exchange/app/1/1/a",
+					created_at: "2026-10-01T00:00:00Z",
+					updated_at: null,
+					original_text: "héllo",
+					memory_unit_count: 0,
+				}),
+			listMemories: () => Promise.resolve({ items: [], total: 0 }),
+		} as unknown as HindsightClient;
+		try {
+			const res = await handleOperatorRoute(
+				d,
+				ACTOR,
+				new Request("http://x/m"),
+				`memory/documents/${encodeURIComponent("exchange/app/1/1/a")}`,
+				new URL("http://x/m"),
+			);
+			expect(await res?.json()).toMatchObject({ document: { textLength: 5 }, originalText: "héllo" });
 		} finally {
 			store.close();
 		}

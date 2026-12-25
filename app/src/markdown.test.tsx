@@ -1,6 +1,10 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { Window } from "happy-dom";
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Markdown, shortColumns } from "./markdown.tsx";
+import { Markdown, NoteConversationContext, shortColumns } from "./markdown.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Static markup only — guards the render contract (which elements a
 // block shape produces), not React behavior.
@@ -26,6 +30,20 @@ describe("Markdown", () => {
 		expect(html).toContain("<code>[Budget]</code>");
 		expect(html).toContain("[Budget] ");
 		expect(html).not.toContain("9");
+	});
+
+	test("an attachment on a quoted line still shows, and reads as its label in quoted code", () => {
+		const token = "\uE0000\uE001";
+		const html = renderToStaticMarkup(
+			<Markdown
+				text={`> see ${token}\n>\n> \`${token}\``}
+				chips={[<span data-chip="0">Budget</span>]}
+				chipLabels={["[Budget]"]}
+			/>,
+		);
+		expect(html).toContain(`see <span data-chip="0">Budget</span>`);
+		expect(html).toContain("<code>[Budget]</code>");
+		expect(html).not.toContain("\uE000");
 	});
 
 	test("headings, hr, and blockquotes render as their own blocks", () => {
@@ -178,6 +196,23 @@ describe("Markdown", () => {
 		expect(html).toContain("hljs-keyword");
 	});
 
+	test("links and code inside bold, italic and link text render, not as raw markup", () => {
+		const html = renderToStaticMarkup(
+			<Markdown
+				text={"**[Docs](https://example.com/d)** and **`bun test`** and *see https://example.com/e now* and [the `run` step](https://example.com/r)"}
+			/>,
+		);
+		expect(html).toContain('<strong><a href="https://example.com/d" target="_blank" rel="noreferrer">Docs</a></strong>');
+		expect(html).toContain("<strong><code>bun test</code></strong>");
+		expect(html).toContain('<a href="https://example.com/e" target="_blank" rel="noreferrer">https://example.com/e</a> now</em>');
+		expect(html).toContain('<a href="https://example.com/r" target="_blank" rel="noreferrer">the <code>run</code> step</a>');
+	});
+
+	test("an address used as link text stays one link", () => {
+		const html = renderToStaticMarkup(<Markdown text={"[https://example.com](https://example.com)"} />);
+		expect(html.match(/<a /g)?.length).toBe(1);
+	});
+
 	test("an unknown fence tag stays plain, code intact", () => {
 		const html = renderToStaticMarkup(<Markdown text={"```notalang\n<raw> & stuff\n```"} />);
 		expect(html).toContain('class="codeblock-lang">notalang');
@@ -287,5 +322,251 @@ describe("Markdown", () => {
 		expect(html).toContain('<th class="md-nw">id</th>');
 		expect(html).toContain('<td class="md-nw">a1</td>');
 		expect(html).toMatch(/<th>note<\/th>/);
+	});
+
+	test("numbered items split by blank lines or code keep counting", () => {
+		const loose = renderToStaticMarkup(<Markdown text={"1. one\n\n2. two\n\n3. three"} />);
+		expect(loose.match(/<ol/g)).toHaveLength(1);
+		expect(loose.match(/<li/g)).toHaveLength(3);
+		const split = renderToStaticMarkup(<Markdown text={"1. one\n\n```\nx\n```\n\n2. two"} />);
+		expect(split).toContain('<ol class="md-list" start="2">');
+		const mixed = renderToStaticMarkup(<Markdown text={"- a\n\n1. b"} />);
+		expect(mixed).toContain("<ul");
+		expect(mixed).toContain("<ol");
+	});
+
+	test("an indented or tilde code fence is a code block", () => {
+		const nested = renderToStaticMarkup(<Markdown text={"1. Step\n\n   ```bash\n   npm i\n     --save\n   ```\n2. next"} />);
+		expect(nested).toContain('class="codeblock-lang">bash');
+		expect(nested).not.toContain("``");
+		expect(nested).not.toContain("   npm");
+		const tilde = renderToStaticMarkup(<Markdown text={"~~~notalang\n```\nx = 1\n~~~\nafter"} />);
+		expect(tilde).toContain('class="codeblock-lang">notalang');
+		expect(tilde).toContain("<p>after</p>");
+		const inner = renderToStaticMarkup(<Markdown text={"```\n    ```\nstill code\n```"} />);
+		expect(inner).not.toContain("<p>");
+	});
+
+	test("a link leaves the sentence's punctuation out and keeps paired parentheses", () => {
+		const html = (text: string) => renderToStaticMarkup(<Markdown text={text} />);
+		const href = (text: string) => [...html(text).matchAll(/href="([^"]*)"/g)].map((m) => m[1]);
+		expect(href("See https://example.com/page.")).toEqual(["https://example.com/page"]);
+		expect(html("See https://example.com/page.")).toContain("</a>.</p>");
+		expect(href("(https://example.com/a), then https://example.com/b?x=1!")).toEqual(["https://example.com/a", "https://example.com/b?x=1"]);
+		expect(href("看 https://example.com/页。然后")).toEqual(["https://example.com/页"]);
+		expect(href("https://en.wikipedia.org/wiki/Foo_(bar)")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+		expect(href("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toEqual(["https://en.wikipedia.org/wiki/Foo_(bar)"]);
+		expect(html("[w](https://en.wikipedia.org/wiki/Foo_(bar))")).toContain(">w</a></p>");
+	});
+
+	test("a heading keeps the # that belongs to its last word", () => {
+		expect(renderToStaticMarkup(<Markdown text={"## Intro to C#"} />)).toContain(">Intro to C#</h3>");
+		expect(renderToStaticMarkup(<Markdown text={"## Closed ##"} />)).toContain(">Closed</h3>");
+	});
+
+	test("an escaped pipe stays inside its table cell", () => {
+		const html = renderToStaticMarkup(<Markdown text={"| cmd | n |\n|---|---|\n| `a \\| b` | 2 |\n| x \\|"} />);
+		expect(html).toContain("<code>a | b</code>");
+		expect(html.match(/<td/g)).toHaveLength(3);
+		expect(html).toContain(">x |</td>");
+	});
+
+	test("underscores inside a name in any script are not italics", () => {
+		const html = renderToStaticMarkup(<Markdown text={"мой_файл_тут and é_x_é, but _да_"} />);
+		expect(html).toContain("мой_файл_тут and é_x_é");
+		expect(html).toContain("<em>да</em>");
+	});
+});
+
+describe("Markdown block shapes that stay plain", () => {
+	test("a note fence with an unknown label, or where cards are off, is code", () => {
+		const unknown = renderToStaticMarkup(<Markdown text={"```note to self\nbread\n```"} />);
+		const off = renderToStaticMarkup(<Markdown text={"```note\nbread\n```"} allowNoteCards={false} />);
+		for (const html of [unknown, off]) {
+			expect(html).toContain('class="codeblock"');
+			expect(html).not.toContain("note-card");
+		}
+	});
+
+	test("a drawn box with a spanning cell stays fixed-width art", () => {
+		const html = renderToStaticMarkup(
+			<Markdown text={"┌────┬────┐\n│ a  │ b  │\n├────┼────┤\n│ spans   │\n└────┴────┘"} />,
+		);
+		expect(html).not.toContain("<table");
+		expect(html).toContain("spans");
+	});
+
+	test("a cell wrapped by the drawing rejoins its row", () => {
+		const html = renderToStaticMarkup(
+			<Markdown text={"┌──────┬───────┐\n│ name │ long  │\n│      │ story │\n└──────┴───────┘"} />,
+		);
+		expect(html.match(/<tr>/g)?.length).toBe(1);
+		expect(html).toContain("long story");
+	});
+});
+
+describe("note card", () => {
+	let win: Window;
+	let container: HTMLElement;
+	let root: Root | null = null;
+	let installed: string[] = [];
+	let posts: { url: string; body: unknown }[];
+	let lists: { q: string; resolve: (res: Response) => void }[];
+	let holdLists: boolean;
+	let listFails: boolean;
+	let writeFails: boolean;
+	let holdWrites: boolean;
+	const realFetch = globalThis.fetch;
+
+	const note = (id: string, title: string) => ({ id, title });
+	const listOf = (...rows: ReturnType<typeof note>[]) => Response.json({ notes: rows, truncated: false });
+
+	beforeEach(() => {
+		win = new Window({ url: "http://localhost/app" });
+		const div = win.document.createElement("div");
+		win.document.body.appendChild(div);
+		container = div as unknown as HTMLElement;
+		installed = [];
+		for (const [name, value] of [
+			["window", win],
+			["document", win.document],
+			["navigator", win.navigator],
+			...sdkDomGlobals(win),
+		] as const) {
+			if (!(name in globalThis)) installed.push(name);
+			Reflect.set(globalThis, name, value);
+		}
+		Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
+		posts = [];
+		lists = [];
+		holdLists = false;
+		listFails = false;
+		writeFails = false;
+		holdWrites = false;
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = String(input);
+			if (init?.method === "POST") {
+				posts.push({ url, body: JSON.parse(String(init.body)) as unknown });
+				if (holdWrites) return new Promise<Response>(() => {});
+				return Promise.resolve(
+					writeFails ? Response.json({ error: "note is archived" }, { status: 409 }) : Response.json(note("n-new", "List ideas")),
+				);
+			}
+			const q = new URL(url, "http://localhost").searchParams.get("q") ?? "";
+			if (holdLists) return new Promise<Response>((resolve) => lists.push({ q, resolve }));
+			return Promise.resolve(listFails ? new Response("no", { status: 500 }) : listOf(note("n-1", "Shopping")));
+		}) as typeof fetch;
+	});
+
+	afterEach(async () => {
+		if (root !== null) {
+			await act(async () => root?.unmount());
+			root = null;
+		}
+		await win.happyDOM.close();
+		globalThis.fetch = realFetch;
+		Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
+		for (const name of installed) Reflect.deleteProperty(globalThis, name);
+	});
+
+	const settle = (ms = 0) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+	const searched = () => settle(230);
+	const press = async (el: Element | null | undefined) => {
+		expect(el).toBeTruthy();
+		await act(async () => (el as HTMLElement).click());
+		await settle();
+	};
+	const row = (label: string) =>
+		[...container.querySelectorAll(".note-pick [role=option] button")].find((b) => b.textContent === label);
+	const search = async (value: string) => {
+		const input = container.querySelector(".note-pick input") as HTMLInputElement;
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")?.set?.call(input, value);
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event);
+		});
+		await searched();
+	};
+	const open = async (text: string, onOpenNote?: (id: string) => void) => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<NoteConversationContext value="app/chat">
+					<Markdown text={text} onOpenNote={onOpenNote} />
+				</NoteConversationContext>,
+			);
+		});
+		await press(container.querySelector(".note-card-append"));
+		await searched();
+	};
+
+	test("a new note carries the card's title, text and chat, and opens from the card", async () => {
+		const opened: string[] = [];
+		await open('```note title="List ideas"\nbread\n```', (id) => void opened.push(id));
+		await press(row("New note “List ideas”"));
+		expect(posts).toEqual([
+			{ url: "/api/app/notes", body: { title: "List ideas", body: "bread", conversation: "app/chat" } },
+		]);
+		const status = container.querySelector(".note-card-status")!;
+		expect(status.textContent).toContain("Created");
+		await press(status.querySelector("button"));
+		expect(opened).toEqual(["n-new"]);
+	});
+
+	test("a blank title counts as none", async () => {
+		await open('```note title=" "\nbread\n```');
+		await press(row("New note"));
+		expect(posts[0]?.body).toMatchObject({ title: "untitled" });
+	});
+
+	test("a refused write says why, for a new note and for an append", async () => {
+		writeFails = true;
+		await open("```note\nbread\n```");
+		await press(row("Shopping"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("note is archived");
+		await press(row("New note"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("note is archived");
+		expect(container.querySelector(".note-card-status")).toBeNull();
+	});
+
+	test("a second press while the first write runs adds nothing", async () => {
+		holdWrites = true;
+		await open("```note\nbread\n```");
+		await press(row("Shopping"));
+		await press(row("Shopping"));
+		await press(row("New note"));
+		expect(posts).toHaveLength(1);
+	});
+
+	test("Enter on an empty search writes nothing", async () => {
+		await open("```note\nbread\n```");
+		const input = container.querySelector(".note-pick input")!;
+		for (const key of ["ArrowDown", "Enter"]) {
+			await act(async () => {
+				input.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true }) as unknown as Event);
+			});
+			await settle();
+		}
+		expect(posts).toEqual([]);
+	});
+
+	test("a list that fails says so", async () => {
+		listFails = true;
+		await open("```note\nbread\n```");
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe("Couldn't list notes.");
+	});
+
+	test("a slow answer to an earlier search does not replace the newer one", async () => {
+		holdLists = true;
+		await open("```note\nbread\n```");
+		await search("milk");
+		expect(lists.map((l) => l.q)).toEqual(["", "milk"]);
+		await act(async () => lists[1]!.resolve(listOf(note("n-2", "Milk run"))));
+		await settle();
+		await act(async () => lists[0]!.resolve(listOf(note("n-1", "Shopping"))));
+		await settle();
+		expect(row("Milk run")).toBeTruthy();
+		expect(row("Shopping")).toBeUndefined();
 	});
 });

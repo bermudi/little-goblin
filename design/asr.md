@@ -30,7 +30,10 @@ speech); a failure never mints a `transcript` field.
 
 - `fallbacks` (≤4) turns the block into an ordered retry chain: the
   block's own kind first, then each entry on engine failure only — a
-  produced transcript or a genuine "no speech" `null` ends the run.
+  produced transcript or a genuine "no speech" `null` ends the run. A
+  segmented recording that fails partway keeps the parts it has and ends
+  with a note that says at which part it stopped, so nobody reads it as
+  the whole recording.
   Depth is one by construction (an entry carries no fallbacks of its
   own), and a fully failed chain throws one error naming each engine,
   so the recorded `transcriptionError` keeps every link's reason. Each
@@ -111,8 +114,8 @@ Size and duration limits, container profiles and segmentation are owned by
 
 ## TTS (text → speech)
 
-Server side, `tts.ts` is hand-rolled like ASR: sentence chunks (10k chars),
-one synth + ffmpeg ogg remux per chunk — each chunk is a complete standalone
+Server side, `tts.ts` is hand-rolled like ASR: sentence chunks (10k chars,
+4k for 1min), one synth + ffmpeg ogg remux per chunk — each chunk is a complete standalone
 ogg file on the wire (`/api/app/tts`, base64). Up to three chunks run in
 parallel; on the first failure no new chunk starts, and in-flight work is
 joined before the original failure is reported.
@@ -129,7 +132,8 @@ through bold text. `stripMarkdown` also speaks shapes, not symbols: table
 rows become comma lists (separator rows vanish), horizontal rules drop,
 common HTML entities decode, and snake_case splits at its underscores. A
 reply that strips to nothing (a pure code block) answers 422 "nothing
-speakable in this reply", not silence.
+speakable in this reply", not silence. The `speak` tool does the same to its
+text and Markdown files (not `.txt`), and names what it left out.
 
 **The app player never chains the ogg parts into one blob (ruling
 2026-10-19).** Chained ogg has no usable timeline in any engine — Chromium

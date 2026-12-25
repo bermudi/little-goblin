@@ -42,6 +42,7 @@ describe("MemoryView", () => {
 		blockedConversations: [],
 		blockedCauses: [],
 		retry: null,
+		outageSince: null,
 	};
 	const DOC = {
 		id: "doc-1",
@@ -190,6 +191,19 @@ describe("MemoryView", () => {
 		expect(text()).toContain("Nothing has been kept yet.");
 	});
 
+	test("memory that is off says why as a sentence, like the Status page does", async () => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status"))
+				return Promise.resolve(json({ ...STATUS, state: "disabled", detail: "memory is not configured" }));
+			return Promise.resolve(json({ error: "memory is not configured" }, 503));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.querySelector("h1")?.textContent).toBe("Memory is off");
+		expect(container.querySelector(".mem-health p")?.textContent).toBe("Memory is not configured.");
+	});
+
 	test("a declined confirm never issues the delete", async () => {
 		const seen: string[] = [];
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -278,6 +292,48 @@ describe("MemoryView", () => {
 		expect(card.textContent).toContain("Budget");
 	});
 
+	test("an open save outage is not reported as working", async () => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status"))
+				return Promise.resolve(
+					json({ ...STATUS, queued: 1, outageSince: "2026-01-01T00:00:00Z" }),
+				);
+			return Promise.resolve(saves([]));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Memory can't reach its service");
+		expect(container.textContent).toContain("1 exchange queued. Saves keep retrying on their own.");
+		expect(container.textContent).not.toContain("Memory is working");
+	});
+
+	test.each([
+		[1, "1 retried exchange saved"],
+		[3, "All 3 retried exchanges saved"],
+	])("a finished retry of %d says so in plain words", async (done, title) => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status"))
+				return Promise.resolve(
+					json({
+						...STATUS,
+						retry: {
+							startedAt: new Date().toISOString(),
+							done,
+							queued: 0,
+							failed: 0,
+							conversations: [],
+						},
+					}),
+				);
+			return Promise.resolve(saves([]));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		expect(container.querySelector(".mem-retry h2")?.textContent).toBe(title);
+	});
+
 	test("nothing-kept section is collapsed until opened", async () => {
 		globalThis.fetch = ((input: RequestInfo | URL) => {
 			const url = pathOf(input);
@@ -351,7 +407,7 @@ describe("MemoryView", () => {
 		await flush();
 		await search("new");
 		await flush();
-		expect(container.textContent).toContain("replacement failed");
+		expect(container.textContent).toContain("Replacement failed");
 		expect(more().disabled).toBe(true);
 		await click(more());
 		expect(requests).toHaveLength(2);
@@ -371,11 +427,71 @@ describe("MemoryView", () => {
 		await flush();
 		await click(more());
 		await flush();
-		expect(container.textContent).toContain("page failed");
+		expect(container.textContent).toContain("Page failed");
 		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
 		await flush();
 		expect(offsets).toEqual(["0", "1", "1"]);
 		expect(container.textContent).toContain("first-page");
 		expect(container.textContent).toContain("second-page");
+	});
+
+	test("a second forget leaves the first one's button busy until it is done", async () => {
+		const docs = [{ ...DOC, id: "doc-a", conversationName: "chat a" }, { ...DOC, id: "doc-b", conversationName: "chat b" }];
+		const deletes: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status")) return Promise.resolve(json(STATUS));
+			if (url.pathname.endsWith("/memory/saves")) return Promise.resolve(saves(docs));
+			if (init?.method === "DELETE") {
+				deletes.push(url.pathname);
+				return new Promise<Response>(() => {});
+			}
+			return Promise.resolve(json(DETAIL));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		for (const row of container.querySelectorAll(".mem-saves .dt-row")) await click(row);
+		await act(async () => {});
+		const buttons = () => [...container.querySelectorAll<HTMLButtonElement>(".mem-expand .danger")];
+		for (const index of [0, 1]) {
+			await click(buttons()[index]);
+			await click(container.querySelector(".confirm-ok"));
+		}
+		expect(deletes).toHaveLength(2);
+		expect(buttons().map((b) => [b.textContent, b.disabled])).toEqual([
+			["Forgetting…", true],
+			["Forgetting…", true],
+		]);
+	});
+
+	test("forgetting a row after Load more keeps the loaded pages on screen", async () => {
+		let docs = Array.from({ length: 45 }, (_, i) => ({ ...DOC, id: `doc-${i}`, conversationName: `chat ${i}` }));
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status")) return Promise.resolve(json(STATUS));
+			if (url.pathname.endsWith("/memory/saves")) {
+				const offset = Number(url.searchParams.get("offset"));
+				const limit = Number(url.searchParams.get("limit"));
+				return Promise.resolve(saves(docs.slice(offset, offset + limit), docs.length));
+			}
+			if (init?.method === "DELETE") {
+				docs = docs.filter((d) => d.id !== "doc-30");
+				return Promise.resolve(json({ ok: true, cancelled: 1, redacted: 1 }));
+			}
+			return Promise.resolve(json(DETAIL));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await click(more());
+		const rows = () => [...container.querySelectorAll(".mem-saves .dt-row .dt-main")].map((el) => el.textContent);
+		expect(rows()).toHaveLength(40);
+		await click(container.querySelectorAll(".mem-saves .dt-row")[30]);
+		await act(async () => {});
+		await click(container.querySelector(".mem-expand .danger"));
+		await click(container.querySelector(".confirm-ok"));
+		await act(async () => {});
+		expect(rows()).toHaveLength(40);
+		expect(rows()).not.toContain("chat 30");
+		expect(rows()).toContain("chat 40");
 	});
 });

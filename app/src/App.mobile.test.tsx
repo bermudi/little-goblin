@@ -138,6 +138,7 @@ describe("mobile: chats screen and navigation", () => {
 		installGlobal("sessionStorage", win.sessionStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("MouseEvent", win.MouseEvent);
+		installGlobal("KeyboardEvent", win.KeyboardEvent);
 		installGlobal("PointerEvent", win.PointerEvent);
 		installGlobal("CustomEvent", win.CustomEvent);
 		installGlobal("getComputedStyle", win.getComputedStyle);
@@ -635,6 +636,66 @@ describe("mobile: chats screen and navigation", () => {
 		expect(win.location.pathname).toBe(`/app/${page.toLowerCase()}`);
 	});
 
+	const androidBack = async (canGoBack: boolean) => {
+		let handled: boolean | undefined;
+		await act(async () => {
+			handled = window.goblinBack?.(canGoBack);
+		});
+		await settle();
+		return handled;
+	};
+
+	test.each(["rolling", "programs", "c/fixture", "n/example"])(
+		"phone: Android back on a freshly opened %s goes to chats, then leaves",
+		async (path) => {
+			win.history.replaceState(null, "", `/app/${path}`);
+			root = createRoot(container);
+			await act(async () => root?.render(<App />));
+			await waitFor(() => container.querySelector(".mobile-back") !== null, "page");
+
+			const entries = win.history.length;
+			expect(await androidBack(false)).toBe(true);
+			await waitFor(() => container.querySelector(".chatlist-screen") !== null, "chats screen");
+			expect(win.location.pathname).toBe("/app/");
+			expect(win.history.length).toBe(entries);
+			expect(await androidBack(false)).toBe(false);
+		},
+	);
+
+	test("phone: Android back leaves an earlier page to history", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
+
+		expect(await androidBack(true)).toBe(false);
+		expect(win.location.pathname).toBe("/app/c/fixture");
+	});
+
+	test("phone: Android back closes an open sheet before it moves", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen .conv-main[href="/app/c/fixture"]'));
+		await click(container.querySelector("main > header .goblin-panel-toggle"));
+		expect(container.querySelector('[role="dialog"]')).toBeTruthy();
+
+		expect(await androidBack(true)).toBe(true);
+
+		await waitFor(() => container.querySelector('[role="dialog"]') === null, "sheet closed");
+		expect(win.location.pathname).toBe("/app/c/fixture");
+		expect(await androidBack(true)).toBe(false);
+	});
+
+	test("phone: Android back closes an open menu", async () => {
+		await mount();
+		await click(container.querySelector('.chatlist-screen [aria-label="You"]'));
+		const open = () => [...container.querySelectorAll('[role="menu"]')]
+			.some((menu) => menu.closest("[hidden]") === null);
+		expect(open()).toBe(true);
+
+		expect(await androidBack(false)).toBe(true);
+
+		await waitFor(() => !open(), "menu closed");
+		expect(await androidBack(false)).toBe(false);
+	});
+
 	test("phone: the context window returns to its conversation", async () => {
 		win.history.replaceState(null, "", "/app/c/fixture/window");
 		root = createRoot(container);
@@ -959,6 +1020,28 @@ describe("mobile: chats screen and navigation", () => {
 			root?.render(<App />);
 		});
 		await waitFor(() => win.location.pathname === "/app/", "unknown-link normalization");
+	});
+
+	test("a notification link switches the chat inside the running app", async () => {
+		rollingChain = [roll("newest"), roll("older")];
+		rollingHistories.set("app/older", [
+			{ id: "older-message", role: "user", parts: [{ type: "text", text: "older roll text" }] } as AppMessageList["messages"][number],
+		]);
+		await mount();
+		const openLink = async (path: string) => {
+			let opened: boolean | undefined;
+			await act(async () => {
+				opened = window.goblinOpen?.(`${win.location.origin}${path}`);
+			});
+			await settle();
+			return opened;
+		};
+
+		expect(await openLink("/app/c/fixture")).toBe(true);
+		await waitFor(() => win.location.pathname === "/app/c/fixture", "linked chat");
+		expect(await openLink("/app/c/older")).toBe(true);
+		await waitFor(() => win.location.pathname === "/app/rolling", "rolling chat");
+		expect(container.querySelector(".transcript")?.textContent).toContain("older roll text");
 	});
 
 	test("a hidden run chat cold-loads by URL while an unknown id still normalizes home", async () => {

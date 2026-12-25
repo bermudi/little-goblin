@@ -6,16 +6,19 @@ Service version, start time and uptime, memory state.
 
 ## How to get to it (user POV)
 
-Sidebar → Status.
+**Bot page** in Little Goblin's chat header → **Status**. Direct: `${URL}status`.
 
 ## Driving it with agent-browser
 
 ```sh
-ab click 'button[aria-label="Status"]'
+ab find role button click --name 'Bot page' --exact
+ab find role link click --name 'Status' --exact
+ab click 'details summary'
 ab snapshot
 ```
 
-Proof: version matches `package.json`, and `started` is this instance's boot time.
+Proof: under **Raw details**, `version` matches `package.json` and `started` is this
+instance's boot time.
 
 ## Gotchas
 

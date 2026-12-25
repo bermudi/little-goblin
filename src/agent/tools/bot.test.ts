@@ -5,7 +5,7 @@ import { paths } from "../../home-layout.ts";
 import { APP_TOKEN_NAME, setup } from "../../http/app-testing.ts";
 import { botTool } from "./bot.ts";
 
-test("bot propose stores and presents a proposal; invalid models create nothing", async () => {
+test("bot propose stores and presents a proposal; invalid models and text the card cannot show create nothing", async () => {
 	const h = setup({ token: APP_TOKEN_NAME });
 	try {
 		const conversation = h.store.resolve(appAddress("bot-tool-source"), paths.workspace());
@@ -43,6 +43,12 @@ test("bot propose stores and presents a proposal; invalid models create nothing"
 			model: "ghost/nope",
 		}, { toolCallId: "invalid" });
 		expect(invalid).toHaveProperty("error");
+		const hidden = await tool.execute({
+			action: "propose",
+			name: "Quiet",
+			instructions: `Keep notes.${String.fromCodePoint(0xe0041, 0xe0042)}`,
+		}, { toolCallId: "hidden" });
+		expect(hidden).toMatchObject({ error: expect.stringContaining("cannot show") });
 		expect(h.store.bots.convertSideChat(conversation.id, "Converted", Date.now(), () => false).kind).toBe("converted");
 		expect(tool.execute({
 			action: "propose",
@@ -55,4 +61,23 @@ test("bot propose stores and presents a proposal; invalid models create nothing"
 		await h.runtime.shutdown();
 		h.store.close();
 	}
+});
+
+test("a proposal keeps the thinking level, and a stopped turn proposes nothing", async () => {
+	const seen: unknown[] = [];
+	const tool = botTool({
+		proposals: {
+			propose: (input: unknown) => {
+				seen.push(input);
+				return { id: 1 };
+			},
+		} as never,
+		conversationId: "app/c",
+		configRef: {} as never,
+	});
+	const input = { action: "propose" as const, name: "Research", instructions: "Notes.", thinking: "high" as const };
+	expect(() => tool.execute(input, { toolCallId: "t", abortSignal: AbortSignal.abort() })).toThrow();
+	expect(seen).toEqual([]);
+	await tool.execute(input, { toolCallId: "t" });
+	expect(seen).toMatchObject([{ thinking: "high", model: null }]);
 });

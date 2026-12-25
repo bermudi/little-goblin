@@ -5,13 +5,15 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ConversationStore } from "./conversation.ts";
-import { flatLine, toFtsQuery } from "./conversation-events.ts";
+import { toFtsQuery } from "./conversation-events.ts";
+import { flatLine } from "./flat-line.ts";
 import { log } from "./log.ts";
 import { noteBodyChange } from './note-edit.ts';
 import type { NoteEdit, NoteEditMessage, NoteEditMeta, NoteEditPage } from './note-edit.ts';
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from './note-owner.ts';
 import type { NoteBatchAction, NoteOwner, NoteSelection } from './note-owner.ts';
 import { errorMessage } from "./narrow.ts";
+import { headOf } from "./text-head.ts";
 
 export type NoteSource = "app" | "agent" | "rewrite" | "append" | "restore";
 
@@ -139,12 +141,14 @@ function placesOf(body: string, expected: string): number[] {
 function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { start: number; end: number } | string {
 	if (start !== undefined) {
 		const stop = end ?? start + expected.length;
-		if (start >= 0 && stop >= start && stop <= body.length && body.slice(start, stop) === expected) return { start, end: stop };
 		if (expected === "") {
-			return start < 0 || stop > body.length
-				? `range ${start}..${stop} out of bounds (body is ${body.length} chars)`
+			if (start === 0 && stop === 0) return { start, end: stop };
+			if (start < 0 || stop > body.length) return `range ${start}..${stop} out of bounds (body is ${body.length} chars)`;
+			return start === stop
+				? "expected is empty, so nothing shows the note is still as you read it — put the text next to the new text in expected and repeat it in text, or use append to add at the end"
 				: "expected is empty but the range is not — put the text you are replacing in expected";
 		}
+		if (start >= 0 && stop >= start && stop <= body.length && body.slice(start, stop) === expected) return { start, end: stop };
 		if (start >= 0 && body.startsWith(expected, start)) return { start, end: start + expected.length };
 		const found = placesOf(body, expected);
 		if (found.length === 0) return "expected text is not in the note — re-read the note";
@@ -161,6 +165,12 @@ function placeEdit(body: string, { start, end, expected }: NoteRangeEdit): { sta
 	if (places.length === 1) return { start: only, end: only + expected.length };
 	const more = places.length > PLACES_NAMED ? " and more" : "";
 	return `expected text is in the note more than once, at ${places.slice(0, PLACES_NAMED).join(", ")}${more} — add more of the text around it, or give one of these as start`;
+}
+
+function inLineBreaksOf(body: string, edit: NoteRangeEdit): NoteRangeEdit {
+	if (!body.includes("\r\n") || /(?<!\r)\n/.test(body)) return edit;
+	const crlf = (text: string) => text.replace(/\r?\n/g, "\r\n");
+	return { ...edit, expected: crlf(edit.expected), text: crlf(edit.text) };
 }
 
 export class NoteRangeError extends Error {
@@ -456,6 +466,11 @@ function toVersionMeta(
 
 const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
 const LIST_CONTINUATION = /^[ \t]+\S/;
+const TABLE_ROW = /^[ \t]*\|/;
+
+function continuesTable(kept: string, added: string): boolean {
+	return TABLE_ROW.test(kept.slice(kept.lastIndexOf("\n") + 1)) && TABLE_ROW.test(added);
+}
 
 function endsInListItem(text: string): boolean {
 	let end = text.length;
@@ -587,7 +602,8 @@ export function openNotes(
 			});
 			throw new NoteConflictError(current);
 		}
-		const title = next.title ?? current.title;
+		const title = next.title === undefined || source === "restore" ? next.title ?? current.title : next.title.trim();
+		if (title === "" && title !== current.title) throw new NoteInputError("note title is empty");
 		const body = next.body ?? current.body;
 		checkBodySize(body, current.body.length);
 		if (title === current.title && body === current.body) return current;
@@ -776,7 +792,7 @@ export function openNotes(
 				pinnedAt: r.pinned_at,
 				archivedAt: r.archived_at,
 				updatedAt: r.updated_at,
-				preview: flatLine(r.body_md).slice(0, 200),
+				preview: headOf(flatLine(r.body_md), 200),
 			}));
 		},
 		write,
@@ -786,7 +802,7 @@ export function openNotes(
 			const kept = current.body.replace(/[\r\n]+$/, "");
 			const added = text.replace(/^[\r\n]+/, "");
 			const line = current.body.includes("\r\n") ? "\r\n" : "\n";
-			const gap = endsInListItem(kept) && LIST_ITEM.test(added) ? line : line + line;
+			const gap = (endsInListItem(kept) && LIST_ITEM.test(added)) || continuesTable(kept, added) ? line : line + line;
 			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},
@@ -797,7 +813,8 @@ export function openNotes(
 				log.info("note range refused", { note: id, conversation: conversation ?? null, reason });
 				throw new NoteRangeError(reason, current.rev);
 			};
-			const sorted = edits.map((edit, i) => {
+			const sorted = edits.map((raw, i) => {
+				const edit = inLineBreaksOf(current.body, raw);
 				const place = placeEdit(current.body, edit);
 				return typeof place === "string" ? refuse(`edit ${i}: ${place}`) : { ...place, text: edit.text };
 			}).sort((a, b) => a.start - b.start);

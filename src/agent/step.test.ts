@@ -329,6 +329,23 @@ describe("public child prompt", () => {
 		}
 	});
 
+	test("an operator type file can not lift the size cap off a public child", async () => {
+		const { dir, r, fx, child } = publicRig();
+		try {
+			writeFileSync(
+				join(dir, "agents", "public.md"),
+				"---\ndescription: operator public\nuncapped: true\n---\nbody\n",
+			);
+			const granted = await r.buildStep(child(true), {});
+			expect(granted.uncapped).toBeUndefined();
+			const plain = await r.buildStep(child(false), {});
+			expect(plain.uncapped).toBe(true);
+		} finally {
+			fx.restore();
+			r.store.close();
+		}
+	});
+
 	test("an ordinary child typed public without a grant gets the operator type body", async () => {
 		const { r, fx, child } = publicRig();
 		try {
@@ -361,6 +378,128 @@ test("a codex turn step sends tools as input items", async () => {
 			}
 		} finally {
 			fx.restore();
+		}
+	});
+});
+
+describe("which model lane does what", () => {
+	afterEach(() => {
+		_resetModelsDevForTest();
+		_resetOpenRouterForTest();
+	});
+
+	function claudeRig() {
+		const dir = useHome();
+		primeModelsDev(dir, { claude: { models: {} } });
+		_primeOpenRouterCatalog(new Map());
+		const fx = fakeFetch(undefined);
+		const { store } = openTestStore("goblin-step-lane-");
+		const cfg: Config = {
+			providers: {
+				claude: { kind: "claude-code", auth: "claude" },
+				openrouter: { kind: "openrouter", auth: "openrouter" },
+			},
+			model: "claude/claude-haiku-5-5",
+			tts: false,
+			favorites: [],
+			modelFallbacks: [],
+			thinking: "medium",
+			operators: [1],
+			allowedUsers: [1],
+			telegram: { enabled: true, dmGapMinutes: 45, richReplies: true, showReasoning: false },
+			http: { port: 8787 },
+			logLevel: "info",
+		};
+		const compacted: string[] = [];
+		const native: string[] = [];
+		const claudeEngine = {
+			compact: async (req: { modelId: string }) => {
+				compacted.push(req.modelId);
+				return "the claude summary";
+			},
+			nativeCompact: async (req: { modelRef: string }) => {
+				native.push(req.modelRef);
+			},
+		} as unknown as NonNullable<Parameters<typeof makeStepBuilder>[0]["claudeEngine"]>;
+		const builder = makeStepBuilder({
+			configRef: { current: cfg, ttsDown: false },
+			auth: loadAuth(),
+			store,
+			notes: openNotes(store),
+			sources: openSources(store.db),
+			observation: openCacheObservation(store.db),
+			claudeEngine,
+		});
+		const conv = captureConversationSettings(
+			store,
+			store.resolve({ kind: "dm", chatId: 1 }, "/w"),
+			cfg,
+		);
+		store.savePromptSnapshot(conv.id, "frozen system", ["test"], null);
+		return { store, conv, fx, compacted, native, compaction: builder.compaction! };
+	}
+
+	test("a claude-code chat is summarized and compacted by Claude Code, others are not", async () => {
+		const r = claudeRig();
+		try {
+			const signal = new AbortController().signal;
+			const claude = "claude/claude-haiku-5-5";
+			const other = "openrouter/minimax/minimax-m3.1-flash";
+			expect(await r.compaction.summarize(r.conv, "s", "p", signal, claude)).toBe("the claude summary");
+			expect(r.compacted).toEqual(["claude-haiku-5-5"]);
+			await r.compaction.nativeCompact!(r.conv, claude, signal);
+			await r.compaction.nativeCompact!(r.conv, other, signal);
+			expect(r.native).toEqual([claude]);
+			expect(await r.compaction.prefixStep!(r.conv, claude)).toBeNull();
+			expect(r.compaction.claudePrefixStep!(r.conv, other)).toBeNull();
+			expect(r.compaction.claudePrefixStep!(r.conv, claude)?.system).toBe("frozen system");
+			expect(r.compaction.flush!(r.conv, claude, () => {})).toBeNull();
+		} finally {
+			r.fx.restore();
+			r.store.close();
+		}
+	});
+
+	test("a bot's chat is never flushed into the shared notes", () => {
+		const r = claudeRig();
+		try {
+			const bot = r.store.bots.create(
+				{ id: "garden", name: "Garden", instructions: "", folder: "/bots/garden", model: null, thinking: null, createdAt: new Date(0) },
+				{ model: "openrouter/minimax/minimax-m3.1-flash", thinking: "low" },
+			);
+			const chat = r.store.get(bot.mainConversationId)!;
+			const other = "openrouter/minimax/minimax-m3.1-flash";
+			expect(r.compaction.flush!(r.conv, other, () => {})).toBeFunction();
+			expect(r.compaction.flush!(chat, other, () => {})).toBeNull();
+		} finally {
+			r.fx.restore();
+			r.store.close();
+		}
+	});
+
+	test("a relay that carries no media is told so, and Codex keeps its own tool results", async () => {
+		const dir = useHome();
+		primeModelsDev(dir, { openai: { models: {} } });
+		const fx = fakeFetch(undefined);
+		const relay = rig("relay/some-model", {
+			kind: "openai-compatible",
+			baseUrl: "https://api.1min.ai/v1",
+			auth: "relay",
+		});
+		const codex = rig("codex/gpt-6.1-sol", { kind: "codex", authFile: writeCodexAuth(dir), webSearch: "live" });
+		try {
+			relay.auth.put("relay", "fixture-key");
+			const thin = await relay.buildStep(relay.conv, {});
+			expect(thin.carries?.("image/png", "user")).toBe(false);
+			const step = await codex.buildStep(codex.conv, {});
+			expect("keepProviderExecuted" in step && step.keepProviderExecuted).toBe(true);
+			codex.store.savePromptSnapshot(codex.conv.id, "frozen", ["test"], null);
+			const prefix = await codex.compaction!.prefixStep!(codex.conv, "codex/gpt-6.1-sol");
+			expect(prefix?.keepProviderExecuted).toBe(true);
+		} finally {
+			fx.restore();
+			relay.store.close();
+			codex.store.close();
 		}
 	});
 });

@@ -3,15 +3,16 @@ import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { conversationWorkdir } from "./conversation-workdir.ts";
 import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
+import { hiddenTextRefusal } from "./hidden-text.ts";
 import { isHandoverCard } from "./handover-message.ts";
 import { isHosted, type Tool, type Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
-import { isClaudeStep, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isClaudeStep, quoteRoleMarkers, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
 import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
 import { resolveSkillRef } from "./agent/skill-inject.ts";
-import { lastInputTokensOf, type Conversation } from "./conversation-read.ts";
+import { landedBy, lastInputTokensOf, type Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import {
@@ -104,8 +105,10 @@ import { appendUnrecordedFailure, replyFromWire } from "./turn/unlanded-progress
 import type { SourceStore } from "./sources.ts";
 import type { openActionRequests } from "./action-requests.ts";
 import { channelOf } from "./conversation-address.ts";
+import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
+import { EMPTY_ANSWER_TEXT, emptyAnswerNotice } from "./turn/empty-answer.ts";
 import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
 import type { ToolPolicy } from "./agent/tool-policy.ts";
@@ -141,6 +144,7 @@ export interface RuntimeDeps {
 	noteRevision?: (id: string) => number | null;
 	policyOf?: (name: string) => ToolPolicy;
 	enforceRuleOfTwo?: () => boolean;
+	operators?: () => readonly number[];
 	buildStep(
 		conv: Conversation,
 		tools: Tools,
@@ -214,15 +218,16 @@ interface AttemptView {
 
 type CompletedStream = Extract<StreamOutcome, { kind: "ok" }>;
 
+const LAST_TURN_TOOLS_KEPT = 32;
+
+type LastTurnTools = { epoch: number; tools: SDKToolSet; hydratedModelOutputTools?: string[] };
+
 export class Runtime {
 	private readonly sources: SourceStore;
 	private lanes = new LaneRegistry();
 	private readonly pendingInputs: PendingInputs;
 	private turnEndWatchers = new Map<string, boolean>();
-	private readonly lastTurnTools = new Map<
-		string,
-		{ epoch: number; tools: SDKToolSet; hydratedModelOutputTools?: string[] }
-	>();
+	private readonly lastTurnTools = new Map<string, LastTurnTools>();
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
@@ -364,7 +369,7 @@ export class Runtime {
 			state,
 		});
 		const artifact = request.tool === "artifact" ? artifactOf(outcome) : null;
-		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000);
+		const rendered = (JSON.stringify(outcome) ?? "null").slice(0, 2_000).toWellFormed();
 		const outcomeError = z.object({ error: z.unknown() }).safeParse(outcome);
 		const notice = state === "uncertain"
 			? `Approved action ${id} (${request.tool}) may or may not have run. Check before trying again.`
@@ -744,7 +749,7 @@ export class Runtime {
 						tools,
 						hydratedModelOutputTools: storedModelOutputTools(storedTools.tools),
 					};
-					this.lastTurnTools.set(target.id, lastTurn);
+					this.keepLastTurnTools(target.id, lastTurn);
 					log.info("last-turn tools hydrated", {
 						conversation: target.id,
 						epoch: storedTools.epoch,
@@ -836,7 +841,6 @@ export class Runtime {
 					...(lastTurn.hydratedModelOutputTools !== undefined
 						? { hydratedModelOutputTools: lastTurn.hydratedModelOutputTools }
 						: {}),
-					...(this.deps.memory !== undefined ? { memory: this.deps.memory } : {}),
 					foldCeiling: () => this.lanes.pendingFloor(target.id, activeFloor),
 					assertAuthority: () => {
 						signal.throwIfAborted();
@@ -892,12 +896,21 @@ export class Runtime {
 		if (current !== epoch) throw new FencedError(convId);
 	}
 
+	private dropWithdrawn(convId: string): Promise<void>[] {
+		return this.lanes.takeWithdrawn(convId).map(({ turn, reason }) => {
+			log.info("queued input withdrawn before its turn", { conversation: convId, reason });
+			this.deps.store.append(convId, [noticeMessage(reason)]);
+			return this.notifyDone(turn, { kind: "fenced", withdrawn: true });
+		});
+	}
+
 	private claimQueuedMembers(
 		convId: string,
 		sink: TurnSink,
 		live: LiveWire,
 		members: ClaimedTurn[],
 	): ClaimedTurn[] {
+		void Promise.all(this.dropWithdrawn(convId));
 		return claimMembers<ClaimedTurn>(
 			convId,
 			() =>
@@ -940,12 +953,24 @@ export class Runtime {
 		if (!this.lanes.beginDrain(convId)) return;
 		try {
 			for (;;) {
-				const turns = this.lanes.claim(
-					convId,
-					this.lanes.headStreams(convId),
-					true,
-					(claimed) => this.materializeClaimed(convId, claimed),
-				);
+				const withdrawn = this.dropWithdrawn(convId);
+				if (withdrawn.length > 0) {
+					await Promise.all(withdrawn);
+					this.lanes.emitConversation(convId, { type: "history" });
+					continue;
+				}
+				let turns: ClaimedTurn[];
+				try {
+					turns = this.lanes.claim(
+						convId,
+						this.lanes.headStreams(convId),
+						true,
+						(claimed) => this.materializeClaimed(convId, claimed),
+					);
+				} catch (err) {
+					await this.strandPending(convId, err);
+					continue;
+				}
 				if (turns.length > 0) {
 					if (turns.length > 1) {
 						log.info("queued submits coalesced", {
@@ -1001,6 +1026,20 @@ export class Runtime {
 		} finally {
 			this.lanes.endDrain(convId);
 		}
+	}
+
+	private async strandPending(convId: string, err: unknown): Promise<void> {
+		const stranded = [...this.lanes.pendingIds(convId)].flatMap(
+			(id) => this.lanes.removePending(convId, id)?.turn ?? [],
+		);
+		if (stranded.length === 0) throw err;
+		log.error("queued input could not be written — left unsent", err, {
+			conversation: convId,
+			pendingIds: stranded.map((turn) => turn.pending!.id),
+		});
+		this.lanes.emitConversation(convId, { type: "pending" });
+		const message = `that message was not sent: ${err instanceof Error ? err.message : String(err)}`;
+		for (const turn of stranded) await this.notifyDone(turn, { kind: "error", message });
 	}
 
 	private keepFailure(convId: string, turns: ClaimedTurn[], failure: string): void {
@@ -1190,8 +1229,11 @@ export class Runtime {
 		const lastStoredUsage = [...store.history(convId)]
 			.reverse()
 			.find((message) => message.role === "assistant" && lastInputTokensOf(message) !== null);
+		const foldedAt = store.getCompaction(convId)?.createdAt;
 		const priorInputTokens =
-			recovery?.overflowed === true || lastStoredUsage === undefined
+			recovery?.overflowed === true ||
+			lastStoredUsage === undefined ||
+			(foldedAt !== undefined && landedBy(lastStoredUsage, foldedAt))
 				? null
 				: lastInputTokensOf(lastStoredUsage);
 		const checkAuthority = (): void => this.checkAuthority(convId, epoch);
@@ -1355,6 +1397,8 @@ export class Runtime {
 							const parsedArgs = z.record(z.string(), z.unknown()).safeParse(call.input);
 							if (!parsedArgs.success) return { refused: "this action can't be filed for approval" };
 							const args = parsedArgs.data;
+							const hidden = hiddenTextRefusal(JSON.stringify(args));
+							if (hidden !== null) return { refused: hidden };
 							let target: unknown | null = null;
 							if ((call.tool === "write_file" || call.tool === "edit_file") && typeof args.path === "string") {
 								try {
@@ -1392,6 +1436,10 @@ export class Runtime {
 			...(this.deps.enforceRuleOfTwo === undefined
 				? {}
 				: { enforceRuleOfTwo: this.deps.enforceRuleOfTwo }),
+			operatorChat: () => {
+				const current = this.deps.store.get(convId);
+				return current !== null && isOperatorChat(current, this.deps.operators?.() ?? []);
+			},
 			publicLookupState: (lookupConv) => {
 				const eligible =
 					channelOf(lookupConv.id) === "app" &&
@@ -1435,13 +1483,22 @@ export class Runtime {
 		return { auth, tools, step, rules, engine, overflowRecoverable };
 	}
 
+	private keepLastTurnTools(convId: string, lastTurn: LastTurnTools): void {
+		this.lastTurnTools.delete(convId);
+		this.lastTurnTools.set(convId, lastTurn);
+		for (const oldest of this.lastTurnTools.keys()) {
+			if (this.lastTurnTools.size <= LAST_TURN_TOOLS_KEPT) break;
+			this.lastTurnTools.delete(oldest);
+		}
+	}
+
 	private async rememberTurnTools(
 		convId: string,
 		epoch: number,
 		tools: Tools,
 		journaled: <T>(op: () => T) => T,
 	): Promise<{ json: string | null; priorJson: string | null }> {
-		this.lastTurnTools.set(convId, { epoch, tools: toToolSet(tools) });
+		this.keepLastTurnTools(convId, { epoch, tools: toToolSet(tools) });
 		const stored = journaled(() => this.deps.store.lastTurnTools(convId));
 		const snapshot = journaled(() => this.deps.store.promptSnapshot(convId));
 		const legacySnapshot = snapshot !== null && snapshot.toolsJson === null;
@@ -1529,6 +1586,7 @@ export class Runtime {
 			modalities: step.inputModalities,
 			carries: step.carries ?? (() => true),
 			keepProviderExecuted: !isClaudeStep(step) && step.keepProviderExecuted === true,
+			...(isClaudeStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
 			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
 			onSource: (kind, key, bytes) => {
@@ -1575,6 +1633,7 @@ export class Runtime {
 			prior: a.progress.memory.prior,
 			current: a.progress.memory.current,
 			partial: a.recovery?.partial ?? null,
+			partialInsertLimit: Number.POSITIVE_INFINITY,
 			summarySeq: this.deps.store.memoryEligibility(convId).summarySeq,
 			ownedSeqs: snapshot.ownedInputSeqs,
 			assertAuthority: a.checkAuthority,
@@ -1740,13 +1799,14 @@ export class Runtime {
 								...(view.toolStamp !== null
 									? [{ type: TOOLS_PART, data: view.toolStamp } as Message["parts"][number]]
 									: []),
+								...outcome.responseMessage.parts.filter((part) => part.type === INSERTS_PART),
 								...(outcome.inserts.length > 0
 									? [{
 										type: INSERTS_PART,
 										data: { inserts: outcome.inserts },
 									} as Message["parts"][number]]
 									: []),
-								...outcome.responseMessage.parts,
+								...outcome.responseMessage.parts.filter((part) => part.type !== INSERTS_PART),
 							],
 						}
 					: outcome.responseMessage,
@@ -1770,6 +1830,7 @@ export class Runtime {
 		});
 		record.markReplyLanded();
 		this.advanceClaudeSession(a, seams.step, view, outcome, landedReplySeq);
+		if (a.recovery?.seenText !== true) this.noteEmptyAnswer(a, outcome, landed);
 		const { fallback } = record;
 		const fallbackNote: FallbackNote | undefined =
 			fallback.misses.length > 0 && conv.model !== null
@@ -1787,6 +1848,29 @@ export class Runtime {
 		a.checkAuthority();
 		this.lanes.releaseController(convId, a.controller);
 		return landed;
+	}
+
+	private noteEmptyAnswer(a: Attempt, outcome: CompletedStream, landed: LandedAttempt): void {
+		const { convId, turns, sink, snapshot, recovery } = a;
+		const { store } = this.deps;
+		const notice = emptyAnswerNotice({
+			conv: snapshot.conv,
+			members: turns,
+			replies: [landed.reply, recovery?.partial ?? null],
+			added: () =>
+				store
+					.modelEntries(convId)
+					.filter((entry) => entry.seq > snapshot.steerMarkSeed)
+					.map((entry) => entry.message),
+		});
+		if (notice === null) return;
+		store.append(convId, [notice], { anchorSeq: landed.anchorSeq });
+		sink.onTextDelta(EMPTY_ANSWER_TEXT);
+		log.warn("model returned nothing — notice shown", {
+			conversation: convId,
+			model: outcome.model,
+			finish: outcome.finishReason,
+		});
 	}
 
 	private advanceClaudeSession(

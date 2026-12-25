@@ -1,12 +1,15 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
 import { PassThrough } from "node:stream";
 import type { Message } from "../message.ts";
 import {
 	acceptsMedia,
 	attachmentPart,
 	ATTACHMENT_PART,
+	INLINE_ITEM_MAX_BYTES,
+	isStoredAttachmentPath,
 	materializeAttachments,
 	persistAttachment,
 } from "./attachments.ts";
@@ -160,6 +163,20 @@ describe("materializeAttachments", () => {
 		const p = out[0]!.parts[0]!;
 		expect(p.type).toBe("text");
 		expect((p as { text: string }).text).toContain(f);
+	});
+
+	test("a hashless attachment that became a link out of the folder is not read", async () => {
+		useHome();
+		mkdirSync(paths.attachments(), { recursive: true });
+		const outside = join(tmpDir("goblin-att-out-"), "private.png");
+		writeFileSync(outside, "outside");
+		const path = join(paths.attachments(), "later.png");
+		symlinkSync(outside, path);
+		const ref = { path, mediaType: "image/png", filename: "later.png", size: 7 };
+		const message: Message = { id: "swapped", role: "user", parts: [attachmentPart(ref)] };
+		const out = await materializeAttachments([message], new Set(["image"]));
+		expect(out[0]!.parts[0]!.type).toBe("text");
+		expect(JSON.stringify(out)).not.toContain(Buffer.from("outside").toString("base64"));
 	});
 
 	test("a missing attachment file degrades to the path reference", async () => {
@@ -460,6 +477,18 @@ describe("materializeAttachments", () => {
 	});
 });
 
+test("a very long file name is shortened and keeps its extension", async () => {
+	useHome();
+	const saved = await persistAttachment(
+		"a1b2c3d4-0000-4000-8000-000000000000",
+		`${"report ".repeat(40)}.pdf`,
+		"upload",
+		(temp) => writeFile(temp, "x"),
+	);
+	expect(saved.path.endsWith(".pdf")).toBe(true);
+	expect(readFileSync(saved.path, "utf8")).toBe("x");
+});
+
 test("documents stay a path reference even when model and pipe accept them", async () => {
 	const dir = tmpDir("goblin-att-");
 	const f = join(dir, "doc.pdf");
@@ -484,4 +513,83 @@ test("documents stay a path reference even when model and pipe accept them", asy
 		expect(part.type).toBe("text");
 		expect((part as { text: string }).text).toContain(f);
 	}
+});
+
+describe("what an attachment may not do", () => {
+	const png = (temp: string) => writeFile(temp, "png-bytes");
+
+	test("an upload name can not choose where the file lands", async () => {
+		useHome();
+		await expect(persistAttachment("a/../../up", "x.png", "test", png)).rejects.toThrow();
+		const saved = await persistAttachment("s1", "../../x.png", "test", png);
+		expect(saved.path.startsWith(`${paths.attachments()}/`)).toBe(true);
+		expect(saved.path.slice(paths.attachments().length + 1)).not.toContain("/");
+	});
+
+	test("only paths under the attachments folder count as stored attachments", () => {
+		useHome();
+		mkdirSync(paths.attachments(), { recursive: true });
+		expect(isStoredAttachmentPath(join(paths.attachments(), "gone-later.png"))).toBe(true);
+		expect(isStoredAttachmentPath(`${paths.attachments()}-other/x.png`)).toBe(false);
+		expect(isStoredAttachmentPath(join(paths.attachments(), "..", "x.png"))).toBe(false);
+		expect(isStoredAttachmentPath(paths.attachments())).toBe(false);
+	});
+
+	test("a failed download leaves no half file behind", async () => {
+		useHome();
+		await expect(
+			persistAttachment("s2", "x.png", "test", async (temp) => {
+				await writeFile(temp, "half");
+				throw new Error("connection lost");
+			}),
+		).rejects.toThrow("connection lost");
+		expect(readdirSync(paths.attachments())).toEqual([]);
+	});
+
+	test("an image too big to inline gets no second stored copy", async () => {
+		useHome();
+		const saved = await persistAttachment(
+			"s3",
+			"big.png",
+			"test",
+			(temp) => writeFile(temp, Buffer.alloc(INLINE_ITEM_MAX_BYTES + 1)),
+			undefined,
+			"image/png",
+		);
+		expect(saved.sha256).toBeUndefined();
+	});
+
+	test("a transport that can not carry the media gets the path, not the bytes", async () => {
+		useHome();
+		const saved = await persistAttachment("s4", "x.png", "test", png);
+		const out = await materializeAttachments(
+			[msg(saved.path, saved.size)],
+			new Set(["image"]),
+			INLINE_ITEM_MAX_BYTES,
+			() => false,
+		);
+		expect(out[0]!.parts[0]).toMatchObject({ type: "text" });
+	});
+
+	test("a stored copy whose bytes changed is not sent", async () => {
+		useHome();
+		const saved = await persistAttachment("s5", "x.png", "test", png, undefined, "image/png");
+		const sha256 = saved.sha256!;
+		unlinkSync(join(paths.attachmentBlobs(), sha256));
+		writeFileSync(join(paths.attachmentBlobs(), sha256), "swapped bytes");
+		const out = await materializeAttachments(
+			[
+				{
+					id: "u1",
+					role: "user",
+					parts: [
+						attachmentPart({ path: saved.path, sha256, mediaType: "image/png", filename: "x.png", size: saved.size }),
+					],
+				},
+			],
+			new Set(["image"]),
+		);
+		expect(out[0]!.parts[0]).toMatchObject({ type: "text" });
+		expect(JSON.stringify(out)).not.toContain(Buffer.from("swapped bytes").toString("base64"));
+	});
 });

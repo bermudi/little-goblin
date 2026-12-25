@@ -1,10 +1,11 @@
-import { statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import { basename } from "node:path";
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { isErrno } from "../../errno.ts";
+import { isStoredAttachmentPath } from "../attachments.ts";
 
 export const MAX_SEND_BYTES = 2 * 1024 * 1024 * 1024;
 
@@ -46,9 +47,11 @@ export function sendFileTool(cwd: string, deliver: (file: OutgoingFile, toolCall
 		execute: async ({ path, caption, as_file }, { toolCallId }) => {
 			const abs = resolvePath(cwd, path);
 			const target = unicodeTwin(abs) ?? abs;
+			let real: string;
 			let st: ReturnType<typeof statSync>;
 			try {
-				st = statSync(target);
+				real = realpathSync(target);
+				st = statSync(real);
 			} catch (err) {
 				if (isErrno(err) && err.code === "ENOENT") {
 					return { error: `file not found: ${path}` };
@@ -68,7 +71,7 @@ export function sendFileTool(cwd: string, deliver: (file: OutgoingFile, toolCall
 				};
 			}
 			const file: OutgoingFile = {
-				path: target,
+				path: isStoredAttachmentPath(target) ? target : real,
 				filename: basename(target),
 				...(caption !== undefined ? { caption } : {}),
 				...(as_file ? { asFile: true } : {}),

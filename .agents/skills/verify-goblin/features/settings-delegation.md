@@ -14,7 +14,7 @@ GET/POST responses are fixtures; the route tests cover the parking write.
 
 ## How to get to it (user POV)
 
-Sidebar → Settings → Delegation → switch "delegate to coding agents" on.
+You → Settings → Delegation → switch "delegate to coding agents" on.
 
 ## Driving it with agent-browser
 
@@ -24,7 +24,8 @@ and adds a `codex` row, so the steps below would switch it off and fill
 the seeded row.
 
 ```sh
-ab click 'button[aria-label="Settings"]'
+ab find role button click --name 'You' --exact
+ab find role menuitem click --name 'Settings'
 ab find role button click --name 'Delegation Coding harnesses'
 ab click 'button[aria-label="delegation"]'
 ab find role button click --name '+ Add a coding agent'

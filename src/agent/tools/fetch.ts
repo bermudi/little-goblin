@@ -4,17 +4,19 @@ import { join } from "node:path";
 import { z } from "zod";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
+import { breakBlocks } from "../../linkedom.ts";
 import { defineTool, type ToolOutput } from "../../tool.ts";
 import type { JSONValue } from "../../message.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config, FetchConfig } from "../../config-schema.ts";
 import { paths } from "../../home-layout.ts";
-import { durableWriteBytes, durableWriteFile } from "../../durable.ts";
+import { durableWriteBytes } from "../../durable.ts";
 import { log } from "../../log.ts";
-import { truncatedFooter, windowText } from "./truncate.ts";
+import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import {
 	abortedError,
 	clampChars,
+	decodeText,
 	fetchOk,
 	fenceUntrusted,
 	looksBinary,
@@ -23,6 +25,7 @@ import {
 	readJson,
 	resMeta,
 	str,
+	TEXTUAL,
 	VENDOR_ERROR_LOGGED,
 	type HttpMeta,
 	type WebControl,
@@ -90,6 +93,7 @@ interface Extracted {
 	title: string;
 	text: string;
 	pdf?: PdfRef;
+	verbatim?: boolean;
 	meta: HttpMeta;
 }
 
@@ -221,8 +225,6 @@ function logRefusal(provider: string, url: string, words: unknown): void {
 
 // ---------- local ----------
 
-const TEXTUAL = /^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml))/;
-
 async function localExtract(
 	url: string,
 	caps: { hasBash?: boolean; hasSendFile?: boolean } = {},
@@ -267,7 +269,7 @@ async function localExtract(
 		};
 	}
 	const meta = resMeta(res, body.bytes.byteLength);
-	const text = new TextDecoder("utf-8", { fatal: false }).decode(body.bytes);
+	const text = decodeText(body.bytes, res.headers.get("content-type") ?? "");
 	// A negotiated text/markdown body (#125) rides the TEXTUAL branch
 	// below as-is — no readability pass, frontmatter and all.
 	const looksHtml =
@@ -277,11 +279,12 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
+	const pdf = contentType === "application/pdf" || text.startsWith("%PDF-");
 	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
-	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
-		return { title: "", text, meta };
+	if (!pdf && (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary))) {
+		return { title: "", text, verbatim: true, meta };
 	}
-	if (contentType === "application/pdf") {
+	if (pdf) {
 		const file = pdfCachePath(url, body.bytes);
 		mkdirSync(paths.webcache(), { recursive: true });
 		durableWriteBytes(file, body.bytes);
@@ -316,7 +319,7 @@ export function extractReadable(
 	type ParsedArticle = ReturnType<Readability["parse"]>;
 	let article: ParsedArticle = null;
 	try {
-		const dom = parseHTML(html);
+		const dom = parseHTML(breakBlocks(html));
 		article = new Readability(dom.document).parse();
 	} catch (err) {
 		log.warn("readability parse failed", err, {
@@ -347,21 +350,12 @@ export function shapeResult(
 		`${title}${window}`,
 	);
 	if (!truncated) return header + fenced;
-	const file = cachePath(url);
 	const full = `${header}${title}${extracted.text}`;
-	try {
-		mkdirSync(paths.webcache(), { recursive: true });
-		durableWriteFile(file, full);
-	} catch (err) {
-		log.warn("web fetch cache write failed", err, { url, file });
+	const file = trySpill(paths.webcache(), full);
+	if (file === null) {
 		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash, pageWithReadFile });
 	}
-	return header + fenced + truncatedFooter(file, full.length, { pageWithBash, pageWithReadFile });
-}
-
-function cachePath(url: string): string {
-	const hash = createHash("sha256").update(url).digest("hex").slice(0, 24);
-	return join(paths.webcache(), `${hash}.txt`);
+	return header + fenced + truncatedFooter(file, full.length, { text: full, pageWithBash, pageWithReadFile });
 }
 
 function pdfCachePath(url: string, bytes: Uint8Array): string {
@@ -464,6 +458,7 @@ export async function runFetchChain(
 function thinChars(extracted: Extracted | Rejected): number | null {
 	if ("error" in extracted || extracted.pdf) return null;
 	const chars = extracted.text.trim().length;
+	if (extracted.verbatim === true && chars > 0) return null;
 	return chars < MIN_EXTRACT ? chars : null;
 }
 

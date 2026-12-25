@@ -31,6 +31,18 @@ test("the real Hindsight client can save, list, read and delete a document again
 	}
 });
 
+test("the document list filters by id, as Hindsight does, not by text", async () => {
+	const fake = makeFakeHindsight("verify");
+	const { server, client } = clientFor(fake);
+	try {
+		await client.submit({ id: "exchange/app/c3/1/a", content: "tea", timestamp: new Date().toISOString(), conversationId: "app/c3", sourceIds: ["1"] }, crypto.randomUUID());
+		expect((await client.listDocuments({ q: "exchange/", limit: 10, offset: 0 })).total).toBe(1);
+		expect((await client.listDocuments({ q: "tea", limit: 10, offset: 0 })).total).toBe(0);
+	} finally {
+		await server.stop(true);
+	}
+});
+
 test("a save made while the fixture is failing is refused with that status, and works again after", async () => {
 	const fake = makeFakeHindsight("verify");
 	const { server, client } = clientFor(fake);

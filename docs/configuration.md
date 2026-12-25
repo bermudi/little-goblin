@@ -32,7 +32,8 @@ fields must be corrected explicitly; they are never silently discarded.
 
 ## `goblin.json5`
 
-Annotated example ships as `goblin.json5.example`. Every knob, in one place:
+Annotated example ships as `goblin.json5.example`. The common knobs are
+below; [the rest](#blocks-documented-elsewhere) have their own pages.
 
 ### Independent channel settings
 
@@ -458,8 +459,8 @@ http: { port: 8787 },
   and in `bun run doctor` (`config.operators`); a refused DM answer names
   the sender's own id, so a wrong entry shows itself in the chat.
 - `allowedUsers` — people you name. Sandboxed: a guest persona with
-  search-only tools, no memory, no app. Their DM is a standing chat; in
-  groups they @mention you. Everyone else gets one refusal line, once
+  search-only tools, no memory, no app. Their DM starts a fresh chat after
+  a quiet gap, like yours; in groups they @mention you. Everyone else gets one refusal line, once
   per chat, and nothing else.
 - `telegram.apiRoot` — leave unset for Telegram's cloud API. Point it at a
   self-hosted `telegram-bot-api` in `--local` mode for large files (uploads
@@ -491,6 +492,22 @@ http: { port: 8787 },
   when `publicUrl` is a funnel address. Boot-pinned: changes need an approved
   restart.
 - `logLevel` — `debug` | `info` | `warn` | `error` (default `info`).
+
+### Blocks documented elsewhere
+
+| Block | What it turns on | Where |
+|---|---|---|
+| `memory` | long-term memory | [Memory](memory.md) |
+| `mail`, `mailbox` | Gmail, and Goblin's own mailbox | [Mail](../design/mail.md) |
+| `reviewer`, `curator` | skill proposals, and the usage clock | [Skills](skills.md) |
+| `system1` | the small gate model | [System One](../design/system1.md) |
+| `guest` | replies in other people's Telegram chats | [Telegram](../design/telegram.md) |
+| `scripting` | the `script` tool | [Tools](../design/tools.md) |
+| `agents` | how many child agents run at once | [Agents](../design/agents.md) |
+| `commands` | the `goblin` command inside `bash` | [Goblin CLI](../design/decisions/goblin-cli.md) |
+| `ruleOfTwo` | `{ enforce: false }` turns the approval gate off | [Rule of Two](../design/decisions/rule-of-two.md#off-switch-1172-operator-2026-12-19) |
+| `cachePruning` | replacing old tool results | [Operations](operations.md) |
+| `taskSecretVaultShareId` | where requested keys are saved | [Setup](setup.md) |
 
 ## `auth.jsonl`
 

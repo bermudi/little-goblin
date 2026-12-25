@@ -11,7 +11,7 @@ import { guardedGet } from "./public-egress.ts";
 import type { EgressFailureKind, PublicEgressDeps } from "./public-egress.ts";
 import { runSearchChain, SEARCH_INCOMPLETE } from "./search.ts";
 import { windowText } from "./truncate.ts";
-import { clampChars, fenceUntrusted, looksBinary, renderHits } from "./web.ts";
+import { clampChars, decodeText, fenceUntrusted, looksBinary, renderHits, TEXTUAL } from "./web.ts";
 import type { SearchHit } from "./web.ts";
 
 export interface PublicWebDeps {
@@ -22,9 +22,6 @@ export interface PublicWebDeps {
 }
 
 export const PUBLIC_WEB_CALLS_PER_TURN = 30;
-
-const TEXTUAL =
-	/^(text\/|application\/(?:json|xml|x-yaml|yaml|javascript|toml)(?:;|$)|application\/[a-z0-9.+-]+\+(?:json|xml)(?:;|$))/;
 
 function isAborted(signal: AbortSignal | undefined): boolean {
 	return signal?.aborted === true;
@@ -167,13 +164,17 @@ export function makePublicWebTools(deps: PublicWebDeps): Tools {
 				return { error: fetchFailureText(result.kind, hostOf(input.url)), kind: result.kind };
 			}
 			const contentType = result.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
-			const text = new TextDecoder("utf-8", { fatal: false }).decode(result.body);
+			const text = decodeText(result.body, result.contentType);
 			const looksHtml =
 				contentType === "text/html" ||
 				contentType === "application/xhtml+xml" ||
 				(contentType === "" && /^\s*<(?:!doctype html|html[\s>])/i.test(text));
 			if (looksHtml) {
 				const readable = extractReadable(result.url, text);
+				if (readable.text === "") {
+					log.warn("public fetch empty", { url: input.url, bytes: result.body.byteLength });
+					return { error: "this page has no readable text; it likely needs JavaScript. Look for another source.", kind: "empty-extraction" };
+				}
 				return shapePublic(result.url, result.hops[0] ?? input.url, result.hops.length, readable.title, readable.text, input.maxChars);
 			}
 			if (TEXTUAL.test(contentType) || (contentType === "" && !looksBinary(result.body, text))) {

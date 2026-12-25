@@ -21,7 +21,7 @@ import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
 import { makeWatches, type Watches } from "../watches.ts";
-import type { Reminders } from "../reminders.ts";
+import { makeReminders, type Reminders } from "../reminders.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import { mailboxHash, type MailboxMessage, type MailboxReader } from "../mailbox.ts";
@@ -55,6 +55,7 @@ import {
 import { policyOf } from "./tool-policy.ts";
 import { storeFence } from "../testkit/store-fence.ts";
 import { paths } from "../home-layout.ts";
+import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import { systemPromptFor } from "./prompt.ts";
 import { defineTool, isHosted, type Tools } from "../tool.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
@@ -130,6 +131,11 @@ describe("hosted web_search remains unmounted", () => {
 			publicLookup?: PublicLookupDeps;
 			mailbox?: TurnToolsDeps["mailbox"];
 			handovers?: TurnToolsDeps["handovers"];
+			scheduled?: Pick<TurnToolsDeps, "programs" | "watches" | "reminders">;
+			ttsDown?: boolean;
+			filterGuests?: TurnToolsDeps["filterGuests"];
+			memory?: TurnToolsDeps["memory"];
+			childAllow?: string[];
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -144,7 +150,7 @@ describe("hosted web_search remains unmounted", () => {
 		if (sourceFixture !== null) sourceFixtureClosers.push(sourceFixture.close);
 		const sources = sourceFixture?.sources ?? openSources(selectedStore.db);
 		return makeTurnTools({
-			configRef: { current: config, ttsDown: false },
+			configRef: { current: config, ttsDown: options?.ttsDown ?? false },
 			auth: {} as unknown as AuthStore,
 			store: selectedStore,
 			sources,
@@ -153,13 +159,14 @@ describe("hosted web_search remains unmounted", () => {
 			...(options?.botProposals === undefined ? {} : { botProposals: options.botProposals }),
 			...(options?.taskSecrets === undefined ? {} : { taskSecrets: options.taskSecrets }),
 			...(options?.publicLookup === undefined ? {} : { publicLookup: options.publicLookup }),
-			memory: null,
+			memory: options?.memory ?? null,
 			transcribe: async () => null,
 			delegateDeps: () => undefined,
 			t3: fakeT3(() => []).t3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
 			reminders: {} as unknown as Reminders,
+			...options?.scheduled,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -172,8 +179,8 @@ describe("hosted web_search remains unmounted", () => {
 			desktops: null,
 			agents: conv.agentType === null
 				? null
-				: { allowlistFor: () => [], desktopFor: () => null } as unknown as AgentChildren,
-			filterGuests: (_c, t) => t,
+				: { allowlistFor: () => options?.childAllow ?? [], desktopFor: () => null } as unknown as AgentChildren,
+			filterGuests: options?.filterGuests ?? ((_c, t) => t),
 			...(noteSkillWrite !== undefined ? { noteSkillWrite } : {}),
 		});
 	};
@@ -703,6 +710,109 @@ describe("hosted web_search remains unmounted", () => {
 		expect("watch" in rigTools(config, project)(project)).toBe(true);
 	});
 
+	test("a reminder or watch made inside a fresh program run belongs to the program's chat", async () => {
+		useHome("goblin-run-reminders-");
+		const { store, dbPath } = openTestStore("goblin-run-reminders-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const programChat = store.resolve(appAddress("program-chat"), "/tmp");
+		const program = programs.create({ name: "Prices", charter: "look", cron: "0 9 * * *", address: { target: programChat.id } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("hidden-run"), "/tmp");
+		programs.runs.attachConversation(run, hidden.id);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5" };
+		const watch = rigTools(cfgFor("off"), fresh, null, undefined, { store, scheduled: { programs, watches, reminders } })(fresh).watch;
+		if (watch === undefined || isHosted(watch)) throw new Error("watch tool missing");
+		await watch.execute({ action: "add", cron: "0 8 * * *", reason: "Check the price" }, { toolCallId: "repeating" });
+		await watch.execute({ action: "add", at: "1970-06-01T08:00:00.000Z", reason: "Buy it" }, { toolCallId: "once" });
+		expect(reminders.active().map((r) => r.conversationId)).toEqual([programChat.id]);
+		expect(watches.active().map((w) => w.conversationId)).toEqual([programChat.id]);
+		expect(await watch.execute({ action: "list" }, { toolCallId: "list" })).toMatchObject({
+			watches: [{ reason: "Check the price" }, { reason: "Buy it" }],
+		});
+		programs.close();
+		store.close();
+	});
+
+	test("a bot's fresh program run does not see or cancel Little Goblin's reminders", async () => {
+		useHome("goblin-bot-run-reminders-");
+		const { store, dbPath } = openTestStore("goblin-bot-run-reminders-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const config = cfgFor("off");
+		const main = store.rollApp({ ...config, model: "zai/glm-5", thinking: "off" });
+		const theirs = reminders.add({ conversationId: main.id, cron: "0 7 * * *", text: "Call the clinic", from: null, until: null, everyDays: null, everyWeeks: null });
+		const bot = store.bots.create(
+			{ id: "33333333-3333-4333-8333-333333333333", name: "Gardener", instructions: "", folder: "/tmp", model: null, thinking: null, createdAt: clock() },
+			{ model: "zai/glm-5", thinking: "medium" },
+		);
+		const program = programs.create({ name: "Watering", charter: "look", cron: "0 9 * * *", address: { target: bot.mainConversationId } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("bot-run"), "/tmp");
+		store.bots.attachSideChat(hidden.id, bot.id);
+		programs.runs.attachConversation(run, hidden.id);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5" };
+		const watch = rigTools(config, fresh, null, undefined, { store, scheduled: { programs, watches, reminders } })(fresh).watch;
+		if (watch === undefined || isHosted(watch)) throw new Error("watch tool missing");
+		const list = () => watch.execute({ action: "list" }, { toolCallId: "list" });
+		expect(JSON.stringify(await list())).not.toContain("Call the clinic");
+		expect(await watch.execute({ action: "cancel", id: theirs.id }, { toolCallId: "cancel" })).toHaveProperty("error");
+		expect(reminders.active().map((r) => r.id)).toEqual([theirs.id]);
+		await watch.execute({ action: "add", cron: "0 8 * * *", reason: "Water the figs" }, { toolCallId: "own" });
+		const own = reminders.active().find((r) => r.text === "Water the figs")!;
+		expect(own.conversationId).toBe(main.id);
+		expect(await list()).toMatchObject({ watches: [{ reason: "Water the figs" }] });
+		expect(await watch.execute({ action: "cancel", id: own.id }, { toolCallId: "cancel-own" })).toEqual({ cancelled: own.id });
+		programs.close();
+		store.close();
+	});
+
+	test("a bot's fresh program run can cancel the mailbox watch it just made", async () => {
+		useHome("goblin-bot-run-mailwatch-");
+		const { store, dbPath } = openTestStore("goblin-bot-run-mailwatch-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const config = cfgFor("off");
+		store.rollApp({ ...config, model: "zai/glm-5", thinking: "off" });
+		const bot = store.bots.create(
+			{ id: "44444444-4444-4444-8444-444444444444", name: "Clerk", instructions: "", folder: "/tmp", model: null, thinking: null, createdAt: clock() },
+			{ model: "zai/glm-5", thinking: "medium" },
+		);
+		const program = programs.create({ name: "Post", charter: "look", cron: "0 9 * * *", address: { target: bot.mainConversationId } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("bot-run"), "/tmp");
+		store.bots.attachSideChat(hidden.id, bot.id);
+		programs.runs.attachConversation(run, hidden.id);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5", persona: "personal" as const };
+		const mailbox: TurnToolsDeps["mailbox"] = {
+			reader: () => ({ id: "fixture", address: "mail@example.test", open: async () => { throw new Error("unexpected connection"); } }),
+			addWatch: async (_reader, input) => {
+				const added = watches.add({
+					conversationId: input.conversationId,
+					reason: input.reason,
+					baseline: null,
+					target: { kind: "mailbox", mailbox: "mail@example.test", mailboxId: "fixture", filter: input.filter },
+				});
+				return { id: added.id, mailbox: "mail@example.test", state: added.state };
+			},
+		};
+		const tools = rigTools(config, fresh, null, undefined, { store, scheduled: { programs, watches, reminders }, mailbox })(fresh);
+		const { watch, mailbox: mail } = tools;
+		if (watch === undefined || isHosted(watch) || mail === undefined || isHosted(mail) || mail.execute === undefined) throw new Error("tools missing");
+		const added = await mail.execute({ action: "watch", reason: "Reply from the clinic" }, { toolCallId: "watch" });
+		const [own] = watches.active();
+		expect(added).toMatchObject({ id: own!.id });
+		expect(await watch.execute({ action: "cancel", id: own!.id }, { toolCallId: "cancel" })).toEqual({ cancelled: own!.id });
+		programs.close();
+		store.close();
+	});
+
 	test("the post tool mounts for the operator and stays off guest turns", () => {
 		const config = cfgFor("off");
 		const telegram = conv("zai/glm-5");
@@ -765,6 +875,104 @@ describe("hosted web_search remains unmounted", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	test("who is offered which tool", () => {
+		const config = {
+			...cfgFor("off"),
+			mail: {},
+			tts: { kind: "edge", voice: "en-US-AvaNeural" },
+			taskSecretVaultShareId: "vault",
+		} as unknown as Config;
+		const app = { ...conv("zai/glm-5"), id: "app/chat", persona: "personal", parentId: null } as unknown as Conversation;
+		const botChat = { ...app, id: "app/bot-chat" } as Conversation;
+		const child = { ...app, agentType: "general", parentId: "app/parent" } as Conversation;
+		const guest = { ...app, id: "guest:1:2", persona: "guest" } as unknown as Conversation;
+		const telegram = conv("zai/glm-5");
+		const names = (chat: Conversation, over: Config = config): string[] =>
+			Object.keys(
+				rigTools(over, chat, null, undefined, {
+					botProposals: {} as BotProposals,
+					taskSecrets: { open: () => { throw new Error("unused"); } },
+					handovers: { rootsOf: () => [], ownerOf: () => null } as unknown as NonNullable<TurnToolsDeps["handovers"]>,
+					mailbox: { reader: () => null, addWatch: async () => { throw new Error("unused"); } },
+				})(chat, async () => {}, undefined, undefined, { contextFill: () => null } as never),
+			);
+		const appOnly = ["ask", "handover", "request_secret", "bot", "ui", "artifact"];
+		for (const name of [...appOnly, "mail", "speak"]) expect(names(app), name).toContain(name);
+		expect(names(app)).not.toContain("mailbox");
+		for (const name of appOnly) expect(names(telegram), name).not.toContain(name);
+		expect(names(telegram)).toContain("mail");
+		expect(names(guest)).not.toContain("mail");
+		for (const name of ["ask", "handover", "request_secret", "bot"]) {
+			expect(names(child), name).not.toContain(name);
+			expect(names(guest), name).not.toContain(name);
+		}
+		expect(names(botChat)).not.toContain("bot");
+		const silent = rigTools(config, app, null, undefined, { ttsDown: true })(app, async () => {});
+		expect(Object.keys(silent)).not.toContain("speak");
+		expect(names(app, { ...config, taskSecretVaultShareId: undefined } as Config)).not.toContain("request_secret");
+	});
+
+	test("a side chat or another persona does not get the operator's own tools", () => {
+		const config = { ...cfgFor("off"), taskSecretVaultShareId: "vault" } as unknown as Config;
+		const app = { ...conv("zai/glm-5"), id: "app/chat", persona: "personal", parentId: null } as unknown as Conversation;
+		const reader: MailboxReader = {
+			id: "fixture",
+			address: "mail@example.test",
+			open: async () => { throw new Error("unused"); },
+		};
+		const names = (chat: Conversation): string[] =>
+			Object.keys(
+				rigTools(config, chat, null, undefined, {
+					botProposals: {} as BotProposals,
+					taskSecrets: { open: () => { throw new Error("unused"); } },
+					handovers: { rootsOf: () => [], ownerOf: () => null } as unknown as NonNullable<TurnToolsDeps["handovers"]>,
+					mailbox: { reader: () => reader, addWatch: async () => { throw new Error("unused"); } },
+				})(chat, undefined, undefined, undefined, { contextFill: () => null } as never),
+			);
+		const own = ["handover", "request_secret", "mailbox"];
+		for (const name of [...own, "bot"]) expect(names(app), name).toContain(name);
+		const parented = { ...app, parentId: "app/parent" } as Conversation;
+		const visitor = { ...app, persona: "guest" } as unknown as Conversation;
+		const other = { ...app, persona: "operator" } as unknown as Conversation;
+		for (const name of ["handover", "request_secret"]) expect(names(parented), name).not.toContain(name);
+		for (const name of own) expect(names(other), name).not.toContain(name);
+		expect(names(visitor)).not.toContain("bot");
+	});
+
+	test("a child agent cannot ask the operator, whatever its allowlist says", () => {
+		const child = { ...conv("zai/glm-5"), id: "app/agent-1", parentId: "app/chat", agentType: "general" } as unknown as Conversation;
+		const tools = rigTools(cfgFor("off"), child, null, undefined, { childAllow: ["ask", "history_search"] })(child);
+		expect(Object.keys(tools)).toEqual(["history_search"]);
+	});
+
+	test("a bot's chat does not search the shared long-term memory", async () => {
+		const unreachable = () => Promise.reject(new Error("memory service was called"));
+		const memory = {
+			client: { recall: unreachable, reflect: unreachable },
+			config: {},
+			noteRecall: () => {},
+		} as unknown as NonNullable<TurnToolsDeps["memory"]>;
+		const botChat = { ...conv("zai/glm-5"), id: "app/bot-chat", memoryExcluded: false } as unknown as Conversation;
+		const tool = rigTools(cfgFor("off"), botChat, null, undefined, { memory })(botChat).memory_search;
+		if (tool === undefined || isHosted(tool) || tool.execute === undefined) throw new Error("missing memory_search");
+		const out = JSON.stringify(await tool.execute({ query: "x" }, { toolCallId: "m" }));
+		expect(out).toContain("excluded");
+		expect(out).not.toContain("memory service was called");
+	});
+
+	test("the guest filter also has the last word over script", () => {
+		const config = { ...cfgFor("off"), scripting: {} } as unknown as Config;
+		const chat = { ...conv("zai/glm-5"), id: "app/chat", persona: "personal", parentId: null } as unknown as Conversation;
+		const onlySearch = <V>(_c: Conversation, tools: Record<string, V>): Record<string, V> =>
+			Object.fromEntries(Object.entries(tools).filter(([name]) => name === "search"));
+		const unscripted = rigTools(cfgFor("off"), chat, null, undefined, { filterGuests: onlySearch })(chat);
+		expect(Object.keys(unscripted)).toEqual(["search"]);
+		const open = rigTools(config, chat)(chat);
+		expect(Object.keys(open)).toEqual(expect.arrayContaining(["script", "bash"]));
+		const filtered = rigTools(config, chat, null, undefined, { filterGuests: onlySearch })(chat);
+		expect(Object.keys(filtered)).toEqual(["search"]);
 	});
 
 	test("guests keep web_search exactly like local search", () => {
@@ -830,6 +1038,23 @@ describe("agent tool mount", () => {
 		expect("agent" in tools).toBe(true);
 		const tool = "agent" in tools ? tools.agent : undefined;
 		expect(tool && "description" in tool && tool.description).toContain("- general:");
+	});
+
+	test("a bot's agent tool does not reach another chat's child", async () => {
+		const engine = {
+			get: () => ({ parentConversationId: "app/other" }),
+			read: () => ({ child: {}, messages: [] }),
+		} as unknown as AgentChildren;
+		const store = {
+			promptSnapshot: () => null,
+			lastTurnTools: () => null,
+			fixedWorkdir: () => null,
+			bots: { membership: (id: string) => (id === parentConv.id ? { botId: "alpha", mainOrdinal: 1 } : null), get: () => null },
+		} as unknown as ConversationStore;
+		const tool = rigTools(engine, store)(parentConv).agent;
+		if (tool === undefined || !("execute" in tool) || tool.execute === undefined) throw new Error("agent tool not mounted");
+		const result = await tool.execute({ action: "read", id: "app/agent-9" }, {} as never);
+		expect(JSON.stringify(result)).toContain("no agent child app/agent-9");
 	});
 
 	test("a child turn gets only its spawn-time allowlist — never agent itself", () => {
@@ -993,6 +1218,26 @@ describe("agent tool mount", () => {
 			expect(await history.execute({ action: "context", conversation: own.id, seq: ownSeq }, { toolCallId: "own" })).toContain("Own invoice");
 			expect(await history.execute({ action: "context", conversation: other.id, seq: otherSeq }, { toolCallId: "other" }))
 				.toEqual({ error: "Only this bot's conversations are in scope." });
+		} finally {
+			store.close();
+		}
+	});
+
+	test("Goblin's own chat reads another bot through history_search", async () => {
+		const home = useHome("goblin-turn-own-history-");
+		const store = openStore(join(home, "goblin.sqlite"));
+		try {
+			const own = store.resolve(appAddress("mine"), home);
+			const other = store.resolve(appAddress("archive"), home);
+			store.bots.convertSideChat(other.id, "Archive", 0, () => false);
+			store.db.run("INSERT INTO bot_chats (conversation_id, bot_id) VALUES (?, ?)", [own.id, LITTLE_GOBLIN_BOT_ID]);
+			const otherSeq = store.append(other.id, [userMessage([{ type: "text", text: "Archived invoice" }])])[0]!;
+			const engine = { allowlistFor: () => ["history_search"], desktopFor: () => null } as unknown as AgentChildren;
+			const tools = rigTools(engine, store)({ ...own, model: null, agentType: "general" });
+			const history = tools.history_search;
+			if (history === undefined || isHosted(history)) throw new Error("history_search not mounted");
+			expect(await history.execute({ action: "context", conversation: other.id, seq: otherSeq }, { toolCallId: "other" }))
+				.toContain("Archived invoice");
 		} finally {
 			store.close();
 		}
@@ -1265,6 +1510,17 @@ describe("public lookup tool mount", () => {
 				expect(tools.bash).not.toBe(fakeBash);
 			}
 			expect(calls).toBe(0);
+		} finally {
+			r.store.close();
+		}
+	});
+
+	test("a provider-run tool is not handed to a public conversation", () => {
+		const r = rig();
+		try {
+			const pub = r.child(PUBLIC_CHILD_TYPE);
+			r.grantFor(pub.id);
+			expect(r.mountFor(() => ({ search: hostedTool }))(pub)).toEqual({});
 		} finally {
 			r.store.close();
 		}

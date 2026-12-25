@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { registerAppServiceWorker } from "./pwa.ts";
+import { holdReload } from "./holds.ts";
 
 type Listener = () => void;
 
@@ -74,5 +75,24 @@ describe("app service worker registration", () => {
     }
     stop();
     expect(updates).toBeGreaterThan(0);
+  });
+});
+
+describe("a new release's reload", () => {
+  test("waits until nothing is being recorded or uploaded", async () => {
+    const worker = serviceWorkerDouble({});
+    let reloads = 0;
+    const release = holdReload();
+    const stop = registerAppServiceWorker(worker.serviceWorker, () => {
+      reloads += 1;
+    });
+    await Promise.resolve();
+    worker.fire("controllerchange");
+    expect(reloads).toBe(0);
+    release();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 700));
+    expect(reloads).toBe(1);
+    stop();
   });
 });

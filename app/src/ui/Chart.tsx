@@ -16,6 +16,7 @@ const H = 220;
 const FALLBACK_W = 560;
 const PAD = { l: 46, r: 10, t: 12, b: 30 };
 const TICKS = 4;
+const CHAR = 7;
 
 // Keep enough significant digits to distinguish ticks at this spacing,
 // including after scaling to thousands. Number removes trailing zeroes.
@@ -123,7 +124,10 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 	const lo = Math.min(0, ...all);
 	const hi = Math.max(0, ...all);
 	const span = hi - lo || 1;
-	const plotW = W - PAD.l - PAD.r;
+	const ticks = Array.from({ length: TICKS + 1 }, (_, i) => lo + (span * i) / TICKS);
+	const tickText = ticks.map((t) => fmt(t, span / TICKS));
+	const left = Math.max(PAD.l, Math.max(...tickText.map((t) => t.length)) * CHAR + 6);
+	const plotW = W - left - PAD.r;
 	const plotH = H - PAD.t - PAD.b;
 	const py = (v: number) => PAD.t + plotH * (1 - (v - lo) / span);
 
@@ -133,15 +137,32 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 	const barW = kind === "bar" ? Math.min(28, (slotW * 0.72) / series.length) : 0;
 	const px = (i: number) =>
 		kind === "bar"
-			? PAD.l + i * slotW + slotW / 2
-			: PAD.l + (x.length === 1 ? plotW / 2 : (plotW * i) / (x.length - 1));
+			? left + i * slotW + slotW / 2
+			: left + (x.length === 1 ? plotW / 2 : (plotW * i) / (x.length - 1));
 
 	// Thin labels against real pixels — the longest label sets the slot
 	// a drawn label needs (~7px/char at the 11px mono tick).
 	const longest = Math.max(1, ...x.map((l) => l.length));
-	const labelPx = Math.max(44, longest * 7);
+	const labelPx = Math.max(44, longest * CHAR);
 	const labelEvery = Math.max(1, Math.ceil(x.length / Math.max(1, Math.floor(plotW / labelPx))));
-	const ticks = Array.from({ length: TICKS + 1 }, (_, i) => lo + (span * i) / TICKS);
+	const cut = (label: string, width: number) => {
+		const room = Math.floor((width + 0.5) / CHAR);
+		return label.length > room ? `${label.slice(0, room - 1)}…` : label;
+	};
+	let taken = 0;
+	const xLabels = x.flatMap((label, i) => {
+		if (i % labelEvery !== 0) return [];
+		const whole = cut(label, W);
+		const half = (whole.length * CHAR) / 2;
+		const centre = Math.max(half, Math.min(px(i), W - half));
+		const from = Math.max(centre - half, taken);
+		const width = centre + half - from;
+		if (width + 0.5 < CHAR * Math.min(4, whole.length)) return [];
+		const text = cut(whole, width);
+		const at = from === centre - half ? centre : from + (text.length * CHAR) / 2;
+		taken = at + (text.length * CHAR) / 2;
+		return [{ i, text, at }];
+	});
 	const baseline = py(0);
 
 	return (
@@ -151,7 +172,7 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 				// sits over the axis, and nothing glyph-sized rides flush
 				// against the block's left edge. A pie has no axis, so its
 				// head aligns with the block itself.
-				<div className="ui-chart-head" style={{ paddingLeft: pie ? 0 : PAD.l }}>
+				<div className="ui-chart-head" style={{ paddingLeft: pie ? 0 : left }}>
 					{unit !== undefined && <span className="ui-chart-unit">{unit}</span>}
 					{(pie || series.length > 1) && (
 						<span className="ui-chart-legend">
@@ -184,26 +205,24 @@ export function Chart({ leaf }: { leaf: UiLeafProps<"chart"> }) {
 					<>
 						{ticks.map((t, i) => (
 							<g key={i}>
-								<line className="ui-chart-grid" x1={PAD.l} x2={W - PAD.r} y1={py(t)} y2={py(t)} />
-								<text className="ui-chart-tick" x={PAD.l - 6} y={py(t) + 4} textAnchor="end">
-									{fmt(t, span / TICKS)}
+								<line className="ui-chart-grid" x1={left} x2={W - PAD.r} y1={py(t)} y2={py(t)} />
+								<text className="ui-chart-tick" x={left - 6} y={py(t) + 4} textAnchor="end">
+									{tickText[i]}
 								</text>
 							</g>
 						))}
-						<line className="ui-chart-axis" x1={PAD.l} x2={W - PAD.r} y1={baseline} y2={baseline} />
-						{x.map((label, i) =>
-							i % labelEvery === 0 ? (
-								<text
-									key={i}
-									className="ui-chart-tick"
-									x={px(i)}
-									y={H - PAD.b + 16}
-									textAnchor="middle"
-								>
-									{label}
-								</text>
-							) : null,
-						)}
+						<line className="ui-chart-axis" x1={left} x2={W - PAD.r} y1={baseline} y2={baseline} />
+						{xLabels.map((label) => (
+							<text
+								key={label.i}
+								className="ui-chart-tick"
+								x={label.at}
+								y={H - PAD.b + 16}
+								textAnchor="middle"
+							>
+								{label.text}
+							</text>
+						))}
 						{kind === "bar"
 							? series.map((s, si) =>
 									s.values.map((v, i) => {

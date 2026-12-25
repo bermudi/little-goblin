@@ -238,4 +238,35 @@ describe("tooltip", () => {
 		expect(bubble.style.top).toBe("7px");
 		expect(bubble.style.left).toBe("4px");
 	});
+
+	test("each hint is measured at its full width, wherever the last one sat", () => {
+		const wide = "Send — steers the running turn";
+		Object.defineProperty(win, "innerWidth", { value: 390, configurable: true });
+		const bubble = tip() as HTMLElement | null;
+		if (bubble === null) throw new Error("no bubble");
+		Object.defineProperty(bubble, "offsetWidth", {
+			configurable: true,
+			get: () => Math.min((bubble.textContent ?? "").length * 7, 390 - Number.parseFloat(bubble.style.left || "0")),
+		});
+		const nearEdge = (title: string) => {
+			const el = host(title);
+			el.getBoundingClientRect = () => ({ left: 340, width: 36, top: 700, bottom: 736 }) as DOMRect;
+			return el;
+		};
+		over(nearEdge("Chat tools"));
+		over(nearEdge(wide));
+		expect(bubble.style.left).toBe(`${390 - wide.length * 7 - 4}px`);
+	});
+
+	test("a tap on a touch screen leaves no hint over a button, but a plain label still explains itself", () => {
+		win.matchMedia = ((query: string) => ({ matches: query === "(hover: none)" })) as unknown as typeof win.matchMedia;
+		over(host("Send"));
+		expect(tip()?.classList.contains("on")).toBe(false);
+		const age = doc.createElement("time");
+		age.setAttribute("title", "23/12/2026, 12:05:00");
+		age.textContent = "just now";
+		doc.body.appendChild(age);
+		over(age);
+		expect(tip()?.classList.contains("on")).toBe(true);
+	});
 });

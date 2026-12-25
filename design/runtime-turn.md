@@ -60,6 +60,14 @@ Historical system events stay system events on disk, but reach the model as
 bracketed user-role notes. This keeps history out of the system instructions
 and avoids passing a system-role message where the SDK rejects it.
 
+**A replayed transcript keeps its role markers for goblin.** Claude Code
+gets history as text, with lines such as `[operator]` and `[tool result]`.
+Text from a tool result, a system event, a wake, a note or a skill cannot
+start a line with one of them: the marker gets a backslash. The operator's
+and the model's own text stay as written, and text with no marker is
+unchanged. See
+[`prompt.test.ts`](../src/agent/claude-code/prompt.test.ts).
+
 ## The turn journal
 
 **A killed request is history, not a work item.** Shutdown and process death
@@ -113,6 +121,17 @@ that ended the turn. At boot, record progress in the same transaction that
 reclassifies the interrupted run, so an append failure leaves it recoverable.
 See [`unlanded-progress.test.ts`](../src/turn/unlanded-progress.test.ts) and
 [`turn-journal.test.ts`](../src/turn-journal.test.ts).
+
+## A turn that returns nothing
+
+A turn that ends normally with no text, no card, no file and no tool result
+the operator can see adds one line to the chat: the model returned nothing
+(operator, 2026-12-23, #1235). The line is for the operator. The model view
+skips it, so the next request is byte-identical without it. A mail draft or a
+program request counts as seen: Telegram posts its card without a history
+entry, and "send again" would draft it twice. A fresh program
+run started by its program, a child agent and a guest chat stay silent. The
+rule is in [`empty-answer.ts`](../src/turn/empty-answer.ts).
 
 ## The two text projections (#84 / #111)
 

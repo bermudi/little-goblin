@@ -49,6 +49,24 @@ describe("loadCatalog", () => {
 		expect(catalog.root).toBe("skills");
 	});
 
+	test("a description written over several lines lists on one line", () => {
+		const root = useRoot();
+		writeSkill(root, "multi", "name: multi\ndescription: |\n  Use for invoices.\n  Also receipts.\ncompatibility: >\n  Needs the\n  mq CLI");
+		const catalog = loadCatalog(root);
+		expect(catalog.entries[0]).toMatchObject({ description: "Use for invoices. Also receipts.", compatibility: "Needs the mq CLI" });
+		expect(formatSkillsSection(catalog)).toContain(
+			`- multi — Use for invoices. Also receipts. [Needs the mq CLI] (${join("skills", "multi", "SKILL.md")})`,
+		);
+	});
+
+	test("a name outside the skill naming rule is skipped even when the folder agrees", () => {
+		const root = useRoot();
+		writeSkill(root, "My_Skill", "name: My_Skill\ndescription: d");
+		const catalog = loadCatalog(root);
+		expect(catalog.entries).toEqual([]);
+		expect(catalog.skipped.map((s) => s.dir)).toEqual(["My_Skill"]);
+	});
+
 	test("entries sort by name", () => {
 		const root = useRoot();
 		writeSkill(root, "zed", "name: zed\ndescription: last");

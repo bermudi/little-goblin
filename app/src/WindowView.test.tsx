@@ -221,7 +221,7 @@ describe("WindowView", () => {
 		globalThis.fetch = (() => Promise.resolve(json({ error: "database busy" }, 500))) as unknown as typeof fetch;
 		await page.click(button("Refresh"));
 		await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-		expect(container.textContent).toContain("Couldn't load the context window. database busy");
+		expect(container.textContent).toContain("Couldn't load the context window. Database busy");
 		expect(button("Refresh")).toBeDefined();
 		expect(container.textContent).toContain("glm-5.3-flash");
 		globalThis.fetch = served;
@@ -328,6 +328,18 @@ describe("WindowView", () => {
 		expect(text).not.toContain("room remain");
 		expect(text).toContain("Couldn't read the token count: down.");
 		expect(text).not.toContain("No token count for this window");
+	});
+
+	test("a server crash on the context read is told with one full stop", async () => {
+		const view = mount({}, null);
+		await act(async () => {});
+		const answer = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL) =>
+			(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).endsWith("/context")
+				? Promise.resolve(json({ error: "internal" }, 500))
+				: answer(input)) as typeof fetch;
+		await view.click([...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh"));
+		expect(container.textContent).toContain("Couldn't read the token count: Goblin couldn't do that (error 500). Try again. Press Refresh to try again.");
 	});
 
 	test("a null segments row keeps the no-window and no-model states working", async () => {
@@ -482,6 +494,61 @@ describe("WindowView", () => {
 		expect(h.backCalled()).toBe(true);
 	});
 
+	const tick = () => act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
+
+	test("a slow earlier read cannot replace what a later Refresh showed", async () => {
+		const page = mount();
+		await tick();
+		const answers: ((value: Response) => void)[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) =>
+			String(input).endsWith("/window")
+				? new Promise<Response>((resolve) => answers.push(resolve))
+				: Promise.resolve(json(CTX))) as unknown as typeof fetch;
+		await page.click(button("Refresh"));
+		await page.click(button("Refresh"));
+		await act(async () => answers[1]!(json({ ...VIEW, system: "newer prompt" })));
+		await act(async () => answers[0]!(json({ ...VIEW, system: "older prompt" })));
+		await tick();
+		expect(container.textContent).toContain("newer prompt");
+		expect(container.textContent).not.toContain("older prompt");
+	});
+
+	test("Refresh leaves you on the tab you picked", async () => {
+		const page = mount({ capturedAt: null, messages: null, system: null, tools: null });
+		await tick();
+		const tab = (name: string) =>
+			[...container.querySelectorAll('[role="tab"]')].find((el) => el.textContent === name)!;
+		expect(tab("Trajectory").getAttribute("aria-selected")).toBe("true");
+		await page.click(tab("Window"));
+		await page.click(button("Refresh"));
+		await tick();
+		expect(tab("Window").getAttribute("aria-selected")).toBe("true");
+	});
+
+	test("the message filter ignores case and says how many of all are shown", async () => {
+		mount();
+		await tick();
+		const input = container.querySelector<HTMLInputElement>(".win-search")!;
+		await act(async () => {
+			input.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(input, "COMMIT ABC123");
+			input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "3" }) as unknown as Event);
+		});
+		expect([...container.querySelectorAll(".win-msg .win-idx")].map((el) => el.textContent)).toEqual(["#3"]);
+		expect(container.textContent).toContain("1 of 4");
+	});
+
+	test("inline media shows as a size, never as its bytes", async () => {
+		const data = "QUJD".repeat(400);
+		mount({ messages: [{ role: "user", content: [{ type: "file", data, mediaType: "audio/ogg" }] }] });
+		await tick();
+		const chip = container.querySelector(".win-msg .chip")!;
+		expect(chip.textContent).toContain("bytes omitted");
+		expect(chip.textContent).toMatch(/1\.2 ?KB|1\.2 ?KiB/);
+		expect(container.textContent).not.toContain("QUJDQUJD");
+	});
+
 	describe("following a running turn", () => {
 		const wait = (ms: number) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
 		const mountLive = (start: { busy?: boolean; fail?: boolean } = {}) => {
@@ -590,11 +657,11 @@ describe("WindowView", () => {
 			await wait(80);
 			expect(h.state.windowUrls.length).toBeGreaterThan(1);
 			expect(h.state.windowUrls.every((q) => q === "")).toBe(true);
-			expect(container.textContent).toContain("database busy");
+			expect(container.textContent).toContain("Database busy");
 			h.state.fail = false;
 			await wait(80);
 			expect(container.textContent).toContain("You are goblin.");
-			expect(container.textContent).not.toContain("database busy");
+			expect(container.textContent).not.toContain("Database busy");
 		});
 
 		test("reads the whole window once when the tab is shown again with no turn running", async () => {
@@ -613,6 +680,22 @@ describe("WindowView", () => {
 			expect(h.state.windowUrls).toEqual(["", ""]);
 		});
 
+		test("a read still in flight is not asked for again", async () => {
+			const h = mountLive();
+			await wait(10);
+			const served = globalThis.fetch;
+			let held = 0;
+			globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+				if (!String(input).includes("/window")) return served(input, init);
+				held++;
+				return new Promise<Response>(() => {});
+			}) as typeof fetch;
+			h.state.busy = true;
+			await act(async () => h.store.refresh("activity"));
+			await wait(150);
+			expect(held).toBe(1);
+		});
+
 		test("says how old the picture is when a read fails", async () => {
 			const h = mountLive();
 			await wait(10);
@@ -620,7 +703,7 @@ describe("WindowView", () => {
 			h.state.fail = true;
 			await act(async () => h.store.refresh("activity"));
 			await wait(80);
-			expect(container.textContent).toContain("Couldn't load the context window. database busy");
+			expect(container.textContent).toContain("Couldn't load the context window. Database busy");
 			expect(container.textContent).toMatch(/This picture is \d+ s old\./);
 			expect(container.textContent).toContain("You are goblin.");
 		});

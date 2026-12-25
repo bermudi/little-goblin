@@ -1,6 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
+import { Camera } from "lucide-react";
 import {
 	getBotConfig,
 	getConfig,
@@ -24,9 +25,11 @@ import type { QuoteSpeaker } from "./QuoteFab.tsx";
 import { MessageBox } from './MessageBox.tsx';
 import type { MessageBoxHandle } from './MessageBox.tsx';
 import { useAttachments } from "./useAttachments.ts";
+import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
+import { describe } from "../opsShared.tsx";
 import { noSubscribe, useLiveStoreOrNull } from "../useLive.tsx";
 import { useMediaQuery } from "../useMediaQuery.ts";
 import { usePhoneWidth } from "../usePhoneWidth.ts";
@@ -36,6 +39,24 @@ import type {
 	AppLiveContext,
 	AppModelSettings,
 } from "../../../src/http/app-wire.ts";
+
+const openBoxes = new Map<string, (chips: Chip[]) => void>();
+
+function keepForLater(scope: string, chips: Chip[]): void {
+	const open = openBoxes.get(scope);
+	if (open !== undefined) {
+		open(chips);
+		return;
+	}
+	try {
+		saveComposerDraft(scope, joinDrafts(loadComposerDraft(scope) ?? emptyDraft(), {
+			items: chips.map((chip) => ({ type: "chip", chip })),
+			shelf: [],
+		}));
+	} catch (error) {
+		console.warn("Couldn't keep an attachment in the draft of a closed composer", error);
+	}
+}
 
 // Always present — on an empty conversation too. The draft is local;
 // staged attachments arrive from above so they outlive this instance.
@@ -178,7 +199,7 @@ export function Composer({
 	const [configNote, setConfigNote] = useState<string | null>(null);
 	const [configSaving, setConfigSaving] = useState(false);
 	const [draftModelSelected, setDraftModelSelected] = useState(false);
-	const configSave = useRef({ seq: 0 });
+	const configSave = useRef<{ seq: number; pending: { model?: string; thinking?: string } }>({ seq: 0, pending: {} });
 	const [modelMenuOpen, setModelMenuOpen] = useState(false);
 	const [modelSheetOpen, setModelSheetOpen] = useState(false);
 	const modelKnobRef = useRef<HTMLSpanElement | null>(null);
@@ -229,17 +250,20 @@ export function Composer({
 				: getConversationConfig(token, conversationId);
 		load.then(
 			(c) => live && setCfg(c),
-			(err: unknown) => live && setConfigError(String(err)),
+			(err: unknown) => live && setConfigError(describe(err)),
 		);
 		return () => {
 			live = false;
 			save.seq++;
+			save.pending = {};
 		};
 	}, [token, conversationId, draftScope, newBotId]);
-	const setKnob = (patch: { model?: string; thinking?: string }) => {
+	const setKnob = (change: { model?: string; thinking?: string }) => {
 		if (cfg === null) return;
 		const scope = configSave.current;
 		const seq = ++scope.seq;
+		const patch = { ...scope.pending, ...change };
+		scope.pending = patch;
 		setConfigSaving(true);
 		setConfigError(null);
 		setConfigNote(null);
@@ -268,11 +292,13 @@ export function Composer({
 					setConfigNote(notes.length === 0 ? null : notes.join(" · "));
 				},
 				(err: unknown) => {
-					if (scope.seq === seq) setConfigError(String(err));
+					if (scope.seq === seq) setConfigError(describe(err));
 				},
 			)
 			.finally(() => {
-				if (scope.seq === seq) setConfigSaving(false);
+				if (scope.seq !== seq) return;
+				scope.pending = {};
+				setConfigSaving(false);
 			});
 	};
 
@@ -284,10 +310,26 @@ export function Composer({
 			if (modelKnobRef.current?.contains(nodeOf(e.target)) === true) return;
 			setModelMenuOpen(false);
 		};
+		const items = () => [...(modelKnobRef.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+		const open = items();
+		(open.find((item) => item.getAttribute("aria-checked") === "true") ?? open[0])?.focus();
 		const onKey = (e: KeyboardEvent) => {
-			if (e.key !== "Escape") return;
-			setModelMenuOpen(false);
-			modelBtnRef.current?.focus();
+			if (e.key === "Escape" || e.key === "Tab") {
+				if (e.key === "Escape") e.preventDefault();
+				setModelMenuOpen(false);
+				modelBtnRef.current?.focus();
+				return;
+			}
+			const all = items();
+			const at = all.findIndex((item) => item === document.activeElement);
+			const next = e.key === "ArrowDown" ? all[(at + 1) % all.length]
+				: e.key === "ArrowUp" ? all[(at <= 0 ? all.length : at) - 1]
+				: e.key === "Home" ? all[0]
+				: e.key === "End" ? all.at(-1)
+				: undefined;
+			if (next === undefined) return;
+			e.preventDefault();
+			next.focus();
 		};
 		document.addEventListener("pointerdown", onPointer, true);
 		document.addEventListener("keydown", onKey, true);
@@ -311,9 +353,10 @@ export function Composer({
 	// The star writes immediately — one POST, the response's list is
 	// truth. A failure surfaces like every other knob error.
 	const starModel = (ref: string, on: boolean) => {
+		setConfigError(null);
 		void toggleFavorite(token, ref, on).then(
 			(res) => setCfg((c) => (c === null ? c : { ...c, favorites: res.favorites })),
-			(err: unknown) => setConfigError(String(err)),
+			(err: unknown) => setConfigError(describe(err)),
 		);
 	};
 
@@ -327,20 +370,20 @@ export function Composer({
 		if (conversationId === undefined) return;
 		void getConversationMemory(token, conversationId).then(
 			(view) => live && setMemory(view),
-			(err: unknown) => live && setMemoryError(String(err)),
+			(err: unknown) => live && setMemoryError(describe(err)),
 		);
 		return () => {
 			live = false;
 		};
 	}, [token, conversationId]);
 	const toggleMemory = () => {
-		if (conversationId === undefined || memory === null) return;
+		if (memorySaving || conversationId === undefined || memory === null) return;
 		setMemorySaving(true);
 		setMemoryError(null);
 		void patchConversationMemory(token, conversationId, !memory.memoryExcluded)
 			.then(
 				(view) => setMemory(view),
-				(err: unknown) => setMemoryError(String(err)),
+				(err: unknown) => setMemoryError(describe(err)),
 			)
 			.finally(() => setMemorySaving(false));
 	};
@@ -368,9 +411,13 @@ export function Composer({
 		}
 	};
 	const insertChips = (chips: Chip[]) => {
-		const existing = boxRef.current?.getDraft();
+		if (boxRef.current === null) {
+			keepForLater(draftScope, chips);
+			return;
+		}
+		const existing = boxRef.current.getDraft();
 		const incoming = chips.filter((chip) => {
-			if (chip.kind !== "file" || chip.state !== "ready" || existing === undefined) return true;
+			if (chip.kind !== "file" || chip.state !== "ready") return true;
 			return (
 				!existing.items.some(
 					(item) =>
@@ -383,6 +430,15 @@ export function Composer({
 		});
 		if (incoming.length > 0) runBox(() => boxRef.current?.insertChips(incoming));
 	};
+	const insertChipsLatest = useRef(insertChips);
+	insertChipsLatest.current = insertChips;
+	useEffect(() => {
+		const insert = (chips: Chip[]) => insertChipsLatest.current(chips);
+		openBoxes.set(draftScope, insert);
+		return () => {
+			if (openBoxes.get(draftScope) === insert) openBoxes.delete(draftScope);
+		};
+	}, [draftScope]);
 	const {
 		fileInput,
 		micError,
@@ -395,12 +451,17 @@ export function Composer({
 		uploadErrors,
 		noteUploadError,
 		clearUploadErrors,
+		keptNotes,
+		retryNote,
 	} = useAttachments({
+		scope: draftScope,
 		token,
 		busy: busy || (conversationId === undefined && configSaving),
 		onSend: sendWithModelSettings,
 		insertChips,
+		keepElsewhere: keepForLater,
 	});
+	const camera = useCamera(pickFile);
 	const { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
 		busy,
 		onStop,
@@ -541,9 +602,27 @@ export function Composer({
 			)}
 			{micError !== null && (
 				<div className="error" role="alert">
-					Microphone {micError} — check the browser's permission for this page.
+					Microphone {micError} —{" "}
+					{window.Capacitor === undefined
+						? "check the browser's permission for this page."
+						: window.Capacitor.Plugins?.GoblinCamera === undefined
+							? "install the newest app to record voice notes."
+							: "allow it in Android Settings, under Apps, Goblin, Permissions."}
 				</div>
 			)}
+			{camera.input}
+			{camera.refusal}
+			{keptNotes.map((note, index) => (
+				<div key={index} className="error" role="alert">
+					The voice note failed to upload: {note.error}{" "}
+					<button type="button" className="link" onClick={() => retryNote(note)}>
+						Try again
+					</button>{" "}
+					<button type="button" className="link" onClick={note.drop}>
+						Discard
+					</button>
+				</div>
+			))}
 			{uploadErrors.map((message) => (
 				<div key={message} className="error" role="alert">
 					{message}
@@ -587,6 +666,7 @@ export function Composer({
 					<Menu
 						onAction={(value) => {
 							if (value === "file") fileInput.current?.click();
+							else if (value === "camera") camera.take();
 							else if (value === "skill") setSkillPickerOpen(true);
 							else if (value === "notes") openNotes(true);
 						}}
@@ -613,6 +693,7 @@ export function Composer({
 						</MenuTrigger>
 						<MenuContent className="title-menu">
 							<MenuItem value="file">Attach a file</MenuItem>
+							{camera.available && <MenuItem value="camera">Take a photo</MenuItem>}
 							{notesTarget !== undefined && (
 								<MenuItem value="notes">
 									{notes.pins.length === 0 ? "Notes" : `Notes · ${notes.pins.length} pinned`}
@@ -643,6 +724,11 @@ export function Composer({
 								<line x1="5" y1="12" x2="19" y2="12" />
 							</svg>
 						</button>
+						{camera.available && (
+							<button type="button" className="icon-btn" aria-label="Take a photo" title="Take a photo" onClick={camera.take}>
+								<Camera size={16} strokeWidth={1.75} aria-hidden="true" />
+							</button>
+						)}
 						{notesTarget !== undefined && (
 							<NotesPopover notes={notes} open={notesOpen} onOpenChange={openNotes}>
 								{notesPanel}
@@ -708,7 +794,8 @@ export function Composer({
 								? "Memory is excluded — click to include this conversation"
 								: "Memory is included — click to exclude this conversation"
 						}
-						disabled={busy || memorySaving}
+						disabled={busy}
+						aria-disabled={memorySaving}
 						onClick={toggleMemory}
 					>
 						memory {memory.memoryExcluded ? "off" : "on"}
@@ -750,7 +837,7 @@ export function Composer({
 								title={cfg.model}
 								aria-haspopup="menu"
 								aria-expanded={modelMenuOpen}
-								disabled={busy || configSaving}
+								disabled={busy}
 								onClick={() => setModelMenuOpen((v) => !v)}
 							>
 								{friendly(cfg.model)}
@@ -762,7 +849,7 @@ export function Composer({
 										rules (no bullets, capped scroll, row buttons),
 										which the widening renamed from `.note-pick ul` to
 										this class. */}
-									<ul className="note-pick-list">
+									<ul className="note-pick-list" role="none">
 										{(() => {
 											// Curated membership gates the quick menu: stars
 											// first (favorites order), then the enabled rest
@@ -787,7 +874,7 @@ export function Composer({
 																),
 														);
 											return [...new Set([cfg.model, ...stars, ...rest])].map((ref) => (
-												<li key={ref}>
+												<li key={ref} role="none">
 													<button
 														type="button"
 														role="menuitemradio"
@@ -795,6 +882,7 @@ export function Composer({
 														title={ref}
 														onClick={() => {
 															setModelMenuOpen(false);
+															modelBtnRef.current?.focus();
 															if (ref !== cfg.model) setKnob({ model: ref });
 														}}
 													>
@@ -808,7 +896,7 @@ export function Composer({
 											));
 										})()}
 										<li className="menu-div" aria-hidden="true" />
-										<li>
+										<li role="none">
 											<button
 												type="button"
 												role="menuitem"
@@ -838,7 +926,7 @@ export function Composer({
 								}
 								value={cfg.thinking}
 								onChange={(e) => setKnob({ thinking: e.target.value })}
-								disabled={busy || configSaving}
+								disabled={busy}
 							>
 								{[...new Set([cfg.thinking, ...cfg.thinkingLevels])].map((l) => (
 									<option key={l} value={l}>

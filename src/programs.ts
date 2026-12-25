@@ -10,6 +10,7 @@
 // transaction, a re-run a no-op.
 
 import { installProgramAlerts } from "./program-alerts.ts";
+import { mailCheckpoint, readMailCheckpoint } from "./mail.ts";
 import { createProgramRuns } from "./program-runs.ts";
 import { Database } from "bun:sqlite";
 import type { CronExpression} from "cron-parser";
@@ -18,7 +19,7 @@ import { z } from "zod";
 import { log } from "./log.ts";
 import { openProgramProposals, proposalTarget } from './program-proposals.ts';
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposals, ProposalCore } from './program-proposals.ts';
-import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
+import { lockOnBegin, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
 import { telegramAddressOf, validTarget } from './targets.ts';
 import type { ConversationTarget } from './targets.ts';
 import { errorMessage, isObject } from "./narrow.ts";
@@ -147,6 +148,13 @@ export interface ProgramsStore {
 	close(): void;
 }
 
+export function checkNewCron(cron: string, from: Date): Date {
+	if (/(?<![a-z])h(?![a-z])/i.test(cron)) {
+		throw new Error(`invalid cron "${cron}": H is not supported — write the exact numbers`);
+	}
+	return nextFire(cron, from);
+}
+
 // Validate + compute. Throws with cron-parser's own message — the tool
 // boundary surfaces it to the model, so it must be human-readable.
 export function nextFire(cron: string, from: Date): Date {
@@ -171,6 +179,11 @@ export function nextFire(cron: string, from: Date): Date {
 			if (scanner.includesDate(new Date(at)) && !(skipsRepeat && isRepeatedWallClock(at))) return new Date(at);
 		}
 		if (hint !== null) {
+			const change = clockChangeBetween(windowEnd, hint.getTime());
+			if (change !== null) {
+				cursor = new Date(Math.max(windowEnd - 1, change - STEPPED_OVER_LEAD_MS));
+				continue;
+			}
 			if (!skipsRepeat || !isRepeatedWallClock(hint.getTime())) return hint;
 			cursor = lastRepeatedMinute(hint);
 			continue;
@@ -192,6 +205,25 @@ function beforeNextClockChange(cursor: Date): number {
 		}
 	}
 	return cursor.getTime();
+}
+
+const STEPPED_OVER_LEAD_MS = 2 * 60 * 60_000;
+
+function clockChangeBetween(from: number, to: number): number | null {
+	const offsetAt = (ms: number): number => new Date(ms).getTimezoneOffset();
+	for (let start = from; start < to; start += DAY_MS) {
+		let low = start;
+		let high = Math.min(start + DAY_MS, to);
+		const offset = offsetAt(low);
+		if (offsetAt(high) === offset) continue;
+		while (high - low > 60_000) {
+			const middle = Math.floor((low + high) / 2);
+			if (offsetAt(middle) === offset) low = middle;
+			else high = middle;
+		}
+		return high;
+	}
+	return null;
 }
 
 const CLOCK_REPEAT_MINUTES = [15, 30, 45, 60, 90, 120];
@@ -340,12 +372,14 @@ export function validateRunMode(runMode: ProgramRunMode, target: ConversationTar
 	}
 }
 
+export const LATENESS_NEEDS_CRON = "maxLatenessMinutes requires a cron trigger";
+
 function validateLateness(cron: string | null, minutes: number | null): void {
 	if (minutes !== null && (!Number.isSafeInteger(minutes) || minutes < 1)) {
 		throw new ProgramRuleError("maxLatenessMinutes must be a positive safe integer or null");
 	}
 	if (minutes !== null && cron === null) {
-		throw new ProgramRuleError("maxLatenessMinutes requires a cron trigger");
+		throw new ProgramRuleError(LATENESS_NEEDS_CRON);
 	}
 }
 
@@ -372,6 +406,7 @@ const programSchema = z.object({
 	hook_hash: z.string().nullable(),
 	mail_filter: z.string().nullable(),
 	mail_history_id: z.string().nullable(),
+	mail_fired: z.string().nullable().default(null),
 	mail_revision: z.number().int().nonnegative(),
 	target: z.string().refine(validTarget),
 	run_mode: z.enum(["chat", "fresh"]),
@@ -419,7 +454,8 @@ function rowToProgram(row: unknown): Program {
 			parsed.max_lateness_minutes === null ? null : Math.max(1, parsed.max_lateness_minutes),
 		hookHash: parsed.hook_hash,
 		mailFilter: parsed.mail_filter,
-		mailHistoryId: parsed.mail_history_id,
+		mailHistoryId: parsed.mail_history_id === null ? null
+			: mailCheckpoint(parsed.mail_history_id, parsed.mail_fired?.split(" ")),
 		mailRevision: parsed.mail_revision,
 		target: parsed.target,
 		runMode: parsed.run_mode,
@@ -439,6 +475,7 @@ const LIVE = "target NOT LIKE 'resp:%'";
 export function openPrograms(dbPath: string): ProgramsStore {
 	const db = new Database(dbPath);
 	db.exec(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+	lockOnBegin(db);
 	db.exec("PRAGMA journal_mode = WAL");
 	// Check, create, and purge in one transaction: a failed copy (or a
 	// crash) must not leave a half-purged database that prevents retry.
@@ -463,6 +500,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			hook_hash TEXT,
 			mail_filter TEXT,
 			mail_history_id TEXT,
+			mail_fired TEXT,
 			mail_revision INTEGER NOT NULL DEFAULT 0,
 			target TEXT NOT NULL,
 			chat_id INTEGER NOT NULL DEFAULT 0,
@@ -483,6 +521,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		if (!progCols.has("mail_filter")) db.exec("ALTER TABLE programs ADD COLUMN mail_filter TEXT");
 		if (!progCols.has("mail_history_id"))
 			db.exec("ALTER TABLE programs ADD COLUMN mail_history_id TEXT");
+		if (!progCols.has("mail_fired")) db.exec("ALTER TABLE programs ADD COLUMN mail_fired TEXT");
 		if (!progCols.has("mail_revision")) {
 			db.exec("ALTER TABLE programs ADD COLUMN mail_revision INTEGER NOT NULL DEFAULT 0");
 		}
@@ -540,8 +579,9 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		(name, charter, kind, run_mode, cron, max_lateness_minutes, hook_hash, mail_filter, mail_history_id, target, chat_id, thread_id, enabled, created_at, last_run, next_run)
 		VALUES (?, ?, 'custom', ?, ?, ?, ?, ?, NULL, ?, ?, ?, 1, ?, NULL, ?)`);
 	const qUpdate = db.query(
-		"UPDATE programs SET name = ?, charter = ?, cron = ?, max_lateness_minutes = ?, hook_hash = ?, mail_filter = ?, mail_history_id = ?, mail_revision = mail_revision + ?, enabled = ?, next_run = ?, run_mode = ? WHERE id = ?",
+		"UPDATE programs SET name = ?, charter = ?, cron = ?, max_lateness_minutes = ?, hook_hash = ?, mail_filter = ?, mail_revision = mail_revision + ?, enabled = ?, next_run = ?, run_mode = ? WHERE id = ?",
 	);
+	const qForgetMail = db.query("UPDATE programs SET mail_history_id = NULL, mail_fired = NULL WHERE id = ?");
 	const qMark = db.query("UPDATE programs SET last_run = ?, next_run = ? WHERE id = ?");
 	const qAdvance = db.query("UPDATE programs SET next_run = ? WHERE id = ?");
 	const qFired = db.query("UPDATE programs SET last_run = ? WHERE id = ?");
@@ -550,14 +590,19 @@ export function openPrograms(dbPath: string): ProgramsStore {
 	);
 	const qHook = db.query("UPDATE programs SET hook_hash = ? WHERE id = ?");
 	const qMailFilter = db.query(
-		"UPDATE programs SET mail_filter = ?, mail_history_id = ?, mail_revision = mail_revision + ? WHERE id = ?",
+		"UPDATE programs SET mail_filter = ?, mail_revision = mail_revision + ? WHERE id = ?",
 	);
 	const qMailHistory = db.query(
-		"UPDATE programs SET mail_history_id = ? WHERE id = ? AND mail_revision = ?",
+		"UPDATE programs SET mail_history_id = ?, mail_fired = ? WHERE id = ? AND mail_revision = ?",
 	);
-	const qBaselineMail = db.query(`UPDATE programs SET mail_history_id = ?
+	const qBaselineMail = db.query(`UPDATE programs SET mail_history_id = ?, mail_fired = ?
 		WHERE id = ? AND enabled = 1 AND mail_revision = ?
-		AND mail_filter IS ? AND mail_history_id IS ?`);
+		AND mail_filter IS ? AND mail_history_id IS ? AND (mail_history_id IS NULL OR mail_fired IS ?)`);
+	const mailColumns = (checkpoint: string | null): [string | null, string | null] => {
+		if (checkpoint === null) return [null, null];
+		const { historyId, fired } = readMailCheckpoint(checkpoint);
+		return [historyId, fired.length > 0 ? fired.join(" ") : null];
+	};
 	const qWithMail = db.query(
 		`SELECT * FROM programs WHERE enabled = 1 AND mail_filter IS NOT NULL AND ${LIVE} ORDER BY id`,
 	);
@@ -585,13 +630,14 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// write that SETS the field; the merged value is checked whenever
 		// the patch touches lateness at all.
 		validateLateness(cron, patch.maxLatenessMinutes !== undefined ? maxLatenessMinutes : null);
+		if (cron !== null && cron !== before.cron) checkNewCron(cron, now);
 		const enabled = patch.enabled ?? before.enabled;
 		// Recompute from `now` whenever anything recurrence-shaped moved —
 		// a new cron, or a re-enable: occurrences skipped while disabled
 		// are skipped, not owed (boot catch-up is for downtime only). Any
 		// other patch leaves the scheduled occurrence untouched.
 		const next =
-			patch.cron !== undefined || (enabled && !before.enabled)
+			cron !== before.cron || (enabled && !before.enabled)
 				? cron === null
 					? null
 					: nextFire(cron, now).toISOString()
@@ -602,7 +648,6 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// rule above: re-enable re-baselines from now).
 		const filterChanged = patch.mailFilter !== undefined && patch.mailFilter !== before.mailFilter;
 		const invalidated = filterChanged || (enabled && !before.enabled);
-		const mailHistoryId = invalidated ? null : before.mailHistoryId;
 		qUpdate.run(
 			patch.name ?? before.name,
 			patch.charter ?? before.charter,
@@ -610,13 +655,13 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			maxLatenessMinutes,
 			hookHash,
 			mailFilter,
-			mailHistoryId,
 			invalidated ? 1 : 0,
 			enabled ? 1 : 0,
 			next,
 			runMode,
 			id,
 		);
+		if (invalidated) qForgetMail.run(id);
 		return rowToProgram(qGet.get(id));
 	});
 	const setMailFilter = db.transaction((id: number, filter: string | null): Program | null => {
@@ -627,7 +672,8 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		// A new filter re-baselines (see update); an unchanged one
 		// keeps its cursor — a no-op set must not drop arrivals.
 		const changed = filter !== program.mailFilter;
-		qMailFilter.run(filter, changed ? null : program.mailHistoryId, changed ? 1 : 0, id);
+		qMailFilter.run(filter, changed ? 1 : 0, id);
+		if (changed) qForgetMail.run(id);
 		return rowToProgram(qGet.get(id));
 	});
 
@@ -690,7 +736,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			}
 			validateRunMode(runMode, destination);
 			const telegram = telegramAddressOf(destination);
-			const next = cron === null ? null : nextFire(cron, now).toISOString();
+			const next = cron === null ? null : checkNewCron(cron, now).toISOString();
 			const res = qInsert.run(
 				name,
 				charter,
@@ -717,7 +763,7 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			requireTrigger(draft.cron, draft.hook ? "proposed" : null, draft.mailFilter);
 			validateLateness(draft.cron, draft.maxLatenessMinutes);
 			validateRunMode(draft.runMode, target);
-			if (draft.cron !== null) nextFire(draft.cron, new Date());
+			if (draft.cron !== null) checkNewCron(draft.cron, new Date());
 		},
 		validateUpdate(current: Program, patch: ProgramPatchRequest) {
 			const cron = patch.cron !== undefined ? patch.cron : current.cron;
@@ -729,7 +775,9 @@ export function openPrograms(dbPath: string): ProgramsStore {
 			// Same inert-lateness rule as update(): only a patch that sets
 			// the field must still have a cron.
 			if (patch.maxLatenessMinutes !== undefined) validateLateness(cron, patch.maxLatenessMinutes);
-			if (typeof patch.cron === "string") nextFire(patch.cron, new Date());
+			if (typeof patch.cron === "string") {
+				(patch.cron === current.cron ? nextFire : checkNewCron)(patch.cron, new Date());
+			}
 		},
 	});
 
@@ -767,17 +815,17 @@ export function openPrograms(dbPath: string): ProgramsStore {
 		setMailFilter(id, filter) {
 			return setMailFilter.immediate(id, filter);
 		},
-		setMailHistory(id, historyId, expectRevision) {
-			return qMailHistory.run(historyId, id, expectRevision).changes === 1;
+		setMailHistory(id, checkpoint, expectRevision) {
+			return qMailHistory.run(...mailColumns(checkpoint), id, expectRevision).changes === 1;
 		},
 		baselineMail(program, historyId) {
 			return (
 				qBaselineMail.run(
-					historyId,
+					...mailColumns(historyId),
 					program.id,
 					program.mailRevision,
 					program.mailFilter,
-					program.mailHistoryId,
+					...mailColumns(program.mailHistoryId),
 				).changes === 1
 			);
 		},

@@ -18,14 +18,16 @@ import type { ConversationAddress } from "../conversation-address.ts";
 import { isRollingChat, routeDm } from '../rolling.ts';
 import type { RollDeps } from '../rolling.ts';
 import { log } from "../log.ts";
+import { localTime } from "../local-time.ts";
 import type { TurnSink } from "../turn/sink.ts";
 import type { CoalescingBuffer } from "./buffer.ts";
 import { COMMAND_RE, handleCommand, parseCommand } from "./commands.ts";
+import type { OwnedCommand } from "./commands.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import type { BotDeps } from "./deps.ts";
 import { claimRefusalOnce, ensurePersonaClass, guestRefusalText } from './guest.ts';
 import type { GuestStore } from './guest.ts';
-import { sendRollMarker } from "./notify.ts";
+import { afterRollMarker, sendRollMarker } from "./notify.ts";
 import { handleSkillCommand, skillCommandDeps } from "./skill-command.ts";
 import { handleLearnCommand } from "./learn-command.ts";
 import { handleCuratorCommand } from "./curator-command.ts";
@@ -43,8 +45,10 @@ import { validatedInboxMedia } from './inbox.ts';
 import type { InboxEntry, InboxPayload } from './inbox.ts';
 import type { PingStore } from "./pings.ts";
 import { sendRefusal } from "./refusals.ts";
+import { messageText } from "./rich-text.ts";
 import { titleMetaFromService } from "./titles.ts";
 import { navigateDm } from "./navigation.ts";
+import { headOf } from "../text-head.ts";
 
 export const QUIET_WINDOW_MS = 500;
 export const COALESCE_MAX_WAIT_MS = 10_000;
@@ -191,14 +195,44 @@ export function rollDepsOf(deps: BotDeps): RollDeps {
 	};
 }
 
+function runOwnedCommand(
+	deps: BotDeps,
+	api: Api,
+	command: OwnedCommand,
+	target: Conversation,
+	text: string,
+): Promise<unknown> {
+	if (command === "/curator") {
+		if (deps.skillSources === undefined) {
+			return Promise.reject(new Error("curator unavailable — provenance store not wired"));
+		}
+		return handleCuratorCommand(
+			{
+				api,
+				configRef: deps.configRef,
+				skillSources: deps.skillSources,
+				chatId: target.chatId,
+				threadId: target.threadId,
+			},
+			text,
+		);
+	}
+	const skillDeps = skillCommandDeps(deps, api);
+	return command === "/skill"
+		? handleSkillCommand(skillDeps, target, text)
+		: handleLearnCommand(skillDeps, target, text);
+}
+
 function replyNavigation(env: IntakeEnv, msg: Message, text: string): void {
 	const addr = conversationAddress(msg);
-	void withTimeout(
-		env.api.sendMessage(msg.chat.id, text, {
-			disable_notification: true,
-			...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
-		}),
-		"sendMessage (navigation reply)",
+	void afterRollMarker(env.api, msg.chat.id, () =>
+		withTimeout(
+			env.api.sendMessage(msg.chat.id, text, {
+				disable_notification: true,
+				...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
+			}),
+			"sendMessage (navigation reply)",
+		),
 	)
 		.then((sent) => {
 			const messageId = z
@@ -231,6 +265,34 @@ function replyNavigation(env: IntakeEnv, msg: Message, text: string): void {
 		});
 }
 
+function noteUnhandledKind(
+	env: IntakeEnv,
+	msg: Message,
+	addr: ConversationAddress,
+	kind: string,
+): void {
+	log.info("dropped unhandled media kind", {
+		conversation: formatAddress(addr),
+		kind,
+		message: msg.message_id,
+	});
+	void withTimeout(
+		env.api.sendMessage(
+			msg.chat.id,
+			`⚠ I can't read ${kind} yet — describe it in text if it matters.`,
+			{
+				disable_notification: true,
+				...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
+			},
+		),
+		"sendMessage (unhandled media note)",
+	)
+		.then(() => undefined)
+		.catch((err: unknown) => {
+			log.warn("unhandled media note failed", err, { chat: msg.chat.id });
+		});
+}
+
 export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): void {
 	const { deps } = env;
 	let admitted: string | null;
@@ -249,11 +311,11 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	}
 	// Forwarded text arrives indistinguishable from the sender's own words
 	// — the model needs the origin marker up front (#493-L5).
-	const body = msg.text ?? msg.caption ?? "";
+	const body = messageText(msg);
 	const text =
 		msg.forward_origin === undefined
 			? body
-			: `[Forwarded from ${forwardOriginLabel(msg.forward_origin)} at ${new Date(msg.forward_origin.date * 1000).toISOString()}]${
+			: `[Forwarded from ${forwardOriginLabel(msg.forward_origin)} at ${localTime(new Date(msg.forward_origin.date * 1000).toISOString())}]${
 					body === "" ? "" : `\n${body}`
 				}`;
 	const addr = conversationAddress(msg);
@@ -353,7 +415,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 				msg,
 				command.command === "/model"
 					? "The model picker lives in the app — Settings → model."
-					: `Unknown command ${command.command}. Try /help.`,
+					: `Unknown command ${command.command}. Type / to see the commands.`,
 			);
 		}
 		return;
@@ -401,76 +463,19 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 					() => deps.store.rollDm(addr.chatId, paths.workspace()),
 				);
 			}
-			if (command.command === "/skill" || command.command === "/learn") {
-				// Submitting doors (ruling 2026-10-21; /learn 2026-11-16) —
-				// async work off the sync intake path; each owns its replies.
-				const skillDeps = skillCommandDeps(deps, env.api);
-				const run =
-					command.command === "/skill"
-						? handleSkillCommand(skillDeps, target, text)
-						: handleLearnCommand(skillDeps, target, text);
-				void run.catch((err: unknown) => {
-					log.error(`${command.command} failed`, err, { conversation: target?.id ?? lane });
-					withTimeout(
-						env.api.sendMessage(
-							target?.chatId ?? msg.chat.id,
-							`command failed: ${err instanceof Error ? err.message : String(err)}`,
-							target == null || target.threadId === null
-								? {}
-								: { message_thread_id: target.threadId },
-						),
-						`sendMessage (${command.command} failure)`,
-					).catch((e: unknown) => {
-						log.warn(`${command.command} failure reply failed`, e);
-					});
-				});
-				handled = true;
-			} else if (command.command === "/curator") {
-				// The curator door — replies only, never submits a turn.
-				// Absent skillSources (slim test deps) answers unavailable.
-				const run =
-					deps.skillSources === undefined
-						? Promise.reject(new Error("curator unavailable — provenance store not wired"))
-						: handleCuratorCommand(
-								{
-									api: env.api,
-									configRef: deps.configRef,
-									skillSources: deps.skillSources,
-									chatId: target?.chatId ?? msg.chat.id,
-									threadId: target?.threadId ?? null,
-								},
-								text,
-							);
-				void run.catch((err: unknown) => {
-					log.error("/curator failed", err, { conversation: target?.id ?? lane });
-					withTimeout(
-						env.api.sendMessage(
-							target?.chatId ?? msg.chat.id,
-							`command failed: ${err instanceof Error ? err.message : String(err)}`,
-							target == null || target.threadId === null
-								? {}
-								: { message_thread_id: target.threadId },
-							),
-							"sendMessage (/curator failure)",
-						).catch((e: unknown) => {
-						log.warn("/curator failure reply failed", e);
-						});
-				});
-				handled = true;
-			} else {
-				handled = handleCommand(
-					{
-						api: env.api,
-						configRef: deps.configRef,
-						store: deps.store,
-						runtime: deps.runtime,
-						botUsername: env.botUsername,
-						...(deps.memory ? { memory: deps.memory } : {}),
-					},
-					target,
-					text,
-				);
-			}
+			handled = handleCommand(
+				{
+					api: env.api,
+					configRef: deps.configRef,
+					store: deps.store,
+					runtime: deps.runtime,
+					botUsername: env.botUsername,
+					runOwned: (name, conv, input) => runOwnedCommand(deps, env.api, name, conv, input),
+					...(deps.memory ? { memory: deps.memory } : {}),
+				},
+				target,
+				text,
+			);
 		} catch (err) {
 			log.error("command failed", err, { conversation: target?.id ?? lane });
 			withTimeout(
@@ -488,40 +493,25 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 		if (handled) return;
 	}
 
-	if (text === "" && !media && mediaError === null) {
+	if (body === "" && !media && mediaError === null) {
 		const kind = unhandledMediaKind(msg);
-		if (kind === null) {
+		if (kind === null && text === "") {
 			log.debug("dropped message with no text or media", { conversation: lane });
 			return;
 		}
-		log.info("dropped unhandled media kind", {
-			conversation: lane,
-			kind,
-			message: msg.message_id,
-		});
-		void withTimeout(
-			env.api.sendMessage(
-				msg.chat.id,
-				`⚠ I can't read ${kind} yet — describe it in text if it matters.`,
-				{
-					disable_notification: true,
-					...(addr.kind === "topic" ? { message_thread_id: addr.threadId } : {}),
-				},
-			),
-			"sendMessage (unhandled media note)",
-		)
-			.then(() => undefined)
-			.catch((err: unknown) => {
-				log.warn("unhandled media note failed", err, { chat: msg.chat.id });
-			});
-		return;
+		if (kind !== null) {
+			noteUnhandledKind(env, msg, addr, kind);
+			return;
+		}
 	}
 
 	const replyTo = msg.reply_to_message;
 	const quotedReply =
 		replyTo === undefined ||
 		replyTo.forum_topic_created !== undefined ||
-		(msg.message_thread_id !== undefined && replyTo.message_id === msg.message_thread_id)
+		(msg.message_thread_id !== undefined &&
+			replyTo.message_id === msg.message_thread_id &&
+			(msg.is_topic_message === true || (messageText(replyTo) === "" && repliedMediaKind(replyTo) === null)))
 			? undefined
 			: replyTo;
 	const pingedConv =
@@ -538,7 +528,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 	// An empty quote is a reply to media — remember what kind so the model
 	// view can still mark the reply (#493-L8).
 	const quotedMedia =
-		quotedReply !== undefined && (quotedReply.text ?? quotedReply.caption ?? "") === ""
+		quotedReply !== undefined && messageText(quotedReply) === ""
 			? repliedMediaKind(quotedReply)
 			: null;
 	const quoted =
@@ -553,7 +543,7 @@ export function handleMessage(env: IntakeEnv, msg: Message, updateId: number): v
 						...(msg.quote?.text !== undefined
 							? { text: msg.quote.text, excerpt: true as const }
 							: {
-									text: quotedReply.text ?? quotedReply.caption ?? "",
+									text: messageText(quotedReply),
 									...(quotedMedia !== null ? { mediaKind: quotedMedia } : {}),
 								}),
 					}
@@ -596,6 +586,7 @@ export function handleMessageDurably(env: IntakeEnv, msg: Message, updateId: num
 function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Promise<void> {
 	const { conversationId: convId, text, media, mediaError, messageId, quoted } = payload;
 	const { deps } = env;
+	const release = env.buffer.hold(convId);
 	return enqueueIntake(env.intake, convId, async () => {
 		const parts: GoblinMessage["parts"] = [];
 		if (quoted !== undefined) {
@@ -606,7 +597,7 @@ function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Pr
 						? `[replying to a ${quoted.mediaKind !== undefined ? `${quoted.mediaKind} ` : ""}message]`
 						: `[replying to${quoted.excerpt === true ? " selected excerpt" : ""}: "${
 								quoted.text.length > QUOTED_TEXT_LIMIT
-									? `${quoted.text.slice(0, QUOTED_TEXT_LIMIT)}…[truncated ${quoted.text.length - QUOTED_TEXT_LIMIT} chars]`
+									? `${headOf(quoted.text, QUOTED_TEXT_LIMIT)}…[truncated ${quoted.text.length - headOf(quoted.text, QUOTED_TEXT_LIMIT).length} chars]`
 									: quoted.text
 							}"]`,
 			});
@@ -685,7 +676,7 @@ function enqueuePersisted(env: IntakeEnv, { updateId, payload }: InboxEntry): Pr
 			hasText,
 		});
 		if (first) pingTypingOnce(env.api, payload.chatId, payload.threadId ?? null);
-	});
+	}).finally(release);
 }
 
 function amendBufferedText(item: BufferedItem, text: string): void {
@@ -727,6 +718,10 @@ function notifyEditMissed(env: IntakeEnv, msg: Message): void {
 }
 
 export function handleEditedMessage(env: IntakeEnv, msg: Message): void {
+	if (msg.location !== undefined) {
+		log.debug("live location update ignored", { chat: msg.chat.id, message: msg.message_id });
+		return;
+	}
 	const hit = env.inbox.pendingByMessage(msg.chat.id, msg.message_id);
 	if (hit === null) {
 		log.info("edited message acked — edits do not re-enter history", {

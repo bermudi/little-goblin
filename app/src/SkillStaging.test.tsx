@@ -334,6 +334,30 @@ describe("Composer skill staging", () => {
 		expect(sent).toEqual([]);
 	});
 
+	test("Enter and Escape that only finish an input method word stage nothing and keep the picker", async () => {
+		root = createRoot(container);
+		const staged: string[] = [];
+		let closed = 0;
+		await act(async () => root?.render(<SkillPickerSheet token={null} onClose={() => closed++} onStage={(skill) => staged.push(skill.name)} />));
+		await act(async () => {});
+		const filter = container.querySelector<HTMLElement>('input[aria-label="Filter skills"]')!;
+		await act(async () => {
+			filter.focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(filter, "dem");
+			filter.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			filter.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "d" }) as unknown as Event);
+		});
+		await act(async () => {});
+		for (const key of ["Enter", "Escape"]) {
+			await act(async () => {
+				filter.dispatchEvent(new win.KeyboardEvent("keydown", { key, bubbles: true, cancelable: true, isComposing: true }) as unknown as Event);
+			});
+			await act(async () => {});
+		}
+		expect(staged).toEqual([]);
+		expect(closed).toBe(0);
+	});
+
 	const click = (el: Element) =>
 		el.dispatchEvent(new win.Event("click", { bubbles: true }) as unknown as Event);
 	const sendClick = async () => {

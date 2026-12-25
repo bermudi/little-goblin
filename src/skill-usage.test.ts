@@ -69,4 +69,9 @@ describe("skill usage sidecar", () => {
 		writeSkillUsage(usagePath, file);
 		expect(readSkillUsage(usagePath)).toEqual(file);
 	});
+
+	test("a sidecar that cannot be read is an error, never an empty history", () => {
+		const { root } = tmp();
+		expect(() => readSkillUsage(root)).toThrow("EISDIR");
+	});
 });

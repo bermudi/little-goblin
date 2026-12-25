@@ -11,6 +11,7 @@ import { isNotModifiedError, isParseEntitiesError } from "./delivery-errors.ts";
 import { makeFileDelivery } from "./delivery-files.ts";
 import { makeRichDelivery } from "./delivery-rich.ts";
 import { makeVoiceDelivery } from "./delivery-voice.ts";
+import { rollMarkerInFlight } from "./notify.ts";
 import { escapeHtml, renderTelegramHtml, renderWindow } from './tg-html.ts';
 import type { WindowText } from './tg-html.ts';
 import { CHUNK_LIMIT, forcedNotice, isPrivateDmAddress, RICH_LIMIT, TG_MESSAGE_LIMIT, TYPING_INTERVAL_MS, fenceReopen, fenceStateAfter, windowEnd } from './delivery-text.ts';
@@ -19,6 +20,8 @@ import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { rateCallbackData } from "./rate-button.ts";
 import { SPEAK_CALLBACK } from "./speak-button.ts";
 import { isObject } from "../narrow.ts";
+import { remoteMediaPreview } from "./rich-text.ts";
+import { headOf } from "../text-head.ts";
 
 const EDIT_INTERVAL_MS = 1_000;
 const DRAFT_TTL_MS = 20_000;
@@ -118,6 +121,8 @@ export interface DeliverySinkOptions {
 	draftTtlMs?: number;
 }
 
+const settledTurns = new WeakSet<TurnDone>();
+
 export function makeDeliverySink(
 	api: Api,
 	conv: Conversation,
@@ -138,10 +143,11 @@ export function makeDeliverySink(
 		throw new Error(`telegram delivery sink requested for app conversation ${conv.id}`);
 	}
 	let text = "";
+	let retracted = false;
 	const toolStatus: string[] = [];
 	const chunks: Chunk[] = [];
 	let lastEdit = 0;
-	let chain: Promise<void> = Promise.resolve();
+	let chain: Promise<void> = rollMarkerInFlight(api, conv.chatId) ?? Promise.resolve();
 	let replyTo = replyToMessageId;
 	let authoritative = () => true;
 	let cancelled = false;
@@ -419,6 +425,7 @@ export function makeDeliverySink(
 						api.sendMessage(conv.chatId, text, {
 							...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
 							...(formatted ? { parse_mode: "HTML" as const } : {}),
+							...remoteMediaPreview(rendered()),
 							...(idx === 0 && replyTo !== undefined
 								? { reply_parameters: { message_id: replyTo } }
 								: {}),
@@ -491,7 +498,7 @@ export function makeDeliverySink(
 									conv.chatId,
 									mid,
 									out,
-									formatted ? { parse_mode: "HTML" as const } : {},
+									{ ...(formatted ? { parse_mode: "HTML" as const } : {}), ...remoteMediaPreview(rendered()) },
 								),
 								"editMessageText",
 							);
@@ -500,7 +507,7 @@ export function makeDeliverySink(
 							if (formatted && isParseEntitiesError(err)) {
 								c.plain = true;
 								await withTimeout(
-									api.editMessageText(conv.chatId, mid, fallback),
+									api.editMessageText(conv.chatId, mid, fallback, remoteMediaPreview(rendered())),
 									"editMessageText",
 								);
 								c.shown = fallback;
@@ -528,6 +535,16 @@ export function makeDeliverySink(
 					clearQueued();
 				});
 			}
+		}
+	}
+
+	function dropReplacedWindows(): void {
+		for (const c of chunks.splice(windowTexts(rendered()).length)) {
+			const mid = c.id;
+			if (mid <= 0) continue;
+			enqueue(async () => {
+				await withTimeout(api.deleteMessage(conv.chatId, mid), "deleteMessage");
+			});
 		}
 	}
 
@@ -631,7 +648,7 @@ export function makeDeliverySink(
 						conv.chatId,
 						mid,
 						marked,
-						formatted ? { parse_mode: "HTML" as const } : {},
+						{ ...(formatted ? { parse_mode: "HTML" as const } : {}), ...remoteMediaPreview(marked) },
 					),
 					"editMessageText",
 				);
@@ -687,11 +704,17 @@ export function makeDeliverySink(
 			if (!richDelivery.onReasoningDelta(delta)) return;
 			if (!voice?.voiceMode) maybeFlush();
 		},
+		onRetract(lost) {
+			retracted = true;
+			text = text.slice(0, text.length - lost.text);
+			richDelivery.retractReasoning(lost.reasoning);
+			for (const c of chunks) c.end = Math.min(c.end, text.length);
+		},
 		onToolCall(toolName, input) {
 			const hint =
 				toolName === "bash"
-					? String((isObject(input) ? input.command : undefined) ?? "").slice(0, 60)
-					: String((isObject(input) ? input.path : undefined) ?? "").slice(0, 60);
+					? headOf(String((isObject(input) ? input.command : undefined) ?? ""), 60)
+					: headOf(String((isObject(input) ? input.path : undefined) ?? ""), 60);
 			toolStatus.push(`⚙ ${toolName}${hint ? ` ${hint}` : ""}`);
 			if (!voice?.voiceMode) flush();
 		},
@@ -705,6 +728,14 @@ export function makeDeliverySink(
 			return voiceDelivery.onVoiceSynthesisStart();
 		},
 		async onDone(done: TurnDone) {
+			const joinedTurn =
+				done.kind !== "fenced" && settledTurns.has(done) && text === "" && toolStatus.length === 0;
+			settledTurns.add(done);
+			if (joinedTurn) {
+				sinkDone = true;
+				typing.cancel();
+				return;
+			}
 			if (done.kind === "fenced") cancelled = true;
 			const notice = forcedNotice(done);
 			if (notice !== null) text += `${STATUS_TAIL_MARK}${notice}`;
@@ -741,6 +772,8 @@ export function makeDeliverySink(
 				}
 				if (richMode && (await richDelivery.finalize(done))) return;
 			}
+			await chain;
+			if (retracted && !uncertain && mayDeliver()) dropReplacedWindows();
 			let prevPending = Number.POSITIVE_INFINITY;
 			let stagnant = 0;
 			let gaveUp = false;

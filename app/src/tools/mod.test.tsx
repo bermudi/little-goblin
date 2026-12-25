@@ -235,6 +235,21 @@ describe("ToolRun", () => {
     expect(html).toContain("2 lines");
   });
 
+  test("read_file names a one-line file in the singular", () => {
+    const html = renderToStaticMarkup(
+      <ToolRun
+        part={part({
+          type: "tool-read_file",
+          state: "output-available",
+          input: { path: "src/x.ts" },
+          output: { content: "1\ta\n", lines: 1, shown: 1 },
+        })}
+      />,
+    );
+    expect(html).toContain("1 line");
+    expect(html).not.toContain("1 lines");
+  });
+
   test("edit_file renders diff counts on the diff hues", () => {
     const html = renderToStaticMarkup(
       <ToolRun
@@ -269,6 +284,35 @@ describe("ToolRun", () => {
     );
     expect(html).toContain("+3");
     expect(html).toContain("5 B");
+  });
+
+  test("the final newline of a file is not one more added or removed line", () => {
+    const written = renderToStaticMarkup(
+      <ToolRun
+        part={part({
+          type: "tool-write_file",
+          state: "output-available",
+          input: { path: "out.txt", content: "a\nb\n" },
+          output: { path: "/w/out.txt", bytes: 4 },
+        })}
+      />,
+    );
+    expect(written).toContain("+2");
+    expect(written).not.toContain("+3");
+
+    const edited = renderToStaticMarkup(
+      <ToolRun
+        part={part({
+          type: "tool-edit_file",
+          state: "output-available",
+          input: { path: "x", old_string: "a\n", new_string: "b\n" },
+          output: { path: "/w/x", replaced: 1 },
+        })}
+      />,
+    );
+    expect(edited).toContain("+1 −1");
+    expect(edited).toContain("− a</");
+    expect(edited).toContain("+ b</");
   });
 
   test("a junk payload on a bespoke tool falls back to generic", () => {

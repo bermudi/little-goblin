@@ -150,3 +150,20 @@ test("missing runtime directory is a typed error at call time", async () => {
 		if (old !== undefined) process.env.XDG_RUNTIME_DIR = old;
 	}
 });
+
+test("a reply that arrives in pieces keeps a character split between them", async () => {
+	const socketPath = join(useHome("goblin-hc-split-"), "core.sock");
+	const server = createServer((connection) => {
+		connection.once("data", (chunk) => {
+			const request = JSON.parse(chunk.toString("utf8")) as { id: string };
+			const reply = Buffer.from(`${JSON.stringify({ jsonrpc: "2.0", id: request.id, result: { text: "│ café 😀 │", complete: true, how: "screen" } })}\n`);
+			const inside = reply.indexOf(Buffer.from("😀")) + 2;
+			connection.write(reply.subarray(0, inside), () => setTimeout(() => connection.end(reply.subarray(inside)), 30));
+		});
+	});
+	servers.push(server);
+	await new Promise<void>((resolve, reject) =>
+		server.listen(socketPath, () => resolve()).once("error", reject),
+	);
+	expect(await makeHc("split", { path: socketPath }).read("t1", 20)).toBe("│ café 😀 │");
+});

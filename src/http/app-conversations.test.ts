@@ -108,6 +108,52 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("a retried create of a bot side chat succeeds, and a plain chat cannot be claimed by a bot", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const post = (path: string, body: unknown) =>
+			call(path, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify(body),
+			});
+		try {
+			store.resolve(appAddress("bot-main"), "/w");
+			const bot = await (await post("/api/app/conversations/bot-main/convert-to-bot", { name: "Side bot" })).json() as { id: string };
+			expect((await post("/api/app/conversations", { id: "side-1", botId: bot.id })).status).toBe(201);
+			expect((await post("/api/app/conversations", { id: "side-1", botId: bot.id })).status).toBe(201);
+			expect(store.bots.get(bot.id)?.sideConversationIds).toEqual(["app/side-1"]);
+
+			expect((await post("/api/app/conversations", { id: "plain-1" })).status).toBe(201);
+			const claimed = await post("/api/app/conversations", { id: "plain-1", botId: bot.id });
+			expect(claimed.status).toBe(409);
+			expect(store.bots.membership("app/plain-1")).toBeNull();
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a retried create does not put back a note pin the operator removed", async () => {
+		const { http, call, store, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const note = notes.create({ title: "Packing", body: "socks" });
+			const create = () =>
+				call("/api/app/conversations", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ id: "pins-1", pinnedNoteIds: [note.id] }),
+				});
+			expect((await create()).status).toBe(201);
+			store.chatNotePins.set("app/pins-1", note.id, false);
+			const before = store.chatNotePins.view("app/pins-1", null);
+			expect((await create()).status).toBe(201);
+			expect(store.chatNotePins.view("app/pins-1", null)).toEqual(before);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
 	test("draft model choice is captured before the first turn and never changes defaults", async () => {
 		const { http, call, store, configRef, configWrites } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -378,6 +424,59 @@ describe("app conversations", () => {
 			expect(
 				(await call("/api/app/conversations/paged-01/messages?before=garbage")).status,
 			).toBe(400);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a search hit names its message, and ?through= pages back to it", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "found-01" }),
+			});
+			const ids: string[] = [];
+			for (let i = 0; i < 300; i++) {
+				store.append("app/found-01", [
+					{ id: `u${i}`, role: "user", parts: [{ type: "text", text: i === 40 ? "the zebrafinch" : `q${i}` }] },
+				]);
+				ids.push(`u${i}`);
+			}
+			store.setCompaction("app/found-01", {
+				boundarySeq: 100,
+				summary: "older talk",
+				tokensBefore: 1200,
+				model: "test/model",
+				createdAt: "2026-11-09T14:09:05.456Z",
+				tailEvents: 200,
+			});
+
+			const search = (await (await call("/api/app/search?q=zebrafinch")).json()) as {
+				hits: { messageId: string }[];
+			};
+			expect(search.hits.map((h) => h.messageId)).toEqual(["u40"]);
+			const half = (await (await call("/api/app/search?q=zebraf")).json()) as typeof search;
+			expect(half.hits.map((h) => h.messageId)).toEqual(["u40"]);
+
+			type Page = { messages: { id: string }[]; start: number; olderCursor: string | null };
+			const read = async (query: string) => call(`/api/app/conversations/found-01/messages${query}`);
+			const newest = (await (await read("")).json()) as Page;
+			expect(newest.start).toBe(100);
+
+			const res = await read(`?before=${newest.olderCursor}&through=u40`);
+			expect(res.status).toBe(200);
+			const page = (await res.json()) as Page;
+			expect(page.start + page.messages.length).toBe(newest.start);
+			expect(page.start).toBeLessThanOrEqual(30);
+			expect(page.messages.map((m) => m.id)).toEqual(ids.slice(page.start, newest.start));
+
+			const gone = await read(`?before=${newest.olderCursor}&through=rewound-away`);
+			expect(gone.status).toBe(404);
+			expect(await gone.json()).toEqual({ error: "no such message" });
+			const newer = await read(`?before=${newest.olderCursor}&through=u250`);
+			expect(newer.status).toBe(404);
 		} finally {
 			http.stop();
 		}
@@ -1723,6 +1822,59 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("delete stops the running turn, so its tools cannot keep acting", async () => {
+		const model = sdkScript();
+		model.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "tool-1" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+		);
+		const started = deferred();
+		const release = deferred();
+		let signal: AbortSignal | undefined;
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			policyOf: policyForTestTools(["probe"]),
+			makeTools: () => ({
+				probe: defineTool({
+					description: "test probe",
+					input: z.object({}),
+					execute: async (_input, context) => {
+						signal = context?.abortSignal;
+						started.resolve();
+						await release.promise;
+						return { ok: true };
+					},
+				}),
+			}),
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-01" }),
+			});
+			const chat = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/chat-01",
+					message: { id: "m1", role: "user", parts: [{ type: "text", text: "hi" }] },
+				}),
+			});
+			expect(chat.status).toBe(202);
+			await started.promise;
+			expect(signal?.aborted).toBe(false);
+			const del = await call("/api/app/conversations/chat-01", { method: "DELETE" });
+			expect(del.status).toBe(200);
+			expect(store.get("app/chat-01")).toBeNull();
+			expect(signal?.aborted).toBe(true);
+		} finally {
+			release.resolve();
+			http.stop();
+		}
+	});
+
 	test("delete takes the conversation's subagents with it and leaves other chats", async () => {
 		const stopped: string[] = [];
 		const { http, call, store } = setup({
@@ -1754,7 +1906,36 @@ describe("app conversations", () => {
 			expect(store.get(grandchild.id)).toBeNull();
 			expect(store.get("app/chat-02")).not.toBeNull();
 			expect(store.get(other.id)?.parentId).toBe("app/chat-02");
-			expect(stopped.sort()).toEqual([child.id, grandchild.id].sort());
+			expect(stopped.sort()).toEqual(["app/chat-01", child.id, grandchild.id].sort());
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("deleting a subagent's own chat stops it, so a waiting parent is released", async () => {
+		const stopped: string[] = [];
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			agents: {
+				stop: (id) => {
+					stopped.push(id);
+					return { error: `no agent child ${id}` };
+				},
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "chat-01" }),
+			});
+			const defaults = { model: "a/b", thinking: "low" as const };
+			const child = store.resolveAgentChild(store.get("app/chat-01")!, "general", "child task", defaults, "2026-11-26T00:00:00.000Z");
+
+			const res = await call(`/api/app/conversations/${child.id.slice("app/".length)}`, { method: "DELETE" });
+			expect(res.status).toBe(200);
+			expect(store.get(child.id)).toBeNull();
+			expect(stopped).toEqual([child.id]);
 		} finally {
 			http.stop();
 		}
@@ -1811,7 +1992,9 @@ describe("app conversations", () => {
 			};
 			expect(tgOnly.hits).toEqual([]);
 			expect((await call("/api/app/search?q=")).status).toBe(200);
-			expect((await call(`/api/app/search?q=${"x".repeat(257)}`)).status).toBe(400);
+			const long = await call(`/api/app/search?q=${"x".repeat(257)}`);
+			expect(long.status).toBe(400);
+			expect(await long.json()).toEqual({ error: "Search is too long" });
 		} finally {
 			http.stop();
 		}
@@ -2110,6 +2293,101 @@ test("conversation context reports last-turn usage, limit, and cache rates", asy
 		).toBe(405);
 	} finally {
 		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("the list marks the rolling chat busy while its turn runs", async () => {
+	const { http, call, runtime } = setup({
+		token: APP_TOKEN_NAME,
+		deltas: ["a", "b", "c", "d", "e"],
+		delayMs: 50,
+	});
+	const rolling = async () =>
+		(await (await call("/api/app/conversations")).json()) as {
+			rolling: { chain: { id: string; busy: boolean }[] };
+		};
+	try {
+		const sent = (await (await call("/api/app/chat", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ rolling: true, message: { id: "r1", role: "user", parts: [{ type: "text", text: "hi" }] } }),
+		})).json()) as { conversationId: string };
+		await waitUntil(() => runtime.busy(sent.conversationId), "turn running");
+		expect((await rolling()).rolling.chain).toMatchObject([{ id: sent.conversationId, busy: true }]);
+		await waitUntil(() => !runtime.busy(sent.conversationId), "turn over");
+		expect((await rolling()).rolling.chain).toMatchObject([{ id: sent.conversationId, busy: false }]);
+	} finally {
+		http.stop();
+	}
+});
+
+test("an estimated context counts the measured reply and offers no cache rate or breakdown", async () => {
+	const { http, call, store } = setup();
+	_primeModelsDevForTest({ zai: { models: { m: { limit: { context: 116_384 } } } } });
+	try {
+		await call("/api/app/conversations", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ id: "ctx-est" }),
+		});
+		const [u1] = store.append("app/ctx-est", [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "first" }] },
+		]);
+		store.append(
+			"app/ctx-est",
+			[{
+				id: "a1",
+				role: "assistant",
+				parts: [{ type: "text", text: "r".repeat(40_000) }],
+				metadata: {
+					usage: { input: 10_000, output: 10_000, cacheRead: 8_000, lastInput: 10_000, lastCacheRead: 8_000 },
+					promptChars: { identity: 100 },
+					quota: { limitName: "weekly", primary: null, secondary: null },
+				},
+			}],
+			{ anchorSeq: u1 ?? null },
+		);
+		const read = async () => (await call("/api/app/conversations/ctx-est/context")).json();
+		const settled = await read();
+		expect(settled).toMatchObject({ input: 10_000, estimated: false, cacheHitRate: 0.8 });
+		expect((settled as Record<string, unknown>).quota).toBeUndefined();
+		const [u2] = store.append("app/ctx-est", [
+			{ id: "u2", role: "user", parts: [{ type: "text", text: "second" }] },
+		]);
+		store.append(
+			"app/ctx-est",
+			[unlandedProgressEvent("n", { kind: "aborted", runId: "r-1", reply: { id: "a2", role: "assistant", parts: [] } })],
+			{ anchorSeq: u2 ?? null },
+		);
+		const body = (await read()) as { input: number };
+		expect(body).toMatchObject({ estimated: true, cacheHitRate: null, segments: null });
+		expect(body.input).toBeGreaterThan(19_000);
+	} finally {
+		_resetModelsDevForTest();
+		http.stop();
+	}
+});
+
+test("the window view keeps the runs of earlier turns, not only the newest", async () => {
+	const { http, call } = setup();
+	try {
+		await createAndChat(call, "one", "window-two");
+		await (await call("/api/app/chat", {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({
+				conversationId: "app/window-two",
+				message: { id: "w2", role: "user", parts: [{ type: "text", text: "two" }] },
+			}),
+		})).text();
+		const body = (await (await call("/api/app/conversations/window-two/window")).json()) as {
+			calls: unknown[];
+			runs: unknown[];
+		};
+		expect(body.calls).toHaveLength(2);
+		expect(body.runs).toHaveLength(2);
+	} finally {
 		http.stop();
 	}
 });
@@ -2896,6 +3174,38 @@ describe("app conversation branch", () => {
 	const createConv = (call: ReturnType<typeof setup>["call"], body: Record<string, unknown>) =>
 		postJson(call, "/api/app/conversations", body);
 
+	test("a branch of a long title keeps its mark and no half emoji", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createConv(call, { id: "chat-01", title: `${"a".repeat(190)}\u{1F600}${"b".repeat(8)}` });
+			await createAndChat(call, "first");
+			const source = await history(call, "chat-01");
+			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
+				messageId: source.messages[1]!.id,
+			});
+			const { title } = (await res.json()) as { title: string };
+			expect(title).toBe(`${"a".repeat(190)} (branch)`);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a branch keeps the model and thinking level of its source chat", async () => {
+		const { http, call, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await createConv(call, { id: "chat-01", initialModelSettings: { model: "zai/m2", thinking: "high" } });
+			await createAndChat(call, "first");
+			const source = await history(call, "chat-01");
+			const res = await postJson(call, "/api/app/conversations/chat-01/branch", {
+				messageId: source.messages[1]!.id,
+			});
+			const { id } = (await res.json()) as { id: string };
+			expect(store.readAppSettings(id, configRef.current)).toEqual({ model: "zai/m2", thinking: "high" });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a branch copies the causal prefix into a new chat and leaves the source untouched", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -3027,6 +3337,54 @@ describe("app conversation branch", () => {
 			expect(seen[0]!.text).not.toContain("Later: two");
 			expect(seen[0]!.text).not.toContain("assistant noise");
 			expect(store.get("app/sug-01")?.title).toBe("Old Name");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("suggest-title asks with the chat's own model and refuses a chat of blank messages", async () => {
+		const asked: { model?: string }[] = [];
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			titleFor: async (_input, opts) => {
+				asked.push({ ...(opts?.model === undefined ? {} : { model: opts.model }) });
+				return "Named";
+			},
+		});
+		try {
+			await createConv(call, { id: "own-model", title: "Old", initialModelSettings: { model: "zai/m2", thinking: "high" } });
+			store.append("app/own-model", [{ id: "u1", role: "user", parts: [{ type: "text", text: "plan the trip" }] }]);
+			expect((await postJson(call, "/api/app/conversations/own-model/suggest-title", {})).status).toBe(200);
+			expect(asked).toEqual([{ model: "zai/m2" }]);
+
+			await createConv(call, { id: "blank" });
+			store.append("app/blank", [{ id: "u2", role: "user", parts: [{ type: "text", text: "   " }] }]);
+			expect((await postJson(call, "/api/app/conversations/blank/suggest-title", {})).status).toBe(422);
+			expect(asked).toHaveLength(1);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a title suggestion that fails says so without config names or provider text", async () => {
+		let fail: Error | null = null;
+		const { http, call, store } = setup({
+			token: APP_TOKEN_NAME,
+			titleFor: async () => {
+				if (fail !== null) throw fail;
+				return null;
+			},
+		});
+		try {
+			await createConv(call, { id: "sug-03" });
+			store.append("app/sug-03", [{ id: "u1", role: "user", parts: [{ type: "text", text: "plan the trip" }] }]);
+			const said = async () =>
+				((await (await postJson(call, "/api/app/conversations/sug-03/suggest-title", {})).json()) as { error: string }).error;
+			expect(await said()).toBe("No title came back. Try again.");
+			fail = new Error('{"type":"error","code":"invalid_request"}');
+			expect(await said()).toBe("The model could not write a title. Check the model and try again.");
+			fail = new Error("rate limit exceeded");
+			expect(await said()).toBe("The provider rate-limited this request. Wait a minute and try again, or switch models.");
 		} finally {
 			http.stop();
 		}

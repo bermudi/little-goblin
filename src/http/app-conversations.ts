@@ -1,8 +1,10 @@
 import { randomUUID } from "node:crypto";
 import type { Message } from "../message.ts";
+import { providerFailureMessage } from "../agent/provider-errors.ts";
 import { estimatePartTokens, estimateTokens } from "../agent/compaction.ts";
 import { lastInputTokensOf } from "../conversation-read.ts";
 import { z } from "zod";
+import { forPerson, refusalText } from "./refusal-words.ts";
 import { contextLimitCached } from "../agent/models-dev.ts";
 import { codexContextWindow } from "../agent/codex/models.ts";
 import { agentTypeUncapped } from "../agent-types.ts";
@@ -17,7 +19,7 @@ import { paths } from "../home-layout.ts";
 import { DeleteRefused } from "../conversation-delete.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { appAddress, appIdSchema } from "../conversation-address.ts";
-import { flatLine } from "../conversation-events.ts";
+import { flatLine } from "../flat-line.ts";
 import type { ModelSettings } from "../conversation-settings.ts";
 import { NotePinsRefused } from "../chat-note-pins.ts";
 import { log } from "../log.ts";
@@ -56,6 +58,7 @@ import { versionedJson } from "./live-version.ts";
 import { metadataWithoutProviderData, withoutProviderData } from "./provider-data.ts";
 import { isObject, typedFromEntries } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
+import { headOf } from "../text-head.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -65,7 +68,7 @@ const createBody = z.strictObject({
 	initialModelSettings: modelSettingsBody.optional(),
 	pinnedNoteIds: z
 		.array(z.string().min(1).max(200))
-		.max(50)
+		.max(50, forPerson("A chat can pin at most 50 notes."))
 		.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
 		.optional(),
 }) satisfies z.ZodType<AppConversationCreateRequest>;
@@ -315,6 +318,8 @@ const TITLE_DIGEST_PART_CHARS = 500;
 // /messages serves the newest window plus an olderCursor instead of
 // the whole transcript — history stays bounded however big it grows.
 const MESSAGES_PAGE = 200;
+const FOUND_LEAD = 20;
+const BRANCH_MARK = " (branch)";
 export function titleDigest(history: readonly Message[]): string {
 	const users = history
 		.filter((m) => m.role === "user")
@@ -322,7 +327,7 @@ export function titleDigest(history: readonly Message[]): string {
 		.filter((t) => t !== "");
 	const [first] = users;
 	if (first === undefined) return "";
-	const clip = (t: string) => t.slice(0, TITLE_DIGEST_PART_CHARS);
+	const clip = (t: string) => headOf(t, TITLE_DIGEST_PART_CHARS);
 	const recent = users.slice(1).slice(-TITLE_DIGEST_RECENT);
 	return [`Opening message: ${clip(first)}`, ...recent.map((t) => `Later: ${clip(t)}`)].join("\n\n");
 }
@@ -451,7 +456,7 @@ export async function handleConversationsRoute(
 			const parsed = createBody.safeParse(json);
 			if (!parsed.success) {
 				return Response.json(
-					{ error: z.prettifyError(parsed.error) },
+					{ error: refusalText(parsed.error) },
 					{ status: 422, headers: NO_STORE },
 				);
 			}
@@ -821,7 +826,7 @@ export async function handleConversationsRoute(
 		if ("error" in r) {
 			log.info("app file refused", { conversation: conv.id, path: from, reason: r.error });
 			return Response.json(
-				{ error: r.error },
+				{ error: r.code === "not-found" ? `File not found: ${from}` : r.error.replace(/^refused: /, "") },
 				{ status: workspaceReadStatus(r), headers: NO_STORE },
 			);
 		}
@@ -995,7 +1000,8 @@ export async function handleConversationsRoute(
 		// names, so a mid-order anchored arrival can never skip or
 		// double-serve a row.
 		let end = slim.length;
-		const before = new URL(req.url).searchParams.get("before");
+		const { searchParams } = new URL(req.url);
+		const before = searchParams.get("before");
 		if (before !== null) {
 			const m = /^(\d+):(\d+)$/.exec(before);
 			if (m === null) {
@@ -1011,7 +1017,16 @@ export async function handleConversationsRoute(
 			});
 			end = i === -1 ? slim.length : i;
 		}
-		const start = Math.max(0, end - MESSAGES_PAGE);
+		let start = Math.max(0, end - MESSAGES_PAGE);
+		const through = searchParams.get("through");
+		if (through !== null) {
+			const found = store.messageEvent(convId.id, through);
+			const at = found === null ? -1 : slim.findIndex((e) => e.seq === found.seq);
+			if (at === -1 || at >= end) {
+				return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
+			}
+			start = Math.max(0, Math.min(start, at - FOUND_LEAD));
+		}
 		const entries = store.historyData(
 			convId.id,
 			slim.slice(start, end).map((e) => e.seq),
@@ -1132,7 +1147,7 @@ export async function handleConversationsRoute(
 		if (target === null) {
 			return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
 		}
-		const title = conv.title === null ? null : `${conv.title} (branch)`.slice(0, 200);
+		const title = conv.title === null ? null : `${headOf(conv.title, 200 - BRANCH_MARK.length)}${BRANCH_MARK}`;
 		const forked = store.forkToApp(
 			convId.id,
 			randomUUID(),
@@ -1192,7 +1207,7 @@ export async function handleConversationsRoute(
 			if (title === null || title === "") {
 				log.warn("app suggest-title empty", { conversation: convId.id, inputChars: input.length });
 				return Response.json(
-					{ error: "no title suggested (is titleModel configured?)" },
+					{ error: "No title came back. Try again." },
 					{ status: 502, headers: NO_STORE },
 				);
 			}
@@ -1202,7 +1217,7 @@ export async function handleConversationsRoute(
 		} catch (err) {
 			log.error("app suggest-title failed", err, { conversation: convId.id });
 			return Response.json(
-				{ error: `title suggestion failed: ${err instanceof Error ? err.message : String(err)}` },
+				{ error: providerFailureMessage(err, "try") ?? "The model could not write a title. Check the model and try again." },
 				{ status: 502, headers: NO_STORE },
 			);
 		}
@@ -1302,6 +1317,7 @@ export async function handleConversationsRoute(
 				deps.agents?.stop(subagent);
 				runtime.stop(subagent);
 			}
+			deps.agents?.stop(convId.id);
 			const { stopped } = runtime.stop(convId.id);
 			let deleted: string[];
 			try {

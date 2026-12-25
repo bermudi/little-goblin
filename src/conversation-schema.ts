@@ -2,6 +2,7 @@ import type { Database } from "bun:sqlite";
 import { ensureBotsSchema } from "./bots.ts";
 import { isPrivateChatId, rollingDmOrdinal } from "./conversation-address.ts";
 import { CAUSAL_KEY_SQL, type Row } from "./conversation-queries.ts";
+import { ensureAppPushSchema } from "./app-push-schema.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
 import { log } from "./log.ts";
 import { ensureNotesSchema } from "./notes.ts";
@@ -25,16 +26,67 @@ export function ensureSourcesTrackedColumn(db: Database): void {
 	})();
 }
 
-// Concatenated text parts of one row, written against a row qualifier so
-// triggers and backfill share it. A corrupt row indexes empty — never fails
-// its INSERT.
 function ftsTextOf(qual: string): string {
 	return (
 		`(CASE WHEN json_valid(${qual}.data) THEN ` +
-		`(SELECT coalesce(group_concat(json_extract(value,'$.text'),' '), '') ` +
-		`FROM json_each(json_extract(${qual}.data,'$.message.parts')) ` +
-		`WHERE json_extract(value,'$.type')='text') ELSE '' END)`
+		`(SELECT coalesce(group_concat(CASE json_extract(value,'$.type') ` +
+		`WHEN 'text' THEN json_extract(value,'$.text') ` +
+		`WHEN 'data-attachment' THEN json_extract(value,'$.data.transcript') END,' '), '') ` +
+		`FROM json_each(json_extract(${qual}.data,'$.message.parts'))) ELSE '' END)`
 	);
+}
+
+const EVENT_INDEXES = [
+	["events_fts", "porter"],
+	["events_word_fts", "unicode61"],
+] as const;
+
+type EventIndex = (typeof EVENT_INDEXES)[number][0];
+
+const triggersOf = (index: EventIndex) =>
+	[
+		[`${index}_ai`, "new"],
+		[`${index}_ad`, "old"],
+		[`${index}_au`, "new"],
+	] as const;
+
+function dropStaleEventIndex(db: Database, index: EventIndex): void {
+	const trigger = db.query<{ sql: string }, [string]>("SELECT sql FROM sqlite_master WHERE type = 'trigger' AND name = ?");
+	const stale = triggersOf(index).some(([name, row]) => {
+		const sql = trigger.get(name)?.sql;
+		return sql !== undefined && !sql.includes(ftsTextOf(row));
+	});
+	if (!stale) return;
+	for (const [name] of triggersOf(index)) db.run(`DROP TRIGGER IF EXISTS ${name}`);
+	db.run(`DROP TABLE IF EXISTS ${index}`);
+	log.info("history search index outdated — rebuilding", { index });
+}
+
+function ensureEventIndex(db: Database, index: EventIndex, tokenizer: string): void {
+	dropStaleEventIndex(db, index);
+	const ftsFresh =
+		db
+			.query<{ n: number }, [string]>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = ?")
+			.get(index)?.n === 0;
+	db.run(
+		`CREATE VIRTUAL TABLE IF NOT EXISTS ${index} USING fts5(text, content='', content_rowid='id', tokenize='${tokenizer}')`,
+	);
+	db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ai AFTER INSERT ON events
+			WHEN NEW.role IN ('user','assistant')
+			BEGIN INSERT INTO ${index}(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
+	db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_ad AFTER DELETE ON events
+			WHEN OLD.role IN ('user','assistant')
+			BEGIN INSERT INTO ${index}(${index}, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")}); END`);
+	db.run(`CREATE TRIGGER IF NOT EXISTS ${index}_au AFTER UPDATE ON events
+			WHEN NEW.role IN ('user','assistant')
+			BEGIN INSERT INTO ${index}(${index}, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")});
+			INSERT INTO ${index}(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
+	// Backfill once for upgrading DBs, from the trigger's projection.
+	if (ftsFresh) {
+		const rows = db.run(`INSERT INTO ${index}(rowid, text)
+				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`).changes;
+		if (rows > 0) log.info("history search index built", { index, rows });
+	}
 }
 
 export function ensureConversationSchema(db: Database): void {
@@ -205,28 +257,7 @@ export function ensureConversationSchema(db: Database): void {
 	// envelopes, so there is no plain-text column to point at. Created
 	// before the envelope migration below so the update trigger re-indexes
 	// migrated rows.
-	const ftsFresh =
-		db
-			.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'events_fts'")
-			.get()?.n === 0;
-	db.run(
-		"CREATE VIRTUAL TABLE IF NOT EXISTS events_fts USING fts5(text, content='', content_rowid='id', tokenize='porter')",
-	);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ai AFTER INSERT ON events
-			WHEN NEW.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_ad AFTER DELETE ON events
-			WHEN OLD.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")}); END`);
-	db.run(`CREATE TRIGGER IF NOT EXISTS events_fts_au AFTER UPDATE ON events
-			WHEN NEW.role IN ('user','assistant')
-			BEGIN INSERT INTO events_fts(events_fts, rowid, text) VALUES('delete', old.id, ${ftsTextOf("old")});
-			INSERT INTO events_fts(rowid, text) VALUES (new.id, ${ftsTextOf("new")}); END`);
-	// Backfill once for upgrading DBs, from the trigger's projection.
-	if (ftsFresh) {
-		db.run(`INSERT INTO events_fts(rowid, text)
-				SELECT id, ${ftsTextOf("events")} FROM events WHERE role IN ('user','assistant')`);
-	}
+	for (const [index, tokenizer] of EVENT_INDEXES) db.transaction(() => ensureEventIndex(db, index, tokenizer))();
 
 	// Compaction pointers, append-only; the newest row per conversation
 	// is the active boundary. summary_eligible DEFAULT 0 fails legacy
@@ -338,42 +369,7 @@ export function ensureConversationSchema(db: Database): void {
 	db.run(
 		"CREATE INDEX IF NOT EXISTS app_pending_input_conversation_created ON app_pending_input(conversation, created_at, id)",
 	);
-	// Web Push subscriptions are endpoint-scoped operator devices. The
-	// endpoint and its keys are send credentials, so callers/log lines use
-	// endpoint_hash; only the sender boundary reads the raw row.
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_push_subscriptions (
-				endpoint_hash TEXT PRIMARY KEY,
-				endpoint TEXT NOT NULL,
-				p256dh TEXT NOT NULL,
-				auth TEXT NOT NULL,
-				expiration_time INTEGER,
-				user_agent TEXT,
-				created_at TEXT NOT NULL,
-				updated_at TEXT NOT NULL
-			)`);
-	// One row = one terminal app notification delivered to one endpoint.
-	// Claimed only after send success, so a transient push outage can be
-	// retried by the next merged sink callback while a delivered device is
-	// not rung twice.
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_push_deliveries (
-				notification_key TEXT NOT NULL,
-				endpoint_hash TEXT NOT NULL REFERENCES app_push_subscriptions(endpoint_hash) ON DELETE CASCADE,
-				sent_at TEXT NOT NULL,
-				PRIMARY KEY (notification_key, endpoint_hash)
-			)`);
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_android_push_devices (
-				installation_id TEXT PRIMARY KEY,
-				token TEXT NOT NULL UNIQUE
-			)`);
-	db.run(`
-			CREATE TABLE IF NOT EXISTS app_android_push_deliveries (
-				notification_key TEXT NOT NULL,
-				installation_id TEXT NOT NULL REFERENCES app_android_push_devices(installation_id) ON DELETE CASCADE,
-				PRIMARY KEY (notification_key, installation_id)
-			)`);
+	ensureAppPushSchema(db);
 	// One delivered Telegram bubble → the reply event it renders. The
 	// 🔊 button resolves the full reply text by chat+message id across
 	// restarts; every chunk of a split reply maps to the same seq.

@@ -18,7 +18,7 @@ import { writeFileTool } from "./agent/tools/write.ts";
 import { resolvePath } from "./agent/tools/paths.ts";
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
-import { NAME_RE, parseSkill, readHead } from "./agent/skills.ts";
+import { NAME_RE, skillProblem, readHead } from "./agent/skills.ts";
 import { errorMessage, isObject } from "./narrow.ts";
 import { isErrno } from "./errno.ts";
 
@@ -157,12 +157,6 @@ export function reviewTools(skillsDir: string, written?: Set<string>): Tools {
 		};
 	}
 	return tools;
-}
-
-function skillProblem(head: string, skill: string): string | null {
-	const parsed = parseSkill(head);
-	if ("err" in parsed) return parsed.err;
-	return parsed.fm.name === skill ? null : `name must be ${skill}, not ${parsed.fm.name}`;
 }
 
 // ---------- staging copy ----------

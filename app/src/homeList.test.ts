@@ -95,6 +95,15 @@ test("a pending private key request has the needs-you rank on the owning chat", 
 	expect(loose.active[0]).toMatchObject({ mark: "needs", item: request, place: { rank: 0 } });
 });
 
+test.each(["browser-signin", "action-approval"] as const)("a pending %s item marks the owning chat needs you", (kind) => {
+	const chat = conv("waiting", { busy: true });
+	const waiting = { ...item(chat.id, "Waiting on you", kind), target: { kind: "conversation" as const, conversationId: chat.id } };
+	const list = chatRows(base([chat], { attention: [waiting], sideChatsOpen: true }));
+	expect(list.side[0]).toMatchObject({ id: chat.id, mark: "needs", line: waiting.title, place: { rank: 0 } });
+	const roll = chatRows(base([], { chain: [chat], attention: [waiting] }));
+	expect(roll.rolling).toMatchObject({ mark: "needs", target: chat.id });
+});
+
 test("T2: side chats sort by needs, new, working, then newest within each mark", () => {
 	const list = chatRows(base([
 		conv("work-old", { busy: true, updatedAt: time(2) }),
@@ -373,4 +382,85 @@ test("T13: the rolling line is the question, then Working, then the newest roll'
 	expect(line([newest, { ...older, busy: true }])).toBe("Working");
 	expect(line([newest, { ...older, busy: true }], [item("app/older", "Old question")]))
 		.toBe("Old question");
+});
+
+const goblin = (main: string, earlier: string[] = []): NonNullable<HomeInput["bots"]>[number] => ({
+	id: "bot-1",
+	name: "Scout",
+	instructions: "",
+	folder: null,
+	model: null,
+	thinking: null,
+	canMoveBack: false,
+	mainConversationId: `app/${main}`,
+	previousMainConversationIds: earlier.map((id) => `app/${id}`),
+	sideConversationIds: [],
+});
+
+test("a bot keeps its earlier main chats and their children out of the Goblin side chats", () => {
+	const list = chatRows(base([
+		conv("main"),
+		conv("earlier"),
+		conv("child", { parentId: "app/earlier" }),
+		conv("grandchild", { parentId: "app/main" }),
+		conv("mine"),
+	], { bots: [goblin("main", ["earlier"])] }));
+
+	expect(list.side.map((row) => row.id)).toEqual(["app/mine"]);
+	expect(list.botByChatId.get("app/child")?.id).toBe("bot-1");
+	expect(list.botByChatId.get("app/grandchild")?.id).toBe("bot-1");
+});
+
+test("the open chat keeps its place while something newer arrives", () => {
+	const open = { open: "app/one", seen: "app/one" };
+	const first = buildHome(base([conv("one", { updatedAt: time(3) })], open), null);
+	const next = buildHome(base([
+		conv("one", { updatedAt: time(3) }),
+		conv("newer", { updatedAt: time(9) }),
+	], open), first.hold);
+	const busy = buildHome(base([
+		conv("one", { updatedAt: time(9) }),
+		conv("newer", { updatedAt: time(5) }),
+	], open), first.hold);
+
+	expect(next.list.side.map((row) => row.id)).toEqual(["app/newer", "app/one"]);
+	expect(busy.list.side.map((row) => row.id)).toEqual(["app/newer", "app/one"]);
+});
+
+test("a side chat with a new reply does not hide a question in the Rolling chat", () => {
+	const roll = conv("roll");
+	const list = chatRows(base([conv("side", { newReply: 2 })], {
+		chain: [roll],
+		attention: [item(roll.id, "Allow the send?")],
+	}));
+
+	expect(list.rolling).toMatchObject({ mark: "needs", line: "Allow the send?", sideTarget: null });
+});
+
+test("chats that name each other as parent are left out without hanging", () => {
+	const list = chatRows(base([
+		conv("a", { parentId: "app/b" }),
+		conv("b", { parentId: "app/a" }),
+		conv("self", { parentId: "app/self" }),
+		conv("fine"),
+	]));
+
+	expect(list.side.map((row) => row.id)).toEqual(["app/fine"]);
+});
+
+test("a new reply still shows while that chat's delegation runs", () => {
+	const list = chatRows(base([conv("one", { newReply: 4 })], {
+		delegations: [{ appConversation: "app/one", status: "running" }],
+	}));
+
+	expect(list.side[0]?.mark).toBe("new");
+});
+
+test("a chat with no date goes after the dated ones", () => {
+	const list = chatRows(base([
+		conv("undated", { updatedAt: "" }),
+		conv("dated", { updatedAt: time(2) }),
+	]));
+
+	expect(list.side.map((row) => row.id)).toEqual(["app/dated", "app/undated"]);
 });

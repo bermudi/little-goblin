@@ -1080,3 +1080,152 @@ describe("turn journal", () => {
 		store.close();
 	});
 });
+
+function open(prefix = "goblin-tj-guards-") {
+	const path = tmpDb(prefix);
+	const store = openStore(path);
+	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	return { store, conv, journal: openTurnJournal(store.db) };
+}
+
+describe("turn journal step checkpoint", () => {
+	const message = (label: string, size: number, cipher?: string) => ({
+		role: "assistant",
+		content: [
+			{ type: "text", text: `${label} ${"x".repeat(size)}` },
+			...(cipher === undefined
+				? []
+				: [{ type: "reasoning", text: "", providerOptions: { codex: { reasoningEncryptedContent: cipher } } }]),
+		],
+	});
+	const labels = (partial: unknown) =>
+		(partial as { content: { text: string }[] }[]).map((m) => m.content[0]!.text.split(" ")[0]);
+
+	test("over budget, it gives up the reasoning cipher before any message", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		journal.checkpoint("run-1", {
+			partial: [message("first", 100_000, "c".repeat(500_000)), message("second", 100_000)],
+		});
+		const stored = journal.get("run-1")!.partial;
+		expect(labels(stored)).toEqual(["first", "second"]);
+		expect(JSON.stringify(stored)).not.toContain("cccc");
+		store.close();
+	});
+
+	test("still over budget, it keeps the newest messages", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		journal.checkpoint("run-1", {
+			partial: ["one", "two", "three", "four"].map((label) => message(label, 200_000)),
+		});
+		const stored = journal.get("run-1")!.partial;
+		expect(labels(stored)).toEqual(["three", "four"]);
+		expect(JSON.stringify(stored).length).toBeLessThanOrEqual(512_000);
+		store.close();
+	});
+});
+
+describe("turn journal rows", () => {
+	test("a row from before the exclusion column reads as excluded, and unreadable ownership as unknown", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		store.db.run("UPDATE turn_runs SET admission_exchange_excluded = NULL, owned_input_seqs = '{oops'");
+		expect(journal.get("run-1")).toMatchObject({ admissionExchangeExcluded: true, ownedInputSeqs: null });
+		store.close();
+	});
+
+	test("a result that is not JSON is still recorded", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		journal.noteToolDispatch("run-1", "c1", "probe", {});
+		journal.noteToolResult("run-1", "c1", 12n);
+		expect(journal.callsFor("run-1")[0]).toMatchObject({ state: "completed", result: "12" });
+		store.close();
+	});
+
+	test("a late stream chunk does not replace the arguments a call was dispatched with", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		journal.noteToolDispatch("run-1", "c1", "probe", { path: "ran" });
+		journal.noteToolInput("run-1", "c1", "probe", { path: "streamed" });
+		expect(journal.callsFor("run-1")[0]).toMatchObject({ state: "dispatched", args: { path: "ran" } });
+		store.close();
+	});
+
+	test("a delivery claim is won once", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		expect(journal.markReplyDelivered("run-1")).toBe(true);
+		expect(journal.markReplyDelivered("run-1")).toBe(false);
+		store.close();
+	});
+
+	test("a second continuation keeps one copy of each inherited call, under the run that made it", () => {
+		const { store, conv, journal } = open();
+		begunRun(journal, conv.id);
+		journal.noteToolDispatch("run-1", "c1", "probe", {});
+		journal.noteToolResult("run-1", "c1", "done");
+		journal.noteToolDispatch("run-1", "c2", "probe", {});
+		begunRun(journal, conv.id, "run-2");
+		journal.inheritCalls("run-1", "run-2");
+		begunRun(journal, conv.id, "run-3");
+		journal.inheritCalls("run-2", "run-3");
+		journal.inheritCalls("run-1", "run-3");
+		expect(journal.callsFor("run-3").map((call) => call.toolCallId)).toEqual(["run-1:c1"]);
+		store.close();
+	});
+
+	test("the trajectory lists each tool run once, and only this chat's overlapping runs", () => {
+		const { store, conv, journal } = open();
+		const other = store.resolve({ kind: "dm", chatId: 2 }, "/w");
+		begunRun(journal, conv.id, "open");
+		journal.noteToolDispatch("open", "c1", "probe", {});
+		journal.noteToolResult("open", "c1", "done");
+		begunRun(journal, conv.id, "copy");
+		journal.inheritCalls("open", "copy");
+		begunRun(journal, other.id, "elsewhere");
+		expect(listToolRuns(store.db, conv.id, 0, []).map((row) => [row.runId, row.toolCallId])).toEqual([["open", "c1"]]);
+		expect(countToolRuns(store.db, conv.id, 0, [])).toBe(1);
+		store.db.run("UPDATE turn_runs SET started_ms = 100");
+		store.db.run("UPDATE turn_runs SET finished_ms = 200 WHERE run_id = 'copy'");
+		expect(listRuns(store.db, conv.id, 500, 600, []).map((row) => row.runId)).toEqual(["open"]);
+		expect(listRuns(store.db, conv.id, 150, 600, []).map((row) => row.runId)).toEqual(["open", "copy"]);
+		store.close();
+	});
+});
+
+describe("stranded input after a crash", () => {
+	const said = (id: string) => [{ id, role: "user" as const, parts: [{ type: "text" as const, text: id }] }];
+
+	test.each(["owned_input_seqs", "anchor_seq", "source_input_seq"] as const)(
+		"input a run held through %s is not counted",
+		(column) => {
+			const { store, conv, journal } = open();
+			const [held] = store.append(conv.id, said("held"));
+			journal.beginRun({
+				runId: "run-1",
+				conversationId: conv.id,
+				epoch: 0,
+				anchorSeq: null,
+				steerMark: null,
+				convSnapshot: {},
+				toolNames: [],
+				startedAt: "2026-10-11T00:00:00.000Z",
+			});
+			store.db.run(`UPDATE turn_runs SET ${column} = ?`, [column === "owned_input_seqs" ? `[${held}]` : held!]);
+			store.append(conv.id, said("never admitted"));
+			expect(openTurnJournal(store.db).pendingBootNotices().stranded).toMatchObject([{ count: 1 }]);
+			store.close();
+		},
+	);
+
+	test("input that already has a reply is not counted", () => {
+		const { store, conv } = open();
+		store.append(conv.id, said("answered"));
+		store.append(conv.id, [{ id: "reply", role: "assistant", parts: [{ type: "text", text: "done" }] }]);
+		store.append(conv.id, said("waiting"));
+		expect(openTurnJournal(store.db).pendingBootNotices().stranded).toMatchObject([{ count: 1 }]);
+		store.close();
+	});
+});

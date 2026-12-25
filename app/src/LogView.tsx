@@ -2,10 +2,11 @@
 // table (design/app.md → Non-chat page layout). The server owns the window,
 // the level and the text filter; this view picks them, folds quiet repeats,
 // and opens one line's fields in place. Never the whole file.
+import { headOf } from "../../src/text-head.ts";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
 import { tailLog } from "./api.ts";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed, yearIfOther } from "./opsShared.tsx";
 import type { LogTailItem, LogTailResponse } from "../../src/http/operator-wire.ts";
 
 const LIMITS = [100, 200, 500, 1000] as const;
@@ -17,7 +18,7 @@ const LEVEL_CHIPS = [
 	{ level: "error", label: "Errors", hint: "Errors only" },
 ] as const;
 const SEARCH_DELAY_MS = 300;
-const COLS = cssVars({ "--dt-cols": "8.5rem 5rem minmax(14rem, 2.5fr) minmax(12rem, 3fr)" });
+const COLS = cssVars({ "--dt-cols": "7rem 4.5rem minmax(10rem, 2.5fr) minmax(8rem, 3fr)" });
 
 const sameDay = (a: Date, b: Date) => a.toDateString() === b.toDateString();
 
@@ -28,7 +29,7 @@ function whenShort(ts: string | null, now: Date): string {
 	if (Number.isNaN(t.getTime())) return ts;
 	const clock = t.toLocaleTimeString();
 	if (sameDay(t, now)) return clock;
-	return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric" })} ${clock}`;
+	return `${t.toLocaleDateString(undefined, { month: "short", day: "numeric", ...yearIfOther(t.getTime(), now.getTime()) })} ${clock}`;
 }
 
 function whenFull(ts: string | null): string {
@@ -54,7 +55,7 @@ function keyFields(fields: Record<string, unknown>): string {
 	entries.sort(([a], [b]) => Number(b === "error") - Number(a === "error"));
 	return entries
 		.slice(0, 6)
-		.map(([k, v]) => `${k}=${v.length > 60 ? `${v.slice(0, 60)}…` : v}`)
+		.map(([k, v]) => `${k}=${v.length > 60 ? `${headOf(v, 60)}…` : v}`)
 		.join("  ");
 }
 
@@ -297,7 +298,7 @@ export function LogView({ token }: { token: string | null }) {
 					value={qDraft}
 					onChange={(e) => setQDraft(e.target.value)}
 					onKeyDown={(e) => e.key === "Enter" && setQ(typed)}
-					placeholder="Search text — e.g. a conversation id"
+					placeholder="Search text or an id"
 					aria-label="text filter"
 				/>
 				<select

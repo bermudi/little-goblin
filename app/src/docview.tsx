@@ -16,8 +16,11 @@ import { beforeFirst } from "../../src/before-first.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment, fetchConversationFile } from "./api.ts";
+import { isInlineImage } from "./chat/inlineImage.ts";
+import { downloadInApp } from "./download.ts";
+import { openPhoto } from "./photoViewer.tsx";
 import { Markdown } from "./markdown.tsx";
-import { bytes } from "./opsShared.tsx";
+import { bytes, takeFocus } from "./opsShared.tsx";
 import { srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
@@ -110,7 +113,6 @@ export function DocViewerProvider({
 			{children}
 			{top !== undefined && (
 				<DocModal
-					key={`${stack.length}:${top.kind}:${top.kind === "file" ? top.path : top.artifact.path}`}
 					stack={stack}
 					top={top}
 					fetchDoc={fetchDoc}
@@ -183,7 +185,6 @@ export function tabPage(title: string, doc: string): string {
 
 type DocRender = "markdown" | "html" | "image" | "audio" | "video" | "pdf" | "text" | "download";
 
-const INLINE_IMAGE = /^image\/(png|jpe?g|gif|webp|avif|bmp|x-icon|vnd\.microsoft\.icon)$/;
 // Extensions the mime sniff won't know but a reader should show as text.
 const TEXT_EXTS = new Set([
 	"txt",
@@ -237,7 +238,7 @@ function renderKind(mediaType: string, name: string): DocRender {
 	if (t === "text/markdown" || ext === "md" || ext === "markdown") return "markdown";
 	if (t === "text/html" || ext === "html" || ext === "htm") return "html";
 	if (t === "application/pdf" || ext === "pdf") return "pdf";
-	if (INLINE_IMAGE.test(t)) return "image";
+	if (isInlineImage(t)) return "image";
 	if (t.startsWith("audio/")) return "audio";
 	if (t.startsWith("video/")) return "video";
 	if (t.startsWith("text/") || t === "application/json" || TEXT_EXTS.has(ext)) return "text";
@@ -274,7 +275,7 @@ function DocModal({
 	const text = ready?.text ?? null;
 	const tab = ready?.tab ?? null;
 	const [expanded, setExpanded] = useState(false);
-	const { copied, failed, copy } = useCopy();
+	const docKey = `${stack.length}:${top.kind}:${top.kind === "file" ? top.path : top.artifact.path}`;
 	const openTab = () => {
 		if (tab === null) return;
 		let url = tabUrls.get(tab);
@@ -302,7 +303,7 @@ function DocModal({
 				>
 					{expanded ? "⤡" : "⤢"}
 				</button>
-				{tab !== null && (
+				{tab !== null && !(window.Capacitor !== undefined && tab.type.startsWith("image/")) && (
 					<button
 						type="button"
 						className="doc-tab"
@@ -313,22 +314,17 @@ function DocModal({
 						↗
 					</button>
 				)}
-				{text !== null && (
-					<button
-						type="button"
-						className="doc-copy"
-						aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
-						aria-live="polite"
-						onClick={() => copy(text)}
-					>
-						{copied ? "✓" : failed ? "Copy failed" : "Copy"}
-					</button>
-				)}
+				{text !== null && <DocCopy key={docKey} text={text} />}
 				<button type="button" aria-label="Close" onClick={onClose}>
 					×
 				</button>
 			</header>
-			<div className="doc-body">
+			<div
+				className="doc-body"
+				key={docKey}
+				tabIndex={-1}
+				ref={takeFocus}
+			>
 				<DocBody
 					doc={top}
 					title={title}
@@ -338,6 +334,21 @@ function DocModal({
 				/>
 			</div>
 		</Sheet>
+	);
+}
+
+function DocCopy({ text }: { text: string }) {
+	const { copied, failed, copy } = useCopy();
+	return (
+		<button
+			type="button"
+			className="doc-copy"
+			aria-label={failed ? "Copy failed" : copied ? "Copied" : "Copy"}
+			aria-live="polite"
+			onClick={() => copy(text)}
+		>
+			{copied ? "✓" : failed ? "Copy failed" : "Copy"}
+		</button>
 	);
 }
 
@@ -416,7 +427,7 @@ function DocBody({
 	}, [doc, fetchDoc, name, declaredType, onReady, title]);
 
 	if (state.phase === "loading") return <div className="doc-note">loading…</div>;
-	if (state.phase === "error") return <div className="doc-err">{state.error}</div>;
+	if (state.phase === "error") return <div className="doc-err" role="alert">{state.error}</div>;
 	const { blob, url, text, render } = state;
 	switch (render) {
 		case "markdown":
@@ -435,7 +446,16 @@ function DocBody({
 				/>
 			);
 		case "image":
-			return <img className="doc-media" src={url ?? undefined} alt={name} />;
+			return (
+				<button
+					type="button"
+					className="doc-photo"
+					aria-label={`View ${name}`}
+					onClick={(event) => openPhoto({ name, src: () => Promise.resolve(blob) }, event.currentTarget)}
+				>
+					<img className="doc-media" src={url ?? undefined} alt={name} />
+				</button>
+			);
 		case "audio":
 			return <audio className="doc-media" controls src={url ?? undefined} />;
 		case "video":
@@ -472,7 +492,14 @@ function DownloadLink({ blob, name }: { blob: Blob; name: string }) {
 	const url = useMemo(() => URL.createObjectURL(blob), [blob]);
 	useEffect(() => () => URL.revokeObjectURL(url), [url]);
 	return (
-		<a className="doc-download" href={url} download={name}>
+		<a
+			className="doc-download"
+			href={url}
+			download={name}
+			onClick={(event) => {
+				if (downloadInApp(name, () => Promise.resolve(blob))) event.preventDefault();
+			}}
+		>
 			download {name}
 		</a>
 	);

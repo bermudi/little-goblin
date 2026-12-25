@@ -133,3 +133,19 @@ test("a handover goes to the latest main chat and refuses a target moved while t
 		store.close();
 	}
 });
+
+test("the question about a paused handover cuts a long request between characters", async () => {
+	const { store, current, bot, tool, operator, asks } = rig();
+	try {
+		const seq = operator(current, "first");
+		const send = tool(current, seq);
+		for (let i = 1; i <= 5; ++i) {
+			await send.execute({ action: "send", to: bot.id, request: `Request ${i}` }, { toolCallId: `call-${i}` });
+		}
+		await send.execute({ action: "send", to: bot.id, request: `${"a".repeat(238)}\u{1f600}${"b".repeat(20)}` }, { toolCallId: "six" });
+		const [question] = asks.listOpen(current.id);
+		expect(question?.question).toContain("aaaa…");
+	} finally {
+		store.close();
+	}
+});

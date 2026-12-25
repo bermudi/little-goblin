@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto';
 import type { UUID } from 'node:crypto';
 import type { SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { query as vendorQuery } from "@anthropic-ai/claude-agent-sdk";
+import { z } from "zod";
 import { log } from "../../log.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { CacheObservation } from "../../cache-observation.ts";
@@ -32,6 +33,7 @@ import type {
 	SteerChannel,
 } from "./translate.ts";
 import { createToolBridge, refuseToolExecutors } from "./tools.ts";
+import { stoppedByCaller } from '../providers.ts';
 
 // ---------- the step the runtime builds for a claude-code model ----------
 
@@ -54,6 +56,8 @@ export interface ClaudeStep {
 	/** Optional tool-loop cap; unset = no step budget (design/model.md). */
 	maxTurns?: number | undefined;
 }
+
+export { quoteRoleMarkers } from "./prompt.ts";
 
 export function isClaudeStep(step: EngineStep): step is ClaudeStep {
 	return step.engine === "claude-code";
@@ -140,8 +144,16 @@ export function foldedUuids(msg: SDKMessage): string[] | null {
 // SDKMessage → the pinned ClaudeEvent union. Frames this engine does
 // not consume (system chatter, task notifications, hook progress,
 // subagent sidechains — parent_tool_use_id set) drop to null.
+const rateLimitSchema = z.object({ status: z.string(), resetsAt: z.number().optional() });
+
 export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 	switch (msg.type) {
+		case "rate_limit_event": {
+			const info = rateLimitSchema.safeParse(msg.rate_limit_info);
+			if (!info.success) return null;
+			const { status, resetsAt } = info.data;
+			return { type: "rate_limit", resetsAt: status === "rejected" && resetsAt !== undefined ? resetsAt * 1000 : null };
+		}
 		case "system":
 			if (msg.subtype === "init") {
 				return {
@@ -171,7 +183,11 @@ export function pinEvent(msg: SDKMessage): ClaudeEvent | null {
 			return null;
 		case "stream_event":
 			if (msg.parent_tool_use_id !== null) return null;
-			return { type: "stream", event: msg.event };
+			return {
+				type: "stream",
+				event: msg.event,
+				...("abandoned_blocks" in msg && msg.abandoned_blocks !== undefined ? { abandoned: true as const } : {}),
+			};
 		case "assistant": {
 			if (msg.parent_tool_use_id !== null) return null;
 			return {
@@ -406,6 +422,7 @@ async function forkSummary(
 		let usage: ClaudeUsage | null = null;
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
+		let quotaResetsAt: number | null = null;
 		for await (const ev of config.query({
 			prompt: { blocks: [{ kind: "text", text: input.prompt }] },
 			options: {
@@ -448,8 +465,9 @@ async function forkSummary(
 					.join("");
 			}
 			if (ev.type === "api_retry") retryStatus = ev.status;
+			if (ev.type === "rate_limit") quotaResetsAt = ev.resetsAt;
 			if (ev.type === "result" && ev.isError) {
-				throw claudeProviderError(ev.result, ev, assistantError, retryStatus);
+				throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
 			}
 		}
 		log.info("model call usage", {
@@ -465,7 +483,8 @@ async function forkSummary(
 		});
 		return text;
 	} catch (err) {
-		log.error("model call failed", err, { call: "compaction", callId, model: input.modelRef });
+		if (stoppedByCaller(input.signal)) log.info("model call stopped", { call: "compaction", callId, model: input.modelRef });
+		else log.error("model call failed", err, { call: "compaction", callId, model: input.modelRef });
 		throw claudeSummaryFallback("fork-failed", err instanceof Error ? err.message : String(err), err);
 	} finally {
 		input.signal.removeEventListener("abort", onAbort);
@@ -489,6 +508,7 @@ async function compactText(
 		signal: AbortSignal;
 	},
 ): Promise<string> {
+	input.signal.throwIfAborted();
 	const abortController = new AbortController();
 	const onAbort = (): void => {
 		abortController.abort();
@@ -502,6 +522,7 @@ async function compactText(
 		let text = "";
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
+		let quotaResetsAt: number | null = null;
 		for await (const ev of config.query({
 			prompt: { blocks: [{ kind: "text", text: input.prompt }] },
 			options: {
@@ -525,8 +546,9 @@ async function compactText(
 					.join("");
 			}
 			if (ev.type === "api_retry") retryStatus = ev.status;
+			if (ev.type === "rate_limit") quotaResetsAt = ev.resetsAt;
 			if (ev.type === "result" && ev.isError) {
-				throw claudeProviderError(ev.result, ev, assistantError, retryStatus);
+				throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
 			}
 		}
 		log.info("model call usage", {
@@ -539,7 +561,8 @@ async function compactText(
 		return text;
 	} catch (err) {
 		// Boundary logging only: rethrown unchanged for the caller.
-		log.error("model call failed", err, { call: "compaction", callId, model: input.modelId });
+		if (stoppedByCaller(input.signal)) log.info("model call stopped", { call: "compaction", callId, model: input.modelId });
+		else log.error("model call failed", err, { call: "compaction", callId, model: input.modelId });
 		throw err;
 	} finally {
 		input.signal.removeEventListener("abort", onAbort);
@@ -568,6 +591,7 @@ async function nativeCompactSession(
 	const record = sessions.get(input.conversationId, input.modelRef);
 	if (record === null) return null;
 
+	input.signal.throwIfAborted();
 	const abortController = new AbortController();
 	const onAbort = (): void => {
 		abortController.abort();
@@ -586,6 +610,7 @@ async function nativeCompactSession(
 		let headUuid: string | null = null;
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
+		let quotaResetsAt: number | null = null;
 		for await (const ev of config.query({
 			prompt: { blocks: [{ kind: "text", text: "/compact" }] },
 			options: {
@@ -609,6 +634,7 @@ async function nativeCompactSession(
 				if (ev.error === undefined) retryStatus = null;
 			}
 			if (ev.type === "api_retry") retryStatus = ev.status;
+			if (ev.type === "rate_limit") quotaResetsAt = ev.resetsAt;
 			if ("uuid" in ev && typeof ev.uuid === "string") headUuid = ev.uuid;
 			if (ev.type === "compact_boundary") {
 				log.info("claude native compaction boundary", {
@@ -620,7 +646,7 @@ async function nativeCompactSession(
 				});
 			}
 			if (ev.type === "result" && ev.isError) {
-				throw claudeProviderError(ev.result, ev, assistantError, retryStatus);
+				throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
 			}
 		}
 		if (headUuid !== null) {

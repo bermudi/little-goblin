@@ -92,6 +92,23 @@ describe("memory_search tool", () => {
 			db.close();
 		}
 	});
+	test("a search that brings back nothing from outside does not mark the chat", async () => {
+		const reads: { trust: string; origins: string[] }[] = [];
+		const run = async (client: HindsightClient) => {
+			const tool = memorySearchTool(deps(client));
+			await (tool as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(
+				{ query: "x" },
+				{ toolCallId: "m", noteRead: (source: { trust: string; origins: string[] }) => reads.push(source) },
+			);
+		};
+		await run(served(async () => Response.json({ results: [] })));
+		await run(served(async () => new Response("down", { status: 503 })));
+		expect(reads).toEqual([
+			{ trust: "trusted", origins: [] },
+			{ trust: "trusted", origins: [] },
+		]);
+	});
+
 	test("deliberate search does not inherit the automatic-recall timeout", async () => {
 		const client = served(async () => {
 			await Bun.sleep(30);
@@ -231,5 +248,45 @@ describe("memory_search tool", () => {
 		await exec(capped, { query: "x" }); // absent — configured value preserved
 		await exec(wide, { query: "x", budget: "mid" }); // narrowed — passes through
 		expect(budgets).toEqual(["low", "low", "mid"]);
+	});
+
+	test("an exclusion set while the search ran shows none of its result", async () => {
+		let excluded = false;
+		const client = served(() => {
+			excluded = true;
+			return Response.json({ results: [{ id: "f1", text: "A private preference." }] });
+		});
+		const out = await exec(memorySearchTool({ ...deps(client), isExcluded: () => excluded }), { query: "x" });
+		expect(out).toEqual({ error: "memory is excluded in this conversation" });
+	});
+
+	test("a supplied output cap may narrow the configured one, never widen it", async () => {
+		const caps: unknown[] = [];
+		const client = served(async (request) => {
+			caps.push(((await request.json()) as { max_tokens?: unknown }).max_tokens);
+			return Response.json({ results: [] });
+		});
+		const tool = memorySearchTool(deps(client));
+		await exec(tool, { query: "x", maxTokens: 8000 });
+		await exec(tool, { query: "x", maxTokens: 100 });
+		expect(caps).toEqual([256, 100]);
+	});
+
+	test("evidence with no source record is untrusted, and an outage counts against memory health", async () => {
+		const reads: unknown[] = [];
+		const health: boolean[] = [];
+		let up = true;
+		const client = served(() => up
+			? Response.json({ results: [{ id: "f1", text: "A preference." }] })
+			: new Response("down", { status: 503 }));
+		const tool = memorySearchTool({ ...deps(client), noteRecall: (ok) => health.push(ok) }) as unknown as {
+			execute: (input: unknown, options: { noteRead: (read: unknown) => void }) => Promise<unknown>;
+		};
+		const run = () => tool.execute({ query: "x" }, { noteRead: (read) => reads.push(read) });
+		await run();
+		expect(reads).toEqual([{ trust: "untrusted", origins: ["unknown"] }]);
+		up = false;
+		await run();
+		expect(health).toEqual([true, false]);
 	});
 });

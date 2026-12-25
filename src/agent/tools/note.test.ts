@@ -12,6 +12,7 @@ import { zodInputJsonSchema } from "../../tool.ts";
 import { policyOf } from "../tool-policy.ts";
 import { noteInputSchema, noteTool, type NoteToolDeps } from "./note.ts";
 import { useHome } from "../../testkit.ts";
+import { localTime } from "../../local-time.ts";
 
 setLogFile("/dev/null");
 
@@ -57,7 +58,84 @@ describe("note tool input schema", () => {
 	});
 });
 
+describe("note tool trust", () => {
+	const heard = async (tool: ReturnType<typeof noteTool>, input: unknown) => {
+		const reads: unknown[] = [];
+		const result = await (tool as unknown as {
+			execute: (i: unknown, o: { noteRead: (read: unknown) => void }) => Promise<unknown>;
+		}).execute(input, { noteRead: (read) => reads.push(read) });
+		return { result, reads };
+	};
+
+	test("a note made in a clean chat lists and reads as trusted, one made after outside content does not", async () => {
+		const { deps, store } = setup();
+		const sources = openSources(store.db);
+		const tool = noteTool({ ...deps, sources });
+		const trusted = { trust: "trusted", origins: [] };
+		const made = (await exec(tool, { action: "create", title: "Clean", body: "mine" })) as { note: { id: string } };
+		expect((await heard(tool, { action: "list" })).reads).toEqual([trusted]);
+		expect((await heard(tool, { action: "read", id: made.note.id })).reads).toEqual([trusted]);
+
+		sources.markConversation("app/c1", ["web:example"]);
+		const later = (await exec(tool, { action: "create", title: "Later", body: "theirs" })) as { note: { id: string } };
+		expect((await heard(tool, { action: "read", id: later.note.id })).reads).toEqual([
+			{ trust: "untrusted", origins: ["web:example"] },
+		]);
+	});
+
+	test("edit history and diffs are reported as untrusted", async () => {
+		const { deps } = setup();
+		const note = deps.notes.create({ title: "N", body: "one" }, "app");
+		const tool = noteTool({ ...deps, editHistory: true });
+		await exec(tool, { action: "append", id: note.id, text: "two", what: "added", reason: "asked" });
+		const untrusted = [{ trust: "untrusted", origins: ["note-history:unknown"] }];
+		expect((await heard(tool, { action: "history", id: note.id })).reads).toEqual(untrusted);
+		const diff = await heard(tool, { action: "diff", id: note.id, rev: 2 });
+		expect(diff.reads).toEqual(untrusted);
+		const past = await heard(tool, { action: "diff", id: note.id, rev: 2, offset: 5_000 });
+		expect(past.result).toEqual({ error: expect.stringContaining("offset exceeds diff length") });
+	});
+});
+
 describe("note tool actions", () => {
+	test("long note pages never carry half of a character pair", async () => {
+		const { tool, deps } = setup();
+		const body = `${"a".repeat(63_999)}\u{1F600}${"b".repeat(10)}`;
+		const note = deps.notes.create({ title: "Long", body }, "app");
+		const first = (await exec(tool, { action: "read", id: note.id })) as { content: string };
+		expect(first.content.isWellFormed()).toBe(true);
+		expect(first.content).toContain("offset=63999 to continue");
+		for (const offset of [63_999, 64_000]) {
+			const next = (await exec(tool, { action: "read", id: note.id, offset })) as { content: string };
+			expect(next.content.isWellFormed()).toBe(true);
+			expect(next.content).toContain(`\u{1F600}${"b".repeat(10)}`);
+		}
+	});
+
+	test("a read that brings back only a refusal does not mark the chat", async () => {
+		const { tool, deps } = setup();
+		const note = deps.notes.create({ title: "Short", body: "abc" }, "app");
+		for (const input of [
+			{ action: "read", id: "no-such-note" },
+			{ action: "read", id: note.id, offset: 99 },
+		]) {
+			const reads: unknown[] = [];
+			const out = await (tool as unknown as { execute: (i: unknown, o: unknown) => Promise<unknown> }).execute(input, {
+				toolCallId: "n",
+				noteRead: (source: unknown) => reads.push(source),
+			});
+			expect(out).toHaveProperty("error");
+			expect(reads).toEqual([{ trust: "trusted", origins: [] }]);
+		}
+	});
+
+	test("a note preview never ends in half of a character pair", async () => {
+		const { tool, deps } = setup();
+		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { preview: string }[] };
+		expect(out.notes[0]?.preview.isWellFormed()).toBe(true);
+	});
+
 	test("archive puts a note away with its text, and restore brings it back", async () => {
 		const { tool, deps } = setup();
 		const { id } = deps.notes.create({ title: "Shopping", body: "- milk" });
@@ -491,4 +569,13 @@ describe("note tool access by bot", () => {
 			store.close();
 		}
 	});
+});
+
+test("note times read in the operator's zone", async () => {
+	const { tool, deps, store } = setup();
+	const note = deps.notes.create({ title: "Year end", body: "x" }, "app");
+	const when = localTime(deps.notes.get(note.id)!.updatedAt);
+	expect(await exec(tool, { action: "read", id: note.id })).toMatchObject({ note: { updated: when } });
+	expect(await exec(tool, { action: "list" })).toMatchObject({ notes: [{ updated: when }] });
+	store.close();
 });

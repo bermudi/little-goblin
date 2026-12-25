@@ -270,7 +270,7 @@ function openaiCompatibleThinking(
 		};
 	}
 	// Generic providers expose effort only; "off" falls to the lowest effort.
-	return { [key]: { reasoningEffort: level === "off" ? "low" : level } };
+	return { [key]: { reasoningEffort: clampToLevels(CLASSIC_RUNGS, level) } };
 }
 
 // ---------- openai / codex ----------

@@ -96,6 +96,15 @@ describe("normalizeDraft", () => {
 		);
 	});
 
+	test("a saved shelf file that no longer shows as a picture becomes a file chip", () => {
+		const svg = imageChip({ path: "attachments/logo.svg", filename: "logo.svg", mediaType: "image/svg+xml" });
+		const text: Draft["items"] = [{ type: "text", text: "see this" }];
+		const saved = normalizeDraft(draft(text, [svg, imageChip()]));
+		expect(saved).toEqual(draft([...text, { type: "chip", chip: svg }], [imageChip()]));
+		expect(normalizeDraft(saved)).toEqual(saved);
+		expect(normalizeDraft(draft([{ type: "chip", chip: svg }], [svg]))).toEqual(draft([{ type: "chip", chip: svg }]));
+	});
+
 	test("non-image chips never join the shelf", () => {
 		const out = normalizeDraft(draft([chip(pdfChip()), chip(noteChip)], [pdfChip()]));
 		expect(out).toEqual(draft([chip(pdfChip()), chip(noteChip)], []));
@@ -121,6 +130,21 @@ describe("isEmptyDraft / sameDraft / draftText", () => {
 	test("draftText joins text items with newlines", () => {
 		expect(draftText(textDraft("hi"))).toBe("hi");
 		expect(draftText(draft([text("a\nb"), chip(noteChip), text("c")]))).toBe("a\nb\nc");
+	});
+});
+
+describe("what counts as a changed draft", () => {
+	test("a new transcript, note title or quote comment is a change", () => {
+		const one = (item: Chip): Draft => ({ items: [{ type: "chip", chip: item }], shelf: [] });
+		const quote: Chip = { kind: "quote", id: "q", text: "x", speaker: null };
+		expect(sameDraft(one(pdfChip()), one(pdfChip({ transcript: "words" })))).toBe(false);
+		expect(sameDraft(one(noteChip), one({ ...noteChip, title: "Renamed" }))).toBe(false);
+		expect(sameDraft(one(quote), one({ ...quote, comment: "why?" }))).toBe(false);
+	});
+
+	test("empty text between two chips leaves no item behind", () => {
+		const kept = normalizeDraft({ items: [{ type: "chip", chip: noteChip }, { type: "text", text: "" }, { type: "chip", chip: skillChip }], shelf: [] });
+		expect(kept.items).toHaveLength(2);
 	});
 });
 

@@ -157,6 +157,18 @@ test("a failed Pass save is shown on the card", async () => {
 	expect(text).toContain("Saving to Proton Pass failed.");
 });
 
+test("the manual sign-in fields use the app's field styles", async () => {
+	serve(() => Response.json(card()));
+	await mount(renderSignin());
+	await settle(() => container.querySelector(".browser-signin-form") !== null);
+	const inputs = [...container.querySelectorAll(".browser-signin-form input[name], .browser-signin-form input[type='password']")];
+	expect(inputs.length).toBe(2);
+	for (const input of inputs) {
+		expect(input.classList.contains("ui-input")).toBe(true);
+		expect(input.closest(".ui-field")?.querySelector(".ui-field-label")?.textContent).not.toBeUndefined();
+	}
+});
+
 test("the private form resets when the card request changes", async () => {
 	let current = card({ id: "request-a", pageOrigin: "https://a.test" });
 	const calls = serve(() => Response.json(current));
@@ -300,3 +312,26 @@ test("the save checkbox shows its box and toggles on a direct click", async () =
 	await act(async () => checkbox.click());
 	expect(checkbox.getAttribute("aria-checked")).toBe("false");
 });
+
+for (const [name, next] of [
+	["the server says it was submitted", card({ state: "submitted" })],
+	["a new sign-in request arrives", card({ id: "request-b", pageOrigin: "https://b.test" })],
+] as const) {
+	test(`the unconfirmed sign-in warning goes away once ${name}`, async () => {
+		let current = card();
+		serve((call) => call.method === "POST"
+			? Response.json({ error: "gateway timeout" }, { status: 504 })
+			: Response.json(current));
+		const store = await mount(renderSignin());
+		await settle(() => container.querySelector(".browser-signin-form") !== null);
+		await act(async () => container.querySelector<HTMLButtonElement>(".ask-dismiss")!.click());
+		await settle(() => container.querySelector('[role="alert"]') !== null);
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("Couldn't confirm the sign-in result.");
+		current = next;
+		await act(async () => {
+			store.update("browser-signins", () => ({ updates: [update(next.state, "v2")] }));
+		});
+		await settle(() => container.querySelector('[role="alert"]') === null);
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+	});
+}

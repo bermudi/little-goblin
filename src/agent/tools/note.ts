@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { localTime } from "../../local-time.ts";
 import { defineTool } from "../../tool.ts";
 import { NOTE_EDIT_MESSAGE_MAX } from "../../note-edit.ts";
 import {
@@ -13,6 +14,7 @@ import {
 } from "../../notes.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
 import type { SourceStore } from "../../sources.ts";
+import { wholeBoundary } from "../../text-head.ts";
 
 export interface NoteToolDeps {
 	notes: NoteStore;
@@ -29,14 +31,6 @@ const listSchema = z.object({
 });
 const READ_CHARS = 64_000;
 const LIST_LIMIT = 200;
-
-function diffPageBoundary(text: string, offset: number): number {
-	if (offset >= text.length) return text.length;
-	const previous = text.charCodeAt(offset - 1);
-	const next = text.charCodeAt(offset);
-	const splitPair = previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
-	return splitPair ? offset - 1 : offset;
-}
 
 const readSchema = z.object({
 	action: z.literal("read"),
@@ -232,7 +226,7 @@ function ownerFields(
 }
 
 function noteView(n: Note, deps: NoteToolDeps, chatBot: string): Record<string, unknown> {
-	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: n.updatedAt };
+	return { id: n.id, title: n.title, rev: n.rev, ...ownerFields(n, deps, chatBot), updated: localTime(n.updatedAt) };
 }
 
 function recordNoteSource(note: Note, deps: NoteToolDeps, prior?: Note): void {
@@ -284,6 +278,10 @@ export const noteTool = (deps: NoteToolDeps) =>
 				...("reason" in input && input.reason !== undefined ? { reason: input.reason } : {}),
 			};
 			const chatBot = deps.notes.chatBot(deps.conversation);
+			const refuseRead = (refusal: { error: string }) => {
+				context?.noteRead?.({ trust: "trusted", origins: [] });
+				return refusal;
+			};
 			const blocked = (id: string) => {
 				const note = deps.notes.get(id);
 				return note !== null && noteAccess(note, chatBot) === "none";
@@ -311,28 +309,27 @@ export const noteTool = (deps: NoteToolDeps) =>
 								title: s.title,
 								rev: s.rev,
 								...ownerFields(s, deps, chatBot),
-								updated: s.updatedAt,
+								updated: localTime(s.updatedAt),
 								preview: s.preview,
 							})),
 						};
 					}
 					case "read": {
 						const note = deps.notes.get(input.id);
-						if (note === null) return { error: `no such note: ${input.id}` };
-						if (noteAccess(note, chatBot) === "none") return unavailable(input.id);
+						if (note === null) return refuseRead({ error: `no such note: ${input.id}` });
+						if (noteAccess(note, chatBot) === "none") return refuseRead(unavailable(input.id));
 						const offset = input.offset ?? 0;
 						if (offset > note.body.length) {
-							return {
-								error: `offset ${offset} is beyond end of note (${note.body.length} chars)`,
-							};
+							return refuseRead({ error: `offset ${offset} is beyond end of note (${note.body.length} chars)` });
 						}
-						const window = note.body.slice(offset, offset + READ_CHARS);
+						const start = wholeBoundary(note.body, offset);
+						const end = wholeBoundary(note.body, offset + READ_CHARS);
+						const window = note.body.slice(start, end);
 						noteRead(note);
-						const end = offset + window.length;
 						const footer =
-							`\n[Showing chars ${offset}–${end} of ${note.body.length}.` +
+							`\n[Showing chars ${start}–${end} of ${note.body.length}.` +
 							(end < note.body.length ? ` Read again with offset=${end} to continue.` : "") +
-							` For replace_range, a character at position p in this window has start ${offset} + p.]`;
+							` For replace_range, a character at position p in this window has start ${start} + p.]`;
 						return {
 							note: noteView(note, deps, chatBot),
 							content: noteFence({ ...note, body: window }) + footer,
@@ -402,14 +399,14 @@ export const noteTool = (deps: NoteToolDeps) =>
 						if (offset > length) return { error: `offset exceeds diff length (${length} chars)` };
 						const end = offset + READ_CHARS / 2;
 						const { before, after } = edit.body;
-						const beforeOffset = diffPageBoundary(before, offset);
-						const afterOffset = diffPageBoundary(after, offset);
+						const beforeOffset = wholeBoundary(before, offset);
+						const afterOffset = wholeBoundary(after, offset);
 						return {
 							...edit,
 							body: {
 								offset: edit.body.offset,
-								before: before.slice(beforeOffset, diffPageBoundary(before, end)),
-								after: after.slice(afterOffset, diffPageBoundary(after, end)),
+								before: before.slice(beforeOffset, wholeBoundary(before, end)),
+								after: after.slice(afterOffset, wholeBoundary(after, end)),
 							},
 							pageOffset: offset,
 							beforeOffset,

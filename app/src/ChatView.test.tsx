@@ -537,6 +537,132 @@ describe("sent inline chip details", () => {
     expect(dom.win.document.activeElement as unknown).toBe(chip);
   });
 
+  test("a parent redraw with a new note callback does not redraw the loaded messages", async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    let reads = 0;
+    const note = {
+      id: "n-1",
+      inline: true,
+      get title() {
+        reads++;
+        return "Budget";
+      },
+    };
+    const transcript = {
+      messages: [{ id: "s-1", role: "system", parts: [{ type: "text", text: "see " }, { type: "data-note", data: note }] }],
+      ratings: [],
+      rateableMessageIds: [],
+    };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/messages"))
+        return Object.assign(jsonResponse({}), { json: async () => transcript });
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }) as typeof fetch;
+    const opened: string[] = [];
+    let redraw = () => {};
+    function Parent() {
+      const [count, setCount] = useState(0);
+      redraw = () => setCount((n) => n + 1);
+      return (
+        <ChatView
+          token={null}
+          conversationId="app/redraw"
+          title={null}
+          seed={null}
+          onSeeded={() => {}}
+          onOpenNote={(id) => opened.push(`${count}:${id}`)}
+        />
+      );
+    }
+    dom.root = createRoot(dom.container);
+    await act(async () => dom.root?.render(<Parent />));
+    await settle(() => dom.container.querySelector(".msg.system .goblin-chip") !== null);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+
+    const before = reads;
+    await act(async () => redraw());
+    await act(async () => redraw());
+    expect(reads).toBe(before);
+
+    const chip = dom.container.querySelector<HTMLElement>(".msg.system .goblin-chip");
+    await act(async () => {
+      chip?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    await act(async () => {
+      dom.win.document
+        .querySelector('[role="dialog"] button')
+        ?.dispatchEvent(new dom.win.Event("click", { bubbles: true }));
+    });
+    expect(opened).toEqual(["2:n-1"]);
+  });
+
+  test("a turn starting does not redraw earlier replies that have nothing to press", async () => {
+    const jsonResponse = (body: unknown) =>
+      new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
+    let reads = 0;
+    let loads = 0;
+    const call = {
+      type: "tool-bash",
+      toolCallId: "t-1",
+      state: "output-available",
+      output: "done",
+      get input() {
+        reads++;
+        return { command: "true" };
+      },
+    };
+    const transcript = {
+      messages: [
+        { id: "u-1", role: "user", parts: [{ type: "text", text: "run it" }] },
+        { id: "a-1", role: "assistant", parts: [call, { type: "text", text: "ran" }] },
+        { id: "u-2", role: "user", parts: [{ type: "text", text: "thanks" }] },
+        { id: "a-2", role: "assistant", parts: [{ type: "text", text: "welcome" }] },
+      ],
+      ratings: [],
+      rateableMessageIds: [],
+    };
+    const encoder = new TextEncoder();
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.endsWith("/messages"))
+        return loads++ === 0
+          ? Object.assign(jsonResponse({}), { json: async () => transcript })
+          : new Promise<Response>(() => {});
+      if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+      if (url.endsWith("/events"))
+        return new Response(new ReadableStream<Uint8Array>({
+          start: (controller) => {
+            events = controller;
+            controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+          },
+        }));
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/busy" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    await settle(() => dom.container.textContent?.includes("welcome") === true);
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 50)));
+    const stop = () => dom.container.querySelector('button[aria-label="Stop"]');
+    expect(stop()).toBeNull();
+
+    const before = reads;
+    expect(before).toBeGreaterThan(0);
+    await act(async () => events.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":1000}\n\n')));
+    await settle(() => stop() !== null);
+    expect(stop()).not.toBeNull();
+    expect(reads).toBe(before);
+  });
+
   test("copying a sent selection keeps its chip when pasted into the composer", async () => {
     const jsonResponse = (body: unknown) =>
       new Response(JSON.stringify(body), { headers: { "content-type": "application/json" } });
@@ -1759,6 +1885,31 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("second edited");
   });
 
+  test.each([
+    ["a JSON crash", () => jsonResponse({ error: "internal" }, 500)],
+    ["a proxy page", () => new Response("<html>Bad gateway</html>", { status: 500 })],
+  ])("a reply that cannot be reloaded after %s is told in words", async (_name, answer) => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) return jsonResponse({ messages: [userMsg("u1", "hi")], ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return answer();
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(<ChatView token={null} conversationId="app/chat-01" title={null} seed={null} onSeeded={() => {}} />),
+    );
+    const said = () => [...dom.container.querySelectorAll('.error[role="alert"]')].map((el) => el.textContent);
+    for (let i = 0; i < 100 && said().length === 0; i++) {
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    }
+    expect(said()).toEqual(["Couldn't reload this reply (error 500). Try again."]);
+  });
+
   test("a reply that completes between history fetch and reconnect becomes visible", async () => {
     // The durable store: the answer lands before the reconnect is
     // answered.
@@ -2092,6 +2243,85 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("settled answer");
   });
 
+  test("a screen reader is told when a reply starts and when it finishes", async () => {
+    let stored: UIMessage[] = [userMsg("u0", "previous question"), assistantMsg("a0", "finished answer")];
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    const encoder = new TextEncoder();
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+              events = controller;
+              controller.enqueue(encoder.encode('data: {"type":"state","live":false}\n\n'));
+            },
+          }), { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-announce" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    const status = () => dom.container.querySelector('.turn-status[role="status"]')?.textContent;
+    expect(status()).toBe("");
+    await act(async () => { events.enqueue(encoder.encode('data: {"type":"turn-start","elapsedMs":0}\n\n')); });
+    expect(status()).toBe("Goblin is replying.");
+    stored = [...stored, userMsg("u1", "hello"), assistantMsg("a1", "settled answer")];
+    await act(async () => { events.enqueue(encoder.encode('data: {"type":"turn-end"}\n\n')); });
+    for (let i = 0; i < 100 && status() !== "Reply finished."; i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    expect(status()).toBe("Reply finished.");
+  });
+
+  test("a send that fails is not announced as a finished reply", async () => {
+    let failSend: ((reason: unknown) => void) | undefined;
+    const stored: UIMessage[] = [userMsg("u0", "previous question"), assistantMsg("a0", "finished answer")];
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: stored, ratings: [], rateableMessageIds: [] });
+        if (url === "/api/app/chat")
+          return new Promise<Response>((_, reject) => { failSend = reject; });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url.endsWith("/events"))
+          return new Response(new ReadableStream<Uint8Array>({
+            start(controller) {
+              controller.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n'));
+            },
+          }), { headers: { "content-type": "text/event-stream" } });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    dom.root = createRoot(dom.container);
+    await act(async () =>
+      dom.root?.render(
+        <ChatView token={null} conversationId="app/chat-failed-announce" title={null} seed={null} onSeeded={() => {}} />,
+      ),
+    );
+    const status = () => dom.container.querySelector('.turn-status[role="status"]')?.textContent;
+    const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+    if (!editor) throw new Error("composer missing");
+    await act(async () => { editor.dispatch(editor.state.tr.insertText("please wait")); });
+    await act(async () => { dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click(); });
+    for (let i = 0; i < 100 && failSend === undefined; i++)
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+    await act(async () => { failSend?.(new TypeError("Failed to fetch")); });
+    await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
+    expect(dom.container.textContent).toContain("Couldn’t confirm delivery");
+    expect(status()).toBe("");
+  });
+
   test("a reconnect state reconciles a turn whose turn-end event was missed", async () => {
     let stored: UIMessage[] = [];
     let historyFetches = 0;
@@ -2295,6 +2525,31 @@ describe("ChatView reload window (issue #79)", () => {
         el.textContent?.includes("Couldn’t confirm delivery"),
       );
       expect(warning?.textContent).not.toContain("Failed to fetch");
+    });
+
+    test("a send to a chat deleted elsewhere says so and keeps the draft", async () => {
+      await mountLiveReply();
+      const served = globalThis.fetch;
+      globalThis.fetch = Object.assign(
+        (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          return url === "/api/app/chat"
+            ? Promise.resolve(jsonResponse({ error: "no such conversation" }, 404))
+            : served(input, init);
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const editor = boxView(dom.container.querySelector(".message-box-wrap")!);
+      if (!editor) throw new Error("composer missing");
+      await act(async () => {
+        editor.dispatch(editor.state.tr.insertText("still wanted"));
+      });
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>(".send-btn")!.click();
+      });
+      await waitUntil(() => dom.container.textContent?.includes("This chat was deleted") === true);
+      expect(dom.container.textContent).not.toContain("no such conversation");
+      expect(editor.state.doc.textContent).toContain("still wanted");
     });
 
     test("the replayed reply replaces the partial one instead of repeating it", async () => {
@@ -4597,6 +4852,99 @@ describe("ChatView edit and branch", () => {
     });
   };
 
+  test("a file dropped on a message being edited joins that edit, and one dropped elsewhere the new message", async () => {
+    let uploads = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [userMsg("u-drop", "first ask")], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/attachments") {
+          uploads += 1;
+          return jsonResponse({ ref: { path: `attachments/${uploads}.pdf`, mediaType: "application/pdf", filename: `drop-${uploads}.pdf`, size: 3 } });
+        }
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!.click());
+    const drop = async (target: Element) => {
+      const event = new dom.win.Event("drop", { bubbles: true, cancelable: true }) as unknown as Event;
+      Object.defineProperty(event, "dataTransfer", {
+        value: { types: ["Files"], files: [new File(["abc"], "drop.pdf", { type: "application/pdf" })] },
+      });
+      await act(async () => {
+        target.dispatchEvent(event);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+    };
+    const chips = (label: string) => [...dom.container.querySelectorAll(`.message-box[aria-label="${label}"] .goblin-chip-name`)].map((el) => el.textContent);
+    await drop(dom.container.querySelector(".msg-edit")!);
+    expect(uploads).toBe(1);
+    expect(chips("Edit message")).toEqual(["drop-1.pdf"]);
+    expect(chips("Message draft")).toEqual([]);
+    await drop(dom.container.querySelector("form.composer")!);
+    expect(uploads).toBe(2);
+    expect(chips("Edit message")).toEqual(["drop-1.pdf"]);
+    expect(chips("Message draft")).toEqual(["drop-2.pdf"]);
+  });
+
+  test("leaving an edit puts focus back on that message's Edit button", async () => {
+    const original = userMsg("u-focus", "first ask");
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [original], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    const edit = () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!;
+    await act(async () => edit().click());
+    const editor = dom.container.querySelector<HTMLElement>('.message-box[aria-label="Edit message"]')!;
+    await act(async () => {
+      editor.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msg-edit") === null).toBe(true);
+    expect(dom.win.document.activeElement === (edit() as unknown)).toBe(true);
+  });
+
+  test("Escape that only drops an input method word keeps the message edit open", async () => {
+    const original = userMsg("u-ime", "first ask");
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = String(input);
+        if (url.includes("/messages"))
+          return jsonResponse({ messages: [original], ratings: [], rateableMessageIds: [] });
+        if (url.includes("/config")) return jsonResponse(configFallback());
+        if (url.includes("/stream")) return new Response(null, { status: 204 });
+        return jsonResponse({});
+      },
+      { preconnect: () => {} },
+    ) as typeof fetch;
+    await mountChat();
+    await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+    await act(async () => dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')!.click());
+    const editor = dom.container.querySelector<HTMLElement>('.message-box[aria-label="Edit message"]')!;
+    await act(async () => {
+      editor.dispatchEvent(
+        new dom.win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true, isComposing: true }) as unknown as Event,
+      );
+    });
+    expect(dom.container.querySelector(".msg-edit") === null).toBe(false);
+  });
+
   test("edit moves and removes chips while preserving kept parts, with no note picker", async () => {
     const chatPosts: { editMessageId?: string; message: UIMessage }[] = [];
     const original: UIMessage = {
@@ -5135,6 +5483,40 @@ describe("ChatView edit and branch", () => {
     expect(dom.container.textContent).not.toContain("hi there");
   });
 
+  test("an edit of a message replaced elsewhere does not say the chat was deleted", async () => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url =
+          typeof input === "string"
+            ? input
+            : input instanceof URL
+              ? input.href
+              : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({
+            messages: [userMsg("u1", "hello"), assistantMsg("a1", "hi there")],
+            ratings: [],
+            rateableMessageIds: ["a1"],
+          });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/chat") return jsonResponse({ error: "no such message" }, 404);
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await mountChat();
+    await settle(
+      () => dom.container.textContent?.includes("hi there") ?? false,
+    );
+
+    await editFirstMessage("hello, edited");
+    await approveEdit();
+    await settle(
+      () => dom.container.textContent?.includes("That message was already replaced") ?? false,
+    );
+    expect(dom.container.textContent).not.toContain("This chat was deleted");
+  });
+
   test("an edit request that never reached the server reconciles the tail back from history", async () => {
     let chatAttempts = 0;
     globalThis.fetch = Object.assign(
@@ -5484,6 +5866,136 @@ describe("ChatView edit and branch", () => {
         (dom.container.textContent?.includes("hi there") ?? false),
     );
     expect(dom.container.textContent).toContain("hi there");
+  });
+
+  const serveChat = (
+    history: UIMessage[],
+    post: () => Response = () => jsonResponse({ submitted: true }, 202),
+  ) => {
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: history, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+        if (url === "/api/app/chat") return post();
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+  };
+
+  test("a Retry the server refuses says so and brings the reply back", async () => {
+    serveChat([userMsg("u1", "ask"), assistantMsg("a1", "old answer")], () =>
+      jsonResponse({ error: "model is offline" }, 500),
+    );
+    await mountChat();
+    const retry = dom.container.querySelector<HTMLButtonElement>('button[aria-label="Retry"]');
+    await act(async () => retry?.click());
+    await settle(() => dom.container.querySelector('[role="alert"]') !== null);
+    expect(dom.container.querySelector('[role="alert"]')?.textContent).toContain("model is offline");
+    await settle(() => dom.container.textContent?.includes("old answer") === true);
+    expect(dom.container.textContent).toContain("old answer");
+  });
+
+  const record = (kind: "aborted" | "failed", reply: UIMessage["parts"] | null): UIMessage => ({
+    id: "r2",
+    role: "system",
+    parts: [{ type: "text", text: "The previous turn did not finish." }],
+    metadata: {
+      unlanded: {
+        kind,
+        ...(kind === "failed" ? { failure: "The provider is overloaded." } : {}),
+        runId: "run-2",
+        ...(reply === null ? {} : { reply }),
+      },
+    },
+  });
+  const retries = () => [...dom.container.querySelectorAll<HTMLButtonElement>('button[aria-label="Retry"]')];
+  const asked = [userMsg("u1", "ask"), assistantMsg("a1", "old answer"), userMsg("u2", "newer ask")];
+
+  for (const [name, kind, reply] of [
+    ["a stopped turn", "aborted", [{ type: "text", text: "half a reply" }]],
+    ["a turn stopped before any words", "aborted", null],
+    ["a failed turn", "failed", null],
+  ] as const)
+    test(`Retry sits on the record of ${name}, not under the older answer`, async () => {
+      let posted = "";
+      serveChat([...asked, record(kind, reply === null ? null : [...reply])], () => {
+        posted = "retry";
+        return jsonResponse({ submitted: true }, 202);
+      });
+      await mountChat();
+      expect(retries()).toHaveLength(1);
+      const holder = retries()[0]!.closest(".msg")!;
+      expect(holder.textContent).toContain(
+        kind === "failed" ? "The provider is overloaded." : reply === null ? "Turn stopped — record" : "Stopped",
+      );
+      expect(holder.textContent).not.toContain("old answer");
+      await act(async () => retries()[0]!.click());
+      await settle(() => posted === "retry");
+    });
+
+  test("an answer after a stopped turn takes Retry back", async () => {
+    serveChat([...asked, record("aborted", null), assistantMsg("a2", "newest answer")]);
+    await mountChat();
+    expect(retries()).toHaveLength(1);
+    expect(retries()[0]!.closest(".msg")!.textContent).toContain("newest answer");
+  });
+
+  test("an unanswered message puts no Retry under the older answer", async () => {
+    serveChat(asked);
+    await mountChat();
+    await settle(() => dom.container.textContent?.includes("newer ask") === true);
+    expect(retries()).toHaveLength(0);
+  });
+
+  test("sending from the box asks for notification permission once it is still undecided", async () => {
+    let asked = 0;
+    const before = Object.getOwnPropertyDescriptor(globalThis, "Notification");
+    Reflect.set(globalThis, "Notification", {
+      permission: "default",
+      requestPermission: () => {
+        asked++;
+        return Promise.resolve("default");
+      },
+    });
+    try {
+      serveChat([]);
+      await mountChat();
+      await setText(dom.container.querySelector<HTMLElement>(".message-box-wrap")!, "hello");
+      expect(asked).toBe(0);
+      await act(async () => {
+        dom.container
+          .querySelector("form.composer")!
+          .dispatchEvent(new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+      });
+      expect(asked).toBe(1);
+    } finally {
+      if (before === undefined) Reflect.deleteProperty(globalThis, "Notification");
+      else Object.defineProperty(globalThis, "Notification", before);
+    }
+  });
+
+  test("a send the server queues leaves the transcript, even when this view thought it was idle", async () => {
+    let posts = 0;
+    serveChat([userMsg("u1", "earlier")], () => {
+      posts++;
+      return jsonResponse({ submitted: true, pendingId: "p1" }, 202);
+    });
+    await mountChat();
+    await setText(dom.container.querySelector<HTMLElement>(".message-box-wrap")!, "queued words");
+    await act(async () => {
+      dom.container
+        .querySelector("form.composer")!
+        .dispatchEvent(new dom.win.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event);
+    });
+    await settle(() => posts === 1);
+    await settle(() => dom.container.querySelectorAll(".msg.user").length === 1);
+    const users = [...dom.container.querySelectorAll(".msg.user")].map((el) => el.textContent);
+    expect(users).toHaveLength(1);
+    expect(users[0]).toContain("earlier");
   });
 
   test("an edit with nothing after it skips the confirm", async () => {
@@ -5859,6 +6371,135 @@ describe("ChatView paged history", () => {
     await mountChat();
     await settle(() => msgTexts().join(" ").includes("only question"));
     expect(dom.container.querySelector(".load-older")).toBeNull();
+  });
+});
+
+describe("ChatView jump to a found message", () => {
+  const dom = mountDom();
+  const row = (id: string): UIMessage => ({
+    id,
+    role: id.startsWith("a") ? "assistant" : "user",
+    parts: [{ type: "text", text: `text ${id}` }],
+  });
+  const tick = (ms = 15) => act(async () => new Promise((resolve) => setTimeout(resolve, ms)));
+  const settle = async (check: () => boolean) => {
+    for (let i = 0; i < 100 && !check(); i++) await tick();
+    expect(check()).toBe(true);
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const found = () => dom.container.querySelector(".quote-source-flash")?.getAttribute("data-message-id");
+  const line = () => dom.container.querySelector(".found-note")?.textContent ?? "";
+
+  const mount = async (stored: UIMessage[], failures = 0) => {
+    const server = { stored, failures, asked: [] as string[], jumped: [] as number[] };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (url.includes("/messages")) {
+        const params = new URL(url, "http://goblin.test").searchParams;
+        const through = params.get("through");
+        const end = Number(params.get("before")?.split(":")[0] ?? server.stored.length);
+        let start = Math.max(0, end - 2);
+        if (through !== null) {
+          server.asked.push(through);
+          if (server.failures-- > 0) return json({ error: "boom" }, 500);
+          const at = server.stored.findIndex((m) => m.id === through);
+          if (at === -1 || at >= end) return json({ error: "no such message" }, 404);
+          start = Math.min(start, at);
+        }
+        return json({
+          messages: server.stored.slice(start, end),
+          start,
+          olderCursor: start > 0 ? `${start}:${start}` : null,
+          ratings: [],
+          rateableMessageIds: [],
+          compactions: [],
+        });
+      }
+      if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+      if (url.endsWith("/pending")) return json({ items: [] });
+      return json({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    const render = async (messageId: string, n: number) =>
+      act(async () =>
+        dom.root?.render(
+          <ChatView
+            token={null}
+            conversationId="app/found-01"
+            title={null}
+            seed={null}
+            onSeeded={() => {}}
+            jumpTo={{ messageId, n }}
+            onJumped={(taken) => server.jumped.push(taken)}
+          />,
+        ),
+      );
+    return { server, render };
+  };
+  const stored = ["u1", "a1", "u2", "a2", "u3", "a3"].map(row);
+
+  test("a message older than the loaded page is paged in and marked", async () => {
+    const { server, render } = await mount(stored);
+    await render("u1", 1);
+    await settle(() => found() === "u1");
+    expect(server.asked).toEqual(["u1"]);
+    expect(dom.container.querySelectorAll(".msg")).toHaveLength(6);
+    expect(dom.container.querySelector(".load-older")).toBeNull();
+    expect(line()).toBe("");
+    await settle(() => server.jumped.includes(1));
+  });
+
+  test("a message already on screen is marked without paging, again on a second search", async () => {
+    const { server, render } = await mount(stored);
+    await render("a3", 1);
+    await settle(() => found() === "a3");
+    await render("u3", 2);
+    await settle(() => dom.container.querySelector('[data-message-id="u3"]')?.classList.contains("quote-source-flash") === true);
+    expect(server.asked).toEqual([]);
+  });
+
+  test("a found file sent by a stopped turn marks the turn that holds it", async () => {
+    const stopped: UIMessage = {
+      id: "s-stopped",
+      role: "system",
+      metadata: {
+        unlanded: {
+          kind: "aborted",
+          runId: "r1",
+          reply: [{ type: "tool-send_file", toolCallId: "t1", state: "output-available", input: {}, output: {} }],
+        },
+      },
+      parts: [{ type: "text", text: "the turn was stopped" }],
+    };
+    const media: UIMessage = {
+      id: "a-media",
+      role: "assistant",
+      metadata: { sentMedia: { replyId: "s-stopped", toolCallId: "t1" } },
+      parts: [{ type: "text", text: "Here is the report" }],
+    };
+    const { render } = await mount([row("u1"), stopped, media]);
+    await render("a-media", 1);
+    await settle(() => dom.container.textContent?.includes("Here is the report") === true);
+    await settle(() => found() === "s-stopped");
+    expect(line()).toBe("");
+  });
+
+  test("a message that no longer exists opens the chat with one line", async () => {
+    const { render } = await mount(stored);
+    await render("rewound-away", 1);
+    await settle(() => line() === "That message is no longer in this chat.");
+    expect(found()).toBeUndefined();
+    expect(dom.container.textContent).toContain("text a3");
+  });
+
+  test("a failed read says so and Try again finds the message", async () => {
+    const { render } = await mount(stored, 1);
+    await render("u1", 1);
+    await settle(() => line().startsWith("Couldn't load that message."));
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".found-note button")?.click());
+    await settle(() => found() === "u1");
+    expect(line()).toBe("");
   });
 });
 
@@ -6746,6 +7387,30 @@ describe("AttachmentChip audio", () => {
     expect(dom.container.querySelectorAll("p .goblin-chip")).toHaveLength(2);
     expect(dom.container.querySelectorAll(".attachment img")).toHaveLength(1);
     expect(seen).toEqual(["/api/app/attachments/a.png"]);
+  });
+
+  test("a type the browser cannot draw is a file to download, not a broken picture", async () => {
+    const seen: string[] = [];
+    globalThis.fetch = ((input: RequestInfo | URL) => {
+      seen.push(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+      return Promise.resolve(new Response(new Blob(["<svg/>"], { type: "application/octet-stream" })));
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(
+        <MessageParts
+          parts={[
+            { type: "data-attachment", data: { path: "attachments/logo.svg", mediaType: "image/svg+xml", filename: "logo.svg", size: 6 } },
+            { type: "data-attachment", data: { path: "attachments/shot.heic", mediaType: "image/heic", filename: "shot.heic", size: 6 } },
+          ] as UIMessage["parts"]}
+          token={null}
+        />,
+      );
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    expect(dom.container.querySelectorAll("img")).toHaveLength(0);
+    expect([...dom.container.querySelectorAll(".attachment button")].map((b) => b.textContent)).toEqual(["logo.svg", "shot.heic"]);
+    expect(seen).toEqual([]);
   });
 
   test("a stored voice note renders an inline player", async () => {
@@ -8293,7 +8958,7 @@ describe("a chat that is still loading", () => {
     globalThis.fetch = historyFetch(state);
     await mountSlow();
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));
-    expect(dom.container.textContent).toContain("Couldn't load your queued messages. queue store offline");
+    expect(dom.container.textContent).toContain("Couldn't load your queued messages. Queue store offline");
     state.pendingDown = false;
     await act(async () => tryAgain()!.click());
     await act(async () => new Promise((resolve) => setTimeout(resolve, 20)));

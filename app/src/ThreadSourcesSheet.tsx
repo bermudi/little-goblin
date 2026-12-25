@@ -1,19 +1,10 @@
-// The chat header's thread-sources sheet: everything this conversation
-// produced — its retained
-// exchanges and the skills generated from it — on the thread itself,
-// not in a global tab. Pending proposals decide right here (the same
-// skills/decide mechanics as the Telegram ✅/🚫 row and the Skills
-// page) — including an update parked on an installed skill, where
-// `pending` outlives the installed-wins state word; memories keep the
-// shared forget affordance. The sheet's floor is the bulk-forget row:
-// the thread's whole memory footprint, its skill-generation records,
-// or both at once.
 import { useEffect, useRef, useState } from "react";
 import type { MemoryDocListItem, MemoryForgetThreadResponse, ThreadSkillItem } from "../../src/http/operator-wire.ts";
 import {
 	decideSkill,
 	forgetThreadMemories,
 	forgetThreadSkills,
+	getMemoryStatus,
 	listMemoryDocuments,
 	listThreadSkills,
 } from "./api.ts";
@@ -34,22 +25,25 @@ function SkillRow({
 	skill,
 	token,
 	onDecided,
+	onOpenDraft,
 }: {
 	skill: ThreadSkillItem;
 	token: string | null;
 	onDecided: () => void;
+	onOpenDraft: (name: string) => void;
 }) {
 	const [busy, setBusy] = useState(false);
 	const [err, setErr] = useState<string | null>(null);
-	const decide = (action: "install" | "discard") => {
+	const discard = () => {
 		if (busy) return;
 		setBusy(true);
 		setErr(null);
-		decideSkill(token, skill.skill, action).then(
+		decideSkill(token, skill.skill, "discard", skill.fingerprint).then(
 			() => onDecided(),
 			(e: unknown) => {
 				setBusy(false);
 				setErr(describe(e));
+				onDecided();
 			},
 		);
 	};
@@ -74,15 +68,23 @@ function SkillRow({
 					{/* A pending proposal on an installed skill is an update:
 					    the labels name it so "discard" can't read as removing the
 					    installed copy. */}
-					<button type="button" className="pill" disabled={busy} onClick={() => decide("install")}>
-						{skill.state === "installed" ? "Install update" : "Install"}
-					</button>
-					<button type="button" className="pill" disabled={busy} onClick={() => decide("discard")}>
+					<a
+						className="pill"
+						href="/app/skills"
+						onClick={(event) => {
+							if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+							event.preventDefault();
+							onOpenDraft(skill.skill);
+						}}
+					>
+						{skill.state === "installed" ? "Review update" : "Review"}
+					</a>
+					<button type="button" className="pill" disabled={busy} onClick={discard}>
 						{skill.state === "installed" ? "Discard update" : "Discard"}
 					</button>
 				</span>
 			)}
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 		</div>
 	);
 }
@@ -92,11 +94,13 @@ export function ThreadSourcesSheet({
 	conversationId,
 	title,
 	onClose,
+	onOpenDraft,
 }: {
 	token: string | null;
 	conversationId: string;
 	title: string | null;
 	onClose: () => void;
+	onOpenDraft: (name: string) => void;
 }) {
 	const [skills, setSkills] = useState<ThreadSkillItem[] | null>(null);
 	const [skillsErr, setSkillsErr] = useState<string | null>(null);
@@ -104,6 +108,7 @@ export function ThreadSourcesSheet({
 	const [total, setTotal] = useState(0);
 	const [listLoading, setListLoading] = useState(false);
 	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
+	const [memoryOff, setMemoryOff] = useState(false);
 	const listSeq = useRef(0);
 	const skillSeq = useRef(0);
 	// Which bulk forget is in flight — one slot, so the three buttons
@@ -137,11 +142,17 @@ export function ThreadSourcesSheet({
 				setTotal(r.total);
 				setListLoading(false);
 				setListErr(null);
+				setMemoryOff(false);
 			},
-			(err: unknown) => {
+			async (err: unknown) => {
+				const off = await getMemoryStatus(token).then(
+					(status) => status.state === "disabled",
+					() => false,
+				);
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
-				setListErr({ reason: describe(err), append });
+				setMemoryOff(off);
+				setListErr(off ? null : { reason: describe(err), append });
 			},
 		);
 	};
@@ -247,6 +258,8 @@ export function ThreadSourcesSheet({
 					(e: unknown) => {
 						setForgetting(null);
 						setForgetErr(describe(e));
+						loadDocs(0, false);
+						loadSkills();
 					},
 				);
 			},
@@ -299,15 +312,17 @@ export function ThreadSourcesSheet({
 											skill={s}
 											token={token}
 											onDecided={() => loadSkills()}
+											onOpenDraft={onOpenDraft}
 										/>
 									))}
 								</div>
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
-							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
+							{sheet.detailErr !== null && <p className="error" role="alert">{sheet.detailErr}</p>}
 							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr.reason} onRetry={() => listErr.append ? loadDocs(items.length, true) : loadDocs(0, false)} />}
 							<div className="card">
-								{items.length === 0 && !listLoading && listErr === null && <p className="empty">Nothing retained.</p>}
+								{memoryOff && <p className="empty">Memory is off. The Memory page says why.</p>}
+								{items.length === 0 && !listLoading && listErr === null && !memoryOff && <p className="empty">Nothing retained.</p>}
 								{items.map((d) => (
 									<MemoryDocRow key={d.id} doc={d} onOpen={sheet.open} />
 								))}
@@ -326,7 +341,7 @@ export function ThreadSourcesSheet({
 								<button
 									type="button"
 									className="pill"
-									disabled={forgetting !== null}
+									disabled={forgetting !== null || memoryOff}
 									onClick={() => void forgetMemories()}
 								>
 									{forgetting === "memories" ? "Forgetting…" : "Forget memories"}
@@ -342,13 +357,13 @@ export function ThreadSourcesSheet({
 								<button
 									type="button"
 									className="danger"
-									disabled={forgetting !== null}
+									disabled={forgetting !== null || memoryOff}
 									onClick={() => void forgetEverything()}
 								>
 									{forgetting === "everything" ? "Forgetting…" : "Forget everything"}
 								</button>
 							</div>
-							{forgetErr !== null && <p className="error">{forgetErr}</p>}
+							{forgetErr !== null && <p className="error" role="alert">{forgetErr}</p>}
 						</>
 					)}
 				</div>

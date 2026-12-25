@@ -14,6 +14,7 @@ export class CoalescingBuffer<T> {
 	private buckets = new Map<string, Bucket<T>>();
 	private inflight = new Map<string, Promise<boolean>>();
 	private deferred = new Set<string>();
+	private holds = new Map<string, number>();
 
 	constructor(
 		private windowMs: number,
@@ -39,6 +40,15 @@ export class CoalescingBuffer<T> {
 			attempts: 0,
 		});
 		return true;
+	}
+
+	hold(key: string): () => void {
+		this.holds.set(key, (this.holds.get(key) ?? 0) + 1);
+		return () => {
+			const left = (this.holds.get(key) ?? 1) - 1;
+			if (left > 0) this.holds.set(key, left);
+			else this.holds.delete(key);
+		};
 	}
 
 	amend(key: string, match: (item: T) => boolean, update: (item: T) => void): boolean {
@@ -75,7 +85,14 @@ export class CoalescingBuffer<T> {
 	}
 
 	private quiet(key: string, ms: number): Timer {
-		return after(ms, "buffer quiet window", () => this.fire(key));
+		return after(ms, "buffer quiet window", () => {
+			const bucket = this.buckets.get(key);
+			if (bucket !== undefined && this.holds.has(key)) {
+				bucket.timer = this.quiet(key, this.windowMs);
+				return true;
+			}
+			return this.fire(key);
+		});
 	}
 
 	private cap(key: string, ms: number): Timer {

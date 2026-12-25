@@ -54,7 +54,7 @@ import { serializeToolDefs } from '../../window-capture.ts';
 import type { WindowCapture } from '../../window-capture.ts';
 import { isContextOverflow, providerFailureMessage, ProviderError } from '../provider-errors.ts';
 import type { ProviderVerdict } from '../provider-errors.ts';
-import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings } from '../providers.ts';
+import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings, stoppedByCaller } from '../providers.ts';
 import type { CacheRoute } from '../providers.ts';
 import { claudeChildEnv } from "./auth.ts";
 import type { ClaudeStep } from "./mod.ts";
@@ -84,6 +84,7 @@ export function claudeProviderError(
 	result: ClaudeResultEvent | null,
 	assistantError: string | undefined,
 	retryStatus: number | null,
+	quotaResetsAt: number | null,
 	cause?: unknown,
 ): ProviderError {
 	// The CLI retries throttles and overloads itself; a surfaced rate_limit is the subscription window.
@@ -91,6 +92,7 @@ export function claudeProviderError(
 		status: result?.apiErrorStatus ?? retryStatus ?? undefined,
 		body: result?.result,
 		verdict: assistantError === undefined ? undefined : CLAUDE_VERDICTS.get(assistantError),
+		quotaResetsAt: quotaResetsAt ?? undefined,
 	}, { cause });
 }
 
@@ -208,7 +210,11 @@ export function resultErrorText(text: string, assistantError: string | undefined
 	if (assistantError === "rate_limit" || isRateLimitText(base)) {
 		return "Claude Code subscription limit hit. Wait for the window to reset or switch models.";
 	}
-	if (/not logged in|authentication|oauth|credential|token\b(?!s)/i.test(base)) {
+	if (
+		/not logged in|authentication|oauth|credential|(?:invalid|expired|revoked) (?:[a-z]+ )?token\b|token (?:has )?(?:expired|been revoked)/i.test(
+			base,
+		)
+	) {
 		return "Claude Code auth failed. Check the claude-code sign-in and account access.";
 	}
 	return base;
@@ -327,6 +333,7 @@ interface RunState {
 	lastStopReason: string | null;
 	lastAssistantError: string | undefined;
 	lastRetryStatus: number | null;
+	quotaResetsAt: number | null;
 	// stream block bookkeeping
 	streamedBlocks: Set<number>;
 	blockIds: Map<number, string>;
@@ -358,6 +365,7 @@ export async function driveClaude<M extends WireMember>(
 		lastStopReason: null,
 		lastAssistantError: undefined,
 		lastRetryStatus: null,
+		quotaResetsAt: null,
 		streamedBlocks: new Set(),
 		blockIds: new Map(),
 		openTextBlocks: new Set(),
@@ -392,6 +400,9 @@ export async function driveClaude<M extends WireMember>(
 		curMessage: null as ClaudeMessage | null,
 		curBlockOffset: 0,
 		curParts: [] as AssistantPart[],
+		stepMarked: false,
+		callStart: 0,
+		abandoned: false,
 		channel: null as SteerChannel | null,
 		// #418: the turn's head anchor — the last top-level assistant uuid
 		// the query emitted (subagent sidechains never pin one).
@@ -427,6 +438,8 @@ export async function driveClaude<M extends WireMember>(
 			step.uncapped === true,
 		);
 		engineState.callOpen = true;
+		engineState.stepMarked = false;
+		engineState.callStart = run.parts.length;
 		engineState.callId = randomUUID();
 		engineState.obs = observation?.begin({
 			callId: engineState.callId,
@@ -463,14 +476,16 @@ export async function driveClaude<M extends WireMember>(
 		if (engineState.callId === null) return;
 		engineState.callOpen = false;
 		engineState.obs?.fail();
-		log.error("model call failed", undefined, {
+		const fields = {
 			...baseFields,
 			callId: engineState.callId,
 			stage,
 			...(error === undefined
 				? {}
 				: { errorName: error instanceof Error ? error.name : "provider-error" }),
-		});
+		};
+		if (stoppedByCaller(deps.signal)) log.info("model call stopped", fields);
+		else log.error("model call failed", undefined, fields);
 		engineState.callId = null;
 		engineState.obs = undefined;
 	};
@@ -536,6 +551,23 @@ export async function driveClaude<M extends WireMember>(
 		return id;
 	};
 
+	const replaceAbandoned = (): void => {
+		if (!engineState.abandoned) return;
+		engineState.abandoned = false;
+		run.streamedBlocks.clear();
+		run.blockIds.clear();
+		run.openTextBlocks.clear();
+		run.openReasoningBlocks.clear();
+		engineState.curBlockOffset = 0;
+		if (engineState.curParts.some((part) => part.type === "tool-call")) return;
+		run.parts.length = engineState.callStart;
+		engineState.stepMarked = false;
+		engineState.curMessage = null;
+		engineState.curParts = [];
+		emit({ type: "reset-step" });
+		recorder.callReplaced();
+	};
+
 	const spendPendingCall = (): void => {
 		// Fail closed like the API lane: a call that produced nothing but
 		// an error must leave modelCalls at 0 (it gates the retry ladder).
@@ -548,10 +580,12 @@ export async function driveClaude<M extends WireMember>(
 		};
 		switch (ev.type) {
 			case "message_start":
+				if (engineState.abandoned) return;
 				flushAssistant();
 				beginCall();
 				return;
 			case "content_block_start": {
+				replaceAbandoned();
 				const block = ev.content_block;
 				spendPendingCall();
 				if (block.type === "text") {
@@ -640,6 +674,7 @@ export async function driveClaude<M extends WireMember>(
 
 	const handleAssistant = (message: ClaudeMessage, error: string | undefined): void => {
 		run.lastAssistantError = error;
+		if (error === undefined && message.content.length > 0) replaceAbandoned();
 		if (engineState.curMessage !== null && engineState.curMessage.id !== message.id) flushAssistant();
 		if (engineState.curMessage === null) {
 			// A complete assistant message without preceding stream frames
@@ -656,6 +691,7 @@ export async function driveClaude<M extends WireMember>(
 			recorder.noteFirstToken();
 		}
 		for (const [i, block] of message.content.entries()) {
+			const stored = run.parts.length;
 			const part = wireFromBlock(
 				run,
 				recorder,
@@ -665,6 +701,10 @@ export async function driveClaude<M extends WireMember>(
 				run.streamedBlocks.has(engineState.curBlockOffset + i),
 			);
 			if (part !== null) engineState.curParts.push(part);
+			if (!engineState.stepMarked && run.parts.length > stored) {
+				run.parts.splice(stored, 0, { type: "step-start" });
+				engineState.stepMarked = true;
+			}
 		}
 		engineState.curBlockOffset += message.content.length;
 		if (message.content.some((b) => b.type === "tool_use")) run.sawToolUse = true;
@@ -788,6 +828,7 @@ export async function driveClaude<M extends WireMember>(
 		run.lastStopReason = null;
 		run.lastAssistantError = undefined;
 		run.lastRetryStatus = null;
+		run.quotaResetsAt = null;
 		run.streamedBlocks.clear();
 		run.blockIds.clear();
 		run.openTextBlocks.clear();
@@ -854,6 +895,7 @@ export async function driveClaude<M extends WireMember>(
 				},
 			})) {
 				deps.assertAuthority();
+				if (ev.type === "rate_limit") run.quotaResetsAt = ev.resetsAt;
 				if (ev.type === "api_retry") {
 					run.lastRetryStatus = ev.status;
 				} else if (ev.type === "assistant" && ev.error === undefined) {
@@ -883,7 +925,16 @@ export async function driveClaude<M extends WireMember>(
 						});
 						break;
 					case "stream":
-						handleStreamEvent(ev.event);
+						if (ev.abandoned === true) {
+							engineState.abandoned = true;
+							run.deltaUsage = null;
+							log.warn("claude reply stream broke — the CLI is asking again", {
+								conversation: convId,
+								model: label,
+							});
+						} else {
+							handleStreamEvent(ev.event);
+						}
 						break;
 					case "assistant":
 						handleAssistant(ev.message, ev.error);
@@ -903,6 +954,7 @@ export async function driveClaude<M extends WireMember>(
 						}
 						break;
 					case "api_retry":
+					case "rate_limit":
 					case "compact_boundary":
 						break;
 					case "result":
@@ -1012,6 +1064,7 @@ export async function driveClaude<M extends WireMember>(
 					engineState.resultFrame,
 					run.lastAssistantError,
 					run.lastRetryStatus,
+					run.quotaResetsAt,
 					engineState.rawError ?? undefined,
 				);
 	if (
@@ -1117,8 +1170,6 @@ function wireFromBlock(
 	recorder: AttemptRecorder,
 	emit: (chunk: MessageChunk) => void,
 	head: {
-		onTextDelta(delta: string): void;
-		onReasoningDelta(delta: string): void;
 		onToolCall(toolName: string, input: unknown): void;
 	},
 	block: ClaudeContentBlock,
@@ -1130,14 +1181,26 @@ function wireFromBlock(
 			if (text !== "") run.parts.push({ type: "text", text });
 			// The display sink heard streamed deltas already; a block that
 			// only arrives complete still needs its head notification.
-			if (!streamed && text !== "") head.onTextDelta(text);
+			if (!streamed && text !== "") {
+				const id = `text-${randomUUID()}`;
+				emit({ type: "text-start", id });
+				recorder.textDelta(id, text);
+				emit({ type: "text-delta", id, delta: text });
+				emit({ type: "text-end", id });
+			}
 			return { type: "text", text };
 		}
 		case "thinking":
 		case "redacted_thinking": {
 			const text = block.thinking ?? "";
 			if (text !== "") run.parts.push({ type: "reasoning", text });
-			if (!streamed && text !== "") head.onReasoningDelta(text);
+			if (!streamed && text !== "") {
+				const id = `reasoning-${randomUUID()}`;
+				emit({ type: "reasoning-start", id });
+				recorder.reasoningDelta(text);
+				emit({ type: "reasoning-delta", id, delta: text });
+				emit({ type: "reasoning-end", id });
+			}
 			return null;
 		}
 		case "tool_use": {

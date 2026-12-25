@@ -127,6 +127,10 @@ export function wakeApp(
 	}
 	const conv = deps.store.get(destination);
 	if (conv === null) {
+		if (kind === "program") {
+			log.warn("program fire refused — its chat was deleted", { conversation: conversationId });
+			return false;
+		}
 		log.warn("delegation notice dropped — app conversation deleted", {
 			conversation: conversationId,
 		});

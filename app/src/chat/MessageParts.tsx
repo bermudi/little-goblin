@@ -27,7 +27,10 @@ import { computerSpawnOf, DesktopCard } from "./DesktopCard.tsx";
 import { SecretRequestCard } from "./SecretRequestCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
-import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isInlineImage } from "./inlineImage.ts";
+import { downloadInApp } from "../download.ts";
+import { openPhoto } from "../photoViewer.tsx";
 import { isObject } from "../../../src/narrow.ts";
 import { isElement } from "../domTarget.ts";
 import { ChipDetails } from "./MessageBox.tsx";
@@ -235,7 +238,7 @@ function AttachmentRefChip({
   attachment: AttachmentRef;
   token: string | null;
 }) {
-  const isImage = ref.mediaType.startsWith("image/");
+  const isImage = isInlineImage(ref.mediaType);
   const isAudio = ref.mediaType.startsWith("audio/");
   const path = ref.path;
   const [inlineUrl, setInlineUrl] = useState<string | null>(null);
@@ -275,6 +278,11 @@ function AttachmentRefChip({
         href={inlineUrl}
         target="_blank"
         rel="noreferrer"
+        onClick={(event) => {
+          if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          openPhoto({ name: ref.filename, src: inlineUrl }, event.currentTarget);
+        }}
       >
         <img src={inlineUrl} alt={ref.filename} />
         <span className="attachment-name">{ref.filename}</span>
@@ -311,6 +319,7 @@ function AttachmentRefChip({
           className="attachment-name link"
           onClick={() => {
             setDlError(null);
+            if (downloadInApp(ref.filename, () => fetchAttachment(token, path))) return;
             void fetchAttachmentUrl(token, path).then(
               (u) => {
                 const a = document.createElement("a");
@@ -529,6 +538,10 @@ function SentChip({
               chip={chip}
               token={token}
               onOpenNote={(id) => onOpenNote?.(id)}
+              onViewPhoto={(photo) => {
+                setOpen(false);
+                openPhoto(photo, anchor.current);
+              }}
               onRemove={() => {}}
               readOnly
             />
@@ -588,6 +601,10 @@ export function copyInlineSelection(event: ClipboardEvent<HTMLElement>): void {
   event.preventDefault();
 }
 
+export function hasActionPart(parts: UIMessage["parts"]): boolean {
+  return hasUiPart(parts) || parts.some(isRequestPart);
+}
+
 export function hasUiPart(parts: UIMessage["parts"]): boolean {
   return parts.some((p) => isToolUIPart(p) && getToolName(p) === "ui");
 }
@@ -611,7 +628,7 @@ function MessagePartsView({
   conversationId?: string | undefined;
   // ui block actions (choices, form submits) post through the
   // caller's sendMessage; busy disables them while a turn runs.
-  onAction?: ((text: string) => void) | undefined;
+  onAction?: ((text: string) => void | Promise<boolean>) | undefined;
   // Note chips and the fenced note card navigate in-app when wired.
   onOpenNote?: ((id: string) => void) | undefined;
   // Operator messages: long pasted fences clip to a preview. Model
@@ -668,11 +685,11 @@ function MessagePartsView({
         const ref = chip.kind === "file" && chip.state === "ready" ? chip.ref : null;
         if (
           ref !== null &&
-          (ref.mediaType.startsWith("image/") || ref.mediaType.startsWith("audio/")) &&
+          (isInlineImage(ref.mediaType) || ref.mediaType.startsWith("audio/")) &&
           !mediaPaths.has(ref.path)
         ) {
           mediaPaths.add(ref.path);
-          (ref.mediaType.startsWith("image/") ? imageMedia : audioMedia).push(part);
+          (isInlineImage(ref.mediaType) ? imageMedia : audioMedia).push(part);
         }
       }
     }
@@ -731,7 +748,7 @@ function MessagePartsView({
         <UiPart
           key={p.toolCallId === "" ? i : p.toolCallId}
           part={p}
-          onAction={onAction}
+          onAction={onAction === undefined ? undefined : (text) => void onAction(text)}
           busy={busy}
           token={token}
           onOpenNote={onOpenNote}

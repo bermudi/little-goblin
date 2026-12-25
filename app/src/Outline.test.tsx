@@ -125,6 +125,15 @@ describe("outlineTitle", () => {
 	});
 });
 
+test("a message that is only an uploaded file is titled as an attachment", () => {
+	const sent = {
+		id: "a",
+		role: "user",
+		parts: [{ type: "data-attachment", data: { path: "u/photo.png", mediaType: "image/png", filename: "photo.png", size: 3 } }],
+	} as UIMessage;
+	expect(outlineTitle(sent)).toBe("attachment");
+});
+
 describe("outlinePreview", () => {
 	test("squashes whitespace from the last reply, none without one", () => {
 		expect(outlinePreview([])).toBeNull();
@@ -271,6 +280,33 @@ describe("Outline", () => {
 
 		expect(entries()[0]?.getAttribute("aria-current")).toBe("true");
 		expect(entries()[1]?.getAttribute("aria-current")).toBeNull();
+	});
+
+	test("a scroll in a long transcript measures a few sections, not every one", async () => {
+		const count = 500;
+		await mount(Array.from({ length: count }, (_, i) => msg(`u${i}`, "user", `question ${i}`)));
+		const transcript = container.querySelector<HTMLElement>(".transcript");
+		if (transcript === null) throw new Error("no transcript");
+		let reads = 0;
+		[...transcript.querySelectorAll<HTMLElement>("[data-outline-anchor]")].forEach((anchor, i) => {
+			anchor.getBoundingClientRect = () => {
+				reads += 1;
+				return { top: (i - 300) * 40 } as DOMRect;
+			};
+		});
+		transcript.getBoundingClientRect = () => ({ top: 0 }) as DOMRect;
+		Object.defineProperty(transcript, "scrollHeight", { value: 40_000, configurable: true });
+		Object.defineProperty(transcript, "clientHeight", { value: 800, configurable: true });
+		transcript.scrollTop = 100;
+
+		await act(async () => {
+			transcript.dispatchEvent(new win.Event("scroll") as unknown as Event);
+		});
+		await settle();
+
+		const current = entries().findIndex((entry) => entry.getAttribute("aria-current") === "true");
+		expect(current).toBe(305);
+		expect(reads).toBeLessThanOrEqual(12);
 	});
 
 	test("above every section nothing is current", async () => {

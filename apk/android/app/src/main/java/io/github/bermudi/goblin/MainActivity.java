@@ -1,6 +1,7 @@
 package io.github.bermudi.goblin;
 
 import android.content.ContentResolver;
+import android.content.res.Configuration;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.ProviderInfo;
@@ -11,13 +12,16 @@ import android.os.Bundle;
 import android.provider.OpenableColumns;
 import android.text.TextUtils;
 import android.util.Log;
-import android.util.Base64;
+import android.webkit.WebView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import com.getcapacitor.BridgeActivity;
 import com.getcapacitor.CapConfig;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
-import java.io.ByteArrayOutputStream;
+import org.json.JSONObject;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.ArrayList;
@@ -36,9 +40,11 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         registerPlugin(GoblinSharePlugin.class);
+        registerPlugin(GoblinFilesPlugin.class);
+        registerPlugin(GoblinCameraPlugin.class);
         super.onCreate(savedInstanceState);
         if (launchUrl == null) {
-            if (savedInstanceState == null && isShareIntent(getIntent())) {
+            if (isNewShare(getIntent(), savedInstanceState)) {
                 Toast.makeText(this, "Set the server address, then share again", Toast.LENGTH_LONG).show();
                 Log.i(TAG, "Share dropped: no server address saved");
             }
@@ -49,9 +55,12 @@ public class MainActivity extends BridgeActivity {
             );
             finish();
         } else {
+            getOnBackPressedDispatcher().addCallback(this, backCallback());
+            bridge.getWebView().getSettings().setUseWideViewPort(true);
+            bridge.getWebView().getSettings().setLoadWithOverviewMode(true);
             sharePlugin = (GoblinSharePlugin) bridge.getPlugin("GoblinShare").getInstance();
             if (isShareIntent(getIntent())) {
-                if (savedInstanceState == null) {
+                if (isNewShare(getIntent(), savedInstanceState)) {
                     handleShare(getIntent(), false);
                 }
             } else if (!launchFromLink) {
@@ -59,6 +68,40 @@ public class MainActivity extends BridgeActivity {
             }
         }
         launching = false;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        boolean light = (newConfig.uiMode & Configuration.UI_MODE_NIGHT_MASK) != Configuration.UI_MODE_NIGHT_YES;
+        WindowInsetsControllerCompat bars = WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        bars.setAppearanceLightStatusBars(light);
+        bars.setAppearanceLightNavigationBars(light);
+    }
+
+    private OnBackPressedCallback backCallback() {
+        return new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                OnBackPressedCallback self = this;
+                WebView web = bridge.getWebView();
+                boolean canGoBack = web.canGoBack();
+                web.evaluateJavascript(
+                    BackPress.ask(canGoBack),
+                    answer -> {
+                        BackPress.Step step = BackPress.next(answer, canGoBack);
+                        Log.i(TAG, "Back: " + step);
+                        if (step == BackPress.Step.HISTORY) {
+                            web.goBack();
+                        } else if (step == BackPress.Step.LEAVE) {
+                            self.setEnabled(false);
+                            getOnBackPressedDispatcher().onBackPressed();
+                            self.setEnabled(true);
+                        }
+                    }
+                );
+            }
+        };
     }
 
     @Override
@@ -124,21 +167,29 @@ public class MainActivity extends BridgeActivity {
         long totalBytes = 0;
         int accepted = 0;
         int tooLarge = 0;
+        String noun = "photo";
         for (Uri uri : uris) {
             try {
+                String type = getContentResolver().getType(uri);
+                if ("file".equals(ShareIntent.noun(type))) {
+                    noun = "file";
+                }
                 SharedFile file = readSharedFile(uri);
                 if (file == null) {
-                    Toast.makeText(this, "Photo too large to share (over 32 MB)", Toast.LENGTH_LONG).show();
+                    String dropped = ShareIntent.noun(type).equals("photo") ? "Photo" : "File";
+                    Log.i(TAG, "Share file dropped: over the 32 MB limit, type=" + type);
+                    Toast.makeText(this, dropped + " too large to share (over 32 MB)", Toast.LENGTH_LONG).show();
                     tooLarge++;
                     continue;
                 }
                 JSObject item = new JSObject();
                 item.put("name", file.name);
                 item.put("mediaType", file.mediaType);
-                item.put("base64", Base64.encodeToString(file.bytes, Base64.NO_WRAP));
+                item.put("id", file.stored.id);
+                item.put("size", file.stored.size);
                 files.put(item);
                 accepted++;
-                totalBytes += file.bytes.length;
+                totalBytes += file.stored.size;
             } catch (IOException | SecurityException ex) {
                 Log.w(TAG, "Share file dropped: could not read shared content", ex);
             }
@@ -147,7 +198,7 @@ public class MainActivity extends BridgeActivity {
         share.put("text", text);
         share.put("subject", subject);
         share.put("files", files);
-        String kind = uris.isEmpty() ? "text" : (text == null ? "photo" : "text and photo");
+        String kind = uris.isEmpty() ? "text" : (text == null ? noun : "text and " + noun);
         Log.i(TAG, "Share received: kind=" + kind + ", files=" + accepted + ", bytes=" + totalBytes);
         if ((text == null || text.trim().isEmpty()) && (subject == null || subject.trim().isEmpty()) && accepted == 0) {
             Log.i(TAG, "Share dropped: no text or readable files");
@@ -158,6 +209,18 @@ public class MainActivity extends BridgeActivity {
         }
         sharePlugin.store(share, notifyPage);
         sharePlugin.handedToPage(accepted, totalBytes);
+        if (notifyPage) {
+            leaveOpenedPicture();
+        }
+    }
+
+    private void leaveOpenedPicture() {
+        WebView web = bridge.getWebView();
+        String shown = web.getUrl();
+        if (shown != null && shown.startsWith("blob:") && web.canGoBack()) {
+            Log.i(TAG, "Leaving the opened picture so the share shows");
+            web.goBack();
+        }
     }
 
     private SharedFile readSharedFile(Uri uri) throws IOException {
@@ -172,28 +235,22 @@ public class MainActivity extends BridgeActivity {
             }
         }
         ContentResolver resolver = getContentResolver();
-        byte[] bytes;
+        SharedCache.Entry stored;
         try (InputStream input = resolver.openInputStream(uri)) {
             if (input == null) {
                 throw new IOException("No input stream for shared URI");
             }
-            ByteArrayOutputStream output = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                if (output.size() + count > MAX_SHARED_IMAGE_BYTES) {
-                    return null;
-                }
-                output.write(buffer, 0, count);
-            }
-            bytes = output.toByteArray();
+            stored = sharePlugin.cache().save(input, MAX_SHARED_IMAGE_BYTES);
+        }
+        if (stored == null) {
+            return null;
         }
         String name = displayName(uri);
         String mediaType = resolver.getType(uri);
         if (mediaType == null) {
             mediaType = "application/octet-stream";
         }
-        return new SharedFile(name, mediaType, bytes);
+        return new SharedFile(name, mediaType, stored);
     }
 
     private String displayName(Uri uri) {
@@ -243,19 +300,22 @@ public class MainActivity extends BridgeActivity {
     }
 
     private static boolean isShareIntent(Intent intent) {
-        return intent != null &&
-            (Intent.ACTION_SEND.equals(intent.getAction()) || Intent.ACTION_SEND_MULTIPLE.equals(intent.getAction()));
+        return intent != null && ShareIntent.isShare(intent.getAction());
+    }
+
+    private static boolean isNewShare(Intent intent, Bundle savedInstanceState) {
+        return intent != null && ShareIntent.isNew(intent.getAction(), intent.getFlags(), savedInstanceState != null);
     }
 
     private static final class SharedFile {
         final String name;
         final String mediaType;
-        final byte[] bytes;
+        final SharedCache.Entry stored;
 
-        SharedFile(String name, String mediaType, byte[] bytes) {
+        SharedFile(String name, String mediaType, SharedCache.Entry stored) {
             this.name = name;
             this.mediaType = mediaType;
-            this.bytes = bytes;
+            this.stored = stored;
         }
     }
 
@@ -267,7 +327,17 @@ public class MainActivity extends BridgeActivity {
         if (launchUrl != null && origin != null && origin.equals(ServerAddress.originOf(launchUrl))) {
             Log.i(TAG, "Opening link " + link);
             if (bridge != null) {
-                bridge.getWebView().loadUrl(link);
+                WebView web = bridge.getWebView();
+                web.evaluateJavascript(
+                    "Boolean(window.goblinOpen && window.goblinOpen(" + JSONObject.quote(link) + "))",
+                    answer -> {
+                        boolean opened = "true".equals(answer);
+                        Log.i(TAG, opened ? "The page opened the link" : "Loading the link");
+                        if (!opened) {
+                            web.loadUrl(link);
+                        }
+                    }
+                );
             }
             return;
         }

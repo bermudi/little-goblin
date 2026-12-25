@@ -60,6 +60,32 @@ export async function readCapped(
 	return { tooLarge: seen > cap, bytes, seen };
 }
 
+export const TEXTUAL =
+	/^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml)|application\/[a-z0-9.-]+\+(json|xml)$)/;
+
+const META_SCAN_BYTES = 4_096;
+const HEADER_CHARSET = /;\s*charset\s*=\s*"?([\w.:-]+)/i;
+const META_CHARSET = /<meta\s[^>]*?charset\s*=\s*["']?\s*([\w.:-]+)/i;
+
+export function decodeText(bytes: Uint8Array, contentTypeHeader: string): string {
+	const label =
+		HEADER_CHARSET.exec(contentTypeHeader)?.[1] ??
+		META_CHARSET.exec(new TextDecoder("latin1").decode(bytes.subarray(0, META_SCAN_BYTES)))?.[1];
+	return decoderFor(label).decode(bytes);
+}
+
+function decoderFor(label: string | undefined): TextDecoder {
+	if (label !== undefined) {
+		try {
+			// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the constructor checks the label and throws on an unknown one
+			return new TextDecoder(label.toLowerCase() as ConstructorParameters<typeof TextDecoder>[0]);
+		} catch {
+			log.info("unknown page charset; reading as UTF-8", { charset: label });
+		}
+	}
+	return new TextDecoder("utf-8");
+}
+
 export const VENDOR_ERROR_LOGGED = 300;
 
 export function abortedError(what: string): Error {

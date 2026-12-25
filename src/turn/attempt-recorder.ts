@@ -23,6 +23,7 @@ export interface DisplaySink {
 	onTextDelta(delta: string): void;
 	onReasoningDelta(delta: string): void;
 	onToolCall(toolName: string, input: unknown): void;
+	onRetract?(lost: { text: number; reasoning: number }): void;
 }
 
 export interface SteerLedger {
@@ -103,6 +104,7 @@ export interface AttemptRecorder {
 	emit: (chunk: MessageChunk) => void;
 	holdForRecovery(): void;
 	callStarted(): void;
+	callReplaced(): void;
 	spendCall(): void;
 	dropCall(): void;
 	noteFirstToken(): void;
@@ -157,6 +159,10 @@ export function openAttemptRecorder(
 	let lastTextPartId: string | null = null;
 	let streamedTail = "";
 	let lastTailCheckpointMs = 0;
+	let callText = 0;
+	let callReasoning = 0;
+	let seenTextBeforeCall = seenText;
+	let tailSaved = false;
 	let stepCount = 0;
 	let lastInput: number | null = null;
 	let lastCacheRead: number | null = null;
@@ -172,6 +178,7 @@ export function openAttemptRecorder(
 			deps.state.noteCompletedCall(tool, input, result, failed),
 	};
 	const appendTail = (): void => {
+		tailSaved = true;
 		deps.saveStep({
 			partial: [
 				...partial,
@@ -208,6 +215,20 @@ export function openAttemptRecorder(
 		callStarted() {
 			pendingCall = true;
 			lastTextPartId = null;
+			callText = 0;
+			callReasoning = 0;
+			seenTextBeforeCall = seenText;
+		},
+		callReplaced() {
+			if (callText > 0 || callReasoning > 0) deps.head.onRetract?.({ text: callText, reasoning: callReasoning });
+			callText = 0;
+			callReasoning = 0;
+			seenText = seenTextBeforeCall;
+			lastTextPartId = null;
+			streamedTail = "";
+			lastTailCheckpointMs = 0;
+			if (tailSaved) deps.saveStep({ partial: [...partial] });
+			tailSaved = false;
 		},
 		spendCall() {
 			if (!pendingCall) return;
@@ -223,10 +244,12 @@ export function openAttemptRecorder(
 		textDelta(partId, delta) {
 			if (seenText && (lastTextPartId === null || partId !== lastTextPartId)) {
 				deps.head.onTextDelta("\n\n");
+				callText += 2;
 			}
 			lastTextPartId = partId;
 			seenText = true;
 			deps.head.onTextDelta(delta);
+			callText += delta.length;
 			streamedTail += delta;
 			const at = now();
 			if (at - lastTailCheckpointMs >= 1_000) {
@@ -236,6 +259,7 @@ export function openAttemptRecorder(
 		},
 		reasoningDelta(delta) {
 			deps.head.onReasoningDelta(delta);
+			callReasoning += delta.length;
 		},
 		appendPartial(message) {
 			partial.push(message);
@@ -269,11 +293,15 @@ export function openAttemptRecorder(
 		},
 		stepEnded(input) {
 			stepCount += 1;
-			lastInput = input.usage.input;
-			lastCacheRead = input.usage.cacheRead;
-			deps.rules.afterCall({ inputTokens: input.usage.input, failed: input.failed });
+			const read = input.usage.input || null;
+			if (read !== null) {
+				lastInput = read;
+				lastCacheRead = input.usage.cacheRead;
+			}
+			deps.rules.afterCall({ inputTokens: read, failed: input.failed });
 			quota = input.quota ?? quota;
 			streamedTail = "";
+			tailSaved = false;
 			deps.saveStep({
 				loopState: deps.state.snapshot(),
 				filterRetryUsed: deps.rules.filterRetryUsed(),
@@ -357,6 +385,10 @@ export function openAttemptRecorder(
 			lastTextPartId = null;
 			streamedTail = "";
 			lastTailCheckpointMs = 0;
+			callText = 0;
+			callReasoning = 0;
+			seenTextBeforeCall = seenText;
+			tailSaved = false;
 			stepCount = 0;
 			lastInput = null;
 			lastCacheRead = null;

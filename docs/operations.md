@@ -24,7 +24,6 @@ The live client is `app/dist` *inside the running release*, resolved per
 request; `bun run app:build` in a checkout only builds a local artifact and
 changes nothing served. A client change reaches prod only as a release
 (design/deploy.md), so client and backend always move together.
-the plain Settings client is instead loaded once at backend startup.
 
 Use Settings for routine configuration. Direct `goblin.json5` edits are for
 bootstrap/recovery and advanced blocks without UI controls; validate them
@@ -38,14 +37,15 @@ survive, and a config with unknown keys (or malformed JSON5) is refused
 rather than overwritten. The mini app sends the version it loaded
 (`If-Match`); a stale page's save is refused, never merged over newer bytes.
 
-Telegram attaches *after* the app channel and core services stand: one
-bounded init attempt (token resolve, `getMe`, seam attach, inbox replay,
-polling). If it fails — bad token, unreachable Bot API — the service
-stays up with the Telegram channel **degraded**: `/app` and `/api/app/*`
-keep serving, every Telegram seam answers unavailable, and the mini-app
-door refuses. A `getUpdates` dying mid-run detaches the same way. There
-is no retry loop: repair the credential or config, then do an approved
-restart to reattach.
+Telegram attaches *after* the app channel and core services stand (token
+resolve, `getMe`, seam attach, inbox replay, polling). If an attempt fails
+— bad token, unreachable Bot API — the service stays up with the Telegram
+channel **degraded**: `/app` and `/api/app/*` keep serving, every Telegram
+seam answers unavailable, and the mini-app door refuses. The attach retries
+with backoff (up to every 5 minutes) until it lands, so a locked wallet
+that opens later needs no restart. A `getUpdates` dying mid-run is
+different: the channel detaches and does not retry. Repair the credential
+or config, then do an approved restart to reattach.
 
 Before deploying a revision with stricter validation, run Doctor from that
 revision against the existing home: unknown fields must be corrected
@@ -94,11 +94,8 @@ fresh state.
 
 ## Diagnostics and first-start acceptance
 
-**Source integration:** shared Doctor checks/CLI, safe CONFIG/AUTH parser fixes,
-threshold-independent lifecycle logging and launcher bootstrap are integrated
-on the feature branch.
-None of this installs/restarts production; older running code/logs may still
-contain parser fragments. Keep raw logs private and use safe Doctor reports.
+Older running code and logs may still contain parser fragments. Keep raw logs
+private and share safe Doctor reports.
 
 Run Doctor from the intended checkout with the explicit target
 `GOBLIN_HOME` and the **service's PATH**, not an assumed login-shell PATH:
@@ -135,11 +132,12 @@ Fresh install follows this order, not an update sequence:
 4. App build, then dedicated `scripts/check-app-assets.ts`, invoking shared
    `checkAppAssets(checkout)`, before unit validation/install/enable.
 5. After the approved start, bounded `scripts/check-startup.ts` acceptance:
-   current-invocation boot-complete (`goblin up`) **and** `long polling started`
-   evidence, plus actual loopback `/app/` HTML and referenced local assets.
+   current-invocation boot-complete (`goblin up`) evidence, plus `long polling
+   started` while `telegram.enabled` is on, plus actual loopback `/app/` HTML and
+   referenced local assets.
    An old ready line, active status, timeout, restart or missing evidence
    cannot pass. Only safe event metadata/failure categories are reported,
-   never raw journal bodies. The coordinator's two lifecycle events must
+   never raw journal bodies. The coordinator's lifecycle events must
    remain observable even at warn/error; ordinary logs retain their threshold.
 6. Installed Doctor checks, then the operator's explicit Telegram reply and
    app-conversation handshake. Public HTTPS and configured optional features
@@ -327,7 +325,7 @@ app. Keep the relevant
 The gate is `bun run typecheck` inside the release; the full suite gates
 merges via `.github/workflows/ci.yml`, not deploys. After the restart it
 requires 75 s startup acceptance (`scripts/check-startup.ts --watch`, the
-installer's grammar): both lifecycle events in the new invocation's journal,
+installer's grammar): the lifecycle events in the new invocation's journal,
 `/app/` HTML and its local assets served on loopback, and no crash-restart
 within the budget — a bare is-active poll closes before slow boot failures
 (e.g. a timed-out provider handshake) show. It then scans the fresh journal
@@ -428,7 +426,7 @@ Failure modes are deliberately loud, never silently retried:
   and the bot reports it — ask goblin to *review* the proposal (or say
   "re-send the approval") and the same proposal id re-posts.
 - **`publicUrl` unset on a hook request**: the approve tap refuses and the
-  proposal stays pending — set `publicUrl` in the mini app, tap again.
+  proposal stays pending — add `publicUrl` to `goblin.json5`, restart, tap again.
 - **Hook URL DM fails after approval**: the grant already landed — the card
   says so; ask goblin to rotate the hook to resend the URL.
 - **The program changed mid-review**: the tap refuses "changed since this
@@ -480,7 +478,11 @@ hashes), and `model call usage` — or `model call failed` — closes it
 with the usage split (`inputTokens`, `cacheReadTokens`,
 `cacheWriteTokens`, `outputTokens`) plus `idleMs` and `prefixRelation`
 carried over from the start observation. The same rows persist in
-`state/goblin.sqlite` `model_cache_calls`. `rewrite` means the prompt
+`state/goblin.sqlite` `model_cache_calls`. A row's per-message
+`prompt_hashes` are dropped once a later completed call of the same
+conversation, route and purpose replaces it, so the table does not grow
+with the square of a chat's length; `shared_messages` still records how
+far each call matched the one before it. `rewrite` means the prompt
 lineage changed (a compaction, a settings or tool-surface change — or
 drift worth a look); `first`/`same`/`append` are structural facts like
 it, not proof of cache warmth, expiry or a provider bug. Expiry-based
@@ -707,7 +709,7 @@ it only while the bot is stopped, if ever.
 | Mini app won't load / `load failed: 401` | open it from the Telegram menu button (not a bare browser tab); logins older than a day expire — close and reopen |
 | `config would remove your own telegram user id` | the save you're attempting drops your id from `operators` — fix the field, save again |
 | Voice notes the model "can't hear" | `transcription` unset, or its provider was down — the log says which; the file itself is still in `attachments/` |
-| `/memory` says degraded — blocked retention(s) | a retention failed permanently (e.g. provider credit ran out). `/memory` lists the short doc id + error; `/memory retry` resends with a fresh operation id (replays of the old one are dead server-side), `/memory dismiss` drops it (kept for audit). The mini-app memory tab shows the same status. The affected topic got one notice when it first blocked |
+| `/memory` says degraded — blocked retention(s) | a retention failed permanently (e.g. provider credit ran out). `/memory` lists the short doc id + error; `/memory retry` resends with a fresh operation id (replays of the old one are dead server-side), `/memory dismiss` drops it (kept for audit). The app's Memory page shows the same status and has buttons for both. The affected topic got one notice when it first blocked |
 | `/app/` answers 500 / "app client not built" | The client is a build artifact: absent on a fresh clone, and inside a release it means that release's build never finished (a complete release always has one — design/deploy.md). In a checkout, `bun run app:build` then re-check assets; on prod, deploy the commit instead of building in place |
 | `/app/` asks for a token you didn't expect | the server is in bearer mode — `appToken` is set in `goblin.json5`; paste the value of the `auth.jsonl` record it names. Never had a token? `appToken` was probably just added — it's boot-pinned, so a running process ignores the change until restart |
 | `/app/` shows "The stored token stopped working" | the `auth.jsonl` record's value rotated (rotation needs a goblin restart to take) — the app's own "Paste a new token" door clears it |
@@ -716,7 +718,7 @@ it only while the bot is stopped, if ever.
 | Thinking levels look wrong for a model | capability catalogs (models.dev, OpenRouter) refresh daily and are cached in `state/` — a failed fetch warns and falls back safely; it heals itself |
 | `sandbox disabled with N tracked container(s) still standing` | the `sandbox` block was removed/emptied — the tool is off, so no call ever runs the idle sweep and the containers keep running. Remove them by hand: `podman rm -f <names>` (the warning lists them; `podman ps -a --filter label=goblin.sandbox=1` catches any row-less strays too). Stale rows left behind are inert while the block stays absent — if you'd rather they not seed a recreate on re-enable, `DELETE FROM sandboxes` on the stopped service clears them |
 
-Can't pin it down? Share safe Doctor findings once integrated. If an incident
+Can't pin it down? Share safe Doctor findings. If an incident
 needs logs, inspect the relevant `state/goblin.log` excerpt privately and review
 it for credentials before sharing; never paste auth/config values, parser
 fragments or an unreviewed raw log dump.

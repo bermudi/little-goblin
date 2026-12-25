@@ -234,6 +234,39 @@ function fakeServer(
 	);
 }
 
+test("opening a program moves the keyboard to the back link, and back returns it to the row", async () => {
+	fakeServer([program({ id: 1 }), program({ id: 2, name: "Link scan" })], {
+		programs: [],
+		mail: [],
+		bots: [],
+		actions: [],
+		serverTimeZone: "UTC",
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => ([...container.querySelectorAll(".dtable .dt-row")][1] as HTMLElement).click());
+	expect(document.activeElement?.textContent).toBe("‹ Programs");
+	await act(async () => (container.querySelector(".ops-back button") as HTMLElement).click());
+	expect(document.activeElement?.querySelector(".dt-main")?.firstChild?.textContent).toBe("Link scan");
+});
+
+test("a paused program promises no next run, in the list or its detail", async () => {
+	fakeServer([program({ id: 3, name: "Old invoice sweep", enabled: false, nextRun: "2000-01-02T07:00:00Z" })], {
+		programs: [],
+		mail: [],
+		bots: [],
+		actions: [],
+		serverTimeZone: "UTC",
+	});
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	const row = container.querySelector(".dtable .dt-row") as HTMLElement;
+	expect(row.querySelector('[data-label="Next run"]')?.textContent).toBe("—");
+	await act(async () => row.click());
+	const fact = [...container.querySelectorAll(".prog-facts > *")].find((el) => el.textContent?.startsWith("next run"));
+	expect(fact?.textContent).toBe("next run—");
+});
+
 test("the list is a table; opening a row replaces it with the detail and a back link", async () => {
 	fakeServer(
 		[
@@ -719,4 +752,223 @@ test("disabling a hook or deleting its program retires the URL still on offer, a
 	await act(async () => button("Delete").click());
 	await act(async () => (container.querySelector(".confirm-ok") as HTMLElement).click());
 	await waitFor(() => offered().length === 0, "second URL retired");
+});
+
+test("saving an edit sends only what you changed, over the program as it is now", async () => {
+	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+	const items = [program({ id: 1, name: "Sweep", charter: "first instructions", target: "app/chat-01" })];
+	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC", patches);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, store)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	items[0] = { ...items[0]!, charter: "approved instructions" };
+	await act(async () => store.refresh("programs"));
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	await act(async () => button("Edit").click());
+	const area = container.querySelector(".program-editor textarea") as HTMLTextAreaElement;
+	expect(area.value).toBe("approved instructions");
+	items[0] = { ...items[0]!, charter: "changed while the editor was open" };
+	await act(async () => store.refresh("programs"));
+	const name = container.querySelector(".program-editor input") as HTMLInputElement;
+	await act(async () => {
+		name.focus();
+		Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(name, "Renamed");
+		name.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		name.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "d" }) as unknown as Event);
+	});
+	await act(async () => button("Save changes").click());
+	expect(patches).toEqual([{ id: 1, body: { name: "Renamed" } }]);
+});
+
+test("a refused save does not leave the last save's success beside its error", async () => {
+	const items = [program({ id: 1, name: "Sweep", target: "app/chat-01" })];
+	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, new LiveStore(null))));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	await act(async () => button("Edit").click());
+	await act(async () => button("Save changes").click());
+	expect(container.querySelector(".approval-result")?.textContent).toBe("program updated");
+	const lateness = [...container.querySelectorAll("label")]
+		.find((label) => label.textContent?.startsWith("Max lateness"))!
+		.querySelector("input")!;
+	await act(async () => {
+		lateness.focus();
+		Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(lateness, "soon");
+		lateness.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		lateness.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "n" }) as unknown as Event);
+	});
+	await act(async () => button("Save changes").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("positive whole number");
+	expect(container.querySelector(".approval-result")).toBeNull();
+});
+
+const none: AppApprovalsResponse = { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" };
+const buttonNamed = (label: string) =>
+	[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement;
+const editorField = (label: string) =>
+	[...container.querySelectorAll(".program-editor label")]
+		.find((el) => el.textContent?.startsWith(label))!
+		.querySelector("input, textarea") as HTMLInputElement;
+const typeField = async (label: string, value: string) => {
+	const field = editorField(label);
+	await act(async () => {
+		field.focus();
+		Object.getOwnPropertyDescriptor(Object.getPrototypeOf(field), "value")!.set!.call(field, value);
+		field.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		field.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "n" }) as unknown as Event);
+	});
+};
+const openFirst = async (store: LiveStore) => {
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<><ProgramsView token={null} now={NOW} /><HookUrlReveals /></>, store)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+};
+
+test("the editor sends a trimmed name, clears a blanked schedule, and does not send a saved change again", async () => {
+	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+	fakeServer([program({ name: "Sweep", target: "app/chat-01" })], none, "UTC", patches);
+	await openFirst(new LiveStore(null));
+	await act(async () => buttonNamed("Edit").click());
+	await typeField("Max lateness", "0");
+	await act(async () => buttonNamed("Save changes").click());
+	expect(patches).toEqual([]);
+	await typeField("Max lateness", "30");
+	await typeField("Name", "  Nightly  ");
+	await typeField("Cron", "   ");
+	await act(async () => buttonNamed("Save changes").click());
+	await act(async () => buttonNamed("Save changes").click());
+	expect(patches.map((patch) => patch.body)).toEqual([{ name: "Nightly", cron: null }, {}]);
+});
+
+test("a blank name or blank instructions are said plainly and sent nowhere", async () => {
+	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
+	fakeServer([program({ name: "Sweep", target: "app/chat-01" })], none, "UTC", patches);
+	await openFirst(new LiveStore(null));
+	await act(async () => buttonNamed("Edit").click());
+	await typeField("Name", "  ");
+	await act(async () => buttonNamed("Save changes").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toBe("the program needs a name");
+	await typeField("Name", "Sweep");
+	await typeField("Instructions", " \n ");
+	await act(async () => buttonNamed("Save changes").click());
+	expect(container.querySelector('[role="alert"]')?.textContent).toBe("the program needs instructions");
+	expect(patches).toEqual([]);
+});
+
+test("reopening the editor shows the program as it is, not what was typed before", async () => {
+	fakeServer([program({ name: "Sweep" })], none, "UTC");
+	await openFirst(new LiveStore(null));
+	await act(async () => buttonNamed("Edit").click());
+	await typeField("Name", "half typed");
+	await act(async () => buttonNamed("Close editor").click());
+	await act(async () => buttonNamed("Edit").click());
+	expect(editorField("Name").value).toBe("Sweep");
+});
+
+test("an action shows that it is working, then its refusal, its new hook URL, or the list it left", async () => {
+	const items = [program({ name: "Sweep" })];
+	fakeServer(items, none, "UTC");
+	const served = globalThis.fetch;
+	let release = () => {};
+	const held = new Promise<void>((resolve) => { release = resolve; });
+	let answers = 0;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = String(input instanceof Request ? input.url : input);
+			if (url.endsWith("/toggle")) {
+				await held;
+				return Response.json({ error: "the scheduler is busy" }, { status: 500 });
+			}
+			if (url.endsWith("/hook")) {
+				answers++;
+				return Response.json({ status: "updated", message: "hook ready", hookUrl: "https://goblin.example/hooks/new" });
+			}
+			if (init?.method === "DELETE") return Response.json({ status: "deleted", message: "gone" });
+			return served(input, init);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	await openFirst(new LiveStore(null));
+	await act(async () => buttonNamed("Disable").click());
+	expect(buttonNamed("Disable").disabled).toBe(true);
+	expect(buttonNamed("Delete").disabled).toBe(true);
+	await act(async () => release());
+	expect(container.querySelector('[role="alert"]')?.textContent).toContain("the scheduler is busy");
+	expect(buttonNamed("Disable").disabled).toBe(false);
+	await act(async () => buttonNamed("Enable hook").click());
+	expect(answers).toBe(1);
+	expect(document.body.textContent).toContain("https://goblin.example/hooks/new");
+	await act(async () => buttonNamed("Delete").click());
+	await act(async () => (container.querySelector(".confirm-ok") as HTMLElement).click());
+	expect(container.querySelector(".dtable")).not.toBeNull();
+});
+
+test("a detail that could not be refreshed says so", async () => {
+	fakeServer([program({ name: "Sweep" })], none, "UTC");
+	const store = new LiveStore(null);
+	await openFirst(store);
+	globalThis.fetch = (async () => Response.json({ error: "programs offline" }, { status: 500 })) as unknown as typeof fetch;
+	await act(async () => store.refresh("programs"));
+	expect(container.textContent).toContain("Programs offline");
+	expect(container.querySelector(".prog-title")).not.toBeNull();
+});
+
+test("a run chat opens in place on a plain click and is left to the browser on a modified one", async () => {
+	fakeServer([program({ name: "Sweep", recentRuns: [run({ conversationId: "app/run-1" })] })], none, "UTC");
+	const opened: string[] = [];
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} onOpenConversation={(id) => opened.push(id)} />, new LiveStore(null))));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const link = container.querySelector(".prog-run-chat")!;
+	const press = (init: Record<string, unknown>) => {
+		const event = new win.MouseEvent("click", { bubbles: true, cancelable: true, ...init });
+		link.dispatchEvent(event as unknown as Event);
+		return event.defaultPrevented;
+	};
+	expect(press({ ctrlKey: true })).toBe(false);
+	expect(opened).toEqual([]);
+	await act(async () => {
+		expect(press({})).toBe(true);
+	});
+	expect(opened).toEqual(["app/run-1"]);
+});
+
+test("a second save after a change that waits for approval asks for it again", async () => {
+	const patches: Array<Record<string, unknown>> = [];
+	const items = [program({ id: 1, name: "Sweep", charter: "first instructions", target: "app/chat-01" })];
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/programs") return Response.json({ programs: items, serverTimeZone: "UTC" });
+			if (url.pathname === "/api/app/approvals")
+				return Response.json({ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" });
+			if (init?.method === "PATCH") {
+				patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+				return Response.json({ status: "proposal", message: "proposal #4 is pending approval", proposalId: 4 });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
+	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
+	const button = (label: string) =>
+		[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLElement;
+	await act(async () => button("Edit").click());
+	const area = container.querySelector(".program-editor textarea") as HTMLTextAreaElement;
+	await act(async () => {
+		area.focus();
+		Object.getOwnPropertyDescriptor(win.HTMLTextAreaElement.prototype, "value")!.set!.call(area, "new instructions");
+		area.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		area.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "s" }) as unknown as Event);
+	});
+	await act(async () => button("Save changes").click());
+	await act(async () => button("Save changes").click());
+	expect(patches).toEqual([{ charter: "new instructions" }, { charter: "new instructions" }]);
 });

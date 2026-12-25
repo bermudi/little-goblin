@@ -19,11 +19,11 @@ export async function handleSearchRoute(
 		.string()
 		.max(256)
 		.safeParse(url.searchParams.get("q") ?? "");
-	if (!q.success) return Response.json({ error: "bad q" }, { status: 400, headers: NO_STORE });
+	if (!q.success) return Response.json({ error: "Search is too long" }, { status: 400, headers: NO_STORE });
 	const limitParam = Number(url.searchParams.get("limit") ?? "");
 	const limit =
 		Number.isFinite(limitParam) && limitParam >= 1 ? Math.min(25, Math.floor(limitParam)) : 10;
-	const hits = deps.store.searchHistory(q.data, limit, { channelPrefix: "app/%" });
+	const hits = deps.store.searchHistory(q.data, limit, { channelPrefix: "app/%", wordStart: true });
 	log.debug("app history search", { q: q.data, hits: hits.length });
 	const body: AppSearchResponse = { hits };
 	return Response.json(body, { headers: NO_STORE });

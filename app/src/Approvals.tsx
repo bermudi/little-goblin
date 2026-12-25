@@ -19,7 +19,7 @@ import { DiffView } from "./DiffView.tsx";
 import { revealHookUrl } from "./hookReveals.tsx";
 import { ArtifactCard, artifactOf, DocViewerProvider } from "./docview.tsx";
 import { Markdown } from "./markdown.tsx";
-import { describe, LoadFailed } from "./opsShared.tsx";
+import { describe, LoadFailed, ts } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 
 export interface ApprovalState {
@@ -51,7 +51,7 @@ export function ApprovalCard({
 }) {
 	const approvals = useApprovals();
 	if (approvals.loading) return <div className="approval-card empty">Loading approval…</div>;
-	if (approvals.err !== null) return <div className="approval-card error">{approvals.err}</div>;
+	if (approvals.data === null) return <div className="approval-card error">{approvals.err}</div>;
 	const settled = <div className="approval-card settled">Approval #{id} is no longer pending.</div>;
 	if (kind === "action") {
 		const item = approvals.data?.actions.find((a) => a.id === id);
@@ -178,7 +178,7 @@ export function ActionApprovalCard({ token, request, onDone, onSettled }: {
 			{error !== null && <p role="alert" className="error">{error}</p>}
 		</article>;
 	}
-	return <article className="approval-card">
+	return <article ref={cardRef} tabIndex={-1} className="approval-card">
 		<h3>Action request · {request.tool} {settled ? `· ${outcomeText ?? "settled"}` : "· waiting for you"}</h3>
 		{outcome === "mismatch" && <p role="status">This request changed. Nothing ran.</p>}
 		<pre>{JSON.stringify(request.args, null, 2)}</pre>
@@ -258,18 +258,21 @@ export function ApprovalsPanel({
 		await approvals.refresh();
 	}, [approvals]);
 	if (approvals.loading) return <p className="empty">Loading approvals…</p>;
-	if (approvals.err !== null)
-		return <LoadFailed what="approvals" reason={approvals.err} onRetry={approvals.refresh} />;
-	const programs = approvals.data?.programs ?? [];
-	const mail = approvals.data?.mail ?? [];
-	const actions = approvals.data?.actions ?? [];
+	const failed =
+		approvals.err === null ? null : <LoadFailed what="approvals" reason={approvals.err} onRetry={approvals.refresh} />;
+	if (approvals.data === null) return failed;
+	const programs = approvals.data.programs;
+	const mail = approvals.data.mail;
+	const actions = approvals.data.actions ?? [];
 	const pendingActionIds = new Set(actions.map((request) => request.id));
 	const settled = settledActions.filter((request) => !pendingActionIds.has(request.id));
+	const serverTimeZone = approvals.data.serverTimeZone ?? "";
 	if (programs.length === 0 && mail.length === 0 && actions.length === 0 && settled.length === 0) {
-		return <p className="empty">No pending approvals.</p>;
+		return failed ?? <p className="empty">No pending approvals.</p>;
 	}
 	return (
 		<div className="approval-list ap-list">
+			{failed}
 			{programs.map((proposal) => (
 				<ProgramApprovalCard
 					key={`p${proposal.id}`}
@@ -277,7 +280,7 @@ export function ApprovalsPanel({
 					proposal={proposal}
 					onDone={approvals.refresh}
 					layout="page"
-					serverTimeZone={approvals.data?.serverTimeZone ?? ""}
+					serverTimeZone={serverTimeZone}
 				/>
 			))}
 			{mail.map((draft) => (
@@ -289,21 +292,13 @@ export function ApprovalsPanel({
 					layout="page"
 				/>
 			))}
-			{actions.map((request) => (
+			{[...actions, ...settled].map((request) => (
 				<ActionApprovalCard
 					key={`a${request.id}`}
 					token={token}
 					request={request}
 					onDone={() => dismissSettledAction(request.id)}
 					onSettled={rememberSettledAction}
-				/>
-			))}
-			{settled.map((request) => (
-				<ActionApprovalCard
-					key={`a${request.id}`}
-					token={token}
-					request={request}
-					onDone={() => dismissSettledAction(request.id)}
 				/>
 			))}
 		</div>
@@ -405,7 +400,7 @@ export function ProgramApprovalCard({
 	const Program = page ? CandidateBody : ProgramCandidateView;
 	const evidence =
 		candidate === null ? (
-			<p className="error">The target program is gone; approval will refuse.</p>
+			<p className="error" role="alert">The target program is gone; approval will refuse.</p>
 		) : (
 			<>
 				{proposal.changes !== null && (
@@ -592,7 +587,7 @@ export function MailApprovalCard({
 		<div className="op-item-head">
 			<span className="op-item-title">Mail draft #{draft.id}</span>
 			<span className="pill pending">
-				{sending ? "send outcome unresolved" : `expires ${draft.expiresAt}`}
+				{sending ? "send outcome unresolved" : `expires ${ts(draft.expiresAt)}`}
 			</span>
 		</div>
 	);
@@ -698,9 +693,9 @@ function DecisionResult({
 	return (
 		<>
 			{decision.busy && <p className="cap" role="status">Working…</p>}
-			{decision.err !== null && <p className="error">{decision.err}</p>}
+			{decision.err !== null && <p className="error" role="alert">{decision.err}</p>}
 			{decision.result !== null && decision.result.status !== "form" && (
-				<div className={`approval-result st-${decision.result.status}`}>
+				<div role="status" className={`approval-result st-${decision.result.status}`}>
 					{decision.result.message}
 				</div>
 			)}

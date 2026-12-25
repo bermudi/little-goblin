@@ -7,6 +7,7 @@ import type { DesktopsConfig } from './config-schema.ts';
 import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
+import { localTime } from "./local-time.ts";
 import { after } from "./timing.ts";
 import type { Podman, PodmanStream } from "./podman.ts";
 import { LEASE_TTL_MS, holderId, holderLabel, leaseHeldBy, leaseLive, rowHolderLabel } from './desktops-store.ts';
@@ -344,7 +345,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						name,
 						"claim",
 						// oxlint-disable-next-line typescript/no-non-null-assertion -- leaseLive above requires leaseExpiresAt !== null
-						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${new Date(row.leaseExpiresAt!).toISOString()} — release or wait for expiry`,
+						`desktop ${name} is controlled by ${rowHolderLabel(row)} until ${localTime(new Date(row.leaseExpiresAt!).toISOString())} — release or wait for expiry`,
 						holder,
 					);
 					throw new DesktopLeaseError(refusal.message);
@@ -362,6 +363,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						: leaseHeldBy(row, holder, now)
 							? "renew"
 							: "expired-claim";
+				if (row.leaseKind === "operator" && holder.kind !== "operator") row.lastObsUsed = true;
 				row.leaseKind = holder.kind;
 				row.leaseId = holderId(holder);
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
@@ -397,6 +399,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 				}
+				if (holder.kind === "operator") row.lastObsUsed = true;
 				row.leaseKind = null;
 				row.leaseId = null;
 				row.leaseExpiresAt = null;
@@ -520,6 +523,10 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				opts?.abortSignal?.throwIfAborted();
 				const ready = await ensureLocked(name, opts?.abortSignal);
 				opts?.abortSignal?.throwIfAborted();
+				if (!enabled) {
+					ready.row.network = false;
+					store.put(ready.row);
+				}
 				await applyNetwork(name, enabled, opts?.abortSignal);
 				// Dispatched and verified — the row write is its
 				// reconciliation; never abort between them.
@@ -722,7 +729,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					throw refuse(
 						name,
 						"act",
-						`identical action against an unchanged screen on ${name} — take a fresh screenshot first`,
+						`identical action against an unchanged screen on ${name} — it already ran here and the screen did not change; try a different action`,
 						holder,
 					);
 				}
@@ -775,6 +782,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						action: action.kind === "cua" ? `cua:${action.tool}` : `launch:${action.app}`,
 						ms: Date.now() - t0,
 					});
+					const current = store.get(name);
+					if (current !== null) store.put({ ...current, lastActSig: null, lastActFrameHash: null });
 					throw new DesktopError(
 						`${err instanceof Error ? err.message : String(err)} — the action may have partially run on ${name}; take a fresh screenshot before retrying`,
 						{ cause: err },

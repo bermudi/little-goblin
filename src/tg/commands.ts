@@ -18,6 +18,7 @@ import { ForgetListings, renderNumberedListing } from './forget-listings.ts';
 import type { ForgetItem } from './forget-listings.ts';
 import { matchGroup } from "../match-group.ts";
 import { headCut } from "./bell.ts";
+import { afterRollMarker } from "./notify.ts";
 
 export interface CommandMemoryDeps {
 	client: HindsightClient;
@@ -30,12 +31,15 @@ export interface CommandMemoryDeps {
 	settleTiming?: { pollMs: number; budgetMs: number };
 }
 
+export type OwnedCommand = "/skill" | "/learn" | "/curator";
+
 export interface CommandDeps {
 	api: Api;
 	configRef: ConfigRef;
 	store: ConversationStore;
 	runtime: Runtime;
 	botUsername: string;
+	runOwned(command: OwnedCommand, conv: Conversation, text: string): Promise<unknown>;
 	memory?: CommandMemoryDeps;
 }
 
@@ -65,16 +69,17 @@ function target(conv: Conversation) {
 	};
 }
 
-function clockHM(iso: string): string {
+function clockHM(iso: string, now = Date.now()): string {
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return "never";
-	return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	const clock = `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+	if (d.toDateString() === new Date(now).toDateString()) return clock;
+	return `${d.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${clock}`;
 }
 
 function send(deps: CommandDeps, conv: Conversation, text: string) {
-	return withTimeout(
-		deps.api.sendMessage(conv.chatId, text, target(conv)),
-		"sendMessage (command reply)",
+	return afterRollMarker(deps.api, conv.chatId, () =>
+		withTimeout(deps.api.sendMessage(conv.chatId, text, target(conv)), "sendMessage (command reply)"),
 	);
 }
 
@@ -82,6 +87,14 @@ function reply(deps: CommandDeps, conv: Conversation, text: string): void {
 	send(deps, conv, text).catch((err: unknown) => {
 		log.warn("command reply failed", err);
 	});
+}
+
+function runOwned(deps: CommandDeps, conv: Conversation, command: OwnedCommand, text: string): boolean {
+	void deps.runOwned(command, conv, text).catch((err: unknown) => {
+		log.error(`${command} failed`, err, { conversation: conv.id });
+		reply(deps, conv, `command failed: ${err instanceof Error ? err.message : String(err)}`);
+	});
+	return true;
 }
 
 const forgetListingsByDb = new WeakMap<Database, ForgetListings>();
@@ -103,6 +116,15 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 	const { command: cmd, arg } = parsed;
 
 	switch (cmd) {
+		case "/skill":
+			return runOwned(deps, conv, "/skill", text);
+
+		case "/learn":
+			return runOwned(deps, conv, "/learn", text);
+
+		case "/curator":
+			return runOwned(deps, conv, "/curator", text);
+
 		case "/start": {
 			reply(
 				deps,
@@ -146,8 +168,13 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 		}
 
 		case "/voice": {
+			if (arg !== "" && arg !== "on" && arg !== "off") {
+				reply(deps, conv, "usage: /voice on|off");
+				return true;
+			}
+			const enabled = arg === "" ? !conv.voice : arg === "on";
 			const ttsDown = deps.configRef.ttsDown;
-			if ((!deps.configRef.current.tts || ttsDown) && !conv.voice) {
+			if (enabled && (!deps.configRef.current.tts || ttsDown)) {
 				reply(
 					deps,
 					conv,
@@ -157,7 +184,6 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				);
 				return true;
 			}
-			const enabled = !conv.voice;
 			deps.store.setMeta(conv.id, { voice: enabled });
 			log.info("voice mode changed", { conversation: conv.id, enabled });
 			reply(deps, conv, `voice replies → ${enabled ? "on" : "off"}`);
@@ -183,14 +209,14 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				reply(
 					deps,
 					conv,
-					`memory → off for this topic (${cancelled} queued cancelled; already-submitted operations still tracked; no new memories sent or recalled)`,
+					`memory → off for this conversation (${cancelled} queued cancelled; already-submitted operations still tracked; no new memories sent or recalled)`,
 				);
 				return true;
 			}
 			if (arg === "on") {
 				deps.store.setMeta(conv.id, { memoryExcluded: false });
 				log.info("memory exclusion cleared", { conversation: conv.id });
-				reply(deps, conv, "memory → on for this topic");
+				reply(deps, conv, "memory → on for this conversation");
 				return true;
 			}
 			if (arg === "retry") {
@@ -259,7 +285,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				lastRecallAt === null
 					? "last recall: never"
 					: `last recall: ${clockHM(lastRecallAt)} (${mem.lastRecallOk() === false ? "failed" : "ok"})`,
-				`this topic: ${conv.memoryExcluded ? "excluded" : "included"}`,
+				`this conversation: ${conv.memoryExcluded ? "excluded" : "included"}`,
 				"forget with /forget <query>",
 			);
 			reply(deps, conv, lines.join("\n"));
@@ -277,7 +303,7 @@ export function handleCommand(deps: CommandDeps, conv: Conversation, text: strin
 				return true;
 			}
 			if (conv.memoryExcluded) {
-				reply(deps, conv, "memory is excluded in this topic — nothing to forget here");
+				reply(deps, conv, "memory is excluded in this conversation — nothing to forget here");
 				return true;
 			}
 			if (arg === "" || arg === "help") {
@@ -412,6 +438,7 @@ export const COMMANDS = [
 	{ command: "memory", description: "memory status, retry or dismiss blocked retention" },
 	{ command: "forget", description: "list or delete memorized sources" },
 	{ command: "skill", description: "invoke a skill by name, or fetch one from a GitHub URL" },
+	{ command: "learn", description: "make a skill from this conversation or a description" },
 	{ command: "curator", description: "skill usage clock: status, run, pin, unpin, restore" },
 	{ command: "stop", description: "fence the running turn" },
 	{ command: "compact", description: "summarize older history to free context" },

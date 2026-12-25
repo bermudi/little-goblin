@@ -51,6 +51,7 @@ const OPENROUTER_TIMEOUT_MS = 120_000;
 const RESPONSE_CAP = 8 * 1024 * 1024;
 const ERROR_HEAD = 300;
 const CHAT_OUTPUT_TOKEN_CAP = 8192;
+const CUT_SHORT = "[transcription incomplete: the model hit its output limit]";
 const TRANSCRIBE_PROMPT =
 	"Transcribe the audio verbatim. Output only the transcript, no commentary. If there is no speech, output nothing.";
 
@@ -414,6 +415,7 @@ export function geminiEngine(cfg: CloudCfg, auth: AuthStore, deps: EngineDeps = 
 					engine: `gemini/${cfg.model}`,
 					file: file.filename,
 				});
+				return { text: `${transcript} ${CUT_SHORT}` };
 			}
 			return { text: transcript };
 		},
@@ -469,14 +471,19 @@ export function mimoEngine(cfg: CloudCfg, auth: AuthStore, deps: EngineDeps = {}
 			const parsed = parseBody("mimo", text, chatResponse);
 			const choice = parsed.choices[0];
 			if (choice === undefined) throw new Error("mimo: unexpected response shape — no choices");
+			logUsage(`mimo/${cfg.model}`, parsed.usage);
+			const transcript = choice.message.content.trim();
+			if (transcript === "" && choice.finish_reason !== undefined && choice.finish_reason !== "stop") {
+				throw new Error(`mimo: no transcript — finish_reason ${choice.finish_reason}`);
+			}
 			if (choice.finish_reason === "length") {
 				log.warn("transcription hit the chat output cap — transcript is truncated", {
 					engine: `mimo/${cfg.model}`,
 					file: file.filename,
 				});
+				return { text: `${transcript} ${CUT_SHORT}` };
 			}
-			logUsage(`mimo/${cfg.model}`, parsed.usage);
-			return { text: choice.message.content.trim() };
+			return { text: transcript };
 		},
 	};
 }

@@ -1,12 +1,15 @@
-import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { randomUUID } from "node:crypto";
+import { accessSync, constants, mkdirSync, readdirSync, readFileSync, renameSync, rmSync } from "node:fs";
+import { dirname, join, relative } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
+import { parseSkill, readHead, skillProblem } from "./agent/skills.ts";
 import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
 import { isErrno } from "./errno.ts";
+import { hiddenCharacter } from "./hidden-text.ts";
+import { proposalFingerprint } from "./skill-fingerprint.ts";
 import { lstatOrNull } from "./stat-or-null.ts";
 
 export type SkillAction = "install" | "discard";
@@ -106,6 +109,8 @@ function moveInstall(
 	if (proposedStats === null) return { ok: false, reason: "gone" };
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
 	proposalFingerprint(deps.proposedDir, skill);
+	const broken = draftRefusal(proposed, skill) ?? hiddenRefusal(proposed, skill);
+	if (broken !== null) return { ok: false, reason: broken };
 	// Live copy not there at all — plain move. Anything but ENOENT
 	// (an unreadable skills dir) is not "not there" — propagate.
 	const targetStats = lstatOrNull(target);
@@ -149,6 +154,40 @@ function moveInstall(
 	return { ok: true, replaced: true };
 }
 
+function draftRefusal(proposed: string, skill: string): string | null {
+	let head: string;
+	try {
+		head = readHead(join(proposed, "SKILL.md"));
+	} catch (err) {
+		if (!isErrno(err) || (err.code !== "ENOENT" && err.code !== "ENOTDIR")) throw err;
+		return `Can't install ${skill}: it has no SKILL.md. Add one, then try again.`;
+	}
+	const problem = skillProblem(head, skill);
+	if (problem !== null) return `Can't install ${skill}: its SKILL.md is broken (${problem}). Fix it, then try again.`;
+	const parsed = parseSkill(head);
+	const found = "fm" in parsed ? hiddenCharacter(`${parsed.fm.description}\n${parsed.fm.compatibility ?? ""}`) : null;
+	return found === null
+		? null
+		: `Can't install ${skill}: SKILL.md has hidden characters (${found}) that the review cannot show. Remove them, then try again.`;
+}
+
+function hiddenRefusal(proposed: string, skill: string, dir = proposed): string | null {
+	for (const entry of readdirSync(dir, { withFileTypes: true })) {
+		const path = join(dir, entry.name);
+		if (entry.isDirectory()) {
+			const inside = hiddenRefusal(proposed, skill, path);
+			if (inside !== null) return inside;
+		}
+		const bytes = entry.isFile() ? readFileSync(path) : null;
+		const found = hiddenCharacter(entry.name) ??
+			(bytes === null || (bytes.includes(0) && !/\.md$/i.test(entry.name)) ? null : hiddenCharacter(bytes.toString("utf8").replace(/^\uFEFF/, "")));
+		if (found !== null) {
+			return `Can't install ${skill}: ${relative(proposed, path)} has hidden characters (${found}) that the review cannot show. Remove them, then try again.`;
+		}
+	}
+	return null;
+}
+
 function decisionTime(deps: Pick<SkillDecisionDeps, "now">): Date {
 	return deps.now?.() ?? new Date();
 }
@@ -181,39 +220,6 @@ function moveDiscard(
 	if (lstatOrNull(target) !== null) return { ok: false, reason: "discard target exists" };
 	renameSync(proposed, target);
 	return { ok: true, keptAs };
-}
-
-/** Short content fingerprint of a staged proposal — the value approval
- * buttons bind to, so a tap decides the proposal the operator saw, not
- * whatever the reviewer parked later. First 12 hex of sha256 over the
- * sorted (relative path, bytes) walk; symlinks hash their target string, never followed.
- * Null when there is no fingerprintable proposal (gone, symlink, not a
- * directory); non-ENOENT filesystem errors propagate like everywhere else
- * in this module. */
-export function proposalFingerprint(proposedDir: string, skill: string): string | null {
-	const root = join(proposedDir, skill);
-	const stats = lstatOrNull(root);
-	if (stats === null || stats.isSymbolicLink() || !stats.isDirectory()) return null;
-	const hash = createHash("sha256");
-	const walk = (dir: string, rel: string): void => {
-		const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>
-			a.name < b.name ? -1 : a.name > b.name ? 1 : 0,
-		);
-		for (const entry of entries) {
-			const childRel = rel === "" ? entry.name : `${rel}/${entry.name}`;
-			if (entry.isSymbolicLink()) {
-				hash.update(`L ${childRel} -> ${readlinkSync(join(dir, entry.name))}\n`);
-			} else if (entry.isDirectory()) {
-				walk(join(dir, entry.name), childRel);
-			} else if (entry.isFile()) {
-				hash.update(`F ${childRel}\n`);
-				hash.update(readFileSync(join(dir, entry.name)));
-				hash.update("\n");
-			}
-		}
-	};
-	walk(root, "");
-	return hash.digest("hex").slice(0, 12);
 }
 
 // logFields carries the door's context (conversation, actor) onto the

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Api } from "grammy";
 import type { Conversation } from "../conversation-read.ts";
 import { setLogFile, setLogWriter } from "../log.ts";
+import type { TurnDone } from "../turn/sink.ts";
 import { TelegramTimeoutError } from "./deadline.ts";
 import { DeliveryUncertainError, type OutgoingFile } from "../agent/tools/send.ts";
 import { isMessageGoneError, isNotModifiedError } from "./delivery-errors.ts";
@@ -54,7 +55,13 @@ function fakeApi(opts: {
 	// Options handed to each sendMessage, in order — threads, reply
 	// parameters, parse modes all land here.
 	const sendOptions: unknown[] = [];
+	const deleted: number[] = [];
 	const api = {
+		deleteMessage: async (_chat: number, id: number) => {
+			deleted.push(id);
+			msgs[id - 1] = "";
+			return true;
+		},
 		sendChatAction: async (_chat: number, action: string) => {
 			actions.push(action);
 			return true;
@@ -97,7 +104,7 @@ function fakeApi(opts: {
 			return true;
 		},
 	} as unknown as Api;
-	return { api, msgs, voices, actions, reactions, markups, calls, sendOptions };
+	return { api, msgs, voices, actions, reactions, markups, calls, sendOptions, deleted };
 }
 
 describe("delivery", () => {
@@ -109,6 +116,36 @@ describe("delivery", () => {
 		sink.onTextDelta(" world");
 		await sink.onDone({ kind: "completed" });
 		expect(msgs).toEqual(["hello world"]);
+	});
+
+	test("text a retry replaced is edited out of the message already sent", async () => {
+		const { api, msgs } = fakeApi({});
+		const sink = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		sink.onTextDelta("Kept. ");
+		await sleep(0);
+		sink.onTextDelta("BROKEN half");
+		await sleep(0);
+		expect(msgs).toEqual(["Kept. BROKEN half"]);
+		sink.onRetract?.({ text: "BROKEN half".length, reasoning: 0 });
+		sink.onTextDelta("whole answer");
+		await sink.onDone({ kind: "completed" });
+		expect(msgs).toEqual(["Kept. whole answer"]);
+	});
+
+	test("a replaced reply that had spilled into a second message leaves no leftover bubble", async () => {
+		const { api, msgs, deleted, reactions } = fakeApi({});
+		const sink = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		sink.onTextDelta("a".repeat(CHUNK));
+		await sleep(0);
+		sink.onTextDelta("b".repeat(100));
+		await sleep(0);
+		expect(msgs.length).toBe(2);
+		sink.onRetract?.({ text: CHUNK + 100, reasoning: 0 });
+		sink.onTextDelta("short answer");
+		await sink.onDone({ kind: "completed" });
+		expect(msgs).toEqual(["short answer", ""]);
+		expect(deleted).toEqual([2]);
+		expect(reactions.map((r) => r.id)).toEqual([1]);
 	});
 
 	test("a chunk sent early is patched when its window fills — nothing dropped", async () => {
@@ -376,6 +413,15 @@ describe("delivery", () => {
 		expect(msgs[0]).toBe(`${"a".repeat(3791)}\n\n`);
 		expect(msgs[1]!.startsWith("—\n⚙ t \u{1f600}")).toBe(true);
 		expect(msgs.join("")).toBe("a".repeat(3791) + "\n\n—\n⚙ t \u{1f600}" + "\n⚙ t p".repeat(4));
+	});
+
+	test("a long command in the status line is cut between characters", async () => {
+		const { api, msgs } = fakeApi({});
+		const sink = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		sink.onTextDelta("done");
+		sink.onToolCall("bash", { command: `${"a".repeat(59)}\u{1f600}tail` });
+		await sink.onDone({ kind: "completed" });
+		expect(msgs.join("").isWellFormed()).toBe(true);
 	});
 
 	test("a reply splits on the last paragraph break under the cap, not the cap itself", async () => {
@@ -805,6 +851,41 @@ describe("delivery", () => {
 				},
 			},
 		]);
+	});
+
+	test("a turn's error is said once when a second message joined it", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const done = { kind: "error", message: "boom" } as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toEqual([expect.stringContaining("⚠ boom")]);
+	});
+
+	test("a model fallback is announced once when a second message joined the turn", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0 });
+		head.onTextDelta("the answer");
+		const done: TurnDone = {
+			kind: "completed",
+			fallback: { servedBy: "b/two", misses: [{ ref: "a/one", reason: "quota exhausted" }] },
+		};
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toHaveLength(1);
+		expect(msgs[0]).toContain("the answer");
+	});
+
+	test("a stopped turn still tells each joined message it was not answered", async () => {
+		const { api, msgs } = fakeApi({});
+		const head = makeDeliverySink(api, conv, { editIntervalMs: 0, replyTo: 1 });
+		const joined = makeDeliverySink(api, conv, { editIntervalMs: 0, replyTo: 2 });
+		const done = { kind: "fenced" } as const;
+		await head.onDone(done);
+		await joined.onDone(done);
+		expect(msgs).toHaveLength(2);
 	});
 
 	test("error and fenced turns stamp no rating row", async () => {

@@ -3,6 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { AppConversationList } from "../../../src/http/app-wire.ts";
+import type { PendingShare } from "../share.ts";
 import { SendToSheet, type ShareTarget } from "./SendToSheet.tsx";
 
 describe("SendToSheet", () => {
@@ -63,12 +64,17 @@ describe("SendToSheet", () => {
 		globals.clear();
 	});
 
-	const mount = async (picked: ShareTarget[], alwaysChanged: boolean[]) => {
+	const mount = async (
+		picked: ShareTarget[],
+		alwaysChanged: boolean[],
+		share: PendingShare = { text: "shared note", subject: null, files: [] },
+		listed: AppConversationList["conversations"] = conversations,
+	) => {
 		root = createRoot(container);
 		await act(async () => root?.render(
 			<SendToSheet
-				share={{ text: "shared note", subject: null, files: [] }}
-				conversations={conversations}
+				share={share}
+				conversations={listed}
 				alwaysRolling={false}
 				onAlwaysRollingChange={(value) => alwaysChanged.push(value)}
 				onPick={(target) => picked.push(target)}
@@ -85,6 +91,19 @@ describe("SendToSheet", () => {
 		expect(container.querySelector('[aria-label="Always share to Little Goblin"]')).not.toBeNull();
 		expect([...container.querySelectorAll(".send-to-recent button")].map((button) => button.textContent))
 			.toEqual(["Newest chat", "Older chat"]);
+	});
+
+	test("a shared text file is shown by its name, not called a photo", async () => {
+		const notes = new File(["a"], "notes.txt", { type: "text/plain" });
+		await mount([], [], { text: null, subject: null, files: [notes] });
+		const preview = container.querySelector(".send-to-preview");
+		expect(preview?.querySelector("p")?.textContent).toBe("notes.txt");
+		expect(preview?.querySelector("span")?.textContent).toBe("1 file");
+	});
+
+	test("with no side chats and no search it says there are none, not that nothing matched", async () => {
+		await mount([], [], undefined, []);
+		expect(container.querySelector(".send-to-recent .empty")?.textContent).toBe("No side chats yet.");
 	});
 
 	test("search filters side chats by title and picks the matching target", async () => {

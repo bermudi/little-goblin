@@ -251,7 +251,54 @@ describe("the write path", () => {
 	});
 });
 
+describe("append to a table", () => {
+	test("a new row joins the table it follows", () => {
+		const { notes } = setup();
+		const table = "| day | km |\n| --- | --- |\n| Mon | 4 |";
+		const n = notes.create({ title: "runs", body: `${table}\n` });
+		expect(notes.append(n.id, "| Tue | 5 |", "agent").body).toBe(`${table}\n| Tue | 5 |`);
+		expect(notes.append(n.id, "That is all.", "agent").body).toBe(`${table}\n| Tue | 5 |\n\nThat is all.`);
+		const crlf = notes.create({ title: "crlf", body: "| a |\r\n| - |\r\n" });
+		expect(notes.append(crlf.id, "| 1 |", "agent").body).toBe("| a |\r\n| - |\r\n| 1 |");
+		const fresh = notes.create({ title: "intro", body: "The runs:" });
+		expect(notes.append(fresh.id, "| a |\n| - |", "agent").body).toBe("The runs:\n\n| a |\n| - |");
+	});
+});
+
+describe("titles", () => {
+	test("a rename to blanks refuses, as a blank new note does", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "Shopping", body: "milk" });
+		expect(() => notes.write(n.id, { title: "   " }, "agent")).toThrow("note title is empty");
+		expect(notes.get(n.id)).toEqual(n);
+		expect(notes.write(n.id, { title: "  Groceries \n" }, "agent").title).toBe("Groceries");
+	});
+});
+
 describe("replaceRanges", () => {
+	test("a note with Windows line breaks takes an edit written with plain ones", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "crlf", body: "one\r\ntwo\r\nthree\r\n" });
+		expect(notes.replaceRanges(n.id, [{ expected: "two\nthree", text: "2\n3\n4" }]).body).toBe("one\r\n2\r\n3\r\n4\r\n");
+		expect(notes.replaceRanges(n.id, [{ expected: "one\r\n2", text: "1\r\ntwo" }]).body).toBe("1\r\ntwo\r\n3\r\n4\r\n");
+		const mixed = notes.create({ title: "mixed", body: "a\nb\r\nc" });
+		expect(notes.replaceRanges(mixed.id, [{ expected: "a\nb", text: "a\nB" }]).body).toBe("a\nB\r\nc");
+	});
+
+	test("an insertion with nothing to guard it refuses, so a changed note is not split apart", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "moving", body: "hello" });
+		notes.write(n.id, { body: "xxhello" }, "app");
+		for (const edit of [
+			{ start: 5, end: 5, expected: "", text: " inserted" },
+			{ start: 5, expected: "", text: " inserted" },
+			{ start: 7, expected: "", text: " inserted" },
+		]) {
+			expect(() => notes.replaceRanges(n.id, [edit])).toThrow("put the text next to");
+		}
+		expect(notes.get(n.id)?.body).toBe("xxhello");
+		expect(notes.replaceRanges(n.id, [{ start: 0, expected: "", text: "top " }]).body).toBe("top xxhello");
+	});
 	test("multiple edits apply back-to-front", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "alpha beta gamma" });
@@ -673,5 +720,60 @@ describe("corrupt stored columns", () => {
 		]);
 		expect(() => notes.getEdit(n.id, 2)).toThrow(/notes\.title_change/);
 		store.close();
+	});
+});
+
+describe("what a person sees of a note", () => {
+	test("a long edit history pages fifty at a time, without repeating or losing one", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "log", body: "0" });
+		for (let i = 1; i <= 55; i++) notes.write(n.id, { body: String(i) }, "agent");
+		const first = notes.listEdits(n.id);
+		expect(first.edits).toHaveLength(50);
+		const rest = notes.listEdits(n.id, first.before ?? undefined);
+		expect(rest.before).toBeNull();
+		expect([...first.edits, ...rest.edits].map((edit) => edit.rev)).toEqual(
+			Array.from({ length: 56 }, (_, i) => 56 - i),
+		);
+	});
+
+	test("a version's size is counted in bytes, the same in the list and alone", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "žluť 😀" });
+		notes.write(n.id, { body: "plain" }, "agent");
+		expect(notes.listVersions(n.id)[0]?.bytes).toBe(11);
+		expect(notes.getVersion(n.id, 1)?.bytes).toBe(11);
+	});
+
+	test("a new note's name loses the blanks around it", () => {
+		const { notes } = setup();
+		expect(notes.create({ title: "  Groceries \n" }).title).toBe("Groceries");
+	});
+
+	test("a note moved out of an old project shows in its new owner's list", () => {
+		const { notes, store } = setup();
+		const project = seedLegacyProject(store.db, { name: "Trip" });
+		const old = seedLegacyProjectNote(store.db, { projectId: project.id, title: "trip notes" });
+		notes.batch([notes.get(old.id)!], { action: "move", owner: { botId: null } });
+		expect(notes.list({ owner: { botId: null } }).map((s) => s.id)).toEqual([old.id]);
+		expect(notes.get(old.id)?.projectId).toBeNull();
+	});
+});
+
+describe("what an edit says changed", () => {
+	test("a repeated letter typed again is still reported as added", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "aa" });
+		notes.write(n.id, { body: "aaa" }, "agent");
+		expect(notes.getEdit(n.id, 2)?.body).toEqual({ offset: 2, before: "", after: "a" });
+	});
+
+	test("swapping one emoji for another never reports half of one", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "go 🈀 now" });
+		notes.write(n.id, { body: "go 😀 now" }, "agent");
+		expect(notes.getEdit(n.id, 2)?.body).toEqual({ offset: 3, before: "🈀", after: "😀" });
+		notes.write(n.id, { body: "go 😃 now" }, "agent");
+		expect(notes.getEdit(n.id, 3)?.body).toEqual({ offset: 3, before: "😀", after: "😃" });
 	});
 });

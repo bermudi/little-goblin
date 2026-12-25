@@ -12,12 +12,13 @@ import { join } from "node:path";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
-import type { AgentChildren } from "../agent-children.ts";
+import { scopedAgentChildren, type AgentChildren } from "../agent-children.ts";
 import { loadAgentTypes } from "../agent-types.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
+import { programRunChat } from "../reminder-chat.ts";
 import { log } from "../log.ts";
 import { isErrno } from "../errno.ts";
 import type { AuthStore } from "../auth.ts";
@@ -191,14 +192,33 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const canPageWithReadFile = () => mounted.has("read_file");
 		const canSendFile = () => mounted.has("send_file");
 		const canSpawn = () => mounted.has("agent");
+		const reminderOwner = (): string => conv.programRunId == null
+			? conv.id
+			: programRunChat({ store, config: () => configRef.current }, conv.programRunId);
+		const botOf = (id: string): string | null => {
+			const direct = store.bots.membership(id);
+			const parent = direct === null ? store.get(id)?.parentId ?? null : null;
+			const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
+			return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
+		};
+		const mailbox = deps.mailbox;
+		const madeWatches = new Set<number>();
 		const tools = makeTools({
 			watch: {
+				made: madeWatches,
 				watches: deps.watches,
 				reminders: deps.reminders,
-				conversationId: conv.id,
+				get conversationId() {
+					return reminderOwner();
+				},
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,
+				onlyOwnMade: () => {
+					if (conv.programRunId == null) return false;
+					const bot = botOf(conv.id);
+					return bot !== null && botOf(reminderOwner()) !== bot;
+				},
 				...watchHandover,
 			},
 			post: { posts: deps.posts, conversationId: conv.id },
@@ -325,9 +345,21 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
-				deps.mailbox !== undefined &&
-				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
-				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, waitingDrafts: mail.waitingDrafts, ...watchHandover }
+				mailbox !== undefined &&
+				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && mailbox.reader() !== null))
+				? {
+						...mailbox,
+						addWatch: async (reader, input) => {
+							const added = await mailbox.addWatch(reader, { ...input, conversationId: reminderOwner() });
+							if (added.id !== undefined) madeWatches.add(added.id);
+							return added;
+						},
+						conversationId: conv.id,
+						requestDraft: mail.requestDraft,
+						withdrawDraft: mail.withdrawDraft,
+						waitingDrafts: mail.waitingDrafts,
+						...watchHandover,
+					}
 				: undefined,
 			history: {
 				store,
@@ -335,12 +367,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				historyTrusted: (conversationId, seq) =>
 					sources.historyTrusted(conversationId, seq),
 				isExcluded: () => store.get(conv.id)?.memoryExcluded ?? conv.memoryExcluded,
-				botIdFor: (id) => {
-					const direct = store.bots.membership(id);
-					const parent = direct === null ? store.get(id)?.parentId ?? null : null;
-					const owner = direct?.botId ?? (parent === null ? null : store.bots.membership(parent)?.botId ?? null);
-					return owner === LITTLE_GOBLIN_BOT_ID ? null : owner;
-				},
+				botIdFor: botOf,
 			},
 			// Guests are excluded by the filter below, never by dep absence.
 			note: {
@@ -467,7 +494,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			surfaced = picked as typeof tools;
 		} else if (agents !== null) {
 			surfaced = withAgent(tools, {
-				engine: agents,
+				engine: scopedAgentChildren(agents, store.bots, conv.id),
 				types: loadAgentTypes(paths.agentTypes()),
 				conversation: conv,
 				// The names the child mount provides that no parent turn

@@ -1,4 +1,4 @@
-import { closeSync, fsyncSync, openSync, readFileSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeSync } from "node:fs";
 import { dirname } from "node:path";
 import { z } from "zod";
 import { durableWriteFile, fsyncDirectory } from "./durable.ts";
@@ -21,6 +21,14 @@ function readState(file: string): string | null {
 	} catch (err) {
 		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw new Error(`mailbox could not read state ${file}`, { cause: err });
+	}
+}
+
+function cutBack(fd: number, size: number): void {
+	try {
+		ftruncateSync(fd, size);
+	} catch (err) {
+		log.error("mailbox seen record could not be cut back after a failed write", err);
 	}
 }
 
@@ -65,11 +73,14 @@ export function openMailboxSeen(prefix: string, now: () => number) {
 			const handledAt = now();
 			const line = Buffer.from(`${JSON.stringify({ identity, handledAt })}\n`);
 			const fd = openSync(seenFile, "a", 0o600);
+			let size: number | null = null;
 			try {
+				size = fstatSync(fd).size;
 				if (writeSync(fd, line) !== line.length) throw new Error("short mailbox seen-record append");
 				fsyncSync(fd);
 				if (!exists) fsyncDirectory(dirname(seenFile));
 			} catch (err) {
+				if (size !== null) cutBack(fd, size);
 				throw new Error("could not make mailbox seen record durable", { cause: err });
 			} finally {
 				closeSync(fd);

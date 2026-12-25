@@ -105,6 +105,33 @@ describe("ContextGauge", () => {
 		installed = [];
 	});
 
+	test("a gauge with no count says why, and a fresh chat does not", async () => {
+		const open = async (ctx: AppContextView) => {
+			globalThis.fetch = (() =>
+				Promise.resolve(
+					new Response(JSON.stringify(ctx), {
+						status: 200,
+						headers: { "content-type": "application/json" },
+					}),
+				)) as unknown as typeof fetch;
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(<ContextGauge token={null} conversationId="app/aaa" busy={false} />);
+			});
+			await act(async () => {
+				container.querySelector<HTMLElement>(".ctx-btn")?.click();
+			});
+			const text = container.querySelector(".ctx-pop")?.textContent ?? "";
+			await act(async () => root?.unmount());
+			root = null;
+			return text;
+		};
+		expect(await open(view({ input: null, turns: 1, limit: 1000 }))).toContain(
+			"the provider reported no usage",
+		);
+		expect(await open(view({ input: null, turns: 0, limit: 1000 }))).not.toContain("reported no usage");
+	});
+
 	test("a conversationId switch never wears the previous conversation's numbers", async () => {
 		const ctxA = view({ input: 5000, limit: 10000, pct: 50, turns: 3 });
 		let failB!: (err: unknown) => void;
@@ -411,6 +438,35 @@ describe("ContextGauge", () => {
 		});
 		expect(btn.title).not.toContain("may be out of date");
 		expect(container.textContent).not.toContain("Couldn't refresh these figures");
+	});
+
+	test("a server crash on a refresh is told with one full stop", async () => {
+		let calls = 0;
+		globalThis.fetch = mockFetch(() => {
+			calls++;
+			return Promise.resolve(
+				calls === 2
+					? new Response(JSON.stringify({ error: "internal" }), { status: 500 })
+					: json(view({ input: 5000, limit: 10000, pct: 50, turns: 3 })),
+			);
+		});
+
+		root = createRoot(container);
+		const render = (busy: boolean) =>
+			act(async () => {
+				root?.render(<ContextGauge token={null} conversationId="app/aaa" busy={busy} />);
+			});
+		await render(false);
+		await render(true);
+		await render(false);
+		const btn = container.querySelector(".ctx-btn") as HTMLButtonElement;
+		expect(btn.title).toContain("may be out of date");
+		expect(btn.title).toContain("Goblin couldn't do that (error 500)");
+
+		await act(async () => {
+			btn.click();
+		});
+		expect(container.textContent).toContain("Couldn't refresh these figures: Goblin couldn't do that (error 500). Try again. They may be out of date.");
 	});
 
 	test("a failed read retries on click; the server's reason rides the tooltip", async () => {

@@ -32,6 +32,7 @@ describe("ThreadSourcesSheet", () => {
 				skill: "open-source-check",
 				state: "installed",
 				pending: false,
+				fingerprint: null,
 				kind: "reviewer",
 				firstAt: "2026-10-16T00:43:45.790Z",
 				lastAt: "2026-10-16T00:43:45.790Z",
@@ -40,6 +41,7 @@ describe("ThreadSourcesSheet", () => {
 				skill: "weather",
 				state: "proposed",
 				pending: true,
+				fingerprint: "shown-draft",
 				kind: "reviewer",
 				firstAt: "2026-10-06T03:48:37.698Z",
 				lastAt: "2026-10-06T03:48:37.698Z",
@@ -91,7 +93,9 @@ describe("ThreadSourcesSheet", () => {
 		installed = [];
 	});
 
+	const opened: string[] = [];
 	const mount = () => {
+		opened.length = 0;
 		root = createRoot(container);
 		act(() => {
 			root?.render(
@@ -100,6 +104,7 @@ describe("ThreadSourcesSheet", () => {
 					conversationId="app/1"
 					title="weather app"
 					onClose={() => {}}
+					onOpenDraft={(name) => opened.push(name)}
 				/>,
 			);
 		});
@@ -160,10 +165,9 @@ describe("ThreadSourcesSheet", () => {
 		const proposed = skillRows.find((r) => r.textContent?.includes("weather"))!;
 		const installed = skillRows.find((r) => r.textContent?.includes("open-source-check"))!;
 		expect(installed.querySelector("button")).toBeNull();
-		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"Install",
-			"Discard",
-		]);
+		expect([...proposed.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Discard"]);
+		expect(proposed.querySelector("a")?.textContent).toBe("Review");
+		expect(installed.querySelector("a")).toBeNull();
 
 		// Exchanges: this conversation's documents. The row reads as a
 		// human label — the raw id (thread + message uuid) stays in the
@@ -188,6 +192,62 @@ describe("ThreadSourcesSheet", () => {
 		// back empty.
 		expect(seen.some((s) => s.method === "DELETE")).toBe(true);
 		expect(container.textContent).toContain("Nothing retained.");
+	});
+
+	test("a forget still running or failed for one exchange does not mark the next one opened", async () => {
+		const other = { ...DOC, id: "exchange/app/1/3/00000000-0000-4000-8000-000000000003" };
+		const held = Promise.withResolvers<Response>();
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [DOC, other], total: 2, limit: 20, offset: 0 }));
+			if (init?.method === "DELETE") return held.promise;
+			const doc = url.pathname.endsWith(encodeURIComponent(other.id)) ? other : DOC;
+			return Promise.resolve(json({ ...DETAIL, document: doc }));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		const rows = () => [...container.querySelectorAll(".doc-row")];
+		const forget = () => container.querySelector<HTMLButtonElement>("button.danger");
+		await click(rows()[0]);
+		await flush();
+		await click(forget());
+		await approveForget();
+		expect(forget()?.textContent).toBe("Forgetting…");
+		await click(btn("‹ From this thread"));
+		await click(rows()[1]);
+		await flush();
+		expect(forget()?.textContent).toBe("Forget this exchange");
+		expect(forget()?.disabled).toBe(false);
+
+		held.resolve(json({ error: "memory is down" }, 500));
+		await flush();
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+		await click(btn("‹ From this thread"));
+		expect(container.querySelector('[role="alert"]')?.textContent).toContain("memory is down");
+	});
+
+	test("a proposed row links to the draft and installs nothing from the sheet", async () => {
+		const posted: string[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
+			const url = new URL(String(input), "https://x");
+			if ((init?.method ?? "GET") !== "GET") posted.push(url.pathname);
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(json({ items: [], total: 0, limit: 20, offset: 0 }));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		const link = [...container.querySelectorAll("a")].find((a) => a.textContent === "Review");
+		expect(link?.getAttribute("href")).toBe("/app/skills");
+		await click(link);
+		expect(opened).toEqual(["weather"]);
+		expect(posted).toEqual([]);
+		expect(btn("Install")).toBeUndefined();
 	});
 
 	test("a proposed row's discard posts skills/decide and the list re-reads", async () => {
@@ -231,7 +291,11 @@ describe("ThreadSourcesSheet", () => {
 		await flush();
 		const post = seen.find((s) => s.path === "/api/app/skills/decide");
 		expect(post?.method).toBe("POST");
-		expect(JSON.parse(post!.body!)).toEqual({ name: "weather", action: "discard" });
+		expect(JSON.parse(post!.body!)).toEqual({
+			name: "weather",
+			action: "discard",
+			fingerprint: "shown-draft",
+		});
 		// The row re-read — the state chip now says gone and the buttons left.
 		expect(proposed!.textContent).toContain("gone");
 		expect([...proposed!.querySelectorAll("button")]).toHaveLength(0);
@@ -277,10 +341,8 @@ describe("ThreadSourcesSheet", () => {
 		// "discard" can't read as removing the installed copy.
 		expect(row.textContent).toContain("installed");
 		expect(row.textContent).toContain("update pending");
-		expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual([
-			"Install update",
-			"Discard update",
-		]);
+		expect([...row.querySelectorAll("button")].map((b) => b.textContent)).toEqual(["Discard update"]);
+		expect(row.querySelector("a")?.textContent).toBe("Review update");
 		// Discarding the update leaves the row installed — the decide
 		// buttons go away with the pending flag, the skill doesn't.
 		const discard = [...row.querySelectorAll("button")].find(
@@ -306,7 +368,7 @@ describe("ThreadSourcesSheet", () => {
 		mount();
 		await flush();
 		const text = container.textContent ?? "";
-		expect(text).toContain("skill provenance unavailable");
+		expect(text).toContain("Skill provenance unavailable");
 		expect(text).toContain("Exchange 2");
 	});
 
@@ -337,6 +399,7 @@ describe("ThreadSourcesSheet", () => {
 		globalThis.fetch = ((input: RequestInfo | URL) => {
 			const url = new URL(String(input), "https://x");
 			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json({ items: [] }));
+			if (url.pathname === "/api/app/memory/status") return Promise.resolve(json({ state: "healthy" }));
 			offsets.push(url.searchParams.get("offset"));
 			if (offsets.length % 2 === 1) return Promise.resolve(json({ error: "memory is down" }, 503));
 			const doc = { ...DOC, id: `${DOC.id}-${offsets.length}` };
@@ -352,6 +415,25 @@ describe("ThreadSourcesSheet", () => {
 		}
 		expect(offsets.map(Number)).toEqual([0, 0, 1, 1]);
 		expect(btn("Load more")).toBeUndefined();
+	});
+
+	test("memory switched off is said plainly, with no retry and no forget that cannot work", async () => {
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json({ items: [] }));
+			if (url.pathname === "/api/app/memory/status") return Promise.resolve(json({ state: "disabled" }));
+			return Promise.resolve(json({ error: "memory is not configured" }, 503));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		expect(container.textContent).toContain("Memory is off.");
+		expect(container.textContent).not.toContain("Couldn't load");
+		expect(container.textContent).not.toContain("Nothing retained.");
+		expect(btn("Try again")).toBeUndefined();
+		expect(btn("Forget memories")?.disabled).toBe(true);
+		expect(btn("Forget everything")?.disabled).toBe(true);
+		expect(btn("Forget skills")?.disabled).toBe(false);
 	});
 
 	test("empty sections say so — absence of provenance is not an error", async () => {
@@ -579,6 +661,33 @@ describe("ThreadSourcesSheet", () => {
 		expect(seen.filter((s) => s.path.startsWith("/api/app/skills/from"))).toHaveLength(2);
 		expect(seen.filter((s) => s.path.startsWith("/api/app/memory/documents"))).toHaveLength(2);
 		expect(container.textContent).toContain("No skills generated from this conversation.");
+		expect(container.textContent).toContain("Nothing retained.");
+	});
+
+	test("Forget everything re-reads the exchanges it forgot even when the skills half fails", async () => {
+		let forgotMemories = false;
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = new URL(String(input), "https://x");
+			if (url.pathname === "/api/app/skills/from") return Promise.resolve(json(SKILLS));
+			if (url.pathname === "/api/app/memory/documents")
+				return Promise.resolve(
+					json(forgotMemories ? { items: [], total: 0, limit: 20, offset: 0 } : { items: [DOC], total: 1, limit: 20, offset: 0 }),
+				);
+			if (url.pathname === "/api/app/memory/forget-thread") {
+				forgotMemories = true;
+				return Promise.resolve(json({ ok: true, forgotten: 1, failed: [], remaining: 0 }));
+			}
+			if (url.pathname === "/api/app/skills/forget-thread")
+				return Promise.resolve(json({ error: "skill records are busy" }, 500));
+			return Promise.resolve(json({ error: "unexpected" }, 500));
+		}) as typeof fetch;
+
+		mount();
+		await flush();
+		await click(btn("Forget everything"));
+		await approveForget();
+		await flush();
+		expect(container.textContent).toContain("skill records are busy");
 		expect(container.textContent).toContain("Nothing retained.");
 	});
 

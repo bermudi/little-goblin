@@ -10,18 +10,9 @@ import type { MailApprovalLane } from "./mail-approval.ts";
 import type { OutboxEntry } from "./mail-outbox.ts";
 import type { ProgramProposal } from "./program-proposals.ts";
 import { appConversationOf } from "./targets.ts";
-import { APPROVAL_PART } from "./approval-part.ts";
-import type { ApprovalPartKind } from "./approval-part.ts";
+import { approvalMessage } from "./approval-part.ts";
 
 export { APPROVAL_PART, type ApprovalPartData, type ApprovalPartKind } from "./approval-part.ts";
-
-function approvalMessage(kind: ApprovalPartKind, id: number): Message {
-	return {
-		id: randomUUID(),
-		role: "system",
-		parts: [{ type: APPROVAL_PART, data: { kind, id } }],
-	};
-}
 
 export function noticeMessage(text: string, metadata?: Message["metadata"]): Message {
 	return {
@@ -33,10 +24,11 @@ export function noticeMessage(text: string, metadata?: Message["metadata"]): Mes
 }
 
 export function presentProgramApproval(
-	store: Pick<ConversationStore, "append" | "get">,
+	store: Pick<ConversationStore, "append" | "get" | "appRollDestination">,
 	proposal: ProgramProposal,
 ): void {
-	const conversationId = appConversationOf(proposal.target);
+	const asked = appConversationOf(proposal.target);
+	const conversationId = asked === null ? null : store.appRollDestination(asked);
 	if (conversationId === null || store.get(conversationId) === null) {
 		throw new Error(`proposal ${proposal.id} is not addressed to an app conversation`);
 	}

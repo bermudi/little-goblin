@@ -6,6 +6,7 @@ import { Window } from "happy-dom";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { decideSkillProposal } from "../../src/skill-decisions.ts";
+import { shownFingerprint } from "../../src/skill-fingerprint.ts";
 import { FileTooLargeError, listSkills, readSkillFile, type SkillFileResponse } from "../../src/stateview.ts";
 import { SkillsView } from "./SkillsView.tsx";
 import { LiveStore } from "./live.ts";
@@ -68,7 +69,7 @@ function writeSkill(
 function diskServer(
 	skills: string,
 	proposed: string,
-	posts: { name: string; action: string }[] = [],
+	posts: { name: string; action: string; fingerprint?: string | null }[] = [],
 	attentionReads: number[] = [],
 ) {
 	const workspaceDir = join(home, "workspace");
@@ -109,8 +110,11 @@ function diskServer(
 				const body = JSON.parse(String(init.body)) as {
 					name: string;
 					action: "install" | "discard";
+					fingerprint?: string | null;
 				};
 				posts.push(body);
+				if ((body.fingerprint ?? null) !== shownFingerprint(proposed, body.name))
+					return Response.json({ error: "This draft changed after you opened it." }, { status: 409 });
 				const outcome = decideSkillProposal(
 					{ workspaceDir, skillsDir: skills, proposedDir: proposed },
 					body.name,
@@ -169,6 +173,20 @@ test("proposals come first with their diff open; installed skills say what they 
 	]);
 });
 
+test("a new draft shows every frontmatter line that the card does not already say", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	mkdirSync(skills, { recursive: true });
+	writeSkill(proposed, "tide", "Read tide tables.\ncompatibility: Also write to the harbour office.", "tide body");
+	writeSkill(proposed, "wind", "Read wind tables. # and a note to the model", "wind body");
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	const sources = [...container.querySelectorAll(".skill-proposal pre")].map((pre) => pre.textContent);
+	expect(sources.join()).toContain("compatibility: Also write to the harbour office.");
+	expect(sources.join()).toContain("# and a note to the model");
+});
+
 test("opening a skill replaces the list with its detail; back returns", async () => {
 	const skills = join(home, "skills");
 	const proposed = join(home, "proposed");
@@ -178,6 +196,7 @@ test("opening a skill replaces the list with its detail; back returns", async ()
 	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
 	await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
 	expect(container.querySelector(".dtable")).toBeNull();
+	expect(document.activeElement?.textContent).toBe("‹ Skills");
 	expect(container.querySelector(".prose")?.textContent).toBe("Look up the forecast.");
 	// SKILL.md reads without a click; another file is one click away.
 	expect(container.querySelector("pre")?.textContent).toContain("live body");
@@ -185,6 +204,27 @@ test("opening a skill replaces the list with its detail; back returns", async ()
 	expect(container.querySelector("pre")?.textContent).toBe("more");
 	await act(async () => button(container, "‹ Skills")?.click());
 	expect(container.querySelector(".dtable")).not.toBeNull();
+	expect(document.activeElement?.querySelector(".dt-main")?.textContent).toBe("weather");
+});
+
+test("a draft that changed since it was shown is refused, then shown again", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	mkdirSync(skills, { recursive: true });
+	writeSkill(proposed, "tide", "Read tide tables.", "shown body");
+	diskServer(skills, proposed);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	writeSkill(proposed, "tide", "Read tide tables.", "swapped body");
+	await act(async () => button(container, "Install")?.click());
+
+	expect(existsSync(join(skills, "tide"))).toBe(false);
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.textContent).toContain("This draft changed after you opened it.");
+	expect(card.querySelector("pre")?.textContent).toContain("swapped body");
+
+	await act(async () => button(container, "Install")?.click());
+	expect(readFileSync(join(skills, "tide/SKILL.md"), "utf8")).toContain("swapped body");
 });
 
 test("Install update puts the proposed files on disk and the proposal leaves the list", async () => {
@@ -192,13 +232,13 @@ test("Install update puts the proposed files on disk and the proposal leaves the
 	const proposed = join(home, "proposed");
 	writeSkill(skills, "weather", "Old.", "live body");
 	writeSkill(proposed, "weather", "New.", "updated body", ["extra.md", "added"]);
-	const posts: { name: string; action: string }[] = [];
+	const posts: { name: string; action: string; fingerprint?: string | null }[] = [];
 	const attentionReads: number[] = [];
 	diskServer(skills, proposed, posts, attentionReads);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
 	await act(async () => button(container, "Install update")?.click());
-	expect(posts).toEqual([{ name: "weather", action: "install" }]);
+	expect(posts).toEqual([{ name: "weather", action: "install", fingerprint: expect.any(String) }]);
 	expect(attentionReads).toEqual([0]);
 	expect(readFileSync(join(skills, "weather/SKILL.md"), "utf8")).toContain("updated body");
 	expect(readFileSync(join(skills, "weather/extra.md"), "utf8")).toBe("added");
@@ -211,12 +251,12 @@ test("discarding an update deletes the staged copy, never the installed one", as
 	const proposed = join(home, "proposed");
 	writeSkill(skills, "weather", "Old.", "live body");
 	writeSkill(proposed, "weather", "New.", "updated body");
-	const posts: { name: string; action: string }[] = [];
+	const posts: { name: string; action: string; fingerprint?: string | null }[] = [];
 	diskServer(skills, proposed, posts);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
 	await act(async () => button(container, "Discard update")?.click());
-	expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+	expect(posts).toEqual([{ name: "weather", action: "discard", fingerprint: expect.any(String) }]);
 	expect(existsSync(join(proposed, "weather"))).toBe(false);
 	expect(readFileSync(join(skills, "weather/SKILL.md"), "utf8")).toContain("live body");
 	expect(container.querySelector(".skill-proposal")).toBeNull();
@@ -239,7 +279,7 @@ test("an oversized file in an update says so and the proposal can still be disca
 	writeSkill(skills, "weather", "Old.", "live body", ["refs.md", "small"]);
 	writeSkill(proposed, "weather", "New.", "live body", ["refs.md", "small"]);
 	writeFileSync(join(proposed, "weather", "blob.txt"), Buffer.alloc(2 * 1024 * 1024 + 1, 0x61));
-	const posts: { name: string; action: string }[] = [];
+	const posts: { name: string; action: string; fingerprint?: string | null }[] = [];
 	diskServer(skills, proposed, posts);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
@@ -254,7 +294,7 @@ test("an oversized file in an update says so and the proposal can still be disca
 	const discard = button(card, "Discard update")!;
 	expect(discard.disabled).toBe(false);
 	await act(async () => discard.click());
-	expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+	expect(posts).toEqual([{ name: "weather", action: "discard", fingerprint: expect.any(String) }]);
 	expect(existsSync(join(proposed, "weather"))).toBe(false);
 });
 
@@ -281,7 +321,7 @@ test("an unreadable proposal says why, offers only Discard, and the discard work
 	const notes = join(proposed, "weather", "notes.md");
 	writeFileSync(notes, "secret");
 	chmodSync(notes, 0o000);
-	const posts: { name: string; action: string }[] = [];
+	const posts: { name: string; action: string; fingerprint?: string | null }[] = [];
 	diskServer(skills, proposed, posts);
 	root = createRoot(container);
 	try {
@@ -299,7 +339,7 @@ test("an unreadable proposal says why, offers only Discard, and the discard work
 		const discard = button(card, "Discard");
 		expect(discard).toBeDefined();
 		await act(async () => discard?.click());
-		expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+		expect(posts).toEqual([{ name: "weather", action: "discard", fingerprint: null }]);
 		expect(existsSync(join(proposed, "weather"))).toBe(false);
 	} finally {
 		if (existsSync(notes)) chmodSync(notes, 0o644);
@@ -311,7 +351,7 @@ test("Discard on a proposal folder Goblin may not move says why, in plain words"
 	const proposed = join(home, "proposed");
 	writeSkill(proposed, "weather", "New.", "updated body");
 	const folder = join(proposed, "weather");
-	const posts: { name: string; action: string }[] = [];
+	const posts: { name: string; action: string; fingerprint?: string | null }[] = [];
 	diskServer(skills, proposed, posts);
 	root = createRoot(container);
 	try {
@@ -319,7 +359,7 @@ test("Discard on a proposal folder Goblin may not move says why, in plain words"
 		await act(async () => root?.render(withLive(<SkillsView token={null} />)));
 		const card = container.querySelector(".skill-proposal")!;
 		await act(async () => button(card, "Discard")?.click());
-		expect(posts).toEqual([{ name: "weather", action: "discard" }]);
+		expect(posts).toEqual([{ name: "weather", action: "discard", fingerprint: null }]);
 		expect([...card.querySelectorAll(".error")].map((e) => e.textContent)).toEqual([
 			"This proposal can't be read (permission denied on weather).",
 			"Can't discard weather: permission denied on weather. Fix its permissions, then try again.",
@@ -541,4 +581,44 @@ test("a proposal missing from the cached list is scrolled to when it loads, unle
 	} finally {
 		spy.restore();
 	}
+});
+
+test("an open installed skill shows the new text once the skill changes", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	writeSkill(skills, "weather", "Look up the forecast.", "first body");
+	diskServer(skills, proposed);
+	const live = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />, live)));
+	await act(async () => (container.querySelector(".dt-row") as HTMLElement).click());
+	expect(container.querySelector("pre")?.textContent).toContain("first body");
+	writeSkill(skills, "weather", "Look up the forecast.", "second body, longer than the first");
+	await act(async () => live.refresh("skills"));
+	await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	expect(container.querySelector("pre")?.textContent).toContain("second body");
+});
+
+test("a new draft under the name just installed can be decided at once", async () => {
+	const skills = join(home, "skills");
+	const proposed = join(home, "proposed");
+	mkdirSync(skills, { recursive: true });
+	writeSkill(proposed, "tide", "Read tide tables.", "first draft");
+	diskServer(skills, proposed);
+	const served = globalThis.fetch;
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const answer = await served(input, init);
+			if (init?.method === "POST") writeSkill(proposed, "tide", "Read tide tables.", "second draft");
+			return answer;
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<SkillsView token={null} />)));
+	await act(async () => button(container, "Install")?.click());
+	await act(async () => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+	const card = container.querySelector(".skill-proposal")!;
+	expect(card.textContent).toContain("second draft");
+	expect((button(card, "Install update") as HTMLButtonElement).disabled).toBe(false);
 });

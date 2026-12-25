@@ -109,12 +109,52 @@ describe("tts", () => {
 		expect(speakable(once)).toBe(once);
 	});
 
+	test("less-than and greater-than signs do not swallow the words between them", () => {
+		expect(speakable("Keep it <$20 and buy sizes >40.")).toContain("20 and buy sizes");
+		expect(speakable("Use it when x < 5 or y > 3.")).toContain("5 or y");
+		expect(speakable('One<br/>two <b class="x">bold</b> <!-- hidden --> <https://example.com/a> end')).toBe(
+			"Onetwo bold   end",
+		);
+	});
+
 	test("voice mode keeps code blocks and long urls as supplemental text", () => {
 		const url = `https://example.com/${"a".repeat(80)}`;
 		const content = speechContent(`Start.\n\n\`\`\`ts\nconst x = 1;\n\`\`\`\n\n${url}\n\nDone.`);
 		expect(content.spoken).toBe("Start.\n\nDone.");
 		expect(content.supplemental).toContain("const x = 1;");
 		expect(content.supplemental).toContain(url);
+	});
+
+	test("triple backticks on one line still send their command as text", () => {
+		expect(speechContent("```ls -la```")).toEqual({ spoken: "", supplemental: "```\nls -la\n```" });
+		const content = speechContent("Use ```alpha``` and then ```beta``` after.");
+		expect(content.spoken).toContain("and then");
+		expect(content.supplemental).toBe("```\nalpha\n```\n\n```\nbeta\n```");
+		expect(speechContent("````\nx\n````").supplemental).toBe("```\nx\n```");
+	});
+
+	test("a multiplication is not spoken as one long number", () => {
+		expect(speakable("2*3 is six, 3 * 4 is twelve and 2**10 is 1024.")).toBe(
+			"2*3 is six, 3 * 4 is twelve and 2**10 is 1024.",
+		);
+		expect(speakable("**Total**: *5* files, ~~old~~ 2 **new** 3")).toBe("Total: 5 files, old 2 new 3");
+	});
+
+	test("a tilde that is not strikethrough stays in the words", () => {
+		expect(speakable("Edit ~/notes.txt, it costs about ~$5, ~~not~~ ten.")).toBe(
+			"Edit ~/notes.txt, it costs about ~$5, not ten.",
+		);
+		expect(speechContent("Run:\n\n~~~sh\nls -la\n~~~\n\nDone.")).toEqual({
+			spoken: "Run:\n\nDone.",
+			supplemental: "```\nls -la\n```",
+		});
+	});
+
+	test("a very long blank run does not stall a spoken reply", () => {
+		const started = performance.now();
+		expect(speakable(`${" ".repeat(40_000)}x`)).toBe("x");
+		expect(speakable(`a${" \t".repeat(20_000)}b`)).toBe("a b");
+		expect(performance.now() - started).toBeLessThan(500);
 	});
 
 	test("synthesizes every internal chunk as ogg/opus", async () => {

@@ -5,7 +5,8 @@ import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
 import { log } from "./log.ts";
-import { nextFire } from "./programs.ts";
+import { nextFire, openPrograms } from "./programs.ts";
+import { reminderChat } from "./reminder-chat.ts";
 import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import { makeReminders, type ReminderDelivery } from "./reminders.ts";
 import { tmpDb } from "./testkit.ts";
@@ -45,7 +46,7 @@ function rig(start: string) {
 	const reminders = makeReminders(store.db, watches, now);
 	const conv = store.resolve(appAddress("main"), "/tmp");
 	const delivery: ReminderDelivery = {
-		exists: (id) => store.get(id) !== null,
+		chatFor: (id) => reminderChat({ store, config: () => appConfig }, id),
 		append: (id, text) => void store.append(id, [noticeMessage(text)]),
 	};
 	const texts = (id: string): string[] =>
@@ -92,6 +93,24 @@ describe("repeating reminders", () => {
 			r.clock.at = new Date("2026-12-25T07:00:10Z");
 			expect(r.reminders.deliverDue(r.delivery)).toHaveLength(0);
 			expect(r.reminders.active()).toEqual([]);
+			r.store.close();
+		});
+	});
+
+	test("an end time that falls exactly on a reminder still posts that reminder", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const once = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Only", until: "2026-12-22T08:00:00+01:00" });
+			const twice = r.reminders.add({ conversationId: r.conv.id, cron: "0 9 * * *", text: "Twice", until: "2026-12-23T09:00:00+01:00" });
+			r.clock.at = new Date("2026-12-22T07:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			r.clock.at = new Date("2026-12-22T08:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			r.clock.at = new Date("2026-12-23T08:00:10Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Only", "Reminder: Twice", "Reminder: Twice"]);
+			expect(r.reminders.get(once.id)!.state).toBe("ended");
+			expect(r.reminders.get(twice.id)!.state).toBe("ended");
 			r.store.close();
 		});
 	});
@@ -200,7 +219,7 @@ describe("repeating reminders", () => {
 			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Hydrate", until: null });
 			r.clock.at = new Date("2026-12-22T07:00:05Z");
 			const crashing: ReminderDelivery = {
-				exists: r.delivery.exists,
+				chatFor: r.delivery.chatFor,
 				append: (id, text) => {
 					r.delivery.append(id, text);
 					throw new Error("process died after the post");
@@ -226,7 +245,7 @@ describe("repeating reminders", () => {
 			const again = openStore(r.path);
 			const watches = makeWatches(again.db, () => r.clock.at);
 			const reminders = makeReminders(again.db, watches, () => r.clock.at);
-			expect(reminders.deliverDue({ exists: () => true, append: () => { throw new Error("posted twice"); } })).toEqual([]);
+			expect(reminders.deliverDue({ chatFor: (id) => id, append: () => { throw new Error("posted twice"); } })).toEqual([]);
 			again.close();
 		});
 	});
@@ -281,6 +300,42 @@ describe("repeating reminders", () => {
 			expect(r.texts(second.id)).toEqual(["Reminder: Pills"]);
 			expect(r.texts(first.id)).toEqual([]);
 			expect(r.reminders.forConversation(second.id)).toHaveLength(1);
+			r.store.close();
+		});
+	});
+
+	test("a reminder whose chat is archived posts in the main chat, and goes back when it is unarchived", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const main = r.store.rollApp(appConfig);
+			const added = r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text: "Hydrate", until: null });
+			r.store.setMeta(r.conv.id, { archived: true });
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toMatchObject([{ id: added.id, conversationId: main.id }]);
+			expect(r.texts(main.id)).toEqual(["Reminder: Hydrate"]);
+			expect(r.texts(r.conv.id)).toEqual([]);
+			r.store.setMeta(r.conv.id, { archived: false });
+			r.clock.at = new Date("2026-12-23T07:00:05Z");
+			r.reminders.deliverDue(r.delivery);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Hydrate"]);
+			r.store.close();
+		});
+	});
+
+	test("a reminder already stored in a hidden program run posts in the program's chat", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const programs = openPrograms(r.path);
+			const program = programs.create({ name: "Prices", charter: "look", cron: "0 9 * * *", address: { target: r.conv.id } }, r.clock.at);
+			const run = programs.runs.start(program.id, r.clock.at, r.clock.at);
+			const hidden = r.store.resolve(appAddress("hidden-run"), "/tmp");
+			programs.runs.attachConversation(run, hidden.id);
+			r.reminders.add({ conversationId: hidden.id, cron: "0 8 * * *", text: "Buy it", until: null });
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toMatchObject([{ conversationId: r.conv.id }]);
+			expect(r.texts(r.conv.id)).toEqual(["Reminder: Buy it"]);
+			expect(r.texts(hidden.id)).toEqual([]);
+			programs.close();
 			r.store.close();
 		});
 	});

@@ -276,6 +276,28 @@ describe("main branch regressions", () => {
 		container.querySelector('.chain-card input[aria-label="service name"]') as HTMLInputElement;
 	const lastDirty = () => dirtyLog.at(-1);
 
+	for (const [typed, refusal] of [
+		["12345x", "Telegram user ids are positive integers."],
+		["111", "111 is already on that list."],
+	] as const) {
+		test(`a refused operator id ${typed} stays in the field to be corrected`, async () => {
+			await mount();
+			await openSection("Access");
+			const field = () => container.querySelector<HTMLInputElement>('input[aria-label="add operator"]')!;
+			await typeInto(field(), typed);
+			await act(async () => {
+				field().dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter" }) as unknown as Event);
+			});
+			expect(container.querySelector(".savebar-msg")?.textContent).toBe(refusal);
+			expect(field().value).toBe(typed);
+			await typeInto(field(), "222");
+			await act(async () => {
+				field().dispatchEvent(new win.KeyboardEvent("keydown", { bubbles: true, key: "Enter" }) as unknown as Event);
+			});
+			expect(field().value).toBe("");
+		});
+	}
+
 	test("image model off and on restores the saved size in the next save", async () => {
 		settings = parseConfig({
 			...SETTINGS,
@@ -934,6 +956,9 @@ describe("main branch regressions", () => {
 		expect(list?.querySelector('input[aria-label="Filter models"]')).toBeNull();
 		// Uncurated: the whole catalog enabled, stars floated first.
 		expect(card?.textContent).toContain("2 models · 0 hidden");
+		const following = [...container.querySelectorAll("h2")].map((h) => h.textContent);
+		expect(following.indexOf("Default models")).toBeGreaterThan(following.indexOf("Chat picker"));
+		expect(card?.textContent).toContain("your default models below stay as they are");
 		const names = [...card!.querySelectorAll(".pk-row .fav-name")].map((n) => n.textContent);
 		expect(names).toEqual(["main/fav-a", "Fav Beta"]);
 		// Toggling a model off materializes the list in display order —
@@ -1617,6 +1642,22 @@ describe("quiet harbor regressions", () => {
 			await tick(1800);
 			expect(posts).toHaveLength(1);
 			expect(savebar()).toBe("boom");
+		});
+
+		test("a refused save's message goes away once the edit is undone", async () => {
+			postScript.push(json({ error: "operators may not be empty" }, { status: 422 }));
+			await mount();
+			await editLogLevel();
+			await tick(950);
+			expect(savebar()).toBe("operators may not be empty");
+			const info = [...container.querySelectorAll('[aria-label="Log level"] button')].find(
+				(b) => b.textContent === "info",
+			)!;
+			await act(async () => {
+				info.dispatchEvent(new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+			});
+			expect(savebar()).toBe("");
+			expect(posts).toHaveLength(1);
 		});
 	});
 });

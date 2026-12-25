@@ -114,3 +114,29 @@ test("a card read for a child with no request returns 404", async () => {
 	const response = await handleBrowserSigninRoute(new Request(url.href), url, owner);
 	expect(response?.status).toBe(404);
 });
+
+function act(owner: NonNullable<AppChannelDeps["browserSignins"]>, body: string, conversation = "app/chat-1017") {
+	const url = new URL(`http://localhost/api/app/browser-signins/child-1017/${card.id}?conversationId=${conversation}`);
+	const req = new Request(url.href, { method: "POST", headers: { "content-type": "application/json" }, body });
+	return handleBrowserSigninRoute(req, url, owner);
+}
+
+test("a sign-in answer needs a real chat and a form of sensible size", async () => {
+	const fixture = rig();
+	const dismiss = JSON.stringify({ action: "dismiss" });
+	expect((await act(fixture.owner, dismiss, "nonsense"))?.status).toBe(400);
+	const huge = JSON.stringify({ action: "manual", username: "u", password: "p".repeat(20_000) });
+	expect((await act(fixture.owner, huge))?.status).toBe(413);
+	expect(fixture.received()).toBeUndefined();
+});
+
+test("another chat cannot answer a sign-in request", async () => {
+	const fixture = rig();
+	const dismiss = JSON.stringify({ action: "dismiss" });
+	const before = await act({ ...fixture.owner, status: () => "other-chat" }, dismiss);
+	expect(before?.status).toBe(403);
+	expect(fixture.received()).toBeUndefined();
+	const late = await act({ ...fixture.owner, decide: async () => "other-chat" }, dismiss);
+	expect(late?.status).toBe(403);
+	expect(await late?.json()).toMatchObject({ code: "other-chat" });
+});

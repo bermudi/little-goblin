@@ -100,6 +100,29 @@ describe("computer tools", () => {
 		expect(out["screenshot_png_b64"]).toBeUndefined();
 	});
 
+	test("inspect drops any picture field, and act passes on the pool's note", async () => {
+		const { desktops } = stubDesktops({
+			inspect: async () => ({ id: "obs-1", state: { apps: [], screenshot: "AAAA" } }),
+			act: async () => ({ result: { effect: "dispatched" }, note: "the desktop was restarted" }),
+		} as unknown as Partial<Desktops>);
+		const tools = computerTools(deps(desktops));
+		const seen = (await exec(tools.inspect, {})) as { state: string };
+		expect(seen.state).not.toContain("AAAA");
+		expect(await exec(tools.act, { observation_id: "obs-1", tool: "click", args: {} })).toEqual({
+			result: { effect: "dispatched" },
+			note: "the desktop was restarted",
+		});
+	});
+
+	test("a huge inspect state is not cut through an emoji", async () => {
+		const { desktops } = stubDesktops({
+			inspect: async () => ({ id: "obs-1", state: { text: `${"x".repeat(199_990)}🎉 more` } }),
+		} as unknown as Partial<Desktops>);
+		const out = (await exec(computerTools(deps(desktops)).inspect, {})) as { state: string };
+		expect(out.state).toContain("[state truncated");
+		expect(out.state.isWellFormed()).toBe(true);
+	});
+
 	test("request_login exposes only its request outcome to the model", async () => {
 		const { desktops } = stubDesktops();
 		const tools = computerTools({
@@ -346,6 +369,8 @@ describe("computer tools", () => {
 			["truncated", ONE_PIXEL_PNG.slice(0, 40)],
 			["not a png", new Uint8Array(ONE_PIXEL_PNG.byteLength).fill(7)],
 		];
+		cases.push(["no end chunk", Uint8Array.from(ONE_PIXEL_PNG, (byte, i) => (i < ONE_PIXEL_PNG.length - 12 ? byte : 0))]);
+		cases.push(["longer than recorded", Uint8Array.from([...ONE_PIXEL_PNG.slice(0, -12), 0, ...ONE_PIXEL_PNG.slice(-12)])]);
 		for (const [name, bytes] of cases) {
 			const path = join(dir, `${name}.png`);
 			writeFileSync(path, bytes);

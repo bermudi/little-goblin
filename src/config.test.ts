@@ -15,10 +15,12 @@ import { join } from "node:path";
 import JSON5 from "json5";
 import {
 	authReferences,
+	ConfigValidationError,
 	loadConfig,
 	missingAuthNames,
 	observeConfigWrites,
 	parseConfig,
+	parseConfigFile,
 	warnOnExampleOperator,
 	writeConfig,
 } from "./config.ts";
@@ -210,6 +212,21 @@ test("a disabled telegram pin keeps a stale provider ref; enabled stays strict",
 
 test("a non-custom issue still reports field: code", () => {
 	expect(() => parseConfig({ ...objBase, model: 42 })).toThrow(/model: invalid_type/);
+});
+
+test("a bad value names the field and what it wants", () => {
+	for (const [extra, said] of [
+		[{ telegram: { dmGapMinutes: 0 } }, "telegram.dmGapMinutes: too_small (minimum 1)"],
+		[{ thinking: "hard" }, "thinking: invalid_value (expected off, minimal, low, medium, high, xhigh, max)"],
+		[{ sandbox: { idleHours: "1" } }, "sandbox.idleHours: invalid_type (expected number)"],
+		[{ tts: { kind: "edge" } }, "tts.voice: invalid_type (expected string)"],
+		[{ search: { kind: "braev" } }, "search.kind: invalid_value (expected brave, exa, jina, tavily, firecrawl, parallel, ddg)"],
+		[{ transcription: { kind: "gorq" } }, "transcription.kind: invalid_value (expected whistle, groq, openai, openrouter, mistral, elevenlabs, gemini, mimo, logfare, onemin)"],
+		[{ delegation: { harnesses: { mine: {} } } }, "delegation.harnesses.*.kind: invalid_type (expected string)"],
+		[{ publicUrl: "http://x.test" }, "publicUrl: custom (Public URL must use HTTPS for Telegram Web Apps)"],
+	] as const) {
+		expect(() => parseConfig({ ...objBase, ...extra })).toThrow(said);
+	}
 });
 
 const valid: Config = {
@@ -739,20 +756,16 @@ describe("goblin.json5", () => {
 			`{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"glm-4.6",operators:[7]}`,
 			'model: model ref must be "<provider>/<model-id>"',
 		],
-		// Issue #728: a harness entry missing its kind still fails loud —
-		// the union (block | "") reports the miss as invalid_union.
 		[
 			"delegation harnesses reject an entry missing its kind",
 			Z(`,delegation:{harnesses:{codex:{args:["--x"]}}}`),
-			"delegation: invalid_union",
+			"delegation.harnesses.*.kind: invalid_type",
 		],
-		["delegation harnesses reject a blank kind", Z(`,delegation:{harnesses:{codex:{kind:""}}}`), "delegation: too_small"],
-		// askFirst is a boolean flag, not a string knob — the delegation
-		// union (block | "") reports the miss as invalid_union.
+		["delegation harnesses reject a blank kind", Z(`,delegation:{harnesses:{codex:{kind:""}}}`), "delegation.harnesses.*.kind: too_small"],
 		[
 			"delegation askFirst rejects a non-boolean",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",askFirst:"yes"}}}`),
-			"delegation: invalid_union",
+			"delegation.harnesses.*.askFirst: invalid_type",
 		],
 		[
 			// {kind, options} is not the retired T3 shape (no provider/model)
@@ -760,12 +773,12 @@ describe("goblin.json5", () => {
 			// report unrecognized_keys at the file line, never the key.
 			"delegation harnesses reject the retired options field",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",options:{effort:"low"}}}}`),
-			"delegation: unrecognized_keys",
+			"delegation.harnesses.*: unrecognized_keys",
 		],
 		[
 			"delegation harness args reject non-strings",
 			Z(`,delegation:{harnesses:{claude:{kind:"claude",args:[1]}}}`),
-			"delegation: invalid_union",
+			"delegation.harnesses.*.args.0: invalid_type",
 		],
 	];
 	for (const [name, content, message] of rawThrows) {
@@ -895,16 +908,16 @@ describe("goblin.json5", () => {
 	});
 
 	test("unknown fields inside a block are rejected too", () => {
-		const cases: [string, Record<string, unknown>][] = [
-			["telegram", { ...valid.telegram, typo: true }],
-			["providers", { zai: { kind: "codex", extra: true } }],
+		const cases: [string, string, Record<string, unknown>][] = [
+			["telegram", "telegram", { ...valid.telegram, typo: true }],
+			["providers", "providers.*", { zai: { kind: "codex", extra: true } }],
 		];
-		for (const [name, value] of cases) {
+		for (const [name, field, value] of cases) {
 			useHome("goblin-cfg-");
 			const text = JSON.stringify({ ...valid, [name]: value }, null, 2);
 			writeFileSync(paths.config(), text);
 			const line = text.split("\n").findIndex((l) => l.includes('"typo"') || l.includes('"extra"')) + 1;
-			expect(() => loadConfig()).toThrow(`${name}: unrecognized_keys at line ${line}`);
+			expect(() => loadConfig()).toThrow(`${field}: unrecognized_keys at line ${line}`);
 		}
 	});
 
@@ -1633,5 +1646,90 @@ describe("parked capability blocks", () => {
 		expect(parked.commands).toBeUndefined();
 		expect(parked.parked?.commands).toEqual({});
 		expect(parseConfig({ ...base(), commands: {} }).commands).toEqual({});
+	});
+});
+
+describe("config refuses what would break later", () => {
+	const refused: [string, Record<string, unknown>, RegExp][] = [
+		["a child cap of zero, which would queue every child forever", { agents: { maxRunning: 0 } }, /agents\.maxRunning/],
+		["a guest reply longer than one Telegram message", { guest: { outputChars: 5000 } }, /guest\.outputChars/],
+		["a model ref with no model after the slash", { model: "test/" }, /model: model ref must be/],
+		[
+			"a mailbox login that could smuggle a second mail command",
+			{
+				mailbox: {
+					address: "a@example.org",
+					login: "a\r\nLOGOUT",
+					passwordAuth: "p",
+					imap: { host: "imap.example.org", port: 993, encryption: "tls" },
+					smtp: { host: "smtp.example.org", port: 465, encryption: "tls" },
+				},
+			},
+			/mailbox\.login/,
+		],
+		["delegation with no harness, which would mount a tool nothing can run", { delegation: { harnesses: {} } }, /at least one harness/],
+		["a delegation harness with only the retired model key", { delegation: { harnesses: { x: { kind: "pi", model: "m" } } } }, /retired T3 Code shape/],
+	];
+	test.each(refused)("%s", (_name, extra, said) => {
+		expect(() => parseConfig({ ...objBase, ...extra })).toThrow(said);
+	});
+
+	test("a Codex provider with no web search setting searches live", () => {
+		const c = parseConfig({ ...objBase, providers: { test: { kind: "codex" } } });
+
+		expect(c.providers["test"]).toMatchObject({ webSearch: "live" });
+	});
+
+	test("an unknown key is reported once, with its line", () => {
+		const text = `{\n providers: {test: {kind: "codex"}},\n model: "test/m",\n operators: [7],\n zzTop: 1,\n}`;
+
+		expect(() => parseConfigFile(text)).toThrow(/invalid config — config: unrecognized_keys at line 5$/);
+	});
+
+	test("a wrong field inside an optional block names only that field", () => {
+		expect(() => parseConfig({ ...objBase, tts: { kind: "edge" } })).toThrow(
+			/invalid config — tts\.voice: invalid_type \(expected string\)$/,
+		);
+	});
+
+	test("every feature that needs a key is in the sweep", () => {
+		const server = { host: "mail.example.org", port: 993, encryption: "tls" };
+		const c = parseConfig({
+			...objBase,
+			telegram: { enabled: false },
+			memory: { baseUrl: "http://127.0.0.1:8888", bankId: "b", auth: "memory-key" },
+			reviewer: { auth: "reviewer-key" },
+			system1: { auth: "decisions-key" },
+			fetch: [{ kind: "tavily", auth: "fetch-key" }],
+			mail: { clientId: "c", clientSecretAuth: "mail-secret", sendAuth: "mail-send" },
+			mailbox: { address: "a@example.org", login: "a", passwordAuth: "mailbox-password", imap: server, smtp: server },
+		});
+
+		expect([...authReferences(c)].sort()).toEqual([
+			"decisions-key",
+			"fetch-key",
+			"mail-secret",
+			"mail-send",
+			"mailbox-password",
+			"memory-key",
+			"reviewer-key",
+		]);
+	});
+
+	test("a bad file on disk is server state, not a caller's bad edit", () => {
+		const dir = useHome("goblin-cfg-");
+		writeFileSync(join(dir, "goblin.json5"), "{model: 1}");
+
+		for (const attempt of [() => loadConfig(), () => writeConfig(valid)]) {
+			let thrown: unknown;
+			try {
+				attempt();
+			} catch (err) {
+				thrown = err;
+			}
+			expect(thrown).toBeInstanceOf(Error);
+			expect(thrown).not.toBeInstanceOf(ConfigValidationError);
+		}
+		expect(() => parseConfig({ model: 1 })).toThrow(ConfigValidationError);
 	});
 });

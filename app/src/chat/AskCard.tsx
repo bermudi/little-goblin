@@ -12,7 +12,7 @@ export function AskCard({
 	token,
 }: {
 	part: ToolUIPart | DynamicToolUIPart;
-	onAction?: ((text: string) => void) | undefined;
+	onAction?: ((text: string) => void | Promise<boolean>) | undefined;
 	busy: boolean;
 	token: string | null;
 }) {
@@ -44,7 +44,7 @@ export function OperatorQuestionCard({
 	id: number;
 	question: string;
 	options?: readonly string[];
-	onAction?: ((text: string) => void) | undefined;
+	onAction?: ((text: string) => void | Promise<boolean>) | undefined;
 	busy?: boolean;
 	token: string | null;
 	label?: string;
@@ -54,6 +54,7 @@ export function OperatorQuestionCard({
 	const store = useLiveStore();
 	const [error, setError] = useState(false);
 	const closing = useRef(false);
+	const answered = useRef<string | null>(null);
 	const [sending, setSending] = useState(false);
 	const itemId = `ask:${id}`;
 	const isOpen = live.data?.items.some((item) => item.id === itemId) ?? false;
@@ -63,8 +64,11 @@ export function OperatorQuestionCard({
 		closing.current = true;
 		setSending(true);
 		setError(false);
-		if (by === "tap" && label !== undefined) onAction?.(`[ask] ${question} → ${label}`);
 		try {
+			if (by === "tap" && label !== undefined && answered.current !== label) {
+				if ((await onAction?.(`[ask] ${question} → ${label}`)) === false) return;
+				answered.current = label;
+			}
 			await closeAsk(token, id, by);
 			await store.refresh("attention");
 		} catch {

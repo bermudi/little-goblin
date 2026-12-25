@@ -860,6 +860,25 @@ describe("app live feed", () => {
 		}
 	});
 
+	test("a second listener starts from current data, and one leaving keeps the other informed", async () => {
+		const { http, call, appDeps } = setup({ token: APP_TOKEN_NAME });
+		const live = openAppLive(appDeps, { tickMs: 20, sweepMs: 60_000 });
+		const seen: AppLiveVersions[] = [];
+		const first = live.subscribe((versions) => seen.push(versions));
+		try {
+			await postJson(call, "/api/app/conversations", { id: "live-second-1" });
+			const second = live.subscribe(() => {});
+			expect(second.versions.conversations).not.toBe(first.versions.conversations);
+			second.unsubscribe();
+			const before = seen.length;
+			await postJson(call, "/api/app/conversations", { id: "live-second-2" });
+			await waitUntil(() => seen.length > before, "the remaining listener heard the change");
+		} finally {
+			first.unsubscribe();
+			http.stop();
+		}
+	});
+
 	test("two openAppLive instances on the same data announce equal versions", async () => {
 		const { http, call, appDeps } = setup({ token: APP_TOKEN_NAME });
 		try {

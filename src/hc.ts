@@ -201,8 +201,9 @@ export function makeHc(
 				connection.on("connect", () => {
 					connection.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
 				});
-				connection.on("data", (chunk: Buffer) => {
-					data += chunk.toString("utf8");
+				connection.setEncoding("utf8");
+				connection.on("data", (chunk: string) => {
+					data += chunk;
 					const newline = data.indexOf("\n");
 					if (newline < 0) return;
 					let decoded: unknown;

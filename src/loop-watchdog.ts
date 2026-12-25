@@ -4,6 +4,7 @@
 
 import type { System1Question } from "./system1.ts";
 import type { ToolCallDigest } from "./reviewer-evidence.ts";
+import { headOf } from "./text-head.ts";
 
 export const LOOP_QUESTIONS: Record<string, System1Question> = {
 	stuck: {
@@ -28,7 +29,7 @@ export function loopState(
 ): Record<string, unknown> {
 	return {
 		purpose: "mid-turn progress check",
-		operatorRequest: request.length > 600 ? `${request.slice(0, 600)}…` : request,
+		operatorRequest: request.length > 600 ? `${headOf(request, 600)}…` : request,
 		totalToolCalls,
 		recentCalls: calls.slice(-LOOP_WINDOW),
 	};

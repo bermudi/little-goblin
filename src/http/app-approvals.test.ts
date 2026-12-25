@@ -1,3 +1,4 @@
+import type { MailboxSender } from "../mailbox.ts";
 import { describe, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { z } from "zod";
@@ -46,7 +47,7 @@ const lane = {
 
 type FakeSend = (draft: MailDraft) => Promise<{ id: string; threadId: string }>;
 
-function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailMcpSender; makeTools?: NonNullable<Parameters<typeof setup>[0]>["makeTools"] } = {}) {
+function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailMcpSender; smtpSender?: MailboxSender; makeTools?: NonNullable<Parameters<typeof setup>[0]>["makeTools"] } = {}) {
 	const programsPath = tmpDb("goblin-app-approvals-");
 	const programs = openPrograms(programsPath);
 	const outboxPath = tmpDb("goblin-app-approvals-");
@@ -66,6 +67,7 @@ function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailM
 		{
 			outbox,
 			mcpSender: () => mcpSender,
+			smtpSender: () => opts.smtpSender ?? null,
 			reader: () => null,
 			lanes: { app: lane, telegram: lane },
 			now: () => NOW,
@@ -434,7 +436,9 @@ describe("keyed action decisions", () => {
 			expect(h.action.get(request.id)?.state).toBe("pending");
 			expect(writeCalls).toEqual([]);
 			const ok = await post(h, request.id, { action: "approve" });
-			expect(await ok.json()).toMatchObject({ status: "done" });
+			expect(await ok.json()).toEqual({ status: "done", outcome: h.action.get(request.id)!.outcome });
+			const again = await post(h, request.id, { action: "approve" });
+			expect(await again.json()).toEqual({ status: "settled" });
 			expect(writeCalls).toHaveLength(1);
 		} finally {
 			await cleanup(h);
@@ -683,6 +687,27 @@ describe("app approval routes", () => {
 		}
 	});
 
+	test("a failed send answers the tap with the reason, not a pointer to the chat", async () => {
+		const h = harness();
+		try {
+			const row = h.outbox.queue(
+				{ to: ["a@x.com"], subject: "reply", body: "hello", replyToId: "gone", address: { target: "app/chat-01" } },
+				new Date(),
+			);
+			const send = await h.call(`/api/app/approvals/mail/${row.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "send" }),
+			});
+			const body = (await send.json()) as { status: string; message: string };
+			expect(body.status).toBe("retry");
+			expect(body.message).toStartWith("⚠️ ");
+			expect(body.message).not.toContain("see the notice");
+		} finally {
+			await cleanup(h);
+		}
+	});
+
 	test("a surviving send claim remains visible and can be abandoned, never resent", async () => {
 		const h = harness();
 		try {
@@ -707,7 +732,7 @@ describe("app approval routes", () => {
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ action: "send" }),
 			});
-			expect(await send.json()).toMatchObject({ status: "busy" });
+			expect(await send.json()).toMatchObject({ status: "unknown" });
 			expect(h.sent).toEqual([]);
 			const cancel = await h.call(`/api/app/approvals/mail/${row.id}`, {
 				method: "POST",
@@ -719,6 +744,56 @@ describe("app approval routes", () => {
 			expect(
 				((await (await h.call("/api/app/approvals")).json()) as AppApprovalsResponse).mail,
 			).toEqual([]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("a mailbox draft sends only for the copy the card showed", async () => {
+		const delivered: string[] = [];
+		const h = harness({
+			smtpSender: {
+				id: "a".repeat(64),
+				address: "goblin@example.test",
+				send: async (mailDraft, authorize) => {
+					authorize();
+					delivered.push(mailDraft.subject);
+					return { kind: "sent", id: "m-1" };
+				},
+			},
+		});
+		try {
+			const queued = h.outbox.queue({
+				to: ["recipient@example.test"], subject: "Report", body: "hello", address: { target: "app/chat-01" },
+				sender: { address: "goblin@example.test", id: "a".repeat(64) },
+			}, NOW);
+			const listed = await (await h.call("/api/app/approvals")).json() as AppApprovalsResponse;
+			const send = (draftVersion: string | undefined) => h.call(`/api/app/approvals/mail/${queued.id}`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ action: "send", draftVersion }),
+			});
+			await send("0".repeat(64));
+			expect(delivered).toEqual([]);
+			expect(h.outbox.get(queued.id)?.status).toBe("pending");
+			await send(listed.mail[0]?.draftVersion);
+			expect(delivered).toEqual(["Report"]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("closing a question twice says the second tap closed nothing", async () => {
+		const h = harness();
+		try {
+			const chat = h.store.resolve(appAddress("ask-twice"), paths.workspace());
+			const ask = h.asks.open({ conversationId: chat.id, question: "Now?", options: ["yes", "no"] });
+			if ("error" in ask) throw new Error(ask.error);
+			const close = async () => (await h.call(`/api/app/asks/${ask.id}/close`, {
+				method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ by: "tap" }),
+			})).json();
+			expect(await close()).toEqual({ ok: true, closed: true });
+			expect(await close()).toEqual({ ok: true, closed: false });
 		} finally {
 			await cleanup(h);
 		}
@@ -930,7 +1005,10 @@ describe("app approval routes", () => {
 				body: JSON.stringify({ action: "approve" }),
 			});
 			expect(res.status).toBe(422);
-			expect(await res.json()).toMatchObject({ status: "needs-public-url" });
+			expect(await res.json()).toMatchObject({
+				status: "needs-public-url",
+				message: "publicUrl isn't set — add it to goblin.json5 and restart Goblin, then approve again; the proposal stays pending",
+			});
 			expect(h.programs.proposals.get(proposal.id)!.state).toBe("pending");
 			expect(h.programs.list()).toEqual([]);
 		} finally {
@@ -1094,6 +1172,22 @@ describe("app approval routes", () => {
 				{ type: "data-approval", data: { kind: "program", id: proposal.id } },
 				{ type: "data-approval", data: { kind: "mail", id: row.id } },
 			]);
+		} finally {
+			await cleanup(h);
+		}
+	});
+
+	test("a program card for a chat that has since rolled is posted in the current chat", async () => {
+		const h = harness();
+		try {
+			const old = h.store.rollApp(h.configRef.current);
+			const proposal = h.programs.proposals.proposeCreate(draft(), { target: old.id }, NOW);
+			const current = h.store.rollApp(h.configRef.current);
+			presentProgramApproval(h.store, proposal);
+			const cards = (id: string) =>
+				h.store.history(id).flatMap((message) => message.parts).filter((part) => part.type === "data-approval");
+			expect(cards(current.id)).toHaveLength(1);
+			expect(cards(old.id)).toEqual([]);
 		} finally {
 			await cleanup(h);
 		}

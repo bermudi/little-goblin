@@ -4,11 +4,13 @@ import { fetchSkill, SkillFetchError, stampVerdict } from "../agent/skill-fetch.
 import { paths } from "../home-layout.ts";
 import { checkInjection } from "../injection.ts";
 import { log } from "../log.ts";
+import { shownFingerprint } from "../skill-fingerprint.ts";
 import { liveStateOf, skillDiskPresence, skillNameSchema } from "../skill-provenance.ts";
 import { FileTooLargeError, listSkills, listSkillsWithUsage, readSkillFile } from '../stateview.ts';
 import type { SkillFileResponse, SkillsResponse } from '../stateview.ts';
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, readBody, SEGMENT_SCHEMA } from "./operator-http.ts";
+import { forPerson } from "./refusal-words.ts";
 import { versionedJson } from "./live-version.ts";
 import type {
 	SkillDecideResponse,
@@ -25,6 +27,8 @@ const REL_PATH_SCHEMA = z
 	.refine((v) => v.split("/").every((part) => SEGMENT_SCHEMA.safeParse(part).success), {
 		error: "invalid relative path",
 	});
+
+const SKILL_LINK = forPerson("Paste the skill's full GitHub address, starting with https://.");
 
 const conversationBody = z.object({ conversation: z.string().min(1).max(256) });
 
@@ -67,6 +71,7 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 				skill: row.skill,
 				state: liveStateOf(presence),
 				pending: presence.proposed,
+				fingerprint: presence.proposed ? shownFingerprint(sources.proposedDir, row.skill) : null,
 				kind: row.kind,
 				firstAt: row.firstAt,
 				lastAt: row.lastAt,
@@ -133,7 +138,7 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 		}
 		const parsed = await readBody(
 			req,
-			z.object({ url: z.string().url().startsWith("https://").max(2048) }),
+			z.object({ url: z.string().url(SKILL_LINK).startsWith("https://", SKILL_LINK).max(2048, SKILL_LINK) }),
 		);
 		if (parsed instanceof Response) return parsed;
 		try {
@@ -201,9 +206,26 @@ export async function skillsRoute(r: OperatorRequest): Promise<Response | null> 
 			z.object({
 				name: skillNameSchema,
 				action: z.enum(["install", "discard"]),
+				fingerprint: z.string().max(64).nullish(),
 			}),
 		);
 		if (parsed instanceof Response) return parsed;
+		const current = decisions.fingerprint(parsed.name);
+		if (current !== (parsed.fingerprint ?? null)) {
+			log.warn("skill proposal decision refused — draft differs from the one shown", {
+				...who,
+				via: actor.via,
+				skill: parsed.name,
+				action: parsed.action,
+				gone: current === null,
+			});
+			return current === null
+				? fail("proposal not found", 404)
+				: fail(
+						"This draft changed after you opened it, so nothing was done. Read it again, then decide.",
+						409,
+					);
+		}
 		const outcome = decisions.decide(parsed.name, parsed.action);
 		if (!outcome.ok) {
 			return outcome.reason === "gone"

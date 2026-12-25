@@ -11,6 +11,7 @@
 // display:none is its own guarantee. Flat and hairline per the design
 // language — a background shift and 1px border, never a shadow.
 
+import { headOf } from "../../src/text-head.ts";
 import type { UIMessage } from "ai";
 import { cssVars } from "./cssVars.ts";
 import { hasInlineParts, proseOf } from "../../src/inline-parts.ts";
@@ -32,7 +33,7 @@ export function outlineTitle(m: UIMessage): string {
 				.join("\n")
 				.trim());
 	if (text !== "") return (text.split("\n")[0] ?? text).trim();
-	if (m.parts.some((p) => p.type === "file")) return "attachment";
+	if (m.parts.some((p) => p.type === "file" || p.type === "data-attachment")) return "attachment";
 	if (m.parts.some((p) => p.type === "data-note")) return "note";
 	if (m.parts.some((p) => p.type === "data-skill")) return "skill";
 	return "message";
@@ -55,7 +56,7 @@ export function outlinePreview(replies: readonly UIMessage[]): string | null {
 		.join(" ")
 		.replace(/\s+/g, " ")
 		.trim();
-	return text === "" ? null : text.slice(0, PREVIEW_CHARS);
+	return text === "" ? null : headOf(text, PREVIEW_CHARS);
 }
 
 type Anchor = { id: string; title: string; preview: string | null };
@@ -68,6 +69,13 @@ function forwardWheel(event: WheelEvent, el: HTMLElement) {
 	const px = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? el.clientHeight : 1;
 	const coarse = event.deltaMode !== 0 || Number.isInteger(event.deltaY / 100);
 	el.scrollBy({ top: event.deltaY * px, behavior: coarse ? "smooth" : "auto" });
+}
+
+function sectionRows(scroller: HTMLElement): HTMLElement[] {
+	const rows = scroller.firstElementChild?.children ?? [];
+	return Array.from(rows).filter(
+		(row): row is HTMLElement => row instanceof window.HTMLElement && row.hasAttribute("data-outline-anchor"),
+	);
 }
 
 export function Outline({
@@ -119,23 +127,24 @@ export function Outline({
 		const el = scrollRef.current;
 		if (el === null) return;
 		const measure = () => {
-			const origin = el.getBoundingClientRect().top;
-			const limit = el.clientHeight * 0.25;
-			let found: string | null = null;
-			let last: string | null = null;
-			for (const node of el.querySelectorAll<HTMLElement>("[data-outline-anchor]")) {
-				last = node.dataset.outlineAnchor ?? null;
-				if (node.getBoundingClientRect().top - origin <= limit) {
-					found = last;
-				}
-			}
+			const nodes = sectionRows(el);
+			const last = nodes.at(-1)?.dataset.outlineAnchor ?? null;
 			if (
 				el.scrollHeight > el.clientHeight &&
 				el.scrollHeight - el.scrollTop - el.clientHeight < AT_END_PX
 			) {
-				found = last;
+				setCurrent(last);
+				return;
 			}
-			setCurrent(found);
+			const limit = el.getBoundingClientRect().top + el.clientHeight * 0.25;
+			let below = 0;
+			let end = nodes.length;
+			while (below < end) {
+				const middle = (below + end) >> 1;
+				if ((nodes[middle]?.getBoundingClientRect().top ?? 0) <= limit) below = middle + 1;
+				else end = middle;
+			}
+			setCurrent(nodes[below - 1]?.dataset.outlineAnchor ?? null);
 		};
 		measure();
 		const onScroll = () => measure();

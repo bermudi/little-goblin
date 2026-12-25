@@ -198,4 +198,17 @@ describe("LogView", () => {
 		);
 		expect(more!.textContent).toBe("Show newest 500");
 	});
+
+	test("the search hint is short enough to read in full", () => {
+		mount();
+		const hint = container.querySelector('input[type="search"]')?.getAttribute("placeholder") ?? "";
+		expect(hint.length).toBeGreaterThan(0);
+		expect(hint.length).toBeLessThanOrEqual(24);
+	});
+
+	test("a line from an earlier year names the year", async () => {
+		mount();
+		await land(null, body([line("error", "old trouble", {}, "2023-03-04T12:00:00.000Z")]));
+		expect(rows()[0]!.textContent).toContain("2023");
+	});
 });

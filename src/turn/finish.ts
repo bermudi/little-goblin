@@ -4,6 +4,7 @@ import type { FinishReason, Message, Usage } from "../message.ts";
 import type { FallbackNote } from "../agent/model-fallback.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
+import { localIso } from "../local-time.ts";
 import type { MemoryDocument } from "../memory/hindsight.ts";
 import {
 	buildRetentionDocument,
@@ -77,6 +78,7 @@ export interface LandDeps {
 
 export interface LandedAttempt {
 	reply: Message | null;
+	anchorSeq: number | null;
 	done: CompletedDone;
 	window: WindowSignal | null;
 	source: RetentionSource;
@@ -172,6 +174,7 @@ export function landAttempt(deps: LandDeps): LandedAttempt {
 	}
 	return {
 		reply,
+		anchorSeq: finalAnchor,
 		done: forcedKind !== null ? { kind: "completed", forced: forcedKind } : { kind: "completed" },
 		window,
 		source: finalSource,
@@ -210,7 +213,7 @@ export function retentionOpt(
 			userIds: source.userIds,
 			assistant: responseMessage,
 			priorContext: source.priorContext,
-			timestamp: new Date().toISOString(),
+			timestamp: localIso(new Date()),
 		});
 	} catch (err) {
 		if (!(err instanceof MemoryRetentionTooLargeError)) throw err;

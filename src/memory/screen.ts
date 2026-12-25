@@ -1,7 +1,8 @@
 import { log } from "../log.ts";
 
 const MARKER = "[REDACTED:";
-const patterns: readonly { label: string; pattern: RegExp; prefix?: boolean }[] = [
+const PROSE_WORD = /^(?:[A-Za-z][a-z]{0,17}(?:[-/][A-Za-z][a-z]{0,17})*|[A-Z]{1,18}(?:[-/][A-Z]{1,18})*)\.*$/;
+const patterns: readonly { label: string; pattern: RegExp; prefix?: boolean; prose?: RegExp }[] = [
 	{
 		label: "private_key",
 		pattern:
@@ -13,13 +14,19 @@ const patterns: readonly { label: string; pattern: RegExp; prefix?: boolean }[] 
 			/\b(?:sk-(?:ant-|proj-|admin-)?[A-Za-z0-9_-]{20,}|gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,}|glpat-[A-Za-z0-9_-]{20,}|hf_[A-Za-z0-9]{20,}|gsk_[A-Za-z0-9]{20,}|AIza[A-Za-z0-9_-]{35}|(?:AKIA|ASIA)[A-Z0-9]{16})\b/g,
 	},
 	{
+		label: "credential",
+		pattern:
+			/(?:(?<!\d)\d{8,10}:AA[A-Za-z0-9_-]{33}(?![A-Za-z0-9_-])|\bxox[abeoprs]-\d[A-Za-z0-9-]{9,}|\b[rs]k_live_[A-Za-z0-9]{20,}\b)/g,
+	},
+	{
 		label: "jwt",
 		pattern: /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g,
 	},
 	{
 		label: "authorization",
-		pattern: /(\b(?:Bearer|Basic)[ \t]+)[A-Za-z0-9._~+/=-]{8,}/gi,
+		pattern: /(\b(?:authorization["']?[ \t]*[:=][ \t]*["']?)?(?:Bearer|Basic)[ \t]+)[A-Za-z0-9._~+/=-]{8,}/gi,
 		prefix: true,
+		prose: PROSE_WORD,
 	},
 	{
 		label: "url_credentials",
@@ -37,9 +44,10 @@ const patterns: readonly { label: string; pattern: RegExp; prefix?: boolean }[] 
 export function screenMemoryText(text: string, boundary: string): string {
 	const hits: Record<string, number> = {};
 	let result = text;
-	for (const { label, pattern, prefix } of patterns) {
+	for (const { label, pattern, prefix, prose } of patterns) {
 		result = result.replace(pattern, (match: string, head: string) => {
 			const value = prefix ? match.slice(head.length) : match;
+			if (prose?.test(value) === true && !/^authorization/i.test(head)) return match;
 			if (value.includes(MARKER) && /^["']?\[REDACTED:[a-z_]+\]["']?@?$/.test(value)) return match;
 			hits[label] = (hits[label] ?? 0) + 1;
 			return `${prefix ? head : ""}[REDACTED:${label}]${label === "url_credentials" ? "@" : ""}`;

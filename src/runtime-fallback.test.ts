@@ -9,6 +9,7 @@ import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import type { ScriptCall, ScriptedModel } from "./testkit/turn-script.ts";
 import { policyForTestTools, RecordingSink, tmpDb, waitUntil } from "./testkit.ts";
 import { openTurnJournal, type TurnJournal } from "./turn-journal.ts";
+import { lastUserSeq } from "./test-helpers/last-user-seq.ts";
 
 const quotaWall = (): ScriptCall => ({ kind: "fail", parts: [], error: { message: "Weekly/Monthly Limit Exhausted. Your limit will reset at 2026-10-28 08:50:34", status: 429 } });
 const overloaded = (): ScriptCall => ({ kind: "fail", parts: [], error: { message: "server_is_overloaded", status: 503 } });
@@ -486,7 +487,7 @@ function seedExchanges(store: ReturnType<typeof openStore>, convId: string, n: n
 		store.append(
 			convId,
 			[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }
@@ -547,7 +548,7 @@ describe("compaction during a fallback-served turn", () => {
 			store.append(
 				conv.id,
 				[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-				{ anchorSeq: store.lastUserSeq(conv.id) },
+				{ anchorSeq: lastUserSeq(store, conv.id) },
 			);
 		}
 		const turn = async (text: string) => {
@@ -652,6 +653,50 @@ describe("compaction during a fallback-served turn", () => {
 			expect(r.store.listCompactions(r.conv.id)).toHaveLength(0);
 		} finally {
 			await r.close();
+		}
+	});
+});
+
+describe("the edges of the fallback list", () => {
+	test("each of three models is tried once, then the turn ends naming all three", async () => {
+		const models = lanes({
+			"a/one": [overloaded()],
+			"b/two": [overloaded()],
+			"c/three": [overloaded()],
+		});
+		const r = rig({ model: "a/one", fallbacks: ["b/two", "c/three"], models });
+		try {
+			const { done } = await r.turn("hello");
+			expect(r.built).toEqual(["a/one", "b/two", "c/three"]);
+			expect(done.kind).toBe("error");
+			const message = (done as { message: string }).message;
+			for (const ref of ["a/one", "b/two", "c/three"]) expect(message).toContain(ref);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a reply that had started is never handed to another model", async () => {
+		const models = lanes({
+			"a/one": [
+				{
+					kind: "fail",
+					parts: [{ type: "text", text: "half an answer" }],
+					error: { message: "server_is_overloaded", status: 503 },
+				},
+				{ kind: "fail", parts: [], error: { message: "server_is_overloaded", status: 503 } },
+			],
+			"b/two": [reply("must not serve")],
+		});
+		const r = rig({ model: "a/one", fallbacks: ["b/two"], models });
+		try {
+			const { done } = await r.turn("hello");
+			expect(done.kind).toBe("error");
+			expect(r.built).toEqual(["a/one"]);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
 		}
 	});
 });

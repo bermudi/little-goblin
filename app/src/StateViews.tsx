@@ -24,7 +24,9 @@ import {
 	listSkills,
 } from "./api.ts";
 import { DiffView } from "./DiffView.tsx";
-import { bytes, describe, KV, LoadFailed, ts, useLoad } from "./opsShared.tsx";
+import { downloadInApp } from "./download.ts";
+import { openPhoto } from "./photoViewer.tsx";
+import { bytes, describe, KV, LoadFailed, ts, useLoad, useReturnTo } from "./opsShared.tsx";
 
 function OpsError({ err, onRetry }: { err: string; onRetry: () => void }) {
 	return (
@@ -45,7 +47,8 @@ function OpsLoading() {
 function attachmentKind(name: string): "image" | "audio" | "video" | "other" {
 	const ext = name.slice(name.lastIndexOf(".") + 1).toLowerCase();
 	if (["png", "jpg", "jpeg", "gif", "webp"].includes(ext)) return "image";
-	if (["ogg", "oga", "opus", "mp3", "wav"].includes(ext)) return "audio";
+	if (shownName(name) === `voice-note.${ext}`) return "audio";
+	if (["ogg", "oga", "opus", "mp3", "wav", "m4a"].includes(ext)) return "audio";
 	if (["mp4", "webm"].includes(ext)) return "video";
 	return "other";
 }
@@ -59,6 +62,9 @@ const KIND_LABEL: Record<FileKind, string> = {
 	other: "file",
 };
 
+const shownName = (stored: string) =>
+	stored.replace(/^(app|file|voice|artifact|img)-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}-/, "");
+
 // The detail view for one attachment. Media previews fetch when the view
 // opens (opening is the click); anything else waits for "fetch file".
 function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token: string | null }) {
@@ -71,6 +77,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 	// late answers; fetching blocks a second click synchronously —
 	// url state lags a frame and would orphan the older fetch's URL.
 	const urlRef = useRef<string | null>(null);
+	const blobRef = useRef<Blob | null>(null);
 	const live = useRef(false);
 	const seq = useRef(0);
 	const fetching = useRef(false);
@@ -88,6 +95,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 				if (!live.current || seq.current !== id) return;
 				const u = URL.createObjectURL(b);
 				urlRef.current = u;
+				blobRef.current = b;
 				setBusy(false);
 				setUrl(u);
 			},
@@ -116,7 +124,7 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 
 	return (
 		<div className="file-detail">
-			<h2 className="ops-h2 mono">{file.name}</h2>
+			<h2 className="ops-h2 mono">{shownName(file.name)}</h2>
 			<div className="file-meta">
 				<KV k="size" v={bytes(file.sizeBytes)} mono />
 				<KV k="saved" v={ts(file.updatedAt)} />
@@ -129,19 +137,34 @@ function AttachmentDetail({ file, token }: { file: OperatorAttachmentItem; token
 			{busy && <p className="empty">Loading…</p>}
 			{err !== null && (
 				<>
-					<p className="error">{err}</p>
+					<p className="error" role="alert">{err}</p>
 					<button type="button" className="pill" onClick={open}>
 						Retry
 					</button>
 				</>
 			)}
 			{url !== null && kind === "image" && (
-				<img className="attach-preview" src={url} alt={file.name} />
+				<button
+					type="button"
+					className="attach-photo"
+					aria-label={`View ${shownName(file.name)}`}
+					onClick={(event) => openPhoto({ name: shownName(file.name), src: url }, event.currentTarget)}
+				>
+					<img className="attach-preview" src={url} alt={shownName(file.name)} />
+				</button>
 			)}
 			{url !== null && kind === "audio" && <audio className="attach-preview" src={url} controls />}
 			{url !== null && kind === "video" && <video className="attach-preview" src={url} controls />}
 			{url !== null && (
-				<a className="attach-download" href={url} download={file.name}>
+				<a
+					className="attach-download"
+					href={url}
+					download={shownName(file.name)}
+					onClick={(event) => {
+						const blob = blobRef.current;
+						if (blob !== null && downloadInApp(shownName(file.name), () => Promise.resolve(blob))) event.preventDefault();
+					}}
+				>
 					{kind === "other" ? "Download" : "Open raw"}
 				</a>
 			)}
@@ -170,7 +193,7 @@ function IdentityDetail({ file }: { file: IdentityResponse["files"][number] }) {
 }
 
 const IDENTITY_COLS = cssVars({ "--dt-cols": "minmax(10rem, 2fr) 7rem 7rem" });
-const ATTACH_COLS = cssVars({ "--dt-cols": "minmax(12rem, 3fr) 6rem 10rem 5.5rem" });
+const ATTACH_COLS = cssVars({ "--dt-cols": "minmax(10rem, 3fr) 6rem 10rem 5.5rem" });
 // Past this many attachments the list is worth filtering.
 const FILTER_FROM = 8;
 
@@ -180,6 +203,7 @@ export function FilesView({ token }: { token: string | null }) {
 	const identity = useLoad(() => getIdentity(token));
 	const attachments = useLoad(() => listAttachments(token));
 	const [opened, setOpened] = useState<Opened>(null);
+	const [returnTo, setReturnTo] = useReturnTo(opened);
 	const [q, setQ] = useState("");
 	const page = useRef<HTMLDivElement>(null);
 	// Opening replaces the list in the same pane; start at the top of it.
@@ -203,7 +227,10 @@ export function FilesView({ token }: { token: string | null }) {
 		return (
 			<div className="ops" ref={page}>
 				<div className="ops-back">
-					<button type="button" className="ghost" onClick={() => setOpened(null)}>
+					<button type="button" className="ghost" autoFocus onClick={() => {
+						setReturnTo(opened);
+						setOpened(null);
+					}}>
 						‹ Files
 					</button>
 				</div>
@@ -215,7 +242,7 @@ export function FilesView({ token }: { token: string | null }) {
 
 	const needle = q.trim().toLowerCase();
 	const shown = att.files
-		.filter((f) => needle === "" || f.name.toLowerCase().includes(needle))
+		.filter((f) => needle === "" || shownName(f.name).toLowerCase().includes(needle))
 		.sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
 	return (
 		<div className="ops" ref={page}>
@@ -231,6 +258,7 @@ export function FilesView({ token }: { token: string | null }) {
 						type="button"
 						className="dt-row"
 						key={f.name}
+						autoFocus={returnTo?.kind === "identity" && returnTo.name === f.name}
 						onClick={() => setOpened({ kind: "identity", name: f.name })}
 					>
 						<span className="dt-cell dt-main dt-mono">{f.name}</span>
@@ -276,9 +304,10 @@ export function FilesView({ token }: { token: string | null }) {
 									type="button"
 									className="dt-row"
 									key={f.name}
+									autoFocus={returnTo?.kind === "attachment" && returnTo.name === f.name}
 									onClick={() => setOpened({ kind: "attachment", name: f.name })}
 								>
-									<span className="dt-cell dt-main dt-mono">{f.name}</span>
+									<span className="dt-cell dt-main dt-mono">{shownName(f.name)}</span>
 									<span className="dt-cell" data-label="Size">
 										{bytes(f.sizeBytes)}
 									</span>

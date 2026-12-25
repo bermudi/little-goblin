@@ -41,6 +41,14 @@ describe("serveAppDist", () => {
 		expect(css.headers.get("content-type")).toContain("text/css");
 	});
 
+	test("files whose names do not change between builds are never cached as immutable", async () => {
+		const dist = makeDist();
+		writeFileSync(join(dist, "sw.js"), "self.x = 1");
+		const res = await serveAppDist("sw.js", dist);
+		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toBe("no-cache");
+	});
+
 	test("the WebP avatar serves as an image", async () => {
 		const res = await serveAppDist("goblin-avatar.webp", makeDist());
 		expect(res.status).toBe(200);

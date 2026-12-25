@@ -656,6 +656,27 @@ describe("landed reply re-delivery", () => {
 		store.close();
 	});
 
+	test("a re-delivered reply reads like the live one: formatted, with its parts apart", async () => {
+		const { store, journal } = crashBed((store) => {
+			const dm = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			const [replySeq] = store.append(dm.id, [
+				{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "text", text: "Let me check." },
+						{ type: "text", text: "**Done.**" },
+					],
+				},
+			]);
+			return { seeds: [{ runId: "aaaabbbb-dm", convId: dm.id, landed: replySeq! }] };
+		});
+		const { api, sends } = fakeApi({ autoResolve: true });
+		await redeliverLandedReplies(api, journal.landedPendingReplies(), store, journal);
+		expect(sends.map((s) => s.text)).toEqual(["Let me check.\n\n<b>Done.</b>"]);
+		store.close();
+	});
+
 	test("a failed re-delivery stays pending and keeps its interrupted notice", async () => {
 		const { store, journal } = crashBed((store) => {
 			const dm = store.resolve({ kind: "dm", chatId: 1 }, "/w");

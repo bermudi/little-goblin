@@ -16,7 +16,7 @@ operator's yes, an extension to an installed skill writes directly and is
 attributed. No command, registry, cache, or tombstone — live at the next
 conversation boundary (a DM roll or compaction; the system prompt is
 frozen per conversation, the SKILL.md read fresh on use), and no ssh: the
-operator asks in Telegram; goblin is already on the box. Hand-editing
+operator asks in chat; goblin is already on the box. Hand-editing
 `skills/` over ssh is the fallback, not the flow. Where to fetch *from* (the
 operator's skills repo, the host catalog) is deployment fact, not code,
 living in the workspace `AGENTS.md`. `skills-ref validate` is installed
@@ -293,6 +293,12 @@ job (tune it, don't duplicate it).
   landed exchange's own stamps too: a turn that consumed an
   excluded-era trigger or steer stays off the record after `/memory on`,
   and the skip clears the prior-turn chain with it.
+- **The review shows what installs.** A proposal's `SKILL.md` shows without
+  its frontmatter only when every line there is the name or the description
+  the card already says. Anything else shows the whole file, because
+  `compatibility` joins the skills list in every new prompt. Install refuses
+  hidden characters in the text, in the description and compatibility as
+  parsed, and in any `.md` file.
 - **It proposes, then tells (ruling 2026-10-10).** Auto-created skills
   are proposed, not installed — the reviewer never writes the live
   catalog: a validated skill parks in `skills-proposed/<name>/` and
@@ -301,7 +307,10 @@ job (tune it, don't duplicate it).
   ✅ Install / 🚫 Discard row per skill (ruling 2026-10-13): the tap
   decides mechanically, and the decision lands in history as a system
   event, so the next turn knows; over Telegram's 64-byte callback cap
-  the row degrades to the conversational notice. Approve and discard
+  the row degrades to the conversational notice. Install refuses a draft
+  whose `SKILL.md` the catalog would skip (missing, broken, or named
+  differently from its folder), so an install never replaces a working
+  skill with one that cannot load. Approve and discard
   stay conversational as the fallback: the history event tells the next
   turn that approve means moving the dir into `skills/` (replacing any
   live copy) and discard means moving it to `skills-discarded/` (see the
@@ -415,7 +424,9 @@ and defers; `useCount === 0` never archives before the stale cutoff —
 absence of evidence is not staleness. Archive is a rename into
 `workspace/skills-archive/<name>` (timestamp suffix on collision,
 flattened by name) — never delete; a symlinked skill dir is operator
-state, refused, never moved. `/curator status|run|pin|unpin|restore` on
+state, refused, never moved. A skill that is not in `skills/` (a waiting
+draft, or one removed) is not archived, and its clock starts again when it
+is installed. A restore also restarts the clock. `/curator status|run|pin|unpin|restore` on
 Telegram; the app skills read carries usage/state and the archived list.
 Pin/restore buttons beyond that stay out until asked for.
 

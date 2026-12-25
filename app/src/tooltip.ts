@@ -49,6 +49,12 @@ export function installTooltips(doc: Document): () => void {
 		hide();
 		const text = el.getAttribute("title");
 		if (text === null || text === "") return;
+		if (
+			el.closest("button, a[href], select, summary") !== null &&
+			doc.defaultView?.matchMedia("(hover: none)").matches === true
+		) {
+			return;
+		}
 		// A hint that only repeats the host's own text earns its keep
 		// solely when that text is clipped — ellipsized labels get the
 		// tip, fully visible ones don't (an expanded outline row already
@@ -77,6 +83,8 @@ export function installTooltips(doc: Document): () => void {
 			observer.observe(el, { attributes: true, attributeFilter: ["title"] });
 		}
 		tip.textContent = text;
+		tip.style.left = "0px";
+		tip.style.top = "0px";
 		// The bubble is opacity:0 through its show delay, so it can be
 		// measured and placed in the same frame it turns on — centered
 		// above, flipped below when the top edge can't fit it, clamped

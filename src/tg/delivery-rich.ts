@@ -3,8 +3,10 @@ import type { Conversation } from "../conversation-read.ts";
 import type { TurnDone } from "../turn/sink.ts";
 import { STATUS_TAIL_MARK } from "../agent/tts.ts";
 import { log } from "../log.ts";
+import { tailOf } from "../text-head.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { isNotModifiedError, isPremiumGateError } from "./delivery-errors.ts";
+import { embedsRemoteMedia } from "./rich-text.ts";
 import {
 	disableMessageEffects,
 	isPrivateDmAddress,
@@ -42,6 +44,7 @@ export function makeRichDelivery(
 	refreshRichDrafts: () => void;
 	/** False when reasoning is ignored, so the sink must not flush. */
 	onReasoningDelta(delta: string): boolean;
+	retractReasoning(length: number): void;
 	finalize(done: TurnDone): Promise<boolean>;
 	stampSuperseded(): Promise<boolean>;
 } {
@@ -72,6 +75,10 @@ export function makeRichDelivery(
 		return true;
 	}
 
+	function retractReasoning(length: number): void {
+		reasoningText = reasoningText.slice(0, Math.max(0, reasoningText.length - length));
+	}
+
 	function refreshRichDrafts(): void {
 		const body = ctx.rendered();
 		const stale =
@@ -93,7 +100,7 @@ export function makeRichDelivery(
 			reasoningSentAt = Date.now();
 			ctx.enqueue(async () => {
 				if (!ctx.mayDeliver() || !ctx.richMode()) return;
-				const tail = snap.length > 4000 ? `…${snap.slice(-4000)}` : snap;
+				const tail = snap.length > 4000 ? `…${tailOf(snap, 4000)}` : snap;
 				try {
 					await withTimeout(
 						api.sendRichMessageDraft(conv.chatId, reasonDraftId, {
@@ -109,6 +116,7 @@ export function makeRichDelivery(
 		}
 		lastDraftBody = body;
 		lastDraftSentAt = Date.now();
+		if (embedsRemoteMedia(body)) return;
 		const method = body === "" ? "sendMessageDraft" : "sendRichMessageDraft";
 		ctx.enqueue(async () => {
 			if (!ctx.mayDeliver() || !ctx.richMode()) return;
@@ -139,7 +147,7 @@ export function makeRichDelivery(
 		if (escaped.length <= room) {
 			return `<details><summary>Thinking</summary>\n<pre>${escaped}</pre>\n</details>\n\n`;
 		}
-		let tail = escaped.slice(-room);
+		let tail = tailOf(escaped, room);
 		const semi = tail.indexOf(";");
 		const amp = tail.indexOf("&");
 		if (semi !== -1 && (amp === -1 || semi < amp)) tail = tail.slice(semi + 1);
@@ -157,6 +165,11 @@ export function makeRichDelivery(
 			return true;
 		}
 		const md = reasoningBlock(RICH_LIMIT - body.length) + body;
+		if (embedsRemoteMedia(md)) {
+			log.info("rich reply embeds remote media — sent as plain text", { conversation: conv.id });
+			ctx.setRichMode(false);
+			return false;
+		}
 		if (md.length > RICH_LIMIT) {
 			log.warn("rich reply over cap — plain chunks from here", {
 				conversation: conv.id,
@@ -239,7 +252,7 @@ export function makeRichDelivery(
 
 	async function stampSuperseded(): Promise<boolean> {
 		const body = ctx.rendered();
-		if (body === "" || !draftLanded) return false;
+		if (body === "" || !draftLanded || embedsRemoteMedia(body)) return false;
 		const marked = `${body}${STATUS_TAIL_MARK}⏹ superseded`;
 		ctx.enqueue(async () => {
 			try {
@@ -257,5 +270,5 @@ export function makeRichDelivery(
 		return true;
 	}
 
-	return { pushDrafts, refreshRichDrafts, onReasoningDelta, finalize, stampSuperseded };
+	return { pushDrafts, refreshRichDrafts, onReasoningDelta, retractReasoning, finalize, stampSuperseded };
 }

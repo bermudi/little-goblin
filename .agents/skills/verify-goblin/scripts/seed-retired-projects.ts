@@ -7,7 +7,11 @@ import { paths } from "../../../../src/home-layout.ts";
 import { setLogStream } from "../../../../src/log.ts";
 import { openNotes } from "../../../../src/notes.ts";
 import { openProjects } from "../../../../src/projects.ts";
-import { seedLegacyProject, seedLegacyProjectBinding } from "../../../../src/testkit/legacy-project.ts";
+import {
+	seedLegacyProject,
+	seedLegacyProjectBinding,
+	seedLegacyProjectNote,
+} from "../../../../src/testkit/legacy-project.ts";
 
 const home = process.env.GOBLIN_HOME;
 if (home === undefined || dirname(home) !== join(tmpdir(), "goblin-verify") ||
@@ -42,7 +46,11 @@ try {
 		store.setMeta(chat.id, { title });
 		store.append(chat.id, [{ id: `old-${id}`, role: "user", parts: [{ type: "text", text }] }]);
 	}
-	const inventory = notes.create({ title: "Saw inventory", body: "One bench saw", projectId: workshop.id });
+	const inventory = seedLegacyProjectNote(store.db, {
+		projectId: workshop.id,
+		title: "Saw inventory",
+		body: "One bench saw",
+	});
 	store.chatNotePins.set("app/retired-saw", inventory.id, true);
 	writeFileSync(join(workshop.dir, "inventory.txt"), "One bench saw\n");
 	process.stdout.write(`${workshop.id}\n`);

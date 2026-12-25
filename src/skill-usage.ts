@@ -27,6 +27,8 @@ const recordSchema = z.object({
 	state: z.enum(USAGE_STATES),
 	pinned: z.boolean(),
 	archivedAt: z.iso.datetime().nullable(),
+	resetAt: z.iso.datetime().optional(),
+	absent: z.boolean().optional(),
 });
 export type SkillUsageRecord = z.infer<typeof recordSchema>;
 
@@ -40,7 +42,8 @@ export type SkillUsageFile = z.infer<typeof fileSchema>;
  *  or creation if never used. Patches do not reset the clock,
  *  unlike Hermes, which counts them as activity. */
 export function usageAnchor(r: SkillUsageRecord): string {
-	return r.lastUsedAt ?? r.createdAt;
+	const used = r.lastUsedAt ?? r.createdAt;
+	return r.resetAt !== undefined && Date.parse(r.resetAt) > Date.parse(used) ? r.resetAt : used;
 }
 
 export function freshUsageRecord(now: Date): SkillUsageRecord {

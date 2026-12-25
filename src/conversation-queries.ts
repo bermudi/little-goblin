@@ -200,9 +200,6 @@ export function prepareConversationQueries(db: Database) {
 	const qLastEventSeq = db.query<{ seq: number | null }, [string]>(
 		"SELECT MAX(seq) AS seq FROM events WHERE conversation_id = ?",
 	);
-	const qLastUserSeq = db.query<{ seq: number }, [string]>(
-		"SELECT seq FROM events WHERE conversation_id = ? AND role = 'user' ORDER BY seq DESC LIMIT 1",
-	);
 	const qLastReplyAnchor = db.query<{ anchor_seq: number | null }, [string]>(
 		"SELECT anchor_seq FROM events WHERE conversation_id = ? AND role = 'assistant' ORDER BY seq DESC LIMIT 1",
 	);
@@ -313,13 +310,14 @@ export function prepareConversationQueries(db: Database) {
 			  ))
 			  AND (?3 IS NULL OR e.conversation_id <> ?3 OR COALESCE(e.anchor_seq, e.seq) <= ?4 OR e.seq = ?5)
 			  AND e.id NOT IN (SELECT value FROM json_each(?6))`;
-	const searchScope = `FROM events_fts
-			JOIN events e ON events_fts.rowid = e.id
+	const searchScopeOf = (index: "events_fts" | "events_word_fts") => `FROM ${index}
+			JOIN events e ON ${index}.rowid = e.id
 			JOIN conversations c ON c.id = e.conversation_id
-			WHERE events_fts MATCH ?7 AND ${visibleHistory}`;
+			WHERE ${index} MATCH ?7 AND ${visibleHistory}`;
+	const searchScope = searchScopeOf("events_fts");
 	// FTS rowids join to events for the hit and conversations for the
 	// title + live exclusion flag; FTS5's default rank is best-first.
-	const qSearch = db.query<
+	const searchRowsIn = (scope: string) => db.query<
 		{
 			id: number;
 			cid: string;
@@ -333,9 +331,11 @@ export function prepareConversationQueries(db: Database) {
 	>(
 		`SELECT e.id AS id, e.conversation_id AS cid, e.seq AS seq, e.role AS role,
 				e.data AS data, e.created_at AS created_at, c.title AS title
-			${searchScope}
+			${scope}
 			ORDER BY rank LIMIT ?8`,
 	);
+	const qSearch = searchRowsIn(searchScope);
+	const qSearchWords = searchRowsIn(searchScopeOf("events_word_fts"));
 	const qSearchCount = db.query<{ n: number }, [string | null, string | null, string | null, number, number | null, string, string]>(
 		`SELECT COUNT(*) AS n ${searchScope}`,
 	);
@@ -499,7 +499,6 @@ export function prepareConversationQueries(db: Database) {
 		qMessageIds,
 		qLastByRole,
 		qLastEventSeq,
-		qLastUserSeq,
 		qLastReplyAnchor,
 		qNextSeq,
 		qEligibleSeqs,
@@ -516,6 +515,7 @@ export function prepareConversationQueries(db: Database) {
 		qProjectionsThrough,
 		qEpoch,
 		qSearch,
+		qSearchWords,
 		qSearchCount,
 		qMatching,
 		qSearchable,

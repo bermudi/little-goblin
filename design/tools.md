@@ -11,8 +11,9 @@ holds one descriptor per tool (`TOOL_POLICY`, typed over the closed `TOOL_NAMES`
 tuple): `replay` (safe reads re-execute under the retry guard; everything else
 refuses as an unowned repeat), `output` (untrusted taints a script's output),
 `composes` (nested-call expansion), `scriptable`, `guestSandbox` (the sandbox persona's allowlist —
-search, plus codex's provider-executed `web_search`, which is not
-scriptable) and `guestChannel` (kept on guest-channel turns). Consumers call
+`search`; the row for codex's hosted `web_search` is also on it, but that
+tool is unmounted, [web.md](web.md)) and `guestChannel` (kept on
+guest-channel turns). Consumers call
 `policyOf(name)`; a name with no row (a future dynamic/MCP tool) gets the
 conservative default — replay-unsafe, untrusted, not scriptable, no guest
 exposure. A new tool adds its row; `src/agent/tools/mod.test.ts` fails if a tool
@@ -92,7 +93,8 @@ every later request, and a pruned or missing PNG degrades to text.
 fetch and script already follow): over-budget output becomes a tail-heavy
 head+tail window and the full output lands content-addressed in the bash
 cache, the footer naming the file and the `sed -n` command that pages
-through it. The old tail cut dropped the head for good, and a command with
+through it (a byte-range command when a line is over 12,000 characters,
+which `sed` cannot page). The old tail cut dropped the head for good, and a command with
 side effects can't be re-run to see it. Overflowing the capture cap still
 kills the process (the runaway guard); the output then says the saved file
 is incomplete. The spill file is a recovery aid,
@@ -318,6 +320,9 @@ On demand (2026-09-26). A `history_search` tool: full-text search over
 goblin's own conversation history — "what did we decide about X last
 month?".
 
+- **What is searched.** Typed text and voice-note transcripts of the
+  operator and of goblin. A hit shows those words, not the file path. Tool
+  calls, file names and system notices are not searched.
 - **Scope: every conversation except memory-excluded ones**, checked at
   query time against the live `memoryExcluded` flag — `/memory off` means
   off for search too, retroactively. Excluded topics also can't wield the

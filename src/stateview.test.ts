@@ -693,6 +693,7 @@ describe("attachments", () => {
 
 	test("content types cover the media goblin actually stores", () => {
 		expect(attachmentContentType("voice-1.ogg")).toBe("audio/ogg");
+		expect(attachmentContentType("voice-note.m4a")).toBe("audio/mp4");
 		expect(attachmentContentType("photo.JPG")).toBe("image/jpeg");
 		expect(attachmentContentType("bundle.zip")).toBe("application/zip");
 		expect(attachmentContentType("mystery.bin")).toBe("application/octet-stream");
@@ -745,9 +746,20 @@ describe("tailLog", () => {
 		]);
 		expect(tailLog(f, { limit: 10, q: "dm:2" }).lines.length).toBe(1);
 		expect(tailLog(f, { limit: 10, q: "dm:1", level: "error" }).lines[0]!.msg).toBe("send failed");
+		expect(tailLog(f, { limit: 10, q: "Send Failed" }).lines.map((l) => l.msg)).toEqual(["send failed"]);
 		// Filtering is intentional selection, not dropped content.
 		expect(tailLog(f, { limit: 10, level: "error" }).truncated).toBe(false);
 		expect(tailLog(f, { limit: 10, q: "dm:2" }).truncated).toBe(false);
+	});
+
+	test("a search finds text with quotes or backslashes as the page shows it", () => {
+		const f = writeLog([
+			JSON.stringify({ ts: "t1", level: "error", msg: "boot", error: 'Cannot find "happy-dom"' }),
+			JSON.stringify({ ts: "t2", level: "warn", msg: "bad path", path: "C:\\notes\\a.md" }),
+		]);
+		expect(tailLog(f, { limit: 10, q: 'find "happy-dom"' }).lines.map((l) => l.msg)).toEqual(["boot"]);
+		expect(tailLog(f, { limit: 10, q: "C:\\Notes" }).lines.map((l) => l.msg)).toEqual(["bad path"]);
+		expect(tailLog(f, { limit: 10, q: '"level":"warn"' }).lines.map((l) => l.msg)).toEqual(["bad path"]);
 	});
 
 	test("limit keeps the newest matches and reports truncation", () => {

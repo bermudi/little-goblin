@@ -4,6 +4,7 @@
 // and stamp their own UI.
 
 import { randomUUID } from "node:crypto";
+import { hiddenTextRefusal } from "./hidden-text.ts";
 import { AmbiguousSendError, domainOf } from './mail.ts';
 import type { MailDraft, MailPoller } from './mail.ts';
 import type { MailboxSender } from "./mailbox.ts";
@@ -246,6 +247,22 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 	const laneFor = (row: OutboxEntry): MailApprovalLane =>
 		telegramAddressOf(row.target) === null ? deps.lanes.app : deps.lanes.telegram;
 
+	const bestEffort = (lane: MailApprovalLane): MailApprovalLane => {
+		const attempt = async (row: OutboxEntry, step: string, work: () => Promise<void>): Promise<void> => {
+			try {
+				await work();
+			} catch (err) {
+				log.warn("mail draft card update failed — the decision stands", err, { outbox: row.id, step });
+			}
+		};
+		return {
+			present: (row) => lane.present(row),
+			notice: (row, text) => attempt(row, "notice", () => lane.notice(row, text)),
+			settle: (row, text, opts) => attempt(row, "settle", () => lane.settle(row, text, opts)),
+			strip: (row, opts) => attempt(row, "strip", () => lane.strip(row, opts)),
+		};
+	};
+
 	const reachableFrom = (address: MailDraftAddress) => {
 		const here = "target" in address ? address.target : telegramTarget(address.chatId, address.threadId);
 		return (target: string): boolean => target === here || deps.appRollDestination?.(target) === here;
@@ -293,6 +310,8 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		address: MailDraftAddress,
 	): Promise<{ queued: number; status: string } | { error: string }> => {
 		const { mailbox, replaces, ...draft } = input;
+		const hidden = hiddenTextRefusal(draft.subject, draft.body, ...draft.to, ...(draft.cc ?? []));
+		if (hidden !== null) return { error: hidden };
 		let sender: QueueDraft["sender"];
 		if (mailbox === true) {
 			if (!("target" in address) || appConversationOf(address.target) === null) {
@@ -391,7 +410,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 		if (row.sender !== null && (actor !== APP_ACTOR || appConversationOf(row.target) === null)) {
 			return { kind: "not-yours" };
 		}
-		const lane = laneFor(row);
+		const lane = bestEffort(laneFor(row));
 		const now = clock();
 		if (row.status === "sending") {
 			// A claimed row: a live send in this process is busy; a claim
@@ -416,7 +435,7 @@ export function startMailApproval(deps: MailApprovalDeps, tickMs = SWEEP_TICK_MS
 			log.warn("mail tap on a stuck sending row — send outcome unknown, not resending", {
 				outbox: id,
 			});
-			return { kind: row.sender === null ? "busy" : "unknown", row };
+			return { kind: "unknown", row };
 		}
 		if (row.status !== "pending") {
 			forms.delete(id);
@@ -595,7 +614,7 @@ async function sendApproved(
 		}
 		if (ctx === null) {
 			const message =
-				"⚠️ the message this answers is gone — cancel and re-queue without a reply, or edit the draft.";
+				"⚠️ the message this answers can't be found — cancel this draft, or ask Goblin to write it again without the reply.";
 			return retry(message);
 		}
 		threadId = ctx.threadId;

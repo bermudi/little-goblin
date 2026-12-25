@@ -15,6 +15,12 @@ describe("renderTelegramHtml", () => {
 		);
 	});
 
+	test("a heading drops its closing marks and keeps a # that belongs to a word", () => {
+		expect(renderTelegramHtml("## Title ##")).toBe("<b>Title</b>");
+		expect(renderTelegramHtml("### a ###  ")).toBe("<b>a</b>");
+		expect(renderTelegramHtml("# Learning C#")).toBe("<b>Learning C#</b>");
+	});
+
 	test("headings and blockquotes render", () => {
 		expect(renderTelegramHtml("## Title\n> quoted **b**\n> more\ntail")).toBe(
 			"<b>Title</b>\n<blockquote>quoted <b>b</b>\nmore</blockquote>\ntail",
@@ -95,5 +101,35 @@ describe("renderTelegramHtml", () => {
 		expect(renderTelegramHtml("**bold `code` end**")).toBe(
 			"<b>bold <code>code</code> end</b>",
 		);
+	});
+});
+
+describe("bare URLs", () => {
+	test("underscores, stars and tildes in a URL are never formatting", () => {
+		for (const url of [
+			"https://github.com/o/r/blob/main/pkg/__init__.py",
+			"https://x.com/_jane_",
+			"https://a.example/c?d=*e*&f=~~g~~",
+		]) {
+			expect(renderTelegramHtml(`see ${url} now`)).toBe(`see ${url.replaceAll("&", "&amp;")} now`);
+		}
+	});
+
+	test("emphasis around or right after a URL still renders", () => {
+		expect(renderTelegramHtml("**https://a.example/__x__** and https://a.example。**bold**")).toBe(
+			"<b>https://a.example/__x__</b> and https://a.example。<b>bold</b>",
+		);
+	});
+});
+
+describe("chunk tails", () => {
+	test("a closer that alone spills past the limit does not become an empty message", () => {
+		const windows = chunkWindows("```\n" + "y".repeat(3795) + "\n```");
+		expect(windows).toHaveLength(1);
+		expect(windows.map((w) => renderTelegramHtml(w).replace(/<[^>]*>/g, "").trim()).filter((v) => v === "")).toEqual([]);
+	});
+
+	test("blank lines past the limit do not become an empty message", () => {
+		expect(chunkWindows("y".repeat(3800) + "\n\n\n")).toHaveLength(1);
 	});
 });

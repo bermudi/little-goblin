@@ -40,6 +40,7 @@ export interface ProgramRuns {
 		reply?: string | null,
 		chatId?: string | null,
 	): void;
+	withdraw(id: number, now: Date): void;
 	report(
 		id: number,
 		outcome: ProgramOutcome,
@@ -194,7 +195,14 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		db.query("UPDATE program_runs SET conversation_id = ?1 WHERE id = ?2");
 	let linkConversationRow: ReturnType<typeof prepareLinkConversation> | null = null;
 	let linkRunRow: ReturnType<typeof prepareLinkRun> | null = null;
+	const withdrawRun = db.transaction((id: number, now: string): void => {
+		finishRow.run("interrupted", now, id, null, null);
+		db.query("DELETE FROM program_run_alerts WHERE run_id = ?").run(id);
+	});
 	return {
+		withdraw(id, now) {
+			withdrawRun(id, now.toISOString());
+		},
 		interruptPending(now) {
 			return db.query(
 				"UPDATE program_runs SET status = 'interrupted', updated_at = ? WHERE status IN ('starting', 'submitted')",

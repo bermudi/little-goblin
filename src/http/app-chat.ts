@@ -12,6 +12,7 @@ import {
 	isStoredAttachmentPath,
 } from "../agent/attachments.ts";
 import { appIdOf } from "../conversation-address.ts";
+import type { Conversation } from "../conversation-read.ts";
 import type { ModelSettings } from "../conversation-settings.ts";
 import { hasUsableSkill } from "../agent/skills.ts";
 import { speechContent } from "../agent/tts.ts";
@@ -36,6 +37,7 @@ import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
 import { isObject } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
+import { forPerson, refusalText } from "./refusal-words.ts";
 
 const conversationIdSchema = z
 	.string()
@@ -52,7 +54,7 @@ const chatBody = z
 		initialModelSettings: modelSettingsBody.optional(),
 		pinnedNoteIds: z
 			.array(z.string().min(1).max(200))
-			.max(50)
+			.max(50, forPerson("A chat can pin at most 50 notes."))
 			.refine((ids) => new Set(ids).size === ids.length, "pinnedNoteIds must be unique")
 			.optional(),
 		whenBusy: z.enum(["steer", "followUp"]).optional(),
@@ -233,7 +235,14 @@ const chatBody = z
 		}
 	});
 
-const ttsBody = z.object({ text: z.string().min(1).max(40_000) });
+const ttsBody = z.object({ text: z.string().min(1).max(40_000, forPerson("This reply is too long to read aloud.")) });
+
+function restarting(): Response {
+	return Response.json(
+		{ error: "Goblin is restarting — send it again in a moment" },
+		{ status: 503, headers: { ...NO_STORE, "retry-after": "30" } },
+	);
+}
 
 /** Bump the usage sidecar for every catalog skill part an admitted
  *  submit carries (the curator's clock — design/skills.md →
@@ -318,7 +327,7 @@ export async function handleChatRoute(
 		const parsed = ttsBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
@@ -397,7 +406,7 @@ export async function handleChatRoute(
 		const parsed = chatBody.safeParse(json);
 		if (!parsed.success) {
 			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
+				{ error: refusalText(parsed.error) },
 				{ status: 422, headers: NO_STORE },
 			);
 		}
@@ -429,12 +438,7 @@ export async function handleChatRoute(
 				{ status: 409, headers: NO_STORE },
 			);
 		}
-		if (!runtime.accepting()) {
-			return Response.json(
-				{ error: "runtime is shutting down" },
-				{ status: 503, headers: { ...NO_STORE, "retry-after": "30" } },
-			);
-		}
+		if (!runtime.accepting()) return restarting();
 		const push = deps.push;
 		const notifyUnwatched =
 			push === undefined
@@ -522,6 +526,26 @@ export async function handleChatRoute(
 			break;
 		}
 
+		const acceptedResponse = (target: Conversation | null): Response | null => {
+			if (target === null) return null;
+			const pendingId = runtime.listPending(target.id).find((input) => input.message.id === message.id)?.id;
+			if (pendingId === undefined && store.messageEvent(target.id, message.id) === null) return null;
+			log.info("app send repeated — already accepted", { conversation: target.id, message: message.id });
+			return Response.json(
+				{
+					submitted: true,
+					...(pendingId === undefined ? {} : { pendingId }),
+					...(routesMain ? { conversationId: target.id, rolled: false } : {}),
+				},
+				{ status: 202, headers: NO_STORE },
+			);
+		};
+		if (parsed.data.editMessageId === undefined) {
+			const laneNow = mainBotId === null ? appLane() : botLane(mainBotId);
+			const accepted = acceptedResponse(routesMain ? laneNow.current() : conv);
+			if (accepted !== null) return accepted;
+		}
+
 		// Validate the edit target before any transcript/attachment prep —
 		// a refused edit must not pay for transcription it will discard.
 		const editId = parsed.data.editMessageId;
@@ -607,7 +631,7 @@ export async function handleChatRoute(
 			const note = incomingId === "" ? null : deps.notes.get(incomingId);
 			if (note === null) {
 				return Response.json(
-					{ error: `no such note: ${incomingId}` },
+					{ error: "An attached note was deleted. Remove it and send again." },
 					{ status: 422, headers: NO_STORE },
 				);
 			}
@@ -638,6 +662,7 @@ export async function handleChatRoute(
 			// Prep above awaited (transcription). A turn admitted in that
 			// window would be cut by the rewind — re-check the lane with no
 			// await before the store write.
+			if (!runtime.accepting()) return restarting();
 			if (runtime.busy(convId)) {
 				return Response.json(
 					{ error: "a turn is already running — wait for it to finish, then edit" },
@@ -745,11 +770,15 @@ export async function handleChatRoute(
 			});
 		}
 		if (conv === null) throw new Error(`rolling route did not resolve a conversation`);
+		if (!runtime.accepting()) return restarting();
 
 		if (store.get(conv.id) === null) {
 			log.info("app send dropped: conversation deleted during intake", { conversation: conv.id });
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
+
+		const acceptedMeanwhile = acceptedResponse(conv);
+		if (acceptedMeanwhile !== null) return acceptedMeanwhile;
 
 		if (deps.titleFor !== undefined && conv.title === null) {
 			const parts = message.parts;

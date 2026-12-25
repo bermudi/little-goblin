@@ -3,7 +3,7 @@
 // Saves ride PATCH If-Match = baseline rev; a conflict (409 or
 // handed in) blocks every automatic write until resolved.
 
-import { defaultValueCtx, Editor, editorViewCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
+import { defaultValueCtx, Editor, editorViewCtx, editorViewOptionsCtx, rootCtx, serializerCtx } from "@milkdown/kit/core";
 import { history } from "@milkdown/kit/plugin/history";
 import { listener, listenerCtx } from "@milkdown/kit/plugin/listener";
 import { commonmark } from "@milkdown/kit/preset/commonmark";
@@ -21,6 +21,7 @@ import type { NoteDraft } from './noteDraft.ts';
 import { formatState, runFormat } from './noteFormat.ts';
 import type { FormatAction, FormatState } from './noteFormat.ts';
 import { typedKeys } from "../../src/narrow.ts";
+import { downloadInApp } from "./download.ts";
 
 export interface NoteEditorHandle {
 	// A server-side content change landed (append, restore, another
@@ -169,6 +170,7 @@ const NoteEditor = forwardRef<
 	const reasonEditingRef = useRef(false);
 	// A save requested while one is in flight — runs on settle with
 	// merged options (a forced resolve keeps force + title).
+	const keptRef = useRef<{ title?: string } | null>(null);
 	const pendingRef = useRef<{
 		keepalive: boolean;
 		flush?: boolean;
@@ -209,6 +211,22 @@ const NoteEditor = forwardRef<
 	// while an apply PATCH is held.
 	const rewriteRef = useRef<RewriteFlow | null>(null);
 	rewriteRef.current = rewrite;
+	const instructionRef = useRef<HTMLTextAreaElement>(null);
+	const previewRef = useRef<HTMLPreElement>(null);
+	const rewritePhase = rewrite?.phase ?? null;
+	const rewriteOpenedRef = useRef(false);
+	useEffect(() => {
+		if (rewritePhase === "input") instructionRef.current?.focus();
+		if (rewritePhase === "preview") previewRef.current?.focus();
+		if (rewritePhase !== null) {
+			rewriteOpenedRef.current = true;
+			return;
+		}
+		if (!rewriteOpenedRef.current) return;
+		rewriteOpenedRef.current = false;
+		if (document.activeElement !== null && document.activeElement !== document.body) return;
+		editorRef.current?.action((ctx) => ctx.get(editorViewCtx).focus());
+	}, [rewritePhase]);
 	const [selEmpty, setSelEmpty] = useState(true);
 	// What the toolbar highlights — recomputed on every editor state
 	// change by the plugin below.
@@ -328,6 +346,7 @@ const NoteEditor = forwardRef<
 			return;
 		}
 		if (raw === null || typeof URL.createObjectURL !== "function") return;
+		if (downloadInApp(`goblin-note-draft-${noteId}.txt`, () => Promise.resolve(new Blob([raw], { type: "text/plain" })))) return;
 		const url = URL.createObjectURL(new Blob([raw], { type: "text/plain" }));
 		const a = document.createElement("a");
 		a.href = url;
@@ -420,6 +439,8 @@ const NoteEditor = forwardRef<
 		}
 		const ed = editorRef.current;
 		if (ed === null) return;
+		const kept = keptRef.current;
+		if (kept !== null) opts = { ...kept, ...opts, force: true };
 		const md = ed.action(getMarkdown());
 		// A clean buffer short-circuits only a body save — a queued
 		// title still has to reach the server.
@@ -458,6 +479,7 @@ const NoteEditor = forwardRef<
 					changeReason("");
 				}
 				baselineRef.current = md;
+				keptRef.current = null;
 				// A write that landed before a newer remote was observed
 				// must not roll title or serverBody back over it.
 				const freshest = data.stateRev >= stateRevRef.current;
@@ -502,6 +524,7 @@ const NoteEditor = forwardRef<
 				if (e instanceof NoteConflictError) {
 					clearTimer();
 					pendingRef.current = null;
+					keptRef.current = null;
 					conflictRef.current = e.note;
 					if (!unmountedRef.current) {
 						markStatus("conflict");
@@ -516,10 +539,13 @@ const NoteEditor = forwardRef<
 					(e instanceof ApiError && (e.status === 0 || e.status >= 500))
 				) {
 					// Transient (network/5xx) — settle reschedules.
+					if (opts.force === true)
+						keptRef.current = opts.title !== undefined ? { title: opts.title } : {};
 					markStatus("offline");
 				} else {
 					// Permanent refusal — retry only on a new edit, not a timer.
 					hardFailRef.current = true;
+					keptRef.current = null;
 					markStatus("error", e instanceof Error ? e.message : String(e));
 				}
 			} finally {
@@ -537,7 +563,8 @@ const NoteEditor = forwardRef<
 				const liveMd = live === null ? null : live.action(getMarkdown());
 				const dirtyNow =
 					liveMd !== null && liveMd !== baselineRef.current && liveMd !== discardedBodyRef.current;
-				markDirty(dirtyNow);
+				const owed = dirtyNow || keptRef.current !== null;
+				markDirty(owed);
 				const pending = pendingRef.current;
 				pendingRef.current = null;
 				if (conflictRef.current === null && !hardFailRef.current) {
@@ -548,8 +575,10 @@ const NoteEditor = forwardRef<
 							(dirtyNow && (pending.flush === true || !reasonEditingRef.current))
 						) {
 							void save(revRef.current, pending);
+						} else if (keptRef.current !== null) {
+							schedule();
 						}
-					} else if (dirtyNow) {
+					} else if (owed) {
 						schedule();
 					}
 				}
@@ -567,7 +596,8 @@ const NoteEditor = forwardRef<
 		// Serialize synchronously — the listener lags ~200ms, so a
 		// typed-then-left window is dirty before dirtyRef knows.
 		const md = ed.action(getMarkdown());
-		if (md === baselineRef.current || md === discardedBodyRef.current) return;
+		if (keptRef.current === null && (md === baselineRef.current || md === discardedBodyRef.current))
+			return;
 		// save() measures the wire body against the keepalive cap.
 		void save(revRef.current, { flush: true, keepalive });
 	}
@@ -599,7 +629,8 @@ const NoteEditor = forwardRef<
 		if (
 			ed.action(getMarkdown()) !== baselineRef.current ||
 			queued?.title !== undefined ||
-			queued?.force === true
+			queued?.force === true ||
+			keptRef.current !== null
 		) {
 			await save(revRef.current, queued ?? {});
 		}
@@ -608,7 +639,7 @@ const NoteEditor = forwardRef<
 			if (flight === null) break;
 			await flight;
 		}
-		if (blocked() || savingRef.current) return false;
+		if (blocked() || savingRef.current || keptRef.current !== null) return false;
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- blocked() just returned false, which requires editorRef.current to be set
 		return editorRef.current!.action(getMarkdown()) === baselineRef.current;
 	}
@@ -635,6 +666,7 @@ const NoteEditor = forwardRef<
 		if (ed === null) return;
 		clearTimer();
 		pendingRef.current = null;
+		keptRef.current = null;
 		discardedBodyRef.current = ed.action(getMarkdown());
 		const snap = lastDraftRef.current;
 		lastDraftRef.current = null;
@@ -659,6 +691,7 @@ const NoteEditor = forwardRef<
 		}
 		clearTimer();
 		pendingRef.current = null;
+		keptRef.current = null;
 		conflictRef.current = null;
 		discardedBodyRef.current = null;
 		suppressDraftRef.current = true;
@@ -977,6 +1010,10 @@ const NoteEditor = forwardRef<
 			.config((ctx) => {
 				ctx.set(rootCtx, container);
 				ctx.set(defaultValueCtx, initialNote.body);
+				ctx.update(editorViewOptionsCtx, (prev) => ({
+					...prev,
+					attributes: { "aria-label": "Note body", role: "textbox", "aria-multiline": "true" },
+				}));
 				const mgr = ctx.get(listenerCtx);
 				// The parser normalizes on load (`-` → `*`) — the
 				// baseline must be the serializer's own output taken at
@@ -1232,7 +1269,7 @@ const NoteEditor = forwardRef<
 			dirty: () => {
 				// An open rewrite flow is also unsafe to reload — the
 				// apply PATCH doesn't ride savingRef.
-				if (savingRef.current || rewriteActiveRef.current) return true;
+				if (savingRef.current || rewriteActiveRef.current || keptRef.current !== null) return true;
 				const ed = editorRef.current;
 				if (ed === null) return false;
 				const md = ed.action(getMarkdown());
@@ -1265,9 +1302,12 @@ const NoteEditor = forwardRef<
 					// rev-matching a write over somebody else's text.
 					if (
 						savingRef.current ||
+						keptRef.current !== null ||
 						(editorRef.current?.action(getMarkdown()) ?? baselineRef.current) !==
 							baselineRef.current
 					) {
+						clearTimer();
+						keptRef.current = null;
 						conflictRef.current = note;
 						markStatus("conflict");
 						onConflictRef.current(note);
@@ -1294,6 +1334,7 @@ const NoteEditor = forwardRef<
 			conflict: (note: AppNote): void => {
 				clearTimer();
 				pendingRef.current = null;
+				keptRef.current = null;
 				conflictRef.current = note;
 				if (note.stateRev > stateRevRef.current) stateRevRef.current = note.stateRev;
 				markStatus("conflict");
@@ -1376,6 +1417,7 @@ const NoteEditor = forwardRef<
 					<label className="note-rewrite-field">
 						Rewrite instruction
 						<textarea
+							ref={instructionRef}
 							rows={2}
 							value={rewrite.instruction}
 							disabled={rewrite.phase !== "input"}
@@ -1384,7 +1426,7 @@ const NoteEditor = forwardRef<
 					</label>
 					{rewrite.replacement !== null &&
 						(rewrite.phase === "preview" || rewrite.phase === "applying") && (
-							<pre className="note-rewrite-preview">{rewrite.replacement}</pre>
+							<pre className="note-rewrite-preview" ref={previewRef} tabIndex={-1}>{rewrite.replacement}</pre>
 						)}
 					{rewrite.error !== null && (
 						<div className="note-rewrite-error" role="alert">

@@ -102,6 +102,7 @@ interface Chunk {
 
 // One live player across all messages — two simultaneous reads would mix.
 let liveStop: (() => void) | null = null;
+let latestAsk = 0;
 
 export type SpeechPhase = "closed" | "loading" | "open";
 
@@ -235,10 +236,15 @@ export function useSpeech(token: string | null) {
 			setErr(null);
 			setPhase("loading");
 			const myGen = ++gen.current;
+			const myAsk = ++latestAsk;
 			let parts: { url: string; el: HTMLAudioElement }[] = [];
 			try {
 				const r = await synthesize(token, text);
 				if (gen.current !== myGen) return;
+				if (latestAsk !== myAsk) {
+					setPhase("closed");
+					return;
+				}
 				parts = r.chunks.map((b64) => {
 					const bytes = b64Bytes(b64);
 					const url = URL.createObjectURL(
@@ -249,7 +255,8 @@ export function useSpeech(token: string | null) {
 					return { url, el };
 				});
 				const durations = await Promise.all(parts.map((p) => loadedDuration(p.el)));
-				if (gen.current !== myGen) {
+				if (gen.current !== myGen || latestAsk !== myAsk) {
+					if (gen.current === myGen) setPhase("closed");
 					for (const p of parts) {
 						p.el.pause();
 						URL.revokeObjectURL(p.url);

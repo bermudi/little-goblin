@@ -30,7 +30,9 @@ import {
 	retentionSourceFrom,
 	startMemoryWorker,
 	withMemoryBlocks,
+	wireMemory,
 } from "./mod.ts";
+import { MemoryDestinations } from "./destinations.ts";
 import { OUTAGE_NOTICE_AFTER_MS, OutageTracker } from "./outage.ts";
 import { MemoryQueue, type MemoryQueueCounts } from "./queue.ts";
 
@@ -525,6 +527,29 @@ describe("retention source speaker", () => {
 });
 
 describe("retention documents", () => {
+	test("the bounded context never cuts a character pair in half", () => {
+		for (const priorContext of [`${"a".repeat(499)}\u{1F600} tail`, `head \u{1F600}${"a".repeat(499)}`]) {
+			const doc = buildRetentionDocument({
+				conversationId: "dm:1",
+				anchorSeq: 1,
+				userTexts: ["remember this"],
+				userIds: ["u1"],
+				assistant: asst("a1", "noted"),
+				priorContext,
+				timestamp: "2026-12-15T10:00:00Z",
+			});
+			expect(doc?.content.isWellFormed()).toBe(true);
+		}
+		const source = retentionSourceFrom(
+			[
+				{ seq: 1, message: asst("a0", `\u{1F600}${"a".repeat(499)}`) },
+				{ seq: 2, message: user("u1", "next") },
+			],
+			{ eligibleSeqs: new Set([1, 2]), summarySeq: null, summaryEligible: false },
+		);
+		expect(source.priorContext.isWellFormed()).toBe(true);
+	});
+
 	test("screening precedes query and context slicing", () => {
 		const material = "SYNTHETIC_PRIVATE_MATERIAL".repeat(200);
 		const key = `-----BEGIN PRIVATE KEY-----\n${material}\n-----END PRIVATE KEY-----`;
@@ -1511,5 +1536,368 @@ describe("worker timer", () => {
 		} finally {
 			await server.stop(true);
 		}
+	});
+});
+
+async function withBank(
+	respond: (request: Request) => Response | Promise<Response>,
+	run: (baseUrl: string, seen: Request[]) => Promise<void>,
+): Promise<void> {
+	const seen: Request[] = [];
+	const server = Bun.serve({
+		hostname: "127.0.0.1",
+		port: 0,
+		fetch: (request) => {
+			seen.push(request);
+			return respond(request);
+		},
+	});
+	try {
+		await run(`http://127.0.0.1:${server.port}`, seen);
+	} finally {
+		await server.stop(true);
+	}
+}
+
+const found = () =>
+	Response.json({ results: [{ id: "f1", text: "a fact", document_id: "d1" }] });
+const down = () => new Response("down", { status: 503 });
+
+function recallWith(
+	baseUrl: string,
+	overrides: {
+		history?: Message[];
+		signal?: AbortSignal;
+		assertAuthority?: () => void;
+		isExcluded?: () => boolean;
+		recallNew?: boolean;
+	} = {},
+) {
+	const contexts = new MemoryContexts(memdb());
+	const noted: boolean[] = [];
+	const result = recallMemory({
+		conv: { id: "dm:1" } as never,
+		anchorSeq: 1,
+		history: overrides.history ?? [user("u1", "where is the parcel?")],
+		signal: overrides.signal ?? new AbortController().signal,
+		assertAuthority: overrides.assertAuthority ?? (() => {}),
+		isExcluded: overrides.isExcluded ?? (() => false),
+		recallNew: overrides.recallNew ?? true,
+		memory: {
+			client: new HindsightClient({ baseUrl, bankId: "g" }),
+			config: memoryConfigSchema.parse({ baseUrl, bankId: "g" }),
+			contexts,
+			noteRecall: (ok) => noted.push(ok),
+		},
+	});
+	return { result, contexts, noted };
+}
+
+describe("when a recall may run and what it may leave behind", () => {
+	test("an excluded chat, a resumed step and a system row send nothing to the service", async () => {
+		await withBank(found, async (baseUrl, seen) => {
+			const system: Message = { id: "s1", role: "system", parts: [{ type: "text", text: "parcel" }] };
+			for (const overrides of [
+				{ isExcluded: () => true },
+				{ recallNew: false },
+				{ history: [system] },
+			]) {
+				expect((await recallWith(baseUrl, overrides).result).current).toBeNull();
+			}
+			expect(seen).toHaveLength(0);
+		});
+	});
+
+	test("a turn that lost its right stores nothing, after an answer or a failure", async () => {
+		for (const respond of [found, down]) {
+			await withBank(respond, async (baseUrl) => {
+				const { result, contexts, noted } = recallWith(baseUrl, {
+					assertAuthority: () => {
+						throw new Error("superseded");
+					},
+				});
+				await expect(result).rejects.toThrow("superseded");
+				expect(contexts.load("dm:1")).toEqual([]);
+				expect(noted).toEqual([]);
+			});
+		}
+	});
+
+	test("a chat excluded during a failing recall gets no outage marker", async () => {
+		await withBank(down, async (baseUrl) => {
+			let asked = 0;
+			const { result, contexts } = recallWith(baseUrl, { isExcluded: () => asked++ > 0 });
+			expect((await result).current).toBeNull();
+			expect(contexts.load("dm:1")).toEqual([]);
+		});
+	});
+
+	test("a cancelled recall is not an outage", async () => {
+		const stop = new AbortController();
+		await withBank(
+			() => {
+				stop.abort();
+				return new Promise<Response>(() => {});
+			},
+			async (baseUrl) => {
+				const { result, contexts, noted } = recallWith(baseUrl, { signal: stop.signal });
+				expect((await result).current).toBeNull();
+				expect(contexts.load("dm:1")).toEqual([]);
+				expect(noted).toEqual([]);
+			},
+		);
+	});
+
+	test("a recall that works is reported as working, one that fails as failing", async () => {
+		await withBank(found, async (baseUrl) => {
+			const { result, noted } = recallWith(baseUrl);
+			await result;
+			expect(noted).toEqual([true]);
+		});
+		await withBank(down, async (baseUrl) => {
+			const { result, noted } = recallWith(baseUrl);
+			await result;
+			expect(noted).toEqual([false]);
+		});
+	});
+});
+
+describe("what goes into the prompt and into memory", () => {
+	const fake = `sk-${"x".repeat(30)}`;
+
+	test("a credential in a recalled fact never reaches the prompt", () => {
+		const block = formatRecallBlock([{ id: "f1", text: `the key is ${fake} today` }], "results");
+		expect(block).not.toContain(fake);
+		expect(block).toContain("[REDACTED:credential]");
+	});
+
+	test("earlier talk is cut to 500 characters without keeping part of a credential", () => {
+		const doc = buildRetentionDocument({
+			conversationId: "dm:1",
+			anchorSeq: 1,
+			userTexts: ["hello"],
+			userIds: ["u1"],
+			assistant: asst("a1", "hi"),
+			priorContext: `${"word ".repeat(96)}${fake} ${"tail ".repeat(40)}`,
+			timestamp: "2026-09-22T10:00:00Z",
+		});
+		const [context] = doc?.content.split("\nOperator:") ?? [""];
+		expect(context).not.toContain("sk-x");
+		expect(context).not.toContain("tail");
+	});
+
+	test("earlier talk keeps its newest words and leaves system rows out", () => {
+		const system: Message = { id: "s1", role: "system", parts: [{ type: "text", text: "machine row" }] };
+		const source = retentionSourceFrom(
+			[
+				{ seq: 1, message: asst("a1", `oldest ${"filler ".repeat(100)}newest`) },
+				{ seq: 2, message: system },
+				{ seq: 3, message: user("u1", "go on") },
+			],
+			{ eligibleSeqs: new Set([1, 2, 3]), summarySeq: null, summaryEligible: false },
+		);
+		expect(source.priorContext).toEndWith("newest");
+		expect(source.priorContext).not.toContain("oldest");
+		expect(source.priorContext.length).toBeLessThanOrEqual(500);
+		expect(source.priorContext).not.toContain("machine row");
+	});
+
+	test("a new recall for a message replaces the block stored for it", () => {
+		const out = withMemoryBlocks(
+			[{ seq: 1, message: user("u1", "question") }],
+			[{ anchorSeq: 1, content: "old block", sourceIds: [] }],
+			{ anchorSeq: 1, content: "new block", sourceIds: [] },
+			null,
+		);
+		expect(out.map((m) => messageText(m))).toEqual(["new block", "question"]);
+	});
+
+	test("a reply that only asks for approval is still remembered as asking", () => {
+		const ask: Message = {
+			id: "a1",
+			role: "assistant",
+			parts: [{ type: "data-approval", data: { kind: "mail", id: 3 } }],
+		};
+		expect(messageText(ask)).toBe("[approval request: mail #3]");
+	});
+});
+
+describe("worker promises", () => {
+	const document = (id: string) => ({
+		id,
+		conversationId: "dm:1",
+		sourceIds: ["u-1"],
+		timestamp: "2026-09-22T10:00:00Z",
+		content: "Operator: hi.",
+	});
+
+	test("a retention that gets through ends the outage", async () => {
+		let healthy = false;
+		await withBank(
+			async (request) => {
+				if (!healthy) return down();
+				const body = (await request.json()) as { operation_id: string };
+				return Response.json({
+					success: true,
+					bank_id: "g",
+					items_count: 1,
+					async: true,
+					operation_id: body.operation_id,
+				});
+			},
+			async (baseUrl) => {
+				const client = new HindsightClient({ baseUrl, bankId: "g" });
+				const db = memdb();
+				const queue = new MemoryQueue(db);
+				queue.enqueue(client.target, document("exchange-a"));
+				queue.enqueue(client.target, document("exchange-b"));
+				const tracker = new OutageTracker(db);
+				const worker = startMemoryWorker(queue, client, {
+					intervalMs: 60_000,
+					outage: { tracker, notify: async () => {} },
+				});
+				await worker.tickNow();
+				expect(tracker.current()).not.toBeNull();
+				healthy = true;
+				await worker.tickNow();
+				expect(tracker.current()).toBeNull();
+				await worker.stop();
+			},
+		);
+	});
+
+	test("an outage notice that failed to send is sent again", async () => {
+		await withBank(down, async (baseUrl) => {
+			const client = new HindsightClient({ baseUrl, bankId: "g" });
+			const db = memdb();
+			const queue = new MemoryQueue(db);
+			queue.enqueue(client.target, document("exchange-a"));
+			queue.enqueue(client.target, document("exchange-b"));
+			let now = 1_000_000;
+			const tracker = new OutageTracker(db, () => now);
+			for (let i = 0; i < 13; i++) {
+				now += 5 * 60 * 1000;
+				tracker.recordFailure("dm:1");
+			}
+			expect(now - 1_000_000).toBeGreaterThan(OUTAGE_NOTICE_AFTER_MS);
+			let sends = 0;
+			const worker = startMemoryWorker(queue, client, {
+				intervalMs: 60_000,
+				outage: {
+					tracker,
+					notify: async () => {
+						sends++;
+						throw new Error("unreachable");
+					},
+				},
+			});
+			await worker.tickNow();
+			await Bun.sleep(0);
+			await worker.tickNow();
+			expect(sends).toBe(2);
+			await worker.stop();
+		});
+	});
+
+	test("one timer tick drains all the work", async () => {
+		let calls = 0;
+		const drained = Promise.withResolvers<number>();
+		const worker = startMemoryWorker({} as never, {} as never, {
+			intervalMs: 5,
+			tickFn: async () => {
+				calls++;
+				if (calls === 1) setTimeout(() => drained.resolve(calls), 0);
+				return calls < 3;
+			},
+		});
+		expect(await drained.promise).toBe(3);
+		await worker.stop();
+	});
+
+	test("ticks do not overlap, and stop waits for the one in flight", async () => {
+		let calls = 0;
+		const entered = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<boolean>();
+		const worker = startMemoryWorker({} as never, {} as never, {
+			intervalMs: 2,
+			tickFn: () => {
+				calls++;
+				entered.resolve();
+				return gate.promise;
+			},
+		});
+		await entered.promise;
+		await Bun.sleep(20);
+		expect(calls).toBe(1);
+		let stopped = false;
+		const stopping = worker.stop().then(() => {
+			stopped = true;
+		});
+		await Bun.sleep(0);
+		expect(stopped).toBe(false);
+		gate.resolve(false);
+		await stopping;
+		expect(stopped).toBe(true);
+	});
+});
+
+describe("wiring memory at boot", () => {
+	const auth = { resolve: async () => "token", has: () => true, names: () => ["bank"] };
+
+	async function boot(db: Database, baseUrl: string, bankId: string) {
+		const store = {
+			db,
+			memoryDestinations: new MemoryDestinations(db),
+			memoryContexts: new MemoryContexts(db),
+			memoryQueue: new MemoryQueue(db),
+		};
+		const wiring = wireMemory({
+			config: memoryConfigSchema.parse({ baseUrl, bankId, auth: "bank" }),
+			auth,
+			store,
+			notices: { outage: async () => {}, blocked: async () => {} },
+		});
+		await wiring.worker?.stop();
+		return { wiring, store };
+	}
+
+	test("the last recall is still known after a restart", async () => {
+		const db = memdb();
+		const first = await boot(db, "http://127.0.0.1:1", "g");
+		expect(first.wiring.surfaces?.lastRecallOk()).toBeNull();
+		first.wiring.noteRecall(false);
+		const at = first.wiring.surfaces?.lastRecallAt();
+		const second = await boot(db, "http://127.0.0.1:1", "g");
+		expect(second.wiring.surfaces?.lastRecallOk()).toBe(false);
+		expect(second.wiring.surfaces?.lastRecallAt()).toBe(at ?? "");
+	});
+
+	test("a status write that fails does not fail the recall", async () => {
+		const db = memdb();
+		const { wiring, store } = await boot(db, "http://127.0.0.1:1", "g");
+		store.memoryQueue.recordRecall = () => {
+			throw new Error("disk full");
+		};
+		expect(() => wiring.noteRecall(true)).not.toThrow();
+		expect(wiring.surfaces?.lastRecallOk()).toBe(true);
+	});
+
+	test("a bank left behind by a config change is still reachable, with its key", async () => {
+		const keys: (string | null)[] = [];
+		const keyed = (request: Request) => {
+			keys.push(request.headers.get("authorization"));
+			return found();
+		};
+		await withBank(keyed, async (baseUrl) => {
+			const db = memdb();
+			const first = await boot(db, baseUrl, "old-bank");
+			const oldTarget = first.wiring.client?.target ?? "";
+			await first.wiring.client?.recall("x", {});
+			const second = await boot(db, baseUrl, "new-bank");
+			const old = second.wiring.surfaces?.clientForTarget(oldTarget);
+			expect(old?.target).toBe(oldTarget);
+			await old?.recall("x", {});
+			expect(keys).toEqual(["Bearer token", "Bearer token"]);
+		});
 	});
 });

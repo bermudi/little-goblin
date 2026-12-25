@@ -6,7 +6,7 @@ import { openStore } from "./conversation.ts";
 import { paths } from "./home-layout.ts";
 import { startMailApproval, type MailApprovalLane, type MailDraftInput, type MailPresentationResult } from "./mail-approval.ts";
 import type { GmailMcpSender } from "./mail-mcp.ts";
-import { openOutbox, OUTBOX_TTL_MS } from "./mail-outbox.ts";
+import { mailDraftVersion, openOutbox, OUTBOX_TTL_MS } from "./mail-outbox.ts";
 import { mailboxHash, type MailboxSender } from "./mailbox.ts";
 import { APP_ACTOR } from "./targets.ts";
 import { tmpDb, tmpDir } from "./testkit.ts";
@@ -41,6 +41,7 @@ function fixture(opts: { appRollDestination?: (id: string) => string; lane?: Mai
 	const control = {
 		now: NOW,
 		smtp: null as MailboxSender | null,
+		mcp: null as GmailMcpSender | null,
 		asksForm: false,
 		beforeClaim: async () => {},
 		afterClaim: async () => {},
@@ -78,7 +79,7 @@ function fixture(opts: { appRollDestination?: (id: string) => string; lane?: Mai
 	};
 	const approval = startMailApproval({
 		outbox,
-		mcpSender: () => sender,
+		mcpSender: () => control.mcp ?? sender,
 		smtpSender: () => control.smtp,
 		reader: () => null,
 		lanes: { app: lane, telegram: lane },
@@ -407,4 +408,146 @@ test("a draft that waits on Gmail's own question says so, and not that Send is n
 	expect(listed).toEqual([expect.objectContaining({ number: id, state: expect.stringContaining("Gmail asks") })]);
 	expect(listed[0]?.state).not.toContain("tap Send");
 	expect(JSON.stringify(listed)).not.toContain("credential");
+});
+
+test("deleting a chat withdraws its waiting drafts and leaves other chats' drafts", async () => {
+	const db = tmpDb("mail-chat-delete-");
+	const store = openStore(db);
+	const outbox = openOutbox(db);
+	cleanups.push(() => {
+		outbox.close();
+		store.close();
+	});
+	const gone = store.resolve(appAddress("gone"), "/w");
+	const kept = store.resolve(appAddress("kept"), "/w");
+	const queue = (target: string, sender?: MailboxSender) => outbox.queue({
+		to: ["ana@example.test"],
+		subject: "Dinner",
+		body: "Dinner at 8",
+		address: { target },
+		...(sender === undefined ? {} : { sender: { address: sender.address, id: sender.id } }),
+	}, NOW).id;
+	const waiting = queue(gone.id);
+	const own = queue(gone.id, { address: "goblin@example.test", id: mailboxHash("smtp"), send: async () => ({ kind: "sent", id: "x" }) });
+	const inFlight = queue(gone.id);
+	outbox.claimSend(inFlight);
+	const other = queue(kept.id);
+
+	store.deleteConversationTree(gone.id);
+
+	expect([waiting, own, inFlight, other].map((id) => outbox.get(id)?.status)).toEqual(["cancelled", "cancelled", "sending", "pending"]);
+	expect(outbox.releaseSend(inFlight, NOW)).toBe(false);
+	expect(outbox.get(inFlight)?.status).toBe("cancelled");
+});
+
+test("a mailbox draft that cannot go out as asked is refused and never becomes a Gmail draft", async () => {
+	const f = fixture();
+	const ask = (input: Partial<MailDraftInput>, target = CHAT.target) =>
+		f.approval.requestDraft({ ...mail("15:00"), mailbox: true, ...input }, { target });
+	expect(await ask({})).toEqual({ error: "the dedicated mailbox is not configured" });
+	f.control.smtp = smtpSender("goblin@example.test");
+	expect(await ask({}, "dm:5")).toEqual({ error: "the dedicated mailbox requires app approval" });
+	expect(await ask({ replyToId: "msg-7" })).toEqual({ error: "the dedicated mailbox does not support reply threading" });
+	const unseen = String.fromCodePoint(0xe0041);
+	expect(await ask({ cc: [`ben${unseen}@example.test`] })).toEqual({ error: expect.stringContaining("cannot show") });
+	expect(f.outbox.pending()).toEqual([]);
+});
+
+test("a draft made for one mailbox account is not sent by another", async () => {
+	const f = fixture();
+	f.control.smtp = smtpSender("goblin@example.test");
+	const id = await f.draft({ ...mail("15:00"), mailbox: true });
+	const row = f.outbox.get(id)!;
+	f.control.smtp = {
+		...smtpSender("other@example.test"),
+		async send(_draft, authorize) {
+			authorize();
+			return { kind: "sent", id: "wrong account" };
+		},
+	};
+	expect((await f.approval.decide(id, "send", APP_ACTOR, { draftVersion: mailDraftVersion(row) })).kind).toBe("retry");
+	expect(f.notices).toEqual([expect.stringContaining("no longer configured")]);
+	expect(f.outbox.get(id)?.status).toBe("pending");
+});
+
+test("an answer to Gmail's question counts once, and not after a newer tap or a changed credential", async () => {
+	const f = fixture();
+	f.control.asksForm = true;
+	const id = await f.draft(mail("15:00"));
+	const ask = async () => {
+		const shown = await f.approval.decide(id, "send", APP_ACTOR);
+		if (shown.kind !== "form") throw new Error(shown.kind);
+		return { formId: shown.formId, choice: "ALLOW_ONCE" as const };
+	};
+	const fail = async () => { throw new Error("network down"); };
+
+	const used = await ask();
+	f.control.afterClaim = fail;
+	expect((await f.approval.decide(id, used, APP_ACTOR)).kind).toBe("retry");
+	f.control.afterClaim = async () => {};
+	expect((await f.approval.decide(id, used, APP_ACTOR)).kind).toBe("stale-form");
+
+	const older = await ask();
+	f.control.beforeClaim = fail;
+	expect((await f.approval.decide(id, "send", APP_ACTOR)).kind).toBe("retry");
+	f.control.beforeClaim = async () => {};
+	expect((await f.approval.decide(id, older, APP_ACTOR)).kind).toBe("stale-form");
+
+	const before = await ask();
+	f.control.mcp = { sendWithApproval: async () => ({ kind: "sent", id: "wrong", threadId: "t" }) };
+	expect((await f.approval.decide(id, before, APP_ACTOR)).kind).toBe("stale-form");
+	expect(f.outbox.get(id)?.status).toBe("pending");
+	expect(f.sent).toEqual([]);
+});
+
+test("a draft lasts 24 hours, and at that instant it can be neither withdrawn nor swept as waiting", async () => {
+	const f = fixture();
+	const id = await f.draft(mail("15:00"));
+	const { createdAt, expiresAt } = f.outbox.get(id)!;
+	expect(Date.parse(expiresAt) - Date.parse(createdAt)).toBe(24 * 60 * 60 * 1000);
+	f.control.now = new Date(expiresAt);
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toEqual({ error: expect.stringContaining("already expired") });
+	await f.approval.sweep();
+	expect(f.outbox.get(id)?.status).toBe("expired");
+	expect(f.settled).toEqual([{ id, text: `⌛ Draft #${id} expired — never sent.` }]);
+});
+
+test("while a tap is still going out, other taps wait and the expiry sweep leaves the draft to it", async () => {
+	const f = fixture();
+	const held = gate();
+	const id = await f.draft(mail("15:00"));
+	f.control.beforeClaim = held.hold;
+	const tap = f.approval.decide(id, "send", APP_ACTOR);
+	await held.entered;
+	expect((await f.approval.decide(id, "send", APP_ACTOR)).kind).toBe("busy");
+	expect((await f.approval.decide(id, "cancel", APP_ACTOR)).kind).toBe("busy");
+	f.control.now = new Date(f.outbox.get(id)!.expiresAt);
+	await f.approval.sweep();
+	expect(f.outbox.get(id)?.status).toBe("pending");
+	held.resume();
+	expect((await tap).kind).toBe("expired");
+	expect(f.sent).toEqual([]);
+	expect(f.settled).toEqual([{ id, text: `⌛ Draft #${id} expired — never sent.` }]);
+});
+
+test("the waiting list keeps a draft that is going out past its expiry, and cuts a long body cleanly", async () => {
+	const f = fixture();
+	const held = gate();
+	const id = await f.draft({ ...mail("15:00"), body: `${"a".repeat(1999)}😀 and the rest` });
+	expect(f.approval.waitingDrafts("gmail", CHAT).drafts[0]?.body).toBe(`${"a".repeat(1999)}… [cut]`);
+	f.control.afterClaim = held.hold;
+	const tap = f.approval.decide(id, "send", APP_ACTOR);
+	await held.entered;
+	f.control.now = new Date(Date.now() + 2 * OUTBOX_TTL_MS);
+	expect(f.approval.waitingDrafts("gmail", CHAT).drafts.map((draft) => draft.number)).toEqual([id]);
+	held.resume();
+	await tap;
+});
+
+test("a failed stamp on a withdrawn card does not undo the withdrawal", async () => {
+	const f = fixture();
+	const id = await f.draft(mail("15:00"));
+	f.control.settle = async () => { throw new Error("chat deleted"); };
+	expect(await f.approval.withdrawDraft(id, "gmail", CHAT)).toMatchObject({ cancelled: id });
+	expect(f.outbox.get(id)?.status).toBe("cancelled");
 });

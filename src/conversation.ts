@@ -21,7 +21,9 @@ import { appAddress, channelOf, formatAddress } from './conversation-address.ts'
 import type { ConversationAddress } from './conversation-address.ts';
 import { ensureDir, paths } from "./home-layout.ts";
 import { log } from "./log.ts";
-import { flatLine, parseEvent } from './conversation-events.ts';
+import { parseEvent } from './conversation-events.ts';
+import { flatLine } from './flat-line.ts';
+import { previewText } from './conversation-preview.ts';
 import type { CompactionWrite } from './conversation-events.ts';
 import { makeConversationHistory } from './conversation-history.ts';
 import type { HistoryContextRow, HistoryHit } from './conversation-history.ts';
@@ -37,7 +39,7 @@ import type { Row } from './conversation-queries.ts';
 import { ensureConversationSchema } from "./conversation-schema.ts";
 import { makeConversationSettings } from './conversation-settings.ts';
 import type { ConversationMetaPatch, ModelSettings } from './conversation-settings.ts';
-import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
+import { lockOnBegin, SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
 import { toConversation } from './conversation-read.ts';
 import type { AppConversationSummary, Conversation, ConversationReads } from './conversation-read.ts';
 
@@ -222,10 +224,6 @@ export interface ConversationStore extends ConversationReads {
 	// Compaction busts the prompt prefix anyway — the snapshot rebuilds
 	// from current files on the next turn.
 	clearPromptSnapshot(id: string): void;
-	// One transaction; seq assigned here and returned (one per message,
-	// in order) — callers that journal the event need the real seq, not
-	// a lastUserSeq inference. anchorSeq ties a response to the user
-	// event that triggered its turn.
 	append(
 		id: string,
 		messages: Message[],
@@ -275,6 +273,7 @@ export function openStore(dbPath: string): ConversationStore {
 	// file, so a nested cross-connection write (a bug) must still surface
 	// within seconds, not wedge the event loop.
 	db.run(`PRAGMA busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
+	lockOnBegin(db);
 	// After busy_timeout: switching to WAL needs a lock a concurrent reader
 	// can hold, and without a handler the open fails on the spot (#558).
 	db.run("PRAGMA journal_mode = WAL");
@@ -304,13 +303,13 @@ export function openStore(dbPath: string): ConversationStore {
 		qMessageIds,
 		qLastByRole,
 		qLastEventSeq,
-		qLastUserSeq,
 		qLastReplyAnchor,
 		qEligibleSeqs,
 		qProjections,
 		qInsertProjection,
 		qEpoch,
 		qSearch,
+		qSearchWords,
 		qSearchCount,
 		qMatching,
 		qSearchable,
@@ -349,6 +348,7 @@ export function openStore(dbPath: string): ConversationStore {
 			qProjections,
 			qInsertProjection,
 			qSearch,
+			qSearchWords,
 			qSearchCount,
 			qMatching,
 			qSearchable,
@@ -366,7 +366,9 @@ export function openStore(dbPath: string): ConversationStore {
 		messageEvent: historyView.messageEvent,
 	});
 
-	const deletion = makeConversationDelete(db, queries, memoryQueue, bots);
+	const deletion = makeConversationDelete(db, queries, memoryQueue, bots, (conversationId, messages) => {
+		transcript.append(conversationId, messages);
+	});
 
 	function resolveConversation(
 		addr: ConversationAddress,
@@ -407,7 +409,7 @@ export function openStore(dbPath: string): ConversationStore {
 			title: row.title === null ? null : flatLine(row.title) || null,
 			createdAt: row.created_at,
 			updatedAt: last?.created_at ?? row.created_at,
-			preview: message === null ? "" : flatLine(messageText(message)).slice(0, 200),
+			preview: message === null ? "" : previewText(message),
 			archivedAt: row.archived_at,
 			pinnedAt: row.pinned_at,
 			projectId: row.project_id,
@@ -637,10 +639,6 @@ export function openStore(dbPath: string): ConversationStore {
 			db.run("DELETE FROM prompt_snapshots WHERE conversation_id = ?", [id]);
 		},
 
-		lastUserSeq(id) {
-			return qLastUserSeq.get(id)?.seq ?? null;
-		},
-
 		lastReplyAnchor(id) {
 			return qLastReplyAnchor.get(id)?.anchor_seq ?? null;
 		},
@@ -705,8 +703,7 @@ export function openStore(dbPath: string): ConversationStore {
 					entry = {
 						eventId: lastId,
 						createdAt: last?.created_at ?? r.created_at,
-						preview:
-							message === null ? "" : flatLine(messageText(message)).slice(0, 200),
+						preview: message === null ? "" : previewText(message),
 					};
 					lastAppEventCache.set(r.id, entry);
 				}

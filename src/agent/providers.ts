@@ -113,6 +113,7 @@ function quotaNoRetry(modelRef: string): LanguageModelMiddleware {
 			model: modelRef,
 			statusCode: error.statusCode,
 			...(quota.resetAt === undefined ? {} : { resetAt: quota.resetAt }),
+			...(quota.returnsAt === undefined ? {} : { returnsAt: quota.returnsAt }),
 		});
 		return new APICallError({
 			message: error.message,
@@ -403,6 +404,12 @@ function safeErrorFields(error: unknown): Record<string, unknown> {
 	return fields;
 }
 
+export function stoppedByCaller(signal: AbortSignal | undefined): boolean {
+	if (signal?.aborted !== true) return false;
+	const reason: unknown = signal.reason;
+	return !(reason instanceof Error && reason.name === "TimeoutError");
+}
+
 // headHash isolates system/tools; with that head unchanged, requestHash
 // should evolve by prompt append rather than history rewrite.
 export function observedModel(
@@ -463,7 +470,7 @@ export function observedModel(
 					}
 				: {}),
 		});
-		return { callId, obs };
+		return { callId, obs, signal: params.abortSignal };
 	};
 	const usageFields = (usage: Usage) => ({
 		inputTokens: usage.inputTokens ?? null,
@@ -487,12 +494,14 @@ export function observedModel(
 		error?: unknown,
 	) => {
 		call.obs?.fail();
-		log.error("model call failed", undefined, {
+		const fields = {
 			...baseFields,
 			callId: call.callId,
 			stage,
 			...(error === undefined ? {} : safeErrorFields(error)),
-		});
+		};
+		if (stoppedByCaller(call.signal)) log.info("model call stopped", fields);
+		else log.error("model call failed", undefined, fields);
 	};
 	const cancelProviderAfterStorageFailure = async (
 		call: ReturnType<typeof beginCall>,

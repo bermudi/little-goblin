@@ -12,6 +12,7 @@ import {
 	fchmodSync,
 	fstatSync,
 	fsyncSync,
+	ftruncateSync,
 	openSync,
 	readFileSync,
 	readSync,
@@ -92,11 +93,24 @@ export function appendAuthRecord(file: string, name: string, value: string): voi
 			throw new Error(`${file}: could not read final byte before appending`);
 		}
 		const buf = Buffer.from(`${size > 0 && last[0] !== 0x0a ? "\n" : ""}${line}`, "utf8");
-		let off = 0;
-		while (off < buf.length) off += writeSync(fd, buf, off);
-		fsyncSync(fd);
+		try {
+			let off = 0;
+			while (off < buf.length) off += writeSync(fd, buf, off);
+			fsyncSync(fd);
+		} catch (err) {
+			cutBack(fd, size, file);
+			throw err;
+		}
 	} finally {
 		if (fd >= 0) closeSync(fd);
+	}
+}
+
+function cutBack(fd: number, size: number, file: string): void {
+	try {
+		ftruncateSync(fd, size);
+	} catch (err) {
+		log.error("auth.jsonl could not be cut back after a failed save — check its last line", err, { path: file });
 	}
 }
 

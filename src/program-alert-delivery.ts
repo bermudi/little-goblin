@@ -15,6 +15,10 @@ export interface AlertDelivery {
 	push: Pick<AppPush, "notifyNotice">;
 }
 
+export function mainChatId(store: Pick<ConversationStore, "currentAppRoll" | "rollApp">, config: Config): string {
+	return (store.currentAppRoll() ?? store.rollApp(config)).id;
+}
+
 export function deliverProgramAlerts(deps: AlertDelivery): void {
 	const changed = new Set<string>();
 	const bells: { conversationId: string; bell: AlertBell }[] = [];
@@ -23,7 +27,7 @@ export function deliverProgramAlerts(deps: AlertDelivery): void {
 	flushProgramAlerts(
 		deps.store.db,
 		(text, outside, report, home) => {
-			const conversation = home ?? (deps.store.currentAppRoll() ?? deps.store.rollApp(config)).id;
+			const conversation = home ?? mainChatId(deps.store, config);
 			deps.store.append(conversation, [noticeMessage(text, report ? { botReport: true } : undefined)]);
 			if (outside !== null) deps.sources.markConversation(conversation, outside);
 			changed.add(conversation);

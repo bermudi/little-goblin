@@ -10,6 +10,7 @@ function fixture(
 	authority = true,
 	holdZeroEffectError = false,
 	journal?: TurnJournal,
+	now?: () => number,
 ) {
 	const live = openLive();
 	const received: MessageChunk[] = [];
@@ -68,8 +69,11 @@ function fixture(
 		calls,
 		patches,
 		deltas,
-		recorder: openAttemptRecorder(deps, "test/model", (chunk) =>
-			emitChunk("attempt-test", [member], live, chunk),
+		recorder: openAttemptRecorder(
+			deps,
+			"test/model",
+			(chunk) => emitChunk("attempt-test", [member], live, chunk),
+			now,
 		),
 	};
 }
@@ -215,5 +219,59 @@ describe("attempt recorder", () => {
 		expect(writes[0]!.runId).toBe("run-1");
 		expect(writes[0]!.callId).toBe("planned");
 		expect(writes[0]!.error).toMatchObject({ name: "Error", message: "planned failure" });
+	});
+});
+
+describe("what the app keeps through a call", () => {
+	const usage = (input: number | null) => ({
+		usage: { input, cacheRead: null, cacheWrite: null, output: 1 },
+		failed: false,
+	});
+	const meta = (recorder: ReturnType<typeof fixture>["recorder"]) =>
+		recorder.metadata({
+			finishReason: "stop",
+			forcedCompletion: null,
+			usage: { input: null, output: null, cacheRead: null, cacheWrite: null },
+			promptChars: null,
+		});
+
+	test("the first token time stays that of the first token", () => {
+		let clock = 40;
+		const { recorder } = fixture(true, false, undefined, () => clock);
+		recorder.noteFirstToken();
+		clock = 90;
+		recorder.noteFirstToken();
+		expect(meta(recorder).ttftMs).toBe(40);
+	});
+
+	test("a step that reports no usage does not erase the last context size", () => {
+		const { recorder } = fixture();
+		recorder.stepEnded(usage(900));
+		recorder.stepEnded(usage(null));
+		expect(meta(recorder).usage.lastInput).toBe(900);
+	});
+
+	test("nothing reaches the app while a failed call is held for recovery, and the retry streams again", () => {
+		const { recorder, received } = fixture();
+		const chunk: MessageChunk = { type: "text-start", id: "t1" };
+		recorder.holdForRecovery();
+		recorder.emit(chunk);
+		expect(received).toEqual([]);
+		recorder.resetForRetry();
+		recorder.emit(chunk);
+		expect(received).toEqual([chunk]);
+	});
+
+	test("a retry starts from a clean call", () => {
+		const { recorder, patches, deltas } = fixture();
+		recorder.textDelta("t1", "old words");
+		recorder.appendPartial({ role: "assistant", content: "old words" });
+		recorder.resetForRetry();
+		patches.length = 0;
+		deltas.length = 0;
+		recorder.textDelta("t2", "new words");
+		expect(deltas).toEqual(["new words"]);
+		expect(JSON.stringify(patches)).toContain("new words");
+		expect(JSON.stringify(patches)).not.toContain("old words");
 	});
 });

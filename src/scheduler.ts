@@ -11,6 +11,8 @@ import { latestFireAtOrBefore, missedCount, type Program, type ProgramsStore } f
 import type { ProgramRun } from "./program-runs.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { appAddress } from "./conversation-address.ts";
+import { formatArrival } from "./message-context.ts";
+import { localTime } from "./local-time.ts";
 import { paths } from "./home-layout.ts";
 import { headOf } from "./text-head.ts";
 import type { Runtime } from "./runtime.ts";
@@ -353,6 +355,15 @@ export async function fireMail(
 		}
 		return;
 	}
+	const app = appConversationOf(program.target);
+	if (app !== null && deps.store.get(deps.store.appRollDestination(app)) === null) {
+		log.warn("mail fire held — its chat was deleted, nothing scored", {
+			program: program.id,
+			name: program.name,
+			matches: hits.length,
+		});
+		return;
+	}
 	// The whole event is what the model sees — one call scores it all.
 	// Fail-open: a gate outage annotates unavailable, never holds fire.
 	const event = await scoredMailEvent(deps.checkMail, formatMailEvent(hits));
@@ -381,7 +392,7 @@ export async function fireMail(
 		}
 		return;
 	}
-	const landed = fireProgram(deps, program, "mail", event, now);
+	const landed = fireProgram(deps, admitted, "mail", event, now);
 	if (!landed) {
 		log.error("mail fire did not land — checkpoint held, matches retry next poll", undefined, {
 			program: program.id,
@@ -454,12 +465,12 @@ function attachedChat(deps: SchedulerDeps, run: ProgramRun | null): Conversation
 function previousRunLine(previous: ProgramRun | null, deps: SchedulerDeps): string {
 	if (previous === null) return "Previous run: none";
 	const what = previous.outcome ?? previous.status;
-	if (previous.reason === null) return `Previous run (scheduled ${previous.scheduledFor}): ${what}`;
+	if (previous.reason === null) return `Previous run (scheduled ${localTime(previous.scheduledFor)}): ${what}`;
 	const chat = attachedChat(deps, previous);
 	const marked = chat === null || chat.memoryExcluded ? undefined : deps.sources?.isMarked(chat.id);
 	const trusted = chat !== null && marked === false && deps.sources?.historyTrusted(chat.id, Number.MAX_SAFE_INTEGER);
 	const reason = trusted ? previous.reason : marked === true ? WITHHELD_MARKED : WITHHELD_UNKNOWN;
-	return `Previous run (scheduled ${previous.scheduledFor}): ${what} — ${reason}`;
+	return `Previous run (scheduled ${localTime(previous.scheduledFor)}): ${what} — ${reason}`;
 }
 
 function freshRunChat(
@@ -478,11 +489,11 @@ function freshRunChat(
 			conversation: run.conversationId,
 		});
 	}
-	const pinned = deps.store.get(program.target);
+	const pinned = deps.store.get(deps.store.appRollDestination(program.target));
 	const created = deps.store.db.transaction(() => {
 		const conv = deps.store.resolve(appAddress(randomUUID()), paths.workspace());
 		deps.store.setMeta(conv.id, {
-			title: `${program.name} · ${scheduledFor.toISOString().slice(0, 16)}`,
+			title: `${program.name} · ${formatArrival(scheduledFor).slice(0, 16).replace(" ", "T")}`,
 			titleImplicit: false,
 			...(pinned === null
 				? {}
@@ -559,10 +570,14 @@ function fireProgram(
 	// wake() builds the delivery sink itself; a decorator rides in on a
 	// runtime shim whose submit wraps the sink before the real runtime
 	// sees it — every other member delegates through the prototype.
-	const firing: WakeDeps =
-		decorateSink === undefined
-			? deps
-			: { ...deps, runtime: sinkDecoratingRuntime(deps.runtime, decorateSink) };
+	const firing: WakeDeps = {
+		...deps,
+		runtime: sinkDecoratingRuntime(deps.runtime, (sink, conv) => {
+			const decorated = decorateSink?.(sink, conv) ?? sink;
+			decorated.withdrawn = () => withdrawnFire(deps, program);
+			return decorated;
+		}),
+	};
 	const markOrigins: string[] = trigger === "schedule" ? [] : [trigger];
 	const landed = runChat !== null
 		? wakeFreshRun(firing, runChat, text, markOrigins)
@@ -574,6 +589,13 @@ function fireProgram(
 		});
 	}
 	return landed;
+}
+
+function withdrawnFire(deps: SchedulerDeps, program: Program): string | null {
+	const current = deps.programs.get(program.id);
+	if (current?.enabled === true) return null;
+	const what = current === null ? "deleted" : "paused";
+	return `Not run: program "${program.name}" was ${what} before its turn started. Do not run that request.`;
 }
 
 function eventText(trigger: ProgramTrigger, event: string | undefined): string {
@@ -655,6 +677,11 @@ function scheduleRetrySink(
 				sawModelOutput = true;
 				base.onReasoningDelta(delta);
 			},
+			onRetract: (lost: { text: number; reasoning: number }) => {
+				if (afterReport === null) finalText = finalText.slice(0, finalText.length - lost.text);
+				else afterReport = afterReport.slice(0, Math.max(0, afterReport.length - lost.text));
+				base.onRetract?.(lost);
+			},
 			onToolCall: (toolName: string, input: unknown) => {
 				sawModelOutput = true;
 				const keep = isRunReport(toolName, input) && finalText.trim() !== "";
@@ -670,7 +697,9 @@ function scheduleRetrySink(
 				try {
 					return base.onDone(done);
 				} finally {
-					if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
+					if (done.kind === "fenced" && done.withdrawn) {
+						deps.programs.runs.withdraw(runId, wallClock(deps));
+					} else if (!considerRetry(deps, ladder, program, scheduledFor, delays, attempt, done, output, runId)) {
 						const status = done.kind === "error" ? "turn_failed"
 							: done.kind === "fenced" || done.forced ? "interrupted" : "turn_completed";
 						const inChat = ranInChat(deps, program, runId);

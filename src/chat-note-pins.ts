@@ -20,7 +20,7 @@ interface PinNote {
 
 export interface ChatNoteChange {
 	rev: number;
-	actor: string;
+	actor: string | null;
 	what: string;
 	reason: string | null;
 }
@@ -149,7 +149,7 @@ const noteSelect = `n.id, n.title, n.rev,
 	COALESCE(p.name, b.name, n.bot_id, 'Global') AS owner`;
 const ownerJoins = `LEFT JOIN projects p ON p.id = n.project_id
 	LEFT JOIN bots b ON b.id = n.bot_id`;
-const changeSelect = `SELECT e.rev, COALESCE(b.name, e.author_bot_id, 'Operator') AS actor,
+const changeSelect = `SELECT e.rev, COALESCE(b.name, e.author_bot_id) AS actor,
 	COALESCE(e.what, CASE
 		WHEN e.title_change IS NOT NULL AND e.body_change IS NOT NULL THEN 'Edited the title and body'
 		WHEN e.title_change IS NOT NULL THEN 'Edited the title'
@@ -305,7 +305,7 @@ export function openChatNotePins(db: Database) {
 				for (const edit of changes.all(n.id, since, through)) {
 					const reason = edit.reason === null ? "" : ` Reason ${quoted(edit.reason)}.`;
 					lines.push(
-						`${quoted(n.title)} (${n.id}), revision ${edit.rev}. ${quoted(edit.actor)} changed it. ${quoted(edit.what)}.${reason}`,
+						`${quoted(n.title)} (${n.id}), revision ${edit.rev}. ${quoted(edit.actor ?? "Operator")} changed it. ${quoted(edit.what)}.${reason}`,
 					);
 				}
 				if (row.removed === "unpin") {

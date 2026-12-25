@@ -25,6 +25,7 @@ import {
 } from "../skill-curator.ts";
 import { readSkillUsage, writeSkillUsage } from "../skill-usage.ts";
 import { withTimeout } from "./deadline.ts";
+import { chunkWindows } from "./delivery-text.ts";
 import type { ConfigRef } from "../config.ts";
 
 export interface CuratorCommandDeps {
@@ -79,7 +80,7 @@ export async function handleCuratorCommand(
 						"",
 						passDue(file, now()) ? "a pass is due — it runs after the next settled turn or /curator run." : "pass not due.",
 					].join("\n");
-		await reply(body);
+		for (const chunk of chunkWindows(body)) await reply(chunk);
 		return true;
 	}
 	if (sub === "run") {
@@ -106,7 +107,7 @@ export async function handleCuratorCommand(
 		const name = arg.slice(sub.length).trim();
 		const parsed = skillNameSchema.safeParse(name);
 		if (!parsed.success) {
-			await reply(`not a skill name: ${name}`);
+			await reply(name === "" ? USAGE : `not a skill name: ${name}`);
 			return true;
 		}
 		const ok = setSkillPinned(
@@ -124,10 +125,10 @@ export async function handleCuratorCommand(
 		const name = arg.slice(sub.length).trim();
 		const parsed = skillNameSchema.safeParse(name);
 		if (!parsed.success) {
-			await reply(`not a skill name: ${name}`);
+			await reply(name === "" ? USAGE : `not a skill name: ${name}`);
 			return true;
 		}
-		const { restored, reason } = restoreArchivedSkill(paths.skillUsage(), parsed.data);
+		const { restored, reason } = restoreArchivedSkill(paths.skillUsage(), parsed.data, now());
 		log.info("curator restore via /curator", { skill: parsed.data, restored: restored !== null });
 		await reply(restored !== null ? `${restored} restored.` : `restore failed: ${reason}`);
 		return true;

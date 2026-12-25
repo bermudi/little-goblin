@@ -16,7 +16,9 @@ import type {
 } from "../../delegation-lifecycle.ts";
 import { attachHintFor } from "../../hc-delegation.ts";
 import { log } from "../../log.ts";
+import { localTime } from "../../local-time.ts";
 import { fenceUntrusted } from "./web.ts";
+import { headOf } from "../../text-head.ts";
 
 export interface DelegationPin {
 	address: { chatId: number; threadId: number | null };
@@ -42,8 +44,8 @@ function view(d: Delegation, reportPath: string): Record<string, unknown> {
 		agent_name: d.agentName || undefined,
 		workspace_id: d.workspaceId || undefined,
 		report: reportPath,
-		created_at: d.createdAt,
-		finished_at: d.finishedAt,
+		created_at: localTime(d.createdAt),
+		finished_at: d.finishedAt === null ? null : localTime(d.finishedAt),
 	};
 }
 
@@ -285,7 +287,7 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 	return defineTool({
 		description: `Delegate work to an external coding harness — a separate terminal, running full-auto in Goblin's private hc core. Use this tool ONLY when the operator names the harness ("have codex do X", "an opencode run"); work you decide to hand off goes to the agent tool or you do it yourself. Harnesses: ${Object.keys(deps.config.harnesses).join(", ")}.${askFirstLine} Actions — start {harness, task, cwd?, name?}; list {}; read {id, lines?}; send {id, text} (operator answers, follow-ups to finished work); answer {id, key: enter|esc|arrows|space|tab|y|n|1-9} (a single keypress for a blocked agent's dialog — only ever relay the operator's explicit choice); stop {id}. Results arrive later as a [delegation: #id …] message in the conversation the delegation was born in — the task does not answer immediately. If a delegation ends at 'needs input' (an approval, a question, a startup dialog), relay it to the operator and send back their answer — 'send' for text, 'answer' for a dialog keypress — never answer an agent's question on the operator's behalf. Started from the operator's private chat, a delegation moves into its own app conversation (results land there) — tell the operator where it went.`,
 		input: delegateInputSchema,
-		execute: async (raw) => {
+		execute: async (raw, options) => {
 			const input = actionSchema.parse(raw);
 			switch (input.action) {
 				case "start": {
@@ -313,7 +315,7 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 					}
 					const firstLine = beforeFirst(input.task, "\n");
 					const name =
-						input.name ?? (firstLine.slice(0, 40).trim() || "delegation");
+						input.name ?? (headOf(firstLine, 40).trim() || "delegation");
 					const pin = deps.pin(name);
 					const discard = (reason: string): string | null => {
 						try {
@@ -339,6 +341,9 @@ export const delegateTool = (deps: DelegateToolDeps) => {
 					} catch (err) {
 						discard("threw");
 						throw err;
+					}
+					if (out.kind === "failed" && out.screen !== undefined) {
+						options?.noteRead?.({ trust: "untrusted", origins: ["tool:delegate"] });
 					}
 					if (out.kind === "failed" || out.kind === "stopped") {
 						const cleanupError = discard(out.kind);

@@ -4,10 +4,13 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import java.io.IOException;
 import java.net.HttpURLConnection;
+import java.net.IDN;
 import java.net.URI;
 import java.net.URISyntaxException;
 import java.net.URL;
 import java.util.Locale;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 final class ServerAddress {
 
@@ -16,6 +19,7 @@ final class ServerAddress {
 
     private static final int TIMEOUT_MS = 10_000;
     private static final int MAX_REDIRECTS = 5;
+    private static final Pattern NAMED_HOST = Pattern.compile("([\\p{L}\\p{M}\\p{N}._-]+)(?::([0-9]{1,5}))?");
 
     private ServerAddress() {}
 
@@ -33,25 +37,43 @@ final class ServerAddress {
         prefs.edit().putString(KEY_SERVER_URL, url).commit();
     }
 
+    static boolean isSavedServer(Context context, String url) {
+        String server = saved(context);
+        if (url == null || server == null) {
+            return false;
+        }
+        String origin = originOf(server);
+        return origin != null && origin.equals(originOf(url));
+    }
+
     static String originOf(String url) {
         try {
             URI uri = new URI(url);
             String scheme = uri.getScheme();
-            String host = uri.getHost();
-            if (scheme == null || host == null) {
+            String authority = uri.getRawAuthority();
+            if (scheme == null || authority == null) {
                 return null;
+            }
+            String host = uri.getHost();
+            int port = uri.getPort();
+            if (host == null) {
+                Matcher named = NAMED_HOST.matcher(authority);
+                if (!named.matches()) {
+                    return null;
+                }
+                host = IDN.toASCII(named.group(1));
+                port = named.group(2) == null ? -1 : Integer.parseInt(named.group(2));
             }
             scheme = scheme.toLowerCase(Locale.US);
             host = host.toLowerCase(Locale.US);
-            if (host.indexOf(':') >= 0) {
+            if (host.indexOf(':') >= 0 && !host.startsWith("[")) {
                 host = "[" + host + "]";
             }
-            int port = uri.getPort();
             if (port == ("https".equals(scheme) ? 443 : 80)) {
                 port = -1;
             }
             return scheme + "://" + host + (port == -1 ? "" : ":" + port);
-        } catch (URISyntaxException ex) {
+        } catch (URISyntaxException | IllegalArgumentException ex) {
             return null;
         }
     }

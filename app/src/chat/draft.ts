@@ -2,6 +2,7 @@ import { isObject } from "../../../src/narrow.ts";
 import { z } from "zod";
 import type { UIMessage } from "ai";
 import { quoteBlock } from "./QuoteFab.tsx";
+import { isInlineImage } from "./inlineImage.ts";
 
 const refSchema = z
 	.object({
@@ -137,7 +138,7 @@ export function chipKey(chip: Chip): string {
 export function isImageChip(chip: Chip): boolean {
 	if (chip.kind !== "file") return false;
 	const mediaType = chip.state === "ready" ? chip.ref.mediaType : chip.mediaType;
-	return mediaType.startsWith("image/");
+	return isInlineImage(mediaType);
 }
 
 function sameRef(
@@ -204,9 +205,14 @@ export function normalizeDraft(draft: Draft): Draft {
 	const itemChips = draft.items.flatMap((i) =>
 		i.type === "chip" && i.chip.kind === "file" ? [i.chip] : [],
 	);
+	const itemKeys = new Set(itemChips.map(chipKey));
 	for (const chip of [...draft.shelf, ...itemChips]) {
-		if (!isImageChip(chip)) continue;
 		const key = chipKey(chip);
+		if (!isImageChip(chip)) {
+			if (!itemKeys.has(key)) items.push({ type: "chip", chip });
+			itemKeys.add(key);
+			continue;
+		}
 		if (seen.has(key)) continue;
 		seen.add(key);
 		shelf.push(chip);

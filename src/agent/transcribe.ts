@@ -163,9 +163,10 @@ export async function transcribeAudio(
 		probed = await probeMedia(file.path);
 	} catch (err) {
 		const cause = err instanceof Error ? err.message : String(err);
-		throw new Error(`ffprobe is required to bound audio time before upload: ${cause}`, {
-			cause: err,
-		});
+		const reason = cause.startsWith("ffprobe exited")
+			? "this file could not be read as audio or video"
+			: "ffprobe is required to bound audio time before upload";
+		throw new Error(`${reason}: ${cause}`, { cause: err });
 	}
 	if (probed.duration === null) {
 		log.warn("transcription duration unknown — segmenting", {
@@ -226,7 +227,7 @@ export async function transcribeSegmented(
 		engine: engine.id,
 	});
 	const texts: string[] = [];
-	for (const seg of segments) {
+	for (const [index, seg] of segments.entries()) {
 		try {
 			const t = await transcribeOne(engine, {
 				path: seg,
@@ -244,6 +245,9 @@ export async function transcribeSegmented(
 			// No partial to keep: null would read as "no speech" —
 			// the provider error must name itself.
 			if (texts.length === 0) throw err;
+			texts.push(
+				`[transcription incomplete: it stopped at part ${index + 1} of ${segments.length}]`,
+			);
 			break;
 		}
 	}

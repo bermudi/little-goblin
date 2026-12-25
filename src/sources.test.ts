@@ -236,3 +236,94 @@ describe("source records", () => {
 		}
 	});
 });
+
+test("a long origin is cut without splitting an emoji", () => {
+	const db = database();
+	try {
+		const sources = openSources(db);
+		sources.markConversation("clean", [`${"x".repeat(484)}🙂${"y".repeat(100)}`]);
+		const [origin = ""] = sources.originsOf("clean");
+		expect(origin.isWellFormed()).toBe(true);
+		expect(origin.length).toBeLessThanOrEqual(500);
+		expect(origin).toEndWith("[truncated]");
+	} finally {
+		db.close();
+	}
+});
+
+describe("trust never comes back by itself", () => {
+	function open(run: (sources: ReturnType<typeof openSources>, db: Database) => void): void {
+		const db = database();
+		try {
+			run(openSources(db), db);
+		} finally {
+			db.close();
+		}
+	}
+
+	test("bytes written by a marked chat stay untrusted when a clean chat writes them again", () => {
+		open((sources) => {
+			sources.markConversation("outside", ["web:first"]);
+			sources.recordWrite("file", "a", "bytes", "outside");
+			sources.recordWrite("file", "a", "bytes", "clean");
+			expect(sources.lookup("file", "a", "bytes")).toEqual({ trust: "untrusted", origins: ["web:first"] });
+			sources.recordWrite("file", "a", "prior", "clean");
+			sources.recordPartialWrite("file", "a", "bytes", "prior", "clean");
+			expect(sources.lookup("file", "a", "bytes")).toEqual({ trust: "untrusted", origins: ["web:first"] });
+		});
+	});
+
+	test("one untrusted version makes the whole name untrusted", () => {
+		open((sources) => {
+			sources.recordWrite("memory", "m", "clean version", "clean");
+			sources.markConversation("outside", ["mail"]);
+			sources.recordWrite("memory", "m", "outside version", "outside");
+			sources.recordWrite("memory", "m", "newer clean version", "clean");
+			expect(sources.lookupKey("memory", "m")).toEqual({ trust: "untrusted", origins: ["mail"] });
+		});
+	});
+
+	test("an operator review clears bytes that were untrusted", () => {
+		open((sources) => {
+			sources.markConversation("outside", ["mail"]);
+			sources.recordWrite("note", "n", "text", "outside");
+			sources.recordReviewed("note", "n", "text");
+			expect(sources.lookup("note", "n", "text")).toEqual({ trust: "trusted", origins: ["operator-review"] });
+		});
+	});
+
+	test("a second mark keeps the first position and adds the new origin", () => {
+		open((sources, db) => {
+			db.run("INSERT INTO events(conversation_id, seq) VALUES ('clean', 4)");
+			sources.markConversation("clean", ["mail"]);
+			db.run("INSERT INTO events(conversation_id, seq) VALUES ('clean', 9)");
+			sources.markConversation("clean", ["web:later"]);
+			expect(sources.originsOf("clean")).toEqual(["mail", "web:later"]);
+			expect(sources.historyTrusted("clean", 4)).toBe(false);
+		});
+	});
+
+	test("marking a chat that does not exist fails loudly", () => {
+		open((sources) => {
+			expect(() => sources.markConversation("missing", ["mail"])).toThrow("conversation not found");
+		});
+	});
+
+	test("a public lookup cannot be released or admitted after it lost its grant", () => {
+		open((sources, db) => {
+			const grants = openPublicGrantWriter(db);
+			const grant = { parentConversationId: "clean", brief: "b", parentEpoch: 0, createdAt: "2026-01-01T00:00:00.000Z" };
+			grants.insert({ ...grant, conversationId: "outside", briefSeq: 1 });
+			expect(grants.release("outside", "2026-01-01T00:00:00.000Z")).toBe(true);
+			grants.revoke("outside", "2026-01-01T01:00:00.000Z");
+			grants.revoke("outside", "2026-01-02T00:00:00.000Z");
+			expect(sources.admitPublic("outside", 1)).toBe(false);
+			expect(db.query("SELECT revoked_at FROM public_grants").get()).toEqual({
+				revoked_at: "2026-01-01T01:00:00.000Z",
+			});
+			grants.insert({ ...grant, conversationId: "legacy", briefSeq: 1 });
+			db.run("UPDATE public_grants SET brief_seq = NULL WHERE conversation_id = 'legacy'");
+			expect(grants.release("legacy", "2026-01-01T00:00:00.000Z")).toBe(false);
+		});
+	});
+});

@@ -609,7 +609,9 @@ describe("program approval — hook grant", () => {
 		try {
 			const proposal = h.programs.proposals.proposeCreate(hookDraft(), ADDRESS, NOW);
 			await h.tap(1, approveData(proposal.id));
-			expect(h.answers[0]).toContain("publicUrl");
+			expect(h.answers[0]).toBe(
+				"publicUrl isn't set — add it to goblin.json5 and restart Goblin, then approve again; the proposal stays pending",
+			);
 			expect(h.programs.list()).toEqual([]);
 			expect(h.programs.proposals.get(proposal.id)!.state).toBe("pending");
 			expect(h.dms).toEqual([]);

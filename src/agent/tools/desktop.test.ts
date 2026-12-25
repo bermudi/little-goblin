@@ -15,9 +15,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DesktopError, DesktopLeaseError, type Desktops } from "../../desktops.ts";
 import { BoundaryError } from "../../boundary-error.ts";
+import { localTime } from "../../local-time.ts";
 import { type DesktopRow, type LeaseHolder } from "../../desktops-store.ts";
 import { desktopInputSchema, desktopTool, type DesktopToolDeps } from "./desktop.ts";
 
@@ -316,6 +317,42 @@ describe("desktop tool", () => {
 		expect(calls.length).toBe(0);
 	});
 
+	test("a turn stopped during the copy writes nothing further", async () => {
+		const ws = mkdtempSync(join(tmpdir(), "goblin-dt-"));
+		const ctl = new AbortController();
+		const { tool } = rig({
+			catFile: async () => {
+				ctl.abort();
+				return { data: Buffer.from("late") };
+			},
+		}, ws);
+		await expect(
+			tool.execute!({ action: "export", name: "d1", from: "/home/desk/a.txt", to: "a.txt" }, { ...opts, abortSignal: ctl.signal }),
+		).rejects.toThrow();
+		expect(existsSync(join(ws, "a.txt"))).toBe(false);
+	});
+
+	test("an import leaves no staged copy behind", async () => {
+		const ws = mkdtempSync(join(tmpdir(), "goblin-dt-"));
+		writeFileSync(join(ws, "payload.txt"), "x");
+		let staged = "";
+		const { tool } = rig({
+			cpIn: async (_name, from) => {
+				staged = from;
+				return {};
+			},
+		}, ws);
+		await tool.execute!({ action: "import", name: "d1", from: "payload.txt", to: "/home/desk/p.txt" }, opts);
+		expect(staged).not.toBe("");
+		expect(existsSync(dirname(staged))).toBe(false);
+	});
+
+	test("turning the network on warns what the desktop can then reach; off does not", async () => {
+		const { tool } = rig({});
+		expect(await tool.execute!({ action: "network", name: "d1", enabled: true }, opts)).toHaveProperty("warning");
+		expect(await tool.execute!({ action: "network", name: "d1", enabled: false }, opts)).not.toHaveProperty("warning");
+	});
+
 	test("pool refusals surface as errors, not throws", async () => {
 		const { tool } = rig({
 			release: async () => {
@@ -341,4 +378,13 @@ describe("desktop tool", () => {
 		const leaseOut = await lease.tool.execute!({ action: "release", name: "d1" }, opts) as Record<string, unknown>;
 		expect(leaseOut.error).toBe("lease held");
 	});
+});
+
+test("a lease expiry reads in the operator's zone", async () => {
+	const leaseExpiresAt = Date.parse("2027-01-01T03:10:00.000Z");
+	const { tool } = rig({
+		claim: async () => fakeRow({ leaseKind: "conversation", leaseId: CONV, leaseExpiresAt }),
+	});
+	const out = await tool.execute!({ action: "claim", name: "d1" }, { toolCallId: "t" } as never);
+	expect(JSON.stringify(out)).toContain(localTime("2027-01-01T03:10:00.000Z"));
 });

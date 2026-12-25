@@ -7,6 +7,8 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { listSkills, readSkillFile } from "../../src/stateview.ts";
 import { FilesView } from "./StateViews.tsx";
+import { PhotoViewer } from "./photoViewer.tsx";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 let home: string;
 let win: Window;
@@ -25,6 +27,7 @@ beforeEach(() => {
 		["window", win],
 		["document", win.document],
 		["navigator", win.navigator],
+		...sdkDomGlobals(win),
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
 		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
@@ -88,6 +91,16 @@ const openRow = async (name: string): Promise<Element> => {
 };
 const back = () =>
 	act(async () => (container.querySelector(".ops-back button") as HTMLElement).click());
+
+test("opening a file moves the keyboard to the back link, and back returns it to the row", async () => {
+	filesHarness([{ name: "report.pdf", bytes: new TextEncoder().encode("PDF") }]);
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	await openRow("report.pdf");
+	expect(document.activeElement?.textContent).toBe("‹ Files");
+	await back();
+	expect(document.activeElement?.querySelector(".dt-main")?.textContent).toBe("report.pdf");
+});
 
 test("non-media attachments fetch on demand and expose a download link", async () => {
 	const files = [
@@ -206,7 +219,14 @@ test("opening an image fetches it once and shows the preview", async () => {
 		{ name: "pic.png", bytes: new TextEncoder().encode("PNG") },
 	]);
 	root = createRoot(container);
-	await act(async () => root?.render(<FilesView token={null} />));
+	await act(async () =>
+		root?.render(
+			<>
+				<FilesView token={null} />
+				<PhotoViewer />
+			</>,
+		),
+	);
 	const card = await openRow("pic.png");
 	// Media previews load on open; nothing to click, no second request.
 	expect(cardButton(card, "Fetch file")).toBeUndefined();
@@ -216,6 +236,9 @@ test("opening an image fetches it once and shows the preview", async () => {
 		pending.get("pic.png")!(blobResponse(new TextEncoder().encode("PNG")));
 	});
 	expect(card.querySelector("img")?.getAttribute("src")?.startsWith("blob:")).toBe(true);
+	const view = card.querySelector<HTMLButtonElement>('button[aria-label="View pic.png"]');
+	await act(async () => view?.click());
+	expect(document.querySelector(".photo-viewer img")).not.toBeNull();
 });
 
 test("a failed fetch reports the error and the retry refetches", async () => {
@@ -353,4 +376,62 @@ test("a long attachment list gets a name filter", async () => {
 		);
 	});
 	expect(container.querySelectorAll(".dt-row").length).toBe(1);
+});
+
+test("the name filter searches the names on screen, not the hidden upload prefix", async () => {
+	const extra = [
+		"HTMLInputElement",
+		"HTMLElement",
+		"HTMLUnknownElement",
+		"Node",
+		"Event",
+		"MutationObserver",
+		"getComputedStyle",
+	] as const;
+	for (const name of extra) {
+		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, Reflect.get(win, name));
+	}
+	const files = Array.from({ length: 10 }, (_, i) => ({
+		name: `app-6f5347e8-bd44-4ca4-9f22-2221f2773b6${i}-${i === 3 ? "appendix.pdf" : `photo_${i}.jpg`}`,
+		bytes: new TextEncoder().encode("x"),
+	}));
+	filesHarness(files);
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	const input = container.querySelector<HTMLInputElement>("input[aria-label='filter attachments']")!;
+	await act(async () => {
+		const setter = Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!;
+		input.focus();
+		setter.call(input, "app");
+		input.dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+		input.dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "p" }) as unknown as Event);
+	});
+	expect([...container.querySelectorAll(".dt-row .dt-main")].map((cell) => cell.textContent)).toEqual(["appendix.pdf"]);
+});
+
+test("the Files page shows an upload's own name, not the generated prefix", async () => {
+	const stored = "app-6f5347e8-bd44-4ca4-9f22-2221f2773b60-holiday_plan.pdf";
+	filesHarness([{ name: stored, bytes: new TextEncoder().encode("PDF") }]);
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	const row = container.querySelector<HTMLButtonElement>(".dt-row");
+	expect(row?.querySelector(".dt-main")?.textContent).toBe("holiday_plan.pdf");
+	await act(async () => row?.click());
+	expect(container.querySelector(".file-detail h2")?.textContent).toBe("holiday_plan.pdf");
+});
+
+test("a voice note is called audio and plays as audio, whatever its container", async () => {
+	const stored = "app-11111111-2222-4333-8444-555555555555-voice-note";
+	const names = [`${stored}.webm`, `${stored}.m4a`];
+	filesHarness(names.map((name) => ({ name, bytes: new TextEncoder().encode("A") })));
+	root = createRoot(container);
+	await act(async () => root?.render(<FilesView token={null} />));
+	expect([...container.querySelectorAll(".dt-row .pill")].map((pill) => pill.textContent)).toEqual(["audio", "audio"]);
+	for (const name of ["voice-note.webm", "voice-note.m4a"]) {
+		const card = await openRow(name);
+		expect(card.querySelector("audio"), name).not.toBeNull();
+		expect(card.querySelector("video"), name).toBeNull();
+		await back();
+	}
 });

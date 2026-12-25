@@ -148,6 +148,31 @@ describe("speak button", () => {
 		);
 	});
 
+	test("a lookup miss on a rich bubble still speaks its words", async () => {
+		const fake = fakeApi();
+		let spoken = "";
+		await handleSpeakButton(
+			{
+				id: "q-rich",
+				message: {
+					message_id: 9,
+					chat: { id: chatId },
+					rich_message: { blocks: [{ type: "paragraph", text: "the rich bubble" }] },
+				},
+			},
+			{
+				api: fake.api,
+				tts: TTS,
+				store: storeFor(),
+				synthesize: async (text) => {
+					spoken = text;
+					return [];
+				},
+			},
+		);
+		expect(spoken).toBe("the rich bubble");
+	});
+
 	test("a resolved reply sends no partial-read notice", async () => {
 		const fake = fakeApi();
 		await handleSpeakButton(query(chatId, 8, "bubble"), {

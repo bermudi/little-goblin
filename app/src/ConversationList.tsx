@@ -134,6 +134,12 @@ export function ConversationRow({
 	const [sheetOpen, setSheetOpen] = useState(false);
 	const firstSheetActionRef = useRef<HTMLButtonElement>(null);
 	const linkRef = useRef<HTMLAnchorElement>(null);
+	const refocus = useRef(false);
+	useEffect(() => {
+		if (editing || !refocus.current) return;
+		refocus.current = false;
+		linkRef.current?.focus();
+	}, [editing]);
 	useEffect(() => {
 		if (sheetOpen) firstSheetActionRef.current?.focus();
 	}, [sheetOpen]);
@@ -154,6 +160,12 @@ export function ConversationRow({
 		onError,
 	});
 	const startRename = () => setEditing(true);
+	const focusNeighbour = () => {
+		const link = linkRef.current;
+		const links = [...(link?.closest("nav")?.querySelectorAll<HTMLAnchorElement>("a.conv-main") ?? [])];
+		const at = link === null ? -1 : links.indexOf(link);
+		if (at >= 0) (links[at + 1] ?? links[at - 1])?.focus();
+	};
 	const name = title ?? (preview || "new conversation");
 
 	if (editing) {
@@ -164,7 +176,10 @@ export function ConversationRow({
 					token={token}
 					onRenamed={onRenamed}
 					onError={onError}
-					onClose={() => setEditing(false)}
+					onClose={(byKeyboard) => {
+						refocus.current = byKeyboard;
+						setEditing(false);
+					}}
 				/>
 			</div>
 		);
@@ -224,7 +239,10 @@ export function ConversationRow({
 						key={item.label}
 						title={item.label}
 						aria-label={item.label}
-						onClick={item.run}
+						onClick={(event) => {
+							if (item.label === "Archive" && event.detail === 0) focusNeighbour();
+							item.run();
+						}}
 					>
 						{item.icon}
 					</ToolbarButton>

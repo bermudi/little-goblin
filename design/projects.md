@@ -2,7 +2,7 @@
 
 > Projects are retired. The project passages below describe legacy data,
 > not a current feature. For where conversations, notes and files go, see
-> the [decision](decisions/bots-and-side-chats.md#decision) and the
+> the [decision](decisions/bots-and-side-chats.md) and the
 > [project retirement runbook](../docs/operations.md#retiring-projects).
 
 ## Projects & Notes (ruling 2026-10-10)
@@ -107,7 +107,8 @@ each word (operator, 2026-11-30, #1014): `groc` finds “Weekly groceries”.
 Search follows the word as written: `read`, `readi`, and `readin` all find
 “Reading list.” The app builds a separate search index from existing notes
 on first boot with this change, without rewriting notes. It is not substring
-search, and chat-history search and the `note` tool's search are unchanged.
+search, and the `note` tool's search is unchanged. The app's chat search
+matches word starts too (ruling 2026-12-24, [app design](app.md)).
 Move, archive, restore, and delete work on the selection. A changed
 selection refuses the whole operation. Only archived notes can be deleted,
 after confirmation. In chat, Goblin can archive and restore a note, so

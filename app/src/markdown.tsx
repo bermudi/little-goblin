@@ -85,7 +85,9 @@ hljs.registerLanguage("yaml", yaml);
 // scheme (mailto:, data:, javascript:) or # anchor is excluded — those
 // are never file opens, so they stay literal too.
 const INLINE =
-	/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|`([^`]+)`|\*\*([^\s*](?:[^\n]*?[^\s*])?)\*\*|\*([^\s*](?:[^\n]*?[^\s*])?)\*|(?<![\w*])_([^\s_](?:[^\n]*?[^\s_])?)_(?!\w)|~~([^\s~](?:[^\n]*?[^\s~])?)~~|(https?:\/\/[^\s<>"')\]]+)|\[([^\]\n]+)\]\((?![A-Za-z][\w+.-]*:|#)([^\s)]+)\)/g;
+	/\[([^\]\n]+)\]\((https?:\/\/(?:[^\s()]|\([^\s()]*\))+)\)|`([^`]+)`|\*\*([^\s*](?:[^\n]*?[^\s*])?)\*\*|\*([^\s*](?:[^\n]*?[^\s*])?)\*|(?<![\p{L}\p{M}\p{N}_*])_([^\s_](?:[^\n]*?[^\s_])?)_(?![\p{L}\p{M}\p{N}_])|~~([^\s~](?:[^\n]*?[^\s~])?)~~|(https?:\/\/(?:[^\s<>"'()\]。，、；：！？（）「」『』]|\([^\s<>"'()]*\))+)|\[([^\]\n]+)\]\((?![A-Za-z][\w+.-]*:|#)((?:[^\s()]|\([^\s()]*\))+)\)/gu;
+
+const URL_TRAIL = /[.,:;!?*_~]+$/;
 
 // The file a link destination names, as a URI: the fragment selects a
 // part of the document, not a filesystem location, so it splits off
@@ -109,6 +111,7 @@ export function inline(
 	onFileLink?: ((path: string) => void) | undefined,
 	chips?: readonly ReactNode[] | undefined,
 	chipLabels?: readonly string[] | undefined,
+	linkText = false,
 ): ReactNode[] {
 	const out: ReactNode[] = [];
 	const tokenNodes = (value: string): ReactNode[] => {
@@ -132,34 +135,41 @@ export function inline(
 		return nodes;
 	};
 	const addText = (value: string) => out.push(...tokenNodes(value));
+	const nested = (value: string, inLink = linkText) => inline(value, onFileLink, chips, chipLabels, inLink);
 	let last = 0;
 	let i = 0;
 	for (const m of text.matchAll(INLINE)) {
 		if (m.index > last) addText(text.slice(last, m.index));
-		if (m[1] !== undefined)
+		if (linkText && (m[1] !== undefined || m[8] !== undefined || m[9] !== undefined)) addText(m[0]);
+		else if (m[1] !== undefined)
 			out.push(
 				<a key={i} href={m[2]} target="_blank" rel="noreferrer">
-					{tokenNodes(m[1])}
+					{nested(m[1], true)}
 				</a>,
 			);
 		else if (m[3] !== undefined) out.push(<code key={i}>{labelsIn(m[3], chipLabels)}</code>);
-		else if (m[4] !== undefined) out.push(<strong key={i}>{tokenNodes(m[4])}</strong>);
-		else if (m[5] !== undefined) out.push(<em key={i}>{tokenNodes(m[5])}</em>);
-		else if (m[6] !== undefined) out.push(<em key={i}>{tokenNodes(m[6])}</em>);
-		else if (m[7] !== undefined) out.push(<s key={i}>{tokenNodes(m[7])}</s>);
-		else if (m[8] !== undefined)
+		else if (m[4] !== undefined) out.push(<strong key={i}>{nested(m[4])}</strong>);
+		else if (m[5] !== undefined) out.push(<em key={i}>{nested(m[5])}</em>);
+		else if (m[6] !== undefined) out.push(<em key={i}>{nested(m[6])}</em>);
+		else if (m[7] !== undefined) out.push(<s key={i}>{nested(m[7])}</s>);
+		else if (m[8] !== undefined) {
+			const url = m[8].replace(URL_TRAIL, "");
 			out.push(
-				<a key={i} href={m[8]} target="_blank" rel="noreferrer">
-					{tokenNodes(m[8])}
+				<a key={i} href={url} target="_blank" rel="noreferrer">
+					{tokenNodes(url)}
 				</a>,
 			);
+			last = m.index + url.length;
+			i++;
+			continue;
+		}
 		else if (m[9] !== undefined && onFileLink !== undefined) {
 			const dest = fileDestination(matchGroup(m, 10));
 			if (dest === null) addText(m[0]);
 			else
 				out.push(
 					<button key={i} type="button" className="md-filelink" onClick={() => onFileLink(dest)}>
-						{tokenNodes(m[9])}
+						{nested(m[9], true)}
 					</button>,
 				);
 		} else addText(m[0]);
@@ -310,13 +320,11 @@ const ALERT_HEAD = /^\[!(note|tip|important|warning|caution)\]\s*$/i;
 // render their own position.
 const ITEM = /^(\s*)([-*+]|\d+[.)])\s+(?:\[( |x|X)\]\s+)?(.*)$/;
 // GFM pipe-table separator row.
-const TABLE_SEP = /^\s*\|?\s*:?-{1,}:?[\s|:.-]*$/;
+const TABLE_SEP = /^\s*(?:\|\s*)?:?-[\s|:.-]*$/;
 
 function splitRow(line: string): string[] {
-	// Strip the outer pipes, then split — escaped \| inside a cell is
-	// rare enough to leave literal.
-	const t = line.trim().replace(/^\|/, "").replace(/\|$/, "");
-	return t.split("|").map((c) => c.trim());
+	const t = line.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, "");
+	return t.split(/(?<!\\)\|/).map((c) => c.trim().replaceAll("\\|", "|"));
 }
 
 // A column whose every cell is this short (visible chars) never wraps —
@@ -503,6 +511,7 @@ function boxTable(run: string[]): { head: string[] | null; rows: string[][] } | 
 interface ListItem {
 	depth: number;
 	ordered: boolean;
+	start: number;
 	checked: boolean | null;
 	text: string;
 }
@@ -652,7 +661,7 @@ function NoteAppendCard({
 						}}
 					>
 						<CommandInput placeholder="Search notes" aria-label="Search notes" autoFocus />
-						{listFailed && <p className="error">Couldn't list notes.</p>}
+						{listFailed && <p className="error" role="alert">Couldn't list notes.</p>}
 						<CommandList className="note-pick-list">
 							{(notes ?? []).map((n) => (
 								<CommandItem key={n.id} value={n.id} disabled={status === "busy"}>
@@ -685,7 +694,7 @@ function NoteAppendCard({
 					Append to note…
 				</button>
 			)}
-			{status === "error" && <p className="error">Couldn't write the note: {error}</p>}
+			{status === "error" && <p className="error" role="alert">Couldn't write the note: {error}</p>}
 		</div>
 	);
 	/* oxlint-enable typescript/no-non-null-assertion */
@@ -741,17 +750,19 @@ export function Markdown({
 		// Fenced code — a run of 3+ backticks whose closer is at least
 		// as long (so a ```note card can hold ``` blocks intact). An
 		// unclosed fence runs to EOF.
-		const fence = line.match(/^(`{3,})([^\n`]*)$/);
+		const fence = line.match(/^([ \t]*)(?:(`{3,})([^\n`]*)|(~{3,})(.*))$/);
 		if (fence) {
 			flushPara();
-			const ticks = matchGroup(fence, 1).length;
-			const info = (fence[2] ?? "").trim();
+			const indent = matchGroup(fence, 1).length;
+			const marker = fence[2] ?? matchGroup(fence, 4);
+			const info = (fence[3] ?? fence[5] ?? "").trim();
+			const indented = new RegExp(`^[ \\t]{0,${indent}}`);
 			const codeLines: string[] = [];
-			const closing = new RegExp(`^\\\`{${ticks},}\\s*$`);
+			const closing = new RegExp(`^[ \\t]{0,${indent + 3}}${marker[0]}{${marker.length},}\\s*$`);
 			i++;
 			/* oxlint-disable typescript/no-non-null-assertion -- i < lines.length bounds the index in both tests */
 			while (i < lines.length && !closing.test(lines[i]!)) {
-				codeLines.push(lines[i]!);
+				codeLines.push(lines[i]!.replace(indented, ""));
 				i++;
 			}
 			/* oxlint-enable typescript/no-non-null-assertion */
@@ -765,11 +776,12 @@ export function Markdown({
 			if (allowNoteCards && (info === "note" || info.startsWith("note "))) {
 				const titled = /^note\s+title="([^"]*)"\s*$/.exec(info);
 				const bare = info === "note";
+				const named = titled?.[1]?.trim() ?? "";
 				if (bare || titled !== null) {
 					blocks.push(
 						<NoteAppendCard
 							key={key++}
-							title={titled?.[1] ?? null}
+							title={named === "" ? null : named}
 							body={body}
 							token={token ?? null}
 							onOpenNote={onOpenNote}
@@ -795,7 +807,7 @@ export function Markdown({
 			continue;
 		}
 
-		const heading = line.match(/^(#{1,6})\s+(.+?)\s*#*\s*$/);
+		const heading = line.match(/^(#{1,6})\s+(.+?)(?:\s+#+)?\s*$/);
 		if (heading) {
 			flushPara();
 			const level = Math.min(matchGroup(heading, 1).length + 1, 6);
@@ -860,6 +872,8 @@ export function Markdown({
 						streaming={streaming}
 						clipFences={clipFences}
 						onFileLink={onFileLink}
+						chips={chips}
+						chipLabels={chipLabels}
 					/>
 				</blockquote>,
 			);
@@ -936,10 +950,15 @@ export function Markdown({
 				items.push({
 					depth: Math.floor(matchGroup(m, 1).length / 2),
 					ordered: /^\d/.test(matchGroup(m, 2)),
+					start: Number.parseInt(matchGroup(m, 2), 10),
 					checked: m[3] === undefined ? null : m[3].toLowerCase() === "x",
 					text: matchGroup(m, 4),
 				});
 				i++;
+				let ahead = i;
+				while (ahead < lines.length && lines[ahead]!.trim() === "") ahead++;
+				const next = ahead > i ? ITEM.exec(lines[ahead] ?? "") : null;
+				if (next !== null && (matchGroup(next, 1) !== "" || /^\d/.test(matchGroup(next, 2)) === items[0]!.ordered)) i = ahead;
 			}
 			/* oxlint-enable typescript/no-non-null-assertion */
 			blocks.push(
@@ -1001,7 +1020,12 @@ function ListTree({
 				{n.kids.length > 0 && render(n.kids)}
 			</li>
 		));
-		return ordered ? <ol className="md-list">{inner}</ol> : <ul className="md-list">{inner}</ul>;
+		const start = nodes[0]?.item.start ?? 1;
+		return ordered ? (
+			<ol className="md-list" start={start === 1 ? undefined : start}>{inner}</ol>
+		) : (
+			<ul className="md-list">{inner}</ul>
+		);
 	};
 	return <>{render(roots)}</>;
 }

@@ -6,7 +6,7 @@ import { join } from "node:path";
 import type { AuthStore } from "../../auth.ts";
 import type { Config } from "../../config-schema.ts";
 import { setLogFile } from "../../log.ts";
-import { extractors, fetchTool } from "./fetch.ts";
+import { extractors, extractReadable, fetchTool } from "./fetch.ts";
 
 const fakeAuth: AuthStore = {
 	resolve: async (name) => `key-for-${name}`,
@@ -67,6 +67,60 @@ afterAll(() => {
 });
 
 describe("fetch tool — local", () => {
+	test.each([
+		["application/json", '{"status":"ok","open":true}'],
+		["text/plain; charset=utf-8", "User-agent: *\nAllow: /"],
+		["text/csv", "day,total\n1,4"],
+	])("a short %s answer is the answer, not a page that failed to load", async (type, body) => {
+		const base = serve(() => new Response(body, { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/short` });
+		expect(out).toContain(body);
+	});
+
+	test.each([
+		"application/rss+xml",
+		"application/atom+xml; charset=utf-8",
+		"application/ld+json",
+		"application/problem+json",
+	])("a %s document is read as text", async (type) => {
+		const body = `<feed>${"<entry>A headline about something</entry>".repeat(12)}</feed>`;
+		const base = serve(() => new Response(body, { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/feed` });
+		expect(out).toContain("A headline about something");
+	});
+
+	test.each([
+		["a charset header", "text/html; charset=ISO-8859-1", ""],
+		["a meta charset", "text/html", '<meta charset="windows-1252">'],
+		["a meta http-equiv", "text/html", '<meta http-equiv="Content-Type" content="text/html; charset=iso-8859-1">'],
+		["a plain text header", "text/plain; charset=\"latin1\"", ""],
+	])("a page declaring its encoding with %s keeps its accents", async (_name, type, meta) => {
+		const sentence = "La reunión de mañana es en el café. ";
+		const page = type.startsWith("text/plain")
+			? sentence.repeat(12)
+			: `<!doctype html><html><head>${meta}<title>Aviso</title></head><body><article>${`<p>${sentence}</p>`.repeat(12)}</article></body></html>`;
+		const base = serve(() => new Response(Buffer.from(page, "latin1"), { headers: { "content-type": type } }));
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/latin` });
+		expect(out).toContain("reunión de mañana es en el café");
+	});
+
+	test("an unknown charset label falls back to UTF-8", async () => {
+		const base = serve(
+			() => new Response("café ".repeat(60), { headers: { "content-type": "text/plain; charset=klingon" } }),
+		);
+		const out = await exec(fetchTool(depsWith(undefined)), { url: `${base}/odd` });
+		expect(out).toContain("café café");
+	});
+
+	test.each(["application/octet-stream", "binary/octet-stream", "application/x-pdf"])(
+		"a PDF served as %s is still saved as a PDF",
+		async (type) => {
+			const base = serve(() => new Response("%PDF-1.7\nnot really a document", { headers: { "content-type": type } }));
+			const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/paper` })) as { pdf?: { path: string } };
+			expect(out.pdf?.path.endsWith(".pdf")).toBe(true);
+		},
+	);
+
 	test("HTML extracts to readable text with title header", async () => {
 		const base = serve(
 			() => new Response(ARTICLE_HTML, { headers: { "content-type": "text/html; charset=utf-8" } }),
@@ -295,6 +349,19 @@ describe("fetch tool — local", () => {
 		const out = (await exec(fetchTool(depsWith(undefined)), { url: `${base}/big` })) as string;
 		const match = /full text \((\d+) chars\) saved to: (\S+)/.exec(out);
 		expect(Number(match?.[1])).toBe(readFileSync(match?.[2] ?? "", "utf8").length);
+	});
+
+	test("a later fetch of the same address does not rewrite an earlier saved page", async () => {
+		let day = "monday";
+		const base = serve(() => new Response(Array.from({ length: 400 }, (_, i) => `${day} line ${i} ${"x".repeat(40)}`).join("\n"), { headers: { "content-type": "text/plain" } }));
+		const savedBy = async (): Promise<string> =>
+			/saved to: (\S+)/.exec((await exec(fetchTool(depsWith(undefined)), { url: `${base}/news` })) as string)?.[1] ?? "";
+		const monday = await savedBy();
+		day = "tuesday";
+		const tuesday = await savedBy();
+		expect(tuesday).not.toBe(monday);
+		expect(readFileSync(monday, "utf8")).toContain("monday line 200 ");
+		expect(readFileSync(tuesday, "utf8")).toContain("tuesday line 200 ");
 	});
 
 	test("a failed webcache write still returns the window — the footer reports the lost save", async () => {
@@ -601,7 +668,10 @@ describe("fetch tool — thin results fall through", () => {
 		});
 		try {
 			const tool = fetchTool(depsWith([{ kind: "local" }, { kind: "parallel", auth: "parallel" }]));
-			await expect(exec(tool, { url: `${page}/app` }, controller.signal)).rejects.toThrow("fetch aborted");
+			await expect(exec(tool, { url: `${page}/app` }, controller.signal)).rejects.toMatchObject({
+				name: "AbortError",
+				message: "fetch aborted",
+			});
 			expect(asked).toBe(0);
 		} finally {
 			restore();
@@ -904,5 +974,37 @@ describe("fetch tool — pdf", () => {
 		expect(rendered).toEqual({ type: "text", value: out });
 		const refusal = await toModelOutput(tool, { error: "nope", kind: "binary" });
 		expect(refusal).toEqual({ type: "json", value: { error: "nope", kind: "binary" } });
+	});
+});
+
+test("a minified page keeps its paragraphs, list items and table cells apart", () => {
+	const para = "Goblins count the shiny coins every single evening before going to bed.";
+	const html = `<html><head><title>T</title></head><body><article><h1>Prices</h1><p>${para} ${para} ${para}</p><p>Second paragraph.</p><ul><li>Milk</li><li>Eggs</li></ul><table><tr><th>Item</th><th>Price</th></tr><tr><td>Bread</td><td>20</td></tr></table><p>line one<br>line two</p></article></body></html>`;
+	const { text } = extractReadable("https://example.com/a", html);
+	for (const glued of ["MilkEggs", "Bread20", "ItemPrice", "one" + "line", "paragraph.Milk"]) expect(text).not.toContain(glued);
+	expect(text).toContain("Milk\nEggs");
+});
+
+describe("fetch tool — what each source must do before its answer counts", () => {
+	test("an HTML page sent without a content type is still read as a page", async () => {
+		const base = serveUntyped(new TextEncoder().encode(ARTICLE_HTML));
+		const out = String(await exec(fetchTool(depsWith(undefined)), { url: `${base}/untyped` }));
+		expect(out).toContain("Sentence about the subject matter.");
+		expect(out).not.toContain("<article>");
+	});
+
+	test("a scrape the service says failed is a failure even with a body", async () => {
+		const base = serve(() => Response.json({ success: false, data: { markdown: "blocked stub ".repeat(40) } }));
+		await expect(extractors.firecrawl("https://example.com/", "key", base)).rejects.toThrow("scrape failed");
+	});
+
+	test("the reader service is sent the operator's key", async () => {
+		let sawAuth = "";
+		const base = serve((req) => {
+			sawAuth = req.headers.get("authorization") ?? "";
+			return Response.json({ data: { title: "t", content: "c".repeat(400) } });
+		});
+		await extractors.jina("https://example.com/", "key-for-jina", base);
+		expect(sawAuth).toBe("Bearer key-for-jina");
 	});
 });

@@ -1,3 +1,4 @@
+import { isComposing } from "@ui-sdk/core";
 import type { UIMessage } from "ai";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { flushSync } from "react-dom";
@@ -20,11 +21,17 @@ import type {
 	AppNote,
 	AppNoteSummary,
 	AppAttentionTarget,
+	AppSearchHit,
 } from "../../src/http/app-wire.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../../src/note-owner.ts";
 import { ArchiveView } from "./ArchiveView.tsx";
-import { startAndroidPushSync } from "./androidPush.ts";
+import { androidPushBridge, startAndroidPushSync } from "./androidPush.ts";
+import { syncWebPush } from "./webPush.ts";
 import { ActivityView } from "./ActivityView.tsx";
+import { startAndroidBack } from "./androidBack.ts";
+import { NoticeRegion } from "./notice.tsx";
+import { PhotoViewer, dismissPhoto, photoTookPop } from "./photoViewer.tsx";
+import { startOpenLinks } from "./openLink.ts";
 import { AttentionView } from "./AttentionView.tsx";
 import { BotConversionDialog } from "./BotConversionDialog.tsx";
 import { BotPage, LittleGoblinSettings } from "./BotPage.tsx";
@@ -49,9 +56,11 @@ import { describe, LoadFailed, relTime } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
+import { moveVoiceNotes } from "./chat/keptNotes.ts";
 import { LiveStore } from "./live.ts";
 import { LiveProvider, useLive, useLiveStatus, useLiveStore } from "./useLive.tsx";
 import { ChatView, DELIVERY_UNCONFIRMED } from "./ChatView.tsx";
+import type { JumpTarget } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
@@ -106,6 +115,8 @@ export function App() {
 		<>
 			{telegramDoor() ? <TelegramDoor /> : <AppShell />}
 			<HookUrlReveals />
+			<NoticeRegion />
+			<PhotoViewer />
 		</>
 	);
 }
@@ -159,6 +170,10 @@ function AppShell() {
 	useEffect(() => {
 		if (gate !== "passed") return;
 		return startAndroidPushSync(token);
+	}, [gate, token]);
+	useEffect(() => {
+		if (gate !== "passed" || androidPushBridge() !== undefined) return;
+		syncWebPush(token).catch(() => console.warn("Could not refresh the browser push subscription."));
 	}, [gate, token]);
 	useEffect(() => {
 		if (gate !== "probing") return;
@@ -321,6 +336,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return live.refresh(...topics);
 	};
 	const [headerRenaming, setHeaderRenaming] = useState(false);
+	const titleRefocus = useRef(false);
+	useEffect(() => {
+		if (headerRenaming || !titleRefocus.current) return;
+		titleRefocus.current = false;
+		document.querySelector<HTMLElement>("header .title-trigger")?.focus();
+	}, [headerRenaming]);
 	const [convertSource, setConvertSource] = useState<string | null>(null);
 	const [railHidden, setRailHidden] = useState(false);
 	// A pending rail create may navigate only while its original route
@@ -328,6 +349,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const navigationSeq = useRef(0);
 	const [goblinSheetOpen, setGoblinSheetOpen] = useState(false);
 	const { query, setQuery, hits, searchError } = useConversationSearch(token);
+	const [jump, setJump] = useState<(JumpTarget & { conversationId: string }) | null>(null);
+	const jumps = useRef(0);
 	// The empty state has the composer too — its send creates the
 	// conversation, then ChatView delivers the parked message as `seed`.
 	const [seed, setSeed] = useState<{
@@ -461,6 +484,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// operator's own navigation is never overridden later.
 	const deepApplied = useRef(false);
 	const [fetchedConversation, setFetchedConversation] = useState<AppConversationItem | null>(null);
+	const [deletedChat, setDeletedChat] = useState<string | null>(null);
 	const [skillFocus, setSkillFocus] = useState<{ name: string } | null>(null);
 	const [route, setRoute] = useState<Route>(() =>
 		openingRoute(window.location.pathname, window.history.state)
@@ -474,6 +498,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
 	const rollingDraftTarget =
 		route.kind === "page" && route.page === "rolling" ? (rollingRouted ?? rollingCurrent?.id ?? null) : null;
+	const newestRoll = rollingCurrent?.id ?? null;
+	const notedRoll = useRef(newestRoll);
+	useLayoutEffect(() => {
+		if (newestRoll === null) return;
+		if (notedRoll.current !== null) moveVoiceNotes(notedRoll.current, newestRoll);
+		notedRoll.current = newestRoll;
+	}, [newestRoll]);
 	const [starterDraftMoved, setStarterDraftMoved] = useState(false);
 	useLayoutEffect(() => {
 		if (rollingDraftTarget === null) {
@@ -596,7 +627,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		};
 		setNavigationError(null);
 	};
-	const navigate = async (next: Route, opts?: { skipDirtyGuard?: boolean }) => {
+	const navigate = async (next: Route, opts?: { skipDirtyGuard?: boolean; replace?: boolean }) => {
 		if (sameRoute(routeRef.current, next)) return;
 		if (opts?.skipDirtyGuard !== true && !(await leaveDirty(next))) return;
 		if (sameRoute(routeRef.current, next)) return;
@@ -606,7 +637,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		navigationSeq.current += 1;
 		routeRef.current = next;
 		setRoute(next);
-		if (path !== mountedPath) pushRoute(path);
+		if (path === mountedPath) return;
+		if (opts?.replace !== true) return pushRoute(path);
+		const { index, segment } = historyRoute.current;
+		window.history.replaceState({ goblinIndex: index, goblinSegment: segment }, "", path);
 	};
 
 	useEffect(() => {
@@ -683,18 +717,19 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		if (current === null || conversations === null) return;
 		if (conversations.some((c) => c.id === current)) return;
 		if (rollingChain.some((c) => c.id === current)) return;
-		if (fetchedConversation?.id === current) return;
 		let live = true;
 		void getConversation(token, current).then(
 			(conv) => {
 				if (live) setFetchedConversation(conv);
 			},
-			() => {},
+			(err: unknown) => {
+				if (live && err instanceof ApiError && err.status === 404) setDeletedChat(current);
+			},
 		);
 		return () => {
 			live = false;
 		};
-	}, [current, conversations, rollingChain, fetchedConversation, token]);
+	}, [current, conversations, rollingChain, token]);
 
 	useEffect(() => {
 		const applyPop = (next: Route, nextPosition: { index: number; segment: string } | null) => {
@@ -738,6 +773,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			}
 		};
 		const onPop = () => {
+			if (photoTookPop()) return;
 			const next = routeFromPath(window.location.pathname);
 			const nextPosition = historyPosition(window.history.state);
 			// Only a pop that actually leaves the dirty page asks — the
@@ -777,6 +813,27 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		window.addEventListener("popstate", onPop);
 		return () => window.removeEventListener("popstate", onPop);
 	}, [route, askLeave, confirm, navigation, navigation?.currentEntry.key]);
+
+	const openLinkedRoute = async (next: Route) => {
+		await dismissPhoto();
+		if (next.kind !== "conversation" || !rollingChain.some((chat) => chat.id === next.id))
+			return navigate(next);
+		await navigate({ kind: "page", page: "rolling" });
+		setRollingViewing(rollingChain[0]?.id === next.id ? null : next.id);
+		setRollingRouted(null);
+	};
+	useEffect(() =>
+		startOpenLinks((next) => {
+			void openLinkedRoute(next).catch((err: unknown) => console.error("open link failed", err));
+		}));
+
+	useEffect(() =>
+		startAndroidBack(() => {
+			const chats: Route = { kind: "home", composing: false };
+			if (sameRoute(routeRef.current, chats)) return false;
+			void navigate(chats, { replace: true });
+			return true;
+		}));
 
 	useEffect(() => {
 		const onUnload = (event: BeforeUnloadEvent) => {
@@ -907,7 +964,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return (
 			<div className="gate">
 				<h1>goblin</h1>
-				<p className="error">The stored token stopped working.</p>
+				<p className="error" role="alert">The stored token stopped working.</p>
 				<button type="button" onClick={onDeadToken}>
 					Paste a new token
 				</button>
@@ -1051,6 +1108,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 
 	const openConversation = (id: string) => {
 		void select(id).catch((err: unknown) => console.error("open conversation failed", err));
+	};
+	const openFound = (hit: AppSearchHit) => {
+		void select(hit.conversationId)
+			.then(() => {
+				const route = routeRef.current;
+				if (route.kind !== "conversation" || route.id !== hit.conversationId) return;
+				setJump({ conversationId: hit.conversationId, messageId: hit.messageId, n: ++jumps.current });
+			})
+			.catch((err: unknown) => console.error("open found message failed", err));
 	};
 	const openAttentionTarget = async (target: AppAttentionTarget) => {
 		if (target.kind === "page") {
@@ -1301,7 +1367,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							type="button"
 							className="hit"
 							onClick={() => {
-								openConversation(h.conversationId);
+								openFound(h);
 								setQuery("");
 							}}
 						>
@@ -1387,7 +1453,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key === "Escape") setQuery("");
+								if (e.key === "Escape" && !isComposing(e)) setQuery("");
 							}}
 						/>
 					</div>
@@ -1489,7 +1555,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										void acted("conversations");
 									}}
 									onError={setRowError}
-									onClose={() => setHeaderRenaming(false)}
+									onClose={(byKeyboard) => {
+										titleRefocus.current = byKeyboard;
+										setHeaderRenaming(false);
+									}}
 								/>
 							</div>
 						) : currentConv === undefined || headerActions === null ? (
@@ -1630,7 +1699,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							onKeyDown={(e) => {
-								if (e.key === "Escape") setQuery("");
+								if (e.key === "Escape" && !isComposing(e)) setQuery("");
 							}}
 						/>
 						<LiveLost />
@@ -1640,7 +1709,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								{renderHomeList(phoneFlipRef)}
 								{archivedRows}
 								{conversations !== null && home.list.active.length === 0 && home.list.side.length === 0 &&
-									home.list.bots.length === 0 && archived.length === 0 && (
+									home.list.bots.length === 0 && archived.length === 0 && rollingChain.every((chat) => chat.preview === null) && (
 									<p className="empty">Nothing here yet — start a conversation.</p>
 								)}
 								{listError !== null && <LoadFailed what="the chat list" reason={convError === null ? null : describe(convError)} onRetry={conversationsLive.refresh} />}
@@ -1873,6 +1942,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								key={current}
 								token={token}
 								conversationId={current}
+								deleted={deletedChat === current}
+								jumpTo={jump?.conversationId === current ? jump : undefined}
+								onJumped={() => setJump(null)}
 								shared={sharedFor({ kind: "conversation", id: current })}
 								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
@@ -1955,7 +2027,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 												return false;
 											}
 											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
-												? `: ${body.error}`
+												? `: ${body.error.replace(/\.$/, "")}`
 												: ` (error ${response.status})`;
 											setStartFailure(`Message rejected${why}. Your draft is still here.`);
 											return false;
@@ -2185,6 +2257,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					conversationId={chatToolsId}
 					title={page === "rolling" ? "Little Goblin" : currentTitle}
 					onClose={() => setSourcesOpen(false)}
+					onOpenDraft={(name) => {
+						void openAttentionTarget({ kind: "page", page: "skills", skill: name }).catch((err: unknown) =>
+							console.error("open skill draft failed", err));
+					}}
 				/>
 			)}
 			{undoToast.view}

@@ -60,12 +60,13 @@ Rulings:
 - **Webhooks: one secret address per program.** Served on the loopback
   HTTP server, reachable only through whatever door the configured
   `publicUrl` fronts — `tailscale serve` keeps it tailnet-only, `funnel`
-  makes it public. **The token never enters model context**: the hook
-  tool DMs the full URL to each operator's private chat — never the
+  makes it public. **The token never enters model context**: the app's
+  approval and Programs page show the URL once; the `program` tool and
+  Telegram approvals DM it to each operator's private chat — never the
   program's topic (group readers aren't implicitly authorized) —
   outside conversation history, and the model learns only that delivery
   happened. Zero DMs delivered = tool error (hook stays set; rotate
-  resends). Unknown and disabled tokens read identically — no existence
+  resends). With Telegram off the tool refuses and points at the app. Unknown and disabled tokens read identically — no existence
   oracle, no body echo. **No log line carries the token** — the route's
   pathname *is* the credential, so a throw anywhere inside it (sender
   dropped mid-body, store read failure) logs `program hook failed` with
@@ -93,6 +94,17 @@ Rulings:
   the follow-up check — a fire is self-contained, never a follow-up. A
   program born in the app's Rolling chat fires into the newest roll and
   never starts one ([wakes](app.md#rolling-chat-ruling-2026-11-21-840)).
+- **Deleting a [roll](../GLOSSARY.md) of the Rolling chat keeps what the
+  operator set** (operator, 2026-12-23, #1235). Only the messages go. In the
+  delete transaction, the roll's programs, repeating reminders, one-time
+  reminders, watches, waiting program and bot requests, and fired watches
+  that have not reached the chat, and delegations that still run, move to the
+  latest other roll. When the
+  deleted roll was the only one and it held any of these, a new roll with the
+  same model and thinking level takes them. Waiting requests get a new card
+  there, and a waiting program change still approves. A waiting alert keeps
+  the program's name unless the deleted chat was off the record. A deleted
+  ordinary chat keeps the older rule: its reminders and watches go with it.
 - **Management is the `program` tool** — zod-validated, one tool, not a
   CLI: state mutation belongs behind validation and logging. Firing
   turns may use it too (a program retiring itself when its charter says
@@ -220,7 +232,8 @@ reply on the run row so a restart cannot lose it, and posts no model turn
 and no second ring (the bot's own turn already rang). The run row also
 keeps the chat the turn ran in: the bot name, the off-the-record check, the
 outside marks and the link all read that chat, never the bot's newest one, so
-a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. Nothing shows for
+a roll before delivery changes none of them. A scheduled turn runs alone, like a handover card: queued submissions never join it, so each run's reply is its own. A fire still waiting behind another turn checks its program again when the chat reaches it: paused or deleted, it does not run, and a line in the chat says so. That line is
+the only notice: a withdrawn run raises no alert. Nothing shows for
 `no_change`, an empty reply, webhook and mail fires, fresh runs, Telegram,
 the Rolling chat, Little Goblin's own chats, a bot that no longer owns the
 chat, a deleted program or chat, or a chat kept off the record. Blocked,
@@ -258,8 +271,16 @@ the weekday and hour, and only every Nth week or day since the first fire
 counts. Weeks start on Monday. After downtime the missed fires collapse into one notice; over
 an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
-reminder the model set, not a message from the operator. A deleted chat
-takes its reminders with it. The Programs page lists every active
+reminder the model set, not a message from the operator. A deleted ordinary
+chat takes its reminders with it; a deleted roll of the Rolling chat hands
+them on (see the rule above). A reminder never posts where the
+operator does not look (operator, 2026-12-23, #1235). When its chat is
+archived, it posts and rings in the Rolling chat. A repeating one goes back
+when the chat is unarchived. A one-time reminder follows the same rule when
+it fires. A reminder or watch made inside a fresh program run belongs to
+the program's own chat from the start, or to the Rolling chat in the cases
+where the program's alerts go there. A bot's run reaches only the ones it made
+in that run: it cannot list or cancel Little Goblin's. The Programs page lists every active
 reminder, one-time and repeating, and cancels each. That includes one-time
 reminders set on Telegram: like programs, they are one operator's standing
 work, not a chat to read.

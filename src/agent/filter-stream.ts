@@ -22,6 +22,8 @@ import { fromSdkError } from "./sdk-errors.ts";
 // SDK would ignore is a log line lying about a retry that never ran.
 export const streamSurfaceErrors = new WeakSet<object>();
 
+export const ENDED_EARLY = "Premature close: the model connection closed before the answer finished.";
+
 export function filterErrorStream(model: LanguageModel, conversation: string): LanguageModel {
 	if (typeof model === "string") return model;
 	return wrapLanguageModel({
@@ -66,6 +68,16 @@ export function filterErrorStream(model: LanguageModel, conversation: string): L
 									if (cancelled) return;
 									if (done) {
 										flush();
+										controller.close();
+									} else if (value.type === "finish" && value.finishReason.unified === "interrupted") {
+										buffered.length = 0;
+										const error = new Error(ENDED_EARLY);
+										streamSurfaceErrors.add(error);
+										log.warn("model stream ended without its final event", error, {
+											conversation,
+											model: `${model.provider}/${model.modelId}`,
+										});
+										controller.enqueue({ type: "error", error });
 										controller.close();
 									} else if (
 										(value.type === "error" && isContentFilter(fromSdkError(value.error))) ||

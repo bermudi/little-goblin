@@ -18,19 +18,11 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { paths } from "../home-layout.ts";
 import { serveAppDist } from "../http/app-dist.ts";
+import { CACHE_CONTRACT_REVIEWED_AT } from "../agent/cache-contracts.ts";
 import { openStore } from "../conversation.ts";
-import { openDelegations } from "../delegations.ts";
-import { openOutbox } from "../mail-outbox.ts";
-import { openPrograms } from "../programs.ts";
-import { openSandboxes } from "../sandboxes.ts";
-import { openGuestStore } from "../tg/guest.ts";
-import { openTelegramInbox } from "../tg/inbox.ts";
-import { openPings } from "../tg/pings.ts";
-import { openCacheObservation } from "../cache-observation.ts";
-import { SkillSources } from "../skill-provenance.ts";
-import { openTurnJournal } from "../turn-journal.ts";
 import { checkAppAssets } from "./app-assets.ts";
 import { runHealth } from "./mod.ts";
+import { expectedTables } from "./sqlite.ts";
 import {
 	healthReportSchema,
 	healthResultSchema,
@@ -154,7 +146,7 @@ describe("diagnostic boundary and phases", () => {
 		rmSync(join(f.home, "auth.jsonl"));
 		const needs = finding(await runHealth(f.options), "auth.metadata");
 		expect(needs.status).toBe("fail");
-		expect(needs.detail).toContain("1 referenced auth records missing");
+		expect(needs.detail).toContain("1 referenced auth records missing (telegram)");
 		writeFileSync(
 			join(f.home, "goblin.json5"),
 			JSON.stringify({ ...f.config, telegram: { enabled: false } }),
@@ -212,6 +204,18 @@ describe("diagnostic boundary and phases", () => {
 		report = await runHealth(f.options);
 		expect(finding(report, "config.operators").status).toBe("skip");
 	});
+	test("an invalid config reports which field is wrong", async () => {
+		const f = fixture();
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...f.config, telegram: { dmGapMinutes: 0 }, [secret]: true }, null, "\t"),
+		);
+		const found = finding(await runHealth(f.options), "config");
+		expect(found.status).toBe("fail");
+		expect(found.detail).toContain("telegram.dmGapMinutes: too_small (minimum 1)");
+		expect(found.detail).toMatch(/config: unrecognized_keys at line \d+/);
+		expect(JSON.stringify(found)).not.toContain(secret);
+	});
 	test("retired delegation shapes fail the config check naming the fix", async () => {
 		const f = fixture();
 		for (const delegation of [
@@ -224,6 +228,7 @@ describe("diagnostic boundary and phases", () => {
 			);
 			const report = await runHealth(f.options);
 			expect(finding(report, "config").status).toBe("fail");
+			expect(finding(report, "config").detail).toContain("issue #728");
 		}
 	});
 });
@@ -291,6 +296,19 @@ describe("provider readiness", () => {
 		const r2 = finding(cold, "provider.openrouter");
 		expect(r2.status).toBe("warn");
 		expect(r2.detail).toContain("uncached");
+	});
+
+	test("a vision model the catalog does not have fails its provider", async () => {
+		const f = fixture();
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...orConfig, vision: { model: "openrouter/acme/no-such-eyes" } }),
+		);
+		seedAuth(f.home, ["openrouter"]);
+		seedOpenRouter({ "acme/paid-1": { params: [], reasoning: null } });
+		const r = finding(await runHealth(f.options), "provider.openrouter");
+		expect(r.status).toBe("fail");
+		expect(r.detail).toContain("vision.model=openrouter/acme/no-such-eyes not in cached catalog");
 	});
 
 	test("a provider with no model refs skips; absent config skips too", async () => {
@@ -801,22 +819,13 @@ describe("read-only WAL-aware SQL worker", () => {
 });
 
 describe("delegation host, subsystem tables and configured sandbox", () => {
-	// openStore plus the unconditional open* calls = the boot table set.
-	function bootSchema(path: string): { close(): void } {
+	const gatedTables = ["tg_inbox", "tg_inbox_archives", "guest_dedup", "delegations", "memory_outage"];
+	function bootSchema(path: string, gated = gatedTables): { close(): void } {
 		const store = openStore(path);
-		const extras = [openPrograms(path), openOutbox(path), openSandboxes(path)];
-		openCacheObservation(store.db);
-		openPings(store.db);
-		openTelegramInbox(store.db);
-		openGuestStore(store.db);
-		openTurnJournal(store.db);
-		new SkillSources(store.db);
-		return {
-			close() {
-				for (const extra of extras) extra.close();
-				store.close();
-			},
-		};
+		for (const table of [...expectedTables(undefined), ...gated]) {
+			store.db.run(`CREATE TABLE IF NOT EXISTS ${table} (stub)`);
+		}
+		return store;
 	}
 	test("missing boot-created subsystem tables warn by name; a full boot schema passes", async () => {
 		const f = fixture();
@@ -863,12 +872,10 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		expect(gated.detail).toContain("delegations");
 		partial.close();
 		const complete = bootSchema(path);
-		const delegations = openDelegations(path);
 		try {
 			const full = await runHealth({ ...f.options, phase: "installed" });
 			expect(finding(full, "sqlite.subsystems").status).toBe("pass");
 		} finally {
-			delegations.close();
 			complete.close();
 		}
 	});
@@ -877,10 +884,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		installLayout(f.home);
 		assets(f.checkout);
 		const path = join(f.home, "state/goblin.sqlite");
-		const boot = bootSchema(path);
-		const delegations = openDelegations(path);
-		boot.close();
-		delegations.close();
+		bootSchema(path).close();
 		const db = new Database(path);
 		try {
 			db.run("DROP TABLE wake_events");
@@ -903,21 +907,7 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		installLayout(f.home);
 		assets(f.checkout);
 		const path = join(f.home, "state/goblin.sqlite");
-		const bootSansTelegram = (): { close(): void } => {
-			const store = openStore(path);
-			const extras = [openPrograms(path), openOutbox(path), openSandboxes(path)];
-			openCacheObservation(store.db);
-			openPings(store.db);
-			openTurnJournal(store.db);
-				new SkillSources(store.db);
-			return {
-				close() {
-					for (const extra of extras) extra.close();
-					store.close();
-				},
-			};
-		};
-		const partial = bootSansTelegram();
+		const partial = bootSchema(path, []);
 		writeFileSync(
 			join(f.home, "goblin.json5"),
 			JSON.stringify({ ...f.config, operators: [], telegram: { enabled: false } }),
@@ -932,6 +922,21 @@ describe("delegation host, subsystem tables and configured sandbox", () => {
 		for (const table of ["tg_inbox", "tg_inbox_archives", "guest_dedup"])
 			expect(subsystems.detail).toContain(table);
 		partial.close();
+	});
+
+	test("a configured desktop image that is not local fails", async () => {
+		const f = fixture();
+		writeFileSync(
+			join(f.home, "goblin.json5"),
+			JSON.stringify({ ...f.config, desktops: { image: "example/desk:1" } }),
+		);
+		f.script("podman", `case "$1" in info) exit 0 ;; image) exit 1 ;; esac; exit 1`);
+		const report = await runHealth(f.options);
+		const image = finding(report, "desktops.image");
+		expect(image.status).toBe("fail");
+		expect(image.detail).toContain("example/desk:1");
+		f.script("podman", "exit 0");
+		expect(finding(await runHealth(f.options), "desktops.image").status).toBe("pass");
 	});
 
 	test("sandbox probes stay skip until configured; engine and image readiness split", async () => {
@@ -1460,9 +1465,7 @@ describe("cache contracts", () => {
 	});
 	test("a fully documented contract set passes without claiming warmth", async () => {
 		const f = fixture();
-		// The registry's review metadata is a fixed date — the assertion
-		// only holds inside its 30-day freshness window.
-		const clock = spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-01T00:00:00.000Z"));
+		const clock = spyOn(Date, "now").mockReturnValue(Date.parse(CACHE_CONTRACT_REVIEWED_AT) + 24 * 60 * 60 * 1_000);
 		restorers.push(() => clock.mockRestore());
 		writeFileSync(
 			join(f.home, "goblin.json5"),

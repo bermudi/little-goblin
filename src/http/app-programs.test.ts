@@ -13,7 +13,7 @@ afterEach(() => {
 	dirs.length = 0;
 });
 
-function wired(opts: { publicUrl?: string } = {}) {
+function wired(opts: { publicUrl?: string; postFails?: boolean } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "goblin-app-programs-"));
 	dirs.push(dir);
 	const programs = openPrograms(join(dir, "programs.sqlite"));
@@ -22,6 +22,7 @@ function wired(opts: { publicUrl?: string } = {}) {
 		programs,
 		publicUrl: () => opts.publicUrl,
 		requestApproval: async (proposal) => {
+			if (opts.postFails === true) throw new Error("chat is gone");
 			posted.push(proposal.id);
 		},
 	});
@@ -47,6 +48,55 @@ function seed(programs: ProgramsStore, hook = false) {
 }
 
 describe("app program operations", () => {
+	test("a field that is too long is named in plain words", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs);
+			const said = async (body: unknown) => {
+				const res = await patch(call, program.id, body);
+				expect(res.status).toBe(422);
+				return ((await res.json()) as { error: string }).error;
+			};
+			expect(await said({ name: "n".repeat(101) })).toBe("A program name can be at most 100 characters.");
+			expect(await said({ charter: "c".repeat(20_001) })).toBe("Instructions can be at most 20,000 characters.");
+			expect(await said({ mailFilter: "m".repeat(501) })).toBe("A mail filter can be at most 500 characters.");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("a lateness limit without a schedule is refused in the form's words", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			const res = await patch(call, program.id, { cron: null, maxLatenessMinutes: 30 });
+			expect(res.status).toBe(422);
+			expect(((await res.json()) as { message: string }).message)
+				.toBe("max lateness needs a cron schedule — clear max lateness too");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("acting on a program deleted elsewhere says it was deleted", async () => {
+		const { http, call, programs } = wired();
+		try {
+			for (const res of [
+				await patch(call, 99, { name: "x" }),
+				await call("/api/app/programs/99/toggle", { method: "POST" }),
+				await call("/api/app/programs/99", { method: "DELETE" }),
+			]) {
+				expect(res.status).toBe(404);
+				expect(await res.json()).toEqual({ status: "error", message: "That program was already deleted." });
+			}
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
 	test("safe edits, toggle and delete apply directly against the live row", async () => {
 		const { http, call, programs, posted } = wired();
 		try {
@@ -63,6 +113,39 @@ describe("app program operations", () => {
 			const deleted = await call(`/api/app/programs/${program.id}`, { method: "DELETE" });
 			expect(deleted.status).toBe(200);
 			expect(programs.get(program.id)).toBeNull();
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("an edit whose card could not be posted tells the person where to approve it", async () => {
+		const { http, call, programs } = wired({ postFails: true });
+		try {
+			const program = seed(programs);
+			const res = await patch(call, program.id, { charter: "send broader reports" });
+			const body = (await res.json()) as { message: string; proposalId: number };
+			expect(body.message).toBe(
+				`proposal #${body.proposalId} is waiting for your approval — its card could not be posted in the chat. Nothing changes until you approve it under Pending approvals.`,
+			);
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("rotating a webhook without publicUrl says where it can be set", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			const res = await call(`/api/app/programs/${program.id}/hook`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ op: "rotate" }),
+			});
+			expect(await res.json()).toMatchObject({
+				message: "publicUrl is not set — add it to goblin.json5 and restart Goblin first",
+			});
 		} finally {
 			http.stop();
 			programs.close();
@@ -248,6 +331,38 @@ describe("app program operations", () => {
 			expect(res.status).toBe(503);
 		} finally {
 			http.stop();
+		}
+	});
+});
+
+describe("app program answers", () => {
+	test("a short bad schedule is refused in words about the schedule", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs);
+			const response = await patch(call, program.id, { cron: "8am" });
+			expect(response.status).toBe(422);
+			expect(((await response.json()) as { message?: string }).message).toContain('invalid cron "8am"');
+			expect(programs.get(program.id)?.cron).toBe("0 9 * * 1");
+		} finally {
+			http.stop();
+			programs.close();
+		}
+	});
+
+	test("an unknown program is a 404, a stray field is refused, and a webhook shows as on", async () => {
+		const { http, call, programs } = wired();
+		try {
+			const program = seed(programs, true);
+			expect((await call("/api/app/programs/999")).status).toBe(404);
+			expect((await patch(call, 999, { name: "x" })).status).toBe(404);
+			expect((await patch(call, program.id, { name: "x", enabled: false })).status).toBe(422);
+			expect(programs.get(program.id)?.name).toBe("reports");
+			const view = (await (await call(`/api/app/programs/${program.id}`)).json()) as { hasHook: boolean };
+			expect(view.hasHook).toBe(true);
+		} finally {
+			http.stop();
+			programs.close();
 		}
 	});
 });

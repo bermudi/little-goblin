@@ -9,7 +9,6 @@ function actionWords(branch: boolean): string[] {
 	const html = renderToStaticMarkup(
 		<ActionBar
 			message={message}
-			isLastAssistant
 			busy={false}
 			onRetry={() => {}}
 			token={null}

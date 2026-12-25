@@ -13,7 +13,8 @@ import type { Api } from "grammy";
 import { fakeApi } from "../testkit/fake-api.ts";
 import { describe, expect, test } from "bun:test";
 import { setLogFile, setLogWriter } from "../log.ts";
-import { discardedRoot, proposalFingerprint } from "../skill-decisions.ts";
+import { discardedRoot } from "../skill-decisions.ts";
+import { proposalFingerprint } from "../skill-fingerprint.ts";
 import {
 	parseSkillCallback,
 	skillDiscardData,
@@ -39,6 +40,8 @@ interface Harness {
 	cleanup(): void;
 }
 
+const draftMd = (name: string) => `---\nname: ${name}\ndescription: d\n---\n# ${name}\n`;
+
 function harness(
 	initialProposals: string[],
 	initialSkills: string[] = [],
@@ -51,7 +54,7 @@ function harness(
 	mkdirSync(proposedDir, { recursive: true });
 	for (const name of initialProposals) {
 		mkdirSync(join(proposedDir, name), { recursive: true });
-		writeFileSync(join(proposedDir, name, "SKILL.md"), `# ${name}\n`);
+		writeFileSync(join(proposedDir, name, "SKILL.md"), draftMd(name));
 	}
 	for (const name of initialSkills) {
 		mkdirSync(join(skillsDir, name), { recursive: true });
@@ -199,7 +202,7 @@ describe("skill approval taps", () => {
 			await h.handle({ data: h.installData("dm:42", "smoke-test") });
 			expect(existsSync(join(h.skillsDir, "smoke-test", "SKILL.md"))).toBe(true);
 			const text = (await Bun.file(join(h.skillsDir, "smoke-test", "SKILL.md")).text()) as string;
-			expect(text).toBe("# smoke-test\n"); // the proposal, not the live copy
+			expect(text).toBe(draftMd("smoke-test")); // the proposal, not the live copy
 			expect(h.edits[0]!.text).toBe("✅ skill smoke-test installed — replaced the live copy.");
 		} finally {
 			h.cleanup();
@@ -303,7 +306,7 @@ describe("skill approval taps", () => {
 			rmSync(join(h.proposedDir, "smoke-test"), { recursive: true, force: true });
 			const restage = setTimeout(() => {
 				mkdirSync(join(h.proposedDir, "smoke-test"), { recursive: true });
-				writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), "# smoke-test v2\n");
+				writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), `${draftMd("smoke-test")}v2\n`);
 			}, 5);
 			try {
 				await h.handle({ data });
@@ -329,7 +332,7 @@ describe("skill approval taps", () => {
 			// still decides the proposal the operator saw.
 			const restage = setTimeout(() => {
 				mkdirSync(join(h.proposedDir, "smoke-test"), { recursive: true });
-				writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), "# smoke-test\n");
+				writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), draftMd("smoke-test"));
 			}, 5);
 			try {
 				await h.handle({ data });
@@ -408,7 +411,7 @@ describe("skill approval taps", () => {
 		const h = harness(["smoke-test"]);
 		try {
 			const data = h.installData("dm:42", "smoke-test");
-			writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), "# smoke-test v2\n");
+			writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), `${draftMd("smoke-test")}v2\n`);
 			await h.handle({ data });
 			expect(h.answers).toEqual(["proposal changed, review again"]);
 			expect(h.edits[0]!.text).toContain("proposal changed");
@@ -441,7 +444,7 @@ describe("skill approval taps", () => {
 		const h = harness(["smoke-test"]);
 		try {
 			const data = h.discardData("dm:42", "smoke-test");
-			writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), "# smoke-test v2\n");
+			writeFileSync(join(h.proposedDir, "smoke-test", "SKILL.md"), `${draftMd("smoke-test")}v2\n`);
 			await h.handle({ data });
 			expect(h.answers).toEqual(["proposal changed, review again"]);
 			expect(existsSync(join(h.proposedDir, "smoke-test", "SKILL.md"))).toBe(true);

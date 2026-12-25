@@ -1,5 +1,5 @@
 #!/bin/sh
-# The one way goblin reaches MCP servers (DESIGN.md, "Web access" → "MCP"):
+# The one way goblin reaches MCP servers (design/web.md, "Web access"):
 # goblin's pinned mcporter, goblin's config, goblin's keys — never the host's.
 set -eu
 

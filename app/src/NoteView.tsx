@@ -1,4 +1,5 @@
-import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { isComposing } from "@ui-sdk/core";
+import { lazy, Suspense, useEffect, useImperativeHandle, useRef, useState, useLayoutEffect } from 'react';
 import type { RefObject } from 'react';
 import type {
 	AppBot,
@@ -18,12 +19,13 @@ import {
 	restoreNoteVersion,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { LoadFailed, ts } from "./opsShared.tsx";
+import { LoadFailed, ts, takeFocus } from "./opsShared.tsx";
 import { useLiveVersion } from "./useLive.tsx";
 import type { NoteEditorHandle } from "./NoteEditor.tsx";
 import { discardNoteDraft, loadNoteDraft, rawNoteDraft } from './noteDraft.ts';
 import type { NoteDraft } from './noteDraft.ts';
 import NoteEdits from "./NoteEdits.tsx";
+import { downloadInApp } from "./download.ts";
 
 const Editor = lazy(() => import("./NoteEditor.tsx"));
 
@@ -55,6 +57,12 @@ function VersionsPanel({
 	const [error, setError] = useState<string | null>(null);
 	// One restore in flight — a double-tap must not launch two swaps.
 	const [restoring, setRestoring] = useState(false);
+	const panel = useRef<HTMLDivElement>(null);
+	const previewed = useRef(false);
+	useLayoutEffect(() => {
+		if (preview === null && previewed.current) takeFocus(panel.current);
+		previewed.current = preview !== null;
+	}, [preview]);
 	useEffect(() => {
 		void listNoteVersions(token, note.id).then(
 			(v) => setVersions(v.versions),
@@ -91,7 +99,7 @@ function VersionsPanel({
 		);
 	};
 	return (
-		<div className="note-versions">
+		<div className="note-versions" role="dialog" aria-label="Versions" tabIndex={-1} ref={panel}>
 			<NoteEdits key={note.id} token={token} id={note.id} rev={note.rev} formatTime={ts} />
 			<strong>Restore versions</strong>
 			{error !== null && (
@@ -174,6 +182,7 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 	};
 	const download = (text: string, ext: string) => {
 		if (typeof URL.createObjectURL !== "function") return;
+		if (downloadInApp(`goblin-note-draft-${noteId}.${ext}`, () => Promise.resolve(new Blob([text], { type: "text/plain" })))) return;
 		const url = URL.createObjectURL(new Blob([text], { type: "text/plain" }));
 		const a = document.createElement("a");
 		a.href = url;
@@ -221,7 +230,7 @@ function ArchivedDraft({ noteId }: { noteId: string }) {
 				</button>
 			</span>
 			{open && draft !== "unreadable" && <pre className="note-readonly">{draft.body}</pre>}
-			{error !== null && <span className="error">{error}</span>}
+			{error !== null && <span className="error" role="alert">{error}</span>}
 		</div>
 	);
 }
@@ -331,6 +340,13 @@ export function NoteView({
 		return standing !== null && theirs.stateRev < standing.stateRev;
 	};
 
+	const takeUneditedTitle = (theirs: AppNote): void => {
+		const draft = titleDraftRef.current;
+		if (draft !== noteRef.current?.title && draft !== conflictRef.current?.title) return;
+		titleDraftRef.current = theirs.title;
+		setTitleDraft(theirs.title);
+	};
+
 	// Raise the conflict bar: the editor's own conflict() keeps its
 	// autosave blocked and echoes through onConflict — which mirrors
 	// conflict state/ref without re-entering the handle.
@@ -352,7 +368,7 @@ export function NoteView({
 	// keeps its text behind the conflict bar, and a dirty draft that
 	// trim-matches the acked title syncs — leftover whitespace isn't
 	// an unsaved edit.
-	const adoptRemote = (data: AppNote, own = false): void => {
+	const adoptRemote = (data: AppNote, own = false, keepTitle = false): void => {
 		const cur = noteRef.current;
 		if (cur !== null && data.id === cur.id) {
 			if (data.stateRev < cur.stateRev) return;
@@ -382,6 +398,7 @@ export function NoteView({
 				data.archivedAt !== cur.archivedAt ||
 				(titleDirty && data.title !== cur.title && draft.trim() !== data.title));
 		if (!own && diverged && (bodyDirty || titleDirty)) {
+			if (!keepTitle) takeUneditedTitle(data);
 			noteRef.current = data;
 			setNote(data);
 			raiseConflict(data);
@@ -457,6 +474,7 @@ export function NoteView({
 			void getNote(token, noteId).then(
 				({ data }) => {
 					if (!live) return;
+					setOpError((shown) => (shown?.startsWith("Couldn't refresh:") === true ? null : shown));
 					adoptRemote(data);
 				},
 				(err: unknown) => {
@@ -494,7 +512,7 @@ export function NoteView({
 	}, [versionsOpen]);
 
 	if (loadError !== null) {
-		if (loadError.gone) return <div className="error">That note doesn't exist.</div>;
+		if (loadError.gone) return <div className="error" role="alert">That note doesn't exist.</div>;
 		return <LoadFailed what="the note" reason={loadError.reason} onRetry={() => {
 			setLoadError(null);
 			setLoadAttempt((n) => n + 1);
@@ -507,6 +525,7 @@ export function NoteView({
 		verb: string,
 	) => {
 		setBusy(true);
+		setOpError(null);
 		void patchNote(token, note.id, patch).then(
 			({ data }) => {
 				setBusy(false);
@@ -518,6 +537,21 @@ export function NoteView({
 				setOpError(`Couldn't ${verb}: ${err instanceof Error ? err.message : String(err)}`);
 			},
 		);
+	};
+
+	const archive = async (): Promise<void> => {
+		setBusy(true);
+		setOpError(null);
+		while (titleSavingRef.current && titleFlightRef.current !== null) {
+			await titleFlightRef.current;
+		}
+		const h = editorRef.current;
+		if (h !== null && conflictRef.current === null && h.dirty() && !(await h.flushAndWait())) {
+			setBusy(false);
+			setOpError("Couldn't save pending edits — resolve or retry before archiving.");
+			return;
+		}
+		flag({ archived: true }, "archive the note");
 	};
 
 	const saveTitle = () => {
@@ -545,6 +579,7 @@ export function NoteView({
 		// Title writes ride the editor's own save loop — one lane for
 		// title AND body, so a title PATCH can never overtake or land
 		// under an in-flight body write on the same rev.
+		setOpError(null);
 		titleSavingRef.current = true;
 		titleSentFieldRef.current = titleDraftRef.current;
 		const settle = (ok: boolean, err?: unknown) => {
@@ -578,6 +613,7 @@ export function NoteView({
 			}))
 		)
 			return;
+		setOpError(null);
 		void deleteNote(token, note.id).then(
 			() => {
 				onChanged?.();
@@ -601,6 +637,7 @@ export function NoteView({
 		}
 		chatBusyRef.current = true;
 		setChatBusy(true);
+		setOpError(null);
 		try {
 			const h = editorRef.current;
 			if (h === null) {
@@ -645,7 +682,7 @@ export function NoteView({
 
 	const archived = note.archivedAt !== null;
 	return (
-		<div className="ops notepage">
+		<div className="ops notepage" tabIndex={-1} ref={takeFocus}>
 			{confirm.view}
 			{opError !== null && (
 				<p className="error" role="alert">
@@ -689,6 +726,7 @@ export function NoteView({
 					className="note-title"
 					value={titleDraft}
 					placeholder="Note title"
+					maxLength={200}
 					onChange={(e) => setTitleDraft(e.target.value)}
 					onFocus={(e) => {
 						// A fresh note's placeholder title is meant to be typed over.
@@ -698,7 +736,7 @@ export function NoteView({
 					}}
 					onBlur={saveTitle}
 					onKeyDown={(e) => {
-						if (e.key === "Enter") saveTitle();
+						if (e.key === "Enter" && !isComposing(e)) saveTitle();
 					}}
 					aria-label="Note title"
 					disabled={archived || rewriteBusy}
@@ -724,7 +762,10 @@ export function NoteView({
 					type="button"
 					className="ghost"
 					disabled={busy || rewriteBusy || chatBusy}
-					onClick={() => flag({ archived: !archived }, "archive the note")}
+					onClick={() => {
+						if (archived) flag({ archived: false }, "unarchive the note");
+						else void archive();
+					}}
 				>
 					{archived ? "Unarchive" : "Archive"}
 				</button>
@@ -768,7 +809,7 @@ export function NoteView({
 							// focus refresh — a delayed or already-adopted ack is
 							// ignored, edits that landed mid-flight get the bar.
 							onRestored={(n) => {
-								adoptRemote(n);
+								adoptRemote(n, false, true);
 								onChanged?.();
 							}}
 							// The restore 409 carries the live note — the same
@@ -814,6 +855,7 @@ export function NoteView({
 							// Same fence as raiseConflict — a late 409 must
 							// not roll a newer bar (or accepted state) back.
 							if (staleConflict(theirs)) return;
+							takeUneditedTitle(theirs);
 							conflictRef.current = theirs;
 							setConflict(theirs);
 						}}

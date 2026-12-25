@@ -29,6 +29,7 @@ export function fenceTools(opts: {
 	onActionRequested?: () => void;
 	refusalHint?: (tool: string, input: unknown) => string | null;
 	enforceRuleOfTwo?: () => boolean;
+	operatorChat?: () => boolean;
 }): Tools {
 	const { tools, convId, journal, checkAuthority, runId, guard, journalFault, onJournalFault } =
 		opts;
@@ -104,8 +105,15 @@ export function fenceTools(opts: {
 		const declaredRule: ToolRule = policy.rule(input, policyContext);
 		const rule: ToolRule =
 			access.kind === "public" ? { read: "untrusted", acts: false } : declaredRule;
+		const deliversHome =
+			policy.ownChatDelivery === true &&
+			access.kind === "private-analysis" &&
+			options.viaScript === undefined &&
+			options.viaBash === undefined &&
+			opts.operatorChat?.() === true;
 		const markedAction =
 			rule.acts &&
+			!deliversHome &&
 			(policy.alwaysApprove === true || (!ruleOfTwoOff && access.kind === "private-analysis"));
 		const nestedCommand =
 			policy.command &&
@@ -121,7 +129,7 @@ export function fenceTools(opts: {
 			options.viaScript === undefined &&
 			policy.approvable !== false &&
 			opts.fileActionRequest !== undefined;
-		if (ruleOfTwoOff && rule.acts && access.kind === "private-analysis" && policy.alwaysApprove !== true) {
+		if (ruleOfTwoOff && rule.acts && !deliversHome && access.kind === "private-analysis" && policy.alwaysApprove !== true) {
 			const wouldFile =
 				!nestedCommand &&
 				options.viaScript === undefined &&
@@ -216,6 +224,13 @@ export function fenceTools(opts: {
 			note(() => journal.noteToolDispatch(runId, options.toolCallId, name, input));
 		}
 		if (waived !== null) logAllowed(name, options, waived);
+		if (deliversHome && !ruleOfTwoOff) {
+			log.info("rule of two: delivery to the operator's own chat allowed", {
+				conversation: convId,
+				tool: name,
+				toolCallId: options.toolCallId,
+			});
+		}
 		if (shouldFileAction && markedAction) {
 			const fileActionRequest = opts.fileActionRequest;
 			if (fileActionRequest === undefined) return refuse(name, options, "this action needs approval; start an app chat to request it", input);
@@ -275,7 +290,7 @@ export function fenceTools(opts: {
 			}
 			opts.sources.markConversation(convId, [`tool:${name}`]);
 		}
-		const trackedAction = rule.acts && !nestedCommand;
+		const trackedAction = rule.acts && !nestedCommand && !deliversHome;
 		if (trackedAction && options.viaScript !== undefined) actedScripts.add(options.viaScript);
 		const hostBash = name === "bash";
 		if (trackedAction) actionsInFlight++;

@@ -18,6 +18,27 @@ describe("speak", () => {
 		expect(makeTools({ cwd: "/tmp" }).speak).toBeUndefined();
 	});
 
+	test("only text files are read aloud, and a .txt is spoken as written", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-speak-"));
+		dirs.push(dir);
+		writeFileSync(join(dir, "note.txt"), "# not a heading **here**");
+		writeFileSync(join(dir, "data.csv"), "a,b");
+		const inputs: string[] = [];
+		const tool = speakTool(
+			dir,
+			async (text) => {
+				inputs.push(text);
+				return [];
+			},
+			async () => {},
+		);
+		expect(await tool.execute!({ path: "data.csv" }, opts)).toMatchObject({
+			error: expect.stringContaining("plain-text or Markdown"),
+		});
+		await tool.execute!({ path: "note.txt" }, opts);
+		expect(inputs).toEqual(["# not a heading **here**"]);
+	});
+
 	test("synthesizes a text file directly and delivers every chunk", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "goblin-speak-"));
 		dirs.push(dir);
@@ -41,6 +62,39 @@ describe("speak", () => {
 		expect(delivered).toEqual([1, 2]);
 		expect(callIds).toEqual(["t1", "t1"]);
 		expect(out).toEqual({ sent: 2 });
+	});
+
+	test("Markdown is read as speech, not as symbols, and what is left out is named", async () => {
+		const inputs: string[] = [];
+		const t = speakTool(
+			"/tmp",
+			async (text) => {
+				inputs.push(text);
+				return [new Uint8Array([1])];
+			},
+			async () => {},
+		);
+		const out = await t.execute!(
+			{ text: "## Plan\n\n**Two** steps, see [the guide](https://example.dev/guide).\n\n—\nThen rest.\n\n```sh\nbun test\n```" },
+			opts,
+		);
+		expect(inputs).toEqual(["Plan\n\nTwo steps, see the guide.\n\n—\nThen rest."]);
+		expect(out).toEqual({ sent: 1, not_spoken: "code blocks and long links were left out of the audio" });
+	});
+
+	test("text that is only code is refused instead of spoken as nothing", async () => {
+		let synthesized = 0;
+		const t = speakTool(
+			"/tmp",
+			async () => {
+				synthesized += 1;
+				return [new Uint8Array([1])];
+			},
+			async () => {},
+		);
+		const out = (await t.execute!({ text: "```sh\nbun test\n```" }, opts)) as { error?: string };
+		expect(out.error).toContain("nothing to speak");
+		expect(synthesized).toBe(0);
 	});
 
 	test("a stop between voice notes sends no more of them", async () => {

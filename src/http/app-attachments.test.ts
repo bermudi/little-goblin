@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 
@@ -41,6 +41,20 @@ function declaredDuration(path: string): number | null {
 }
 
 describe("app attachments", () => {
+	test("an upload over 32 MiB is refused as too large and nothing is kept", async () => {
+		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const form = new FormData();
+			form.append("file", new Blob([new Uint8Array(32 * 1024 * 1024)], { type: "image/png" }), "big.png");
+			const res = await call("/api/app/attachments", { method: "POST", body: form });
+			expect(res.status).toBe(413);
+			expect(await res.json()).toEqual({ error: "attachment too large" });
+			expect(existsSync(join(home, "workspace", "attachments")) ? readdirSync(join(home, "workspace", "attachments")) : []).toEqual([]);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("multipart upload lands durably in workspace/attachments", async () => {
 		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
 		try {
@@ -57,6 +71,19 @@ describe("app attachments", () => {
 			expect(body.ref.size).toBe(5);
 			expect(body.ref.path).toContain(join(home, "workspace", "attachments"));
 			expect(readFileSync(body.ref.path)).toEqual(Buffer.from(bytes));
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("an empty file is refused as empty, not as missing", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const form = new FormData();
+			form.append("file", new Blob([], { type: "text/plain" }), "notes.txt");
+			const res = await call("/api/app/attachments", { method: "POST", body: form });
+			expect(res.status).toBe(400);
+			expect(await res.json()).toEqual({ error: "the file is empty" });
 		} finally {
 			http.stop();
 		}

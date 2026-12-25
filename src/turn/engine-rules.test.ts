@@ -14,6 +14,7 @@ import type { ScriptCall } from "../testkit/turn-script.ts";
 import { aiSdkEngine } from "./ai-sdk-engine.ts";
 import type { ModelStep } from "./ai-sdk-step.ts";
 import type { EngineRules, TurnEngine } from "./engine.ts";
+import { lastUserSeq } from "../test-helpers/last-user-seq.ts";
 
 type ProbedRule = Exclude<keyof EngineRules, "toolLaunchGate" | "contextFill">;
 const probedRules: readonly ProbedRule[] = [
@@ -42,7 +43,7 @@ function seedExchanges(store: ConversationStore, convId: string): void {
 		store.append(
 			convId,
 			[{ id: `a${i}`, role: "assistant", parts: [{ type: "text", text: `${big} r${i}` }] }],
-			{ anchorSeq: store.lastUserSeq(convId) },
+			{ anchorSeq: lastUserSeq(store, convId) },
 		);
 	}
 }

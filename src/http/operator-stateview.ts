@@ -76,7 +76,7 @@ export async function stateviewRoute(r: OperatorRequest): Promise<Response | nul
 			qRaw === null || qRaw === ""
 				? { success: true as const, data: null }
 				: z.string().max(300).safeParse(qRaw);
-		if (!q.success) return fail("bad q", 400);
+		if (!q.success) return fail("Search is too long", 400);
 		const body = tailLog(paths.logFile(), {
 			limit: limit.data,
 			level: level.data,

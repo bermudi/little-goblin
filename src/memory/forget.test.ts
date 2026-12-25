@@ -209,6 +209,19 @@ describe("forget reconciles uncertain pending retention", () => {
 		expect(store.memoryQueue.get(operationId)).toBeNull();
 	});
 
+	test("an operation the service failed or cancelled no longer blocks the forget", async () => {
+		for (const status of ["failed", "cancelled"] as const) {
+			const store = storeAt();
+			const remote = fakeRemote([status]);
+			store.memoryQueue.enqueue(target, doc);
+			const result = await forgetDocument(sourceOf(remote.instance, store), documentId, {
+				channel: "mini-app",
+			});
+			expect(result).toMatchObject({ outcome: "forgotten", cancelled: 1 });
+			expect(remote.polled).toHaveLength(1);
+		}
+	});
+
 	test("a pending operation absent remotely is reconciled with one poll, then cancelled", async () => {
 		const store = storeAt();
 		const remote = fakeRemote([null]);

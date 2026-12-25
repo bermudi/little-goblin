@@ -216,6 +216,19 @@
   The CLI retries throttles and overloads itself, so a surfaced `rate_limit`
   is its subscription window, matching `resultErrorText`'s no-retry text.
   This is classification only; request bytes are unchanged.
+  The ChatGPT backend's `usage_limit_reached` and `usage_not_included` codes
+  are quota walls too (2026-12-23; taken from pi's codex client, not observed
+  by goblin): their window is hours or days, not a minute.
+- **A quota wall says when it returns (ruling 2026-12-24).** When the
+  provider states an instant, the failure reads "Try again after 17:00" in
+  the server's local time, with the date on another day, in the app and on
+  Telegram. Codex states it as `error.resets_at` (from pi's client, not
+  observed by goblin); Claude Code states it in a rejected
+  `rate_limit_event` (from the SDK's types, not observed). z.ai's reset text
+  has no timezone, so goblin names no time for it, and none that has passed.
+  Rejected: guessing the zone, or a countdown, which goes stale in a stored
+  record. The time is the server's, not the browser's: the record is one
+  string for both surfaces.
 - **Model fallback list** (ruling 2026-11-02, operator). The turn is the
   one call that had no fallback, and 2026-10-26 cost ~50 minutes of
   hand-failover (codex `server_is_overloaded`, then a z.ai quota wall).
@@ -314,7 +327,7 @@
   re-run completed actions; the budget survives overflow compaction. The
   first error stays out of Telegram, app streams, history and retention; a
   second filter ends the turn with a plain explanation; already-streamed
-  partial text can't be retracted. The buffering wrapper must keep pulling
+  partial text stays visible, unlike a transient retry's (below). The buffering wrapper must keep pulling
   until it can emit or finish — a `pull()` that returns without enqueueing
   strands a pending read forever (chunked-tool regression, 2026-10-05) — and
   token streaming stays live: no whole-answer buffering, no prompt
@@ -351,6 +364,26 @@
     the failed attempt's tool parts were buffered and dropped, so no
     tool runs twice. Delay 2 s (the SDK ladder's `initialDelayInMs`
     default), ended early by abort; recovery logs one line.
+    **The retried call replaces the failed one** (2026-12-24). The SDK
+    drops the failed attempt from the next model request but not from the
+    stream, so the reply held both texts, one under the other. When the
+    retry writes its first part, goblin takes the failed attempt's text
+    and reasoning back: `reset-step` on the app stream, `onRetract` to the
+    sinks that collect text (Telegram edits the sent message), and the
+    same parts leave the stored reply. A retry that writes nothing takes
+    nothing back, so the operator keeps the words they saw. Rejected:
+    holding the text until the call ends (no live typing).
+    **A stream that closes early is a dropped connection** (2026-12-24),
+    even when it closes cleanly. The Responses parser (codex) ends such a
+    stream with the finish reason `interrupted` and no error, so half an
+    answer was saved as a whole one. The turn and codex's collected
+    generate calls now fail it. An openai-compatible stream that closes
+    without a finish reason already failed; it is now retried too.
+    **A silent connection is a dropped connection** (2026-12-24). Bun
+    ends a request that sends nothing for about six minutes with a
+    `TimeoutError`, before the first byte or mid-answer. It is transient.
+    A caller's own time limit never reaches the retry: the transport
+    retry checks the caller's signal first.
   - **Before first byte** — `doStream`/`doGenerate` rejects (raw
     `TypeError`, `ECONNREFUSED`). `resolveModel` wraps every model in
     a transport-retry middleware: the SDK ladder's twin (same envelope
@@ -532,6 +565,14 @@ decisions and their why:
   the operator's conversation). Per-call output usage comes from the
   stream's final `message_delta`; result-frame usage is a cross-check
   that logs a mismatch.
+  **A reply the CLI asks for again replaces the broken one** (2026-12-24).
+  When a stream breaks mid-reply, the CLI repeats the request, usually
+  without streaming. Its only notice to us is a `message_stop` with
+  `abandoned_blocks` (read in the bundled CLI 2.1.311; the SDK types do
+  not declare it, and it was not provoked live). When the new reply
+  writes something, goblin takes back the broken text and reasoning, as
+  for a retried model call. A broken reply that already called a tool
+  stays. A block that arrives whole is put on the app stream too.
   The goblin summary runs first on a fork of the recorded session
   (`resume` + `resumeSessionAt` + `forkSession: true`,
   `persistSession: false`), reusing the turn's frozen system prompt and MCP

@@ -484,6 +484,9 @@ describe("LiveStore", () => {
 		fake.failNextLive(() => new Response("no", { status: 401 }));
 		await until(() => fake.getCount("/api/app/conversations") === 1);
 		await sleep(TIMING.backoffMaxMs * 2);
+		win.fire("online");
+		doc.fire("visibilitychange");
+		await tick();
 		expect(fake.liveCount()).toBe(1);
 	});
 
@@ -541,5 +544,93 @@ describe("LiveStore", () => {
 		expect(store.version("notes")).toBe("v2");
 		expect(seen.at(-1)).toBe("v2");
 		expect(fake.getCount("/api/app/notes")).toBe(0);
+	});
+
+	test("S17: a broken frame on a live feed reconnects without waiting for silence", async () => {
+		restart({ byteMs: 60_000 });
+		const feed = await attach({});
+		feed.raw("data: {not json\n\n");
+		await until(() => fake.feeds.length === 2);
+		expect(feed.dead()).toBe(true);
+	});
+
+	test("S18: a good event puts the reconnect wait back to its shortest", async () => {
+		const realTimeout = globalThis.setTimeout;
+		const waits: number[] = [];
+		const timing = { backoffMs: 3, backoffMaxMs: 12, byteMs: 60_000, firstEventMs: 60_000 };
+		globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+			if (ms === 3 || ms === 6 || ms === 12) waits.push(ms);
+			return realTimeout(fn, ms);
+		}) as typeof setTimeout;
+		try {
+			for (let i = 0; i < 3; i++) fake.failNextLive(() => new Response("no", { status: 503 }));
+			restart(timing);
+			await until(() => fake.feeds.length === 1);
+			fake.feeds[0]!.push(versions({}));
+			await until(() => store.status() === "live");
+			waits.length = 0;
+			fake.feeds[0]!.close();
+			await until(() => fake.feeds.length === 2);
+			expect(waits).toEqual([3]);
+		} finally {
+			globalThis.setTimeout = realTimeout;
+		}
+	});
+
+	test("S19: a topic that failed is read again when the feed comes back", async () => {
+		restart({ retryMs: 60_000 });
+		fake.answer("/api/app/notes", (n) =>
+			Promise.resolve(n === 1 ? json({}, undefined, 500) : json({ notes: [] }, "v1")),
+		);
+		const feed = await attach({ notes: "v1" });
+		const release = store.retain("notes");
+		await until(() => store.topic("notes").error !== null);
+		feed.close();
+		await until(() => fake.feeds.length === 2);
+		fake.feeds[1]!.push(versions({ notes: "v1" }));
+		await until(() => store.topic("notes").error === null);
+		release();
+	});
+
+	test("S20: an old read that fails late leaves no error behind", async () => {
+		let rejectFirst!: (reason: Error) => void;
+		fake.answer("/api/app/conversations", (n) =>
+			n === 1
+				? new Promise<Response>((_resolve, reject) => void (rejectFirst = reject))
+				: Promise.resolve(json(list("server"), "v2")),
+		);
+		const release = store.retain("conversations");
+		await until(() => fake.getCount("/api/app/conversations") === 1);
+		await store.refresh("conversations");
+		rejectFirst(new Error("late"));
+		await tick();
+		expect(store.topic("conversations").error).toBeNull();
+		release();
+	});
+
+	test("S21: a failed refresh keeps what was already shown", async () => {
+		fake.answer("/api/app/conversations", (n) =>
+			Promise.resolve(n === 1 ? json(list("held"), "v1") : json({}, undefined, 500)),
+		);
+		const release = store.retain("conversations");
+		await until(() => store.topic("conversations").data !== null);
+		await store.refresh("conversations");
+		expect(store.topic("conversations").error).not.toBeNull();
+		expect(store.topic("conversations").data?.conversations[0]?.preview).toBe("held");
+		release();
+	});
+
+	test("S22: releasing twice does not take another view's subscription", async () => {
+		const first = store.retain("notes");
+		const second = store.retain("notes");
+		first();
+		first();
+		await until(() => fake.getCount("/api/app/notes") === 1);
+		await tick();
+		const feed = await attach({ notes: "v2" });
+		await until(() => fake.getCount("/api/app/notes") === 2);
+		feed.push(versions({ notes: "v3" }));
+		await until(() => fake.getCount("/api/app/notes") === 3);
+		second();
 	});
 });

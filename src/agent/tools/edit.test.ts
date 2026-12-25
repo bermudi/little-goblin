@@ -17,6 +17,14 @@ import { tmpDir } from "../../testkit.ts";
 const opts = { toolCallId: "t1", messages: [], context: {} };
 
 describe("edit_file", () => {
+	test("a file that mixes line endings is edited byte for byte", async () => {
+		const dir = tmpDir("goblin-edit-mixed-");
+		writeFileSync(join(dir, "f.txt"), "one\r\ntwo\nthree\n");
+		const out = await editFileTool(dir).execute!({ path: "f.txt", old_string: "two\nthree", new_string: "2\n3" }, opts);
+		expect(out).toMatchObject({ replaced: 1 });
+		expect(readFileSync(join(dir, "f.txt"), "utf8")).toBe("one\r\n2\n3\n");
+	});
+
 	test("edited file source records include the prior bytes", async () => {
 		const dir = tmpDir("goblin-edit-source-");
 		writeFileSync(join(dir, "f.txt"), "outside source\n");
@@ -30,6 +38,22 @@ describe("edit_file", () => {
 		);
 		expect(result).toMatchObject({ replaced: 1 });
 		expect(records).toEqual([{ content: "outside text\n", prior: "outside source\n" }]);
+	});
+
+	test("a Windows file is edited with line ends and byte order mark kept", async () => {
+		const dir = tmpDir("goblin-edit-");
+		writeFileSync(join(dir, "f.csv"), "\uFEFFname;city\r\nZoë;Köln\r\nBo;Oslo\r\n");
+		const records: Array<{ content: string; prior: string | undefined }> = [];
+		const t = editFileTool(dir, undefined, (_path, content, prior) => {
+			records.push({ content, prior });
+		});
+		const out = await t.execute!(
+			{ path: "f.csv", old_string: "name;city\nZoë;Köln\n", new_string: "name;town\nZoë;Bonn\nAl;Rome\n" },
+			opts,
+		);
+		expect(out).toMatchObject({ replaced: 1 });
+		expect(readFileSync(join(dir, "f.csv"), "utf8")).toBe("\uFEFFname;town\r\nZoë;Bonn\r\nAl;Rome\r\nBo;Oslo\r\n");
+		expect(records).toEqual([{ content: "\uFEFFname;town\r\nZoë;Bonn\r\nAl;Rome\r\nBo;Oslo\r\n", prior: "\uFEFFname;city\r\nZoë;Köln\r\nBo;Oslo\r\n" }]);
 	});
 
 	test("new_string is literal — $&, $1, $` are not interpolated", async () => {

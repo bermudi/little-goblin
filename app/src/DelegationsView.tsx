@@ -6,13 +6,13 @@ import { cssVars } from "./cssVars.ts";
 import { ApiError, stopDelegation } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { ChatName } from "./ChatName.tsx";
-import { describe, LoadFailed, ts } from "./opsShared.tsx";
+import { describe, LoadFailed, ts, useReturnTo } from "./opsShared.tsx";
 import { useLive, useLiveStore } from "./useLive.tsx";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 
 const PAGE = 15;
 
-const PAST_COLS = cssVars({ "--dt-cols": "minmax(10rem, 3fr) 7rem 6.5rem 9rem 9rem" });
+const PAST_COLS = cssVars({ "--dt-cols": "minmax(6rem, 3fr) 5rem 5rem 7.5rem 7.5rem" });
 
 type Status = OperatorDelegationItem["status"];
 
@@ -81,7 +81,7 @@ function StopButton({
 			<button type="button" className="ghost danger" disabled={busy} onClick={() => void run()}>
 				{busy ? "Stopping…" : "Stop"}
 			</button>
-			{err !== null && <span className="error">{err}</span>}
+			{err !== null && <span className="error" role="alert">{err}</span>}
 			{confirm.view}
 		</>
 	);
@@ -95,12 +95,14 @@ function Current({
 	d,
 	token,
 	onOpen,
+	focusDetails,
 	onConversation,
 	onStopped,
 }: {
 	d: OperatorDelegationItem;
 	token: string | null;
 	onOpen: (id: number) => void;
+	focusDetails: boolean;
 	onConversation: ((id: string) => void) | null;
 	onStopped: (name: string, notes: string[]) => void;
 }) {
@@ -122,7 +124,7 @@ function Current({
 						{d.status === "needs_input" ? "Answer in conversation" : "Open conversation"}
 					</button>
 				)}
-				<button type="button" className="ghost" onClick={() => onOpen(d.id)}>
+				<button type="button" className="ghost" autoFocus={focusDetails} onClick={() => onOpen(d.id)}>
 					Details
 				</button>
 				<StopButton d={d} token={token} onStopped={onStopped} />
@@ -148,7 +150,7 @@ function Detail({
 	return (
 		<div className="ops deleg-detail">
 			<div className="ops-back">
-				<button type="button" className="ghost" onClick={onBack}>
+				<button type="button" className="ghost" autoFocus onClick={onBack}>
 					‹ Delegations
 				</button>
 			</div>
@@ -199,6 +201,7 @@ export function DelegationsView({
 	const store = useLiveStore();
 	const { data, error, refresh } = useLive("delegations");
 	const [openId, setOpenId] = useState<number | null>(null);
+	const [returnTo, setReturnTo] = useReturnTo(openId);
 	const [shown, setShown] = useState(PAGE);
 	// Stop warnings outlive the row's move to Earlier: "stopped" with notes
 	// can mean the agent may still run somewhere.
@@ -235,7 +238,10 @@ export function DelegationsView({
 				<Detail
 					d={opened}
 					token={token}
-					onBack={() => setOpenId(null)}
+					onBack={() => {
+						setReturnTo(openId);
+						setOpenId(null);
+					}}
 					onConversation={onConv}
 					onStopped={onStopped}
 				/>
@@ -298,6 +304,7 @@ export function DelegationsView({
 									d={d}
 									token={token}
 									onOpen={setOpenId}
+									focusDetails={d.id === returnTo}
 									onConversation={onConv}
 									onStopped={onStopped}
 								/>
@@ -318,12 +325,12 @@ export function DelegationsView({
 							<span>Ended</span>
 						</div>
 						{past.slice(0, shown).map((d) => (
-							<button type="button" className="dt-row" key={d.id} onClick={() => setOpenId(d.id)}>
+							<button type="button" className="dt-row" key={d.id} autoFocus={d.id === returnTo} onClick={() => setOpenId(d.id)}>
 								<span className="dt-cell dt-main">
 									{d.name}
 									<small>{summary(d.task)}</small>
 								</span>
-								<span className="dt-cell dt-hide-m">{d.harness}</span>
+								<span className="dt-cell dt-hide-m" data-label="Harness">{d.harness}</span>
 								<span className="dt-cell dt-status">
 									<Pill status={d.status} />
 								</span>

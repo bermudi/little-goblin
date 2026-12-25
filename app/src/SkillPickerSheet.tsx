@@ -7,6 +7,7 @@
 // (arrow-key highlight, Enter-to-run, listbox ARIA) with `filter={false}`
 // because the rows are pre-filtered here; the from-link form below it
 // stays plain.
+import { isComposing } from "@ui-sdk/core";
 import { useEffect, useState } from "react";
 import type { SkillPreviewResponse, SkillsResponse } from "../../src/http/operator-wire.ts";
 import { Command, CommandInput, CommandItem, CommandList } from "@ui-sdk/react/command";
@@ -114,7 +115,7 @@ export function SkillPickerSheet({
 				filter={false}
 				onAction={(name) => stageByName(name)}
 				onKeyDownCapture={(e) => {
-					if (tagNameOf(e.target) !== "INPUT") return;
+					if (tagNameOf(e.target) !== "INPUT" || isComposing(e)) return;
 					if (e.key === "Escape") {
 						e.preventDefault();
 						e.stopPropagation();

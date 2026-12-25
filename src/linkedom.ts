@@ -30,3 +30,9 @@ export function parseHtmlDocument(html: string): LinkedomDocument {
 	checkDocument(document);
 	return document;
 }
+
+export function breakBlocks(html: string): string {
+	return html
+		.replace(/<br\b[^>]*>|<\/(?:p|div|tr|li|h[1-6]|table|blockquote|ul|ol|pre|section|article|dt|dd|figcaption|caption)\s*>/gi, "$&\n")
+		.replace(/<\/t[dh]\s*>/gi, "$& ");
+}

@@ -1,11 +1,15 @@
+import { isComposing } from "@ui-sdk/core";
 import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
+import { flushSync } from 'react-dom';
 import type { ChatTransport, UIMessage } from 'ai';
 import {
+  ApiError,
   appSegment,
   branchConversation,
+  errorDetail,
   getMessages,
   getPendingInputs,
   parseAppChatResponse,
@@ -18,7 +22,7 @@ import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
 import { NoteConversationContext } from "./markdown.tsx";
-import { copyInlineSelection, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
+import { copyInlineSelection, hasActionPart, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab } from './chat/QuoteFab.tsx';
@@ -30,6 +34,7 @@ import type { Chip, Draft } from './chat/draft.ts';
 import { MessageBox } from './chat/MessageBox.tsx';
 import type { MessageBoxHandle } from './chat/MessageBox.tsx';
 import { useAttachments } from "./chat/useAttachments.ts";
+import { useCamera } from "./chat/useCamera.tsx";
 import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {
   ActionBar,
@@ -61,6 +66,7 @@ import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
 import { androidPushBridge } from "./androidPush.ts";
+import { notifyDone } from "./replyNotice.ts";
 import { nodeOf } from "./domTarget.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
@@ -161,24 +167,24 @@ function sendFailureText(error: unknown, fallback: string): string {
 
 // ---------- the chat ----------
 
-// A finished turn pings the OS only when the window isn't looking —
-// the notification carries the answer's first line. Permission is
-// requested once, from the send path's user gesture.
-function notifyDone(title: string, text: string) {
-  if (androidPushBridge() !== undefined) return;
-  if (document.visibilityState !== "hidden") return;
-  if (
-    typeof Notification === "undefined" ||
-    Notification.permission !== "granted"
-  )
-    return;
-  const body = text.replace(/\s+/g, " ").trim().slice(0, 140);
-  try {
-    new Notification(title === "" ? "goblin" : `goblin — ${title}`, { body });
-  } catch {
-    /* some browsers only allow notifications from a service worker */
-  }
+export interface JumpTarget {
+  messageId: string;
+  n: number;
 }
+
+const FLASH_MS = 1200;
+
+function messageRow(scroller: HTMLElement | null, messageId: string): HTMLElement | null {
+  const rows = scroller?.querySelectorAll<HTMLElement>("[data-message-id]") ?? [];
+  return [...rows].find((row) => row.getAttribute("data-message-id") === messageId) ?? null;
+}
+
+function flashRow(row: HTMLElement, scroller: HTMLElement | null) {
+  row.scrollIntoView({ block: scroller !== null && row.offsetHeight > scroller.clientHeight ? "start" : "center" });
+  row.classList.add("quote-source-flash");
+  setTimeout(() => row.classList.remove("quote-source-flash"), FLASH_MS);
+}
+
 function askNotifyPermission() {
   if (androidPushBridge() !== undefined) return;
   if (
@@ -309,17 +315,23 @@ function EditMessageBox({
     insertChips,
     dropTarget,
   });
+  const camera = useCamera(pickFile);
   const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
   const currentUploadState = uploadState(editing.draft);
+  const cancel = () => {
+    const row = editRef.current?.parentElement;
+    flushSync(onCancel);
+    row?.querySelector<HTMLElement>('button[aria-label="Edit message"]')?.focus();
+  };
   return (
     <div
       className="msg-edit"
       data-message-edit
       ref={editRef}
       onKeyDown={(event) => {
-        if (event.key === "Escape") {
+        if (event.key === "Escape" && !isComposing(event)) {
           event.preventDefault();
-          onCancel();
+          cancel();
         }
       }}
     >
@@ -333,6 +345,8 @@ function EditMessageBox({
           event.target.value = "";
         }}
       />
+      {camera.input}
+      {camera.refusal}
       <MessageBox
         ref={boxRef}
         initial={editing.draft}
@@ -348,6 +362,11 @@ function EditMessageBox({
         <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
           File
         </button>
+        {camera.available && (
+          <button type="button" aria-label="Take a photo" onClick={camera.take}>
+            Photo
+          </button>
+        )}
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
           Skill
         </button>
@@ -363,7 +382,7 @@ function EditMessageBox({
         </div>
       )}
       <div className="msg-edit-actions">
-        <button type="button" onClick={onCancel}>Cancel</button>
+        <button type="button" onClick={cancel}>Cancel</button>
         <button
           type="button"
           className="primary"
@@ -441,10 +460,14 @@ export function ChatView({
   onFollowStarted,
   header,
   placeholder,
+  jumpTo,
+  onJumped,
+  deleted = false,
   now = Date.now(),
 }: {
   token: string | null;
   conversationId: string;
+  deleted?: boolean | undefined;
   shared?: { text: string; subject: string | null; files: File[]; n: number } | null | undefined;
   onSharedApplied?: ((n: number) => void) | undefined;
   title: string | null;
@@ -468,6 +491,8 @@ export function ChatView({
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
   placeholder?: string | undefined;
+  jumpTo?: JumpTarget | undefined;
+  onJumped?: ((n: number) => void) | undefined;
   now?: number;
 }) {
   const [initial, setInitial] = useState<{
@@ -562,6 +587,9 @@ export function ChatView({
         onFollowStarted={onFollowStarted}
         header={header}
         placeholder={placeholder}
+        jumpTo={jumpTo}
+        onJumped={onJumped}
+        deleted={deleted}
         now={now}
       />
     </NoteConversationContext>
@@ -596,6 +624,9 @@ function Chat({
   onFollowStarted,
   header,
   placeholder,
+  jumpTo,
+  onJumped,
+  deleted,
   now,
 }: {
   token: string | null;
@@ -629,6 +660,9 @@ function Chat({
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
   placeholder?: string | undefined;
+  jumpTo?: JumpTarget | undefined;
+  onJumped?: ((n: number) => void) | undefined;
+  deleted: boolean;
   now: number;
 }) {
   // The transport only reconnects; sends go through postChat. token
@@ -671,40 +705,42 @@ function Chat({
   };
   const [olderLoading, setOlderLoading] = useState(false);
   const [olderError, setOlderError] = useState<string | null>(null);
-  const loadOlder = () => {
+  const readOlder = async (through?: string): Promise<boolean> => {
     const from = olderNow.current;
-    if (from.cursor === null || olderLoading) return;
+    if (from.cursor === null) return false;
     const revision = transcriptRevision.current;
     const read = ++reads.current.issued;
+    anchorScroll.current = through === undefined ? (scrollRef.current?.scrollHeight ?? null) : null;
+    const r = await getMessages(token, conversationId, from.cursor, through);
+    if (
+      revision !== transcriptRevision.current ||
+      olderNow.current !== from ||
+      r.start + r.messages.length !== from.start
+    ) {
+      anchorScroll.current = null;
+      refreshTranscript();
+      return false;
+    }
+    markStored(r.messages.map((m) => m.id), read);
+    setOlder({
+      messages: [...r.messages, ...from.messages],
+      start: r.start,
+      cursor: r.olderCursor,
+    });
+    if (read < reads.current.applied) return true;
+    setMarks(r.compactions ?? []);
+    applyRatingSnapshot(r.ratings, r.rateableMessageIds);
+    return true;
+  };
+  const loadOlder = () => {
+    if (olderNow.current.cursor === null || olderLoading) return;
     setOlderLoading(true);
     setOlderError(null);
-    anchorScroll.current = scrollRef.current?.scrollHeight ?? null;
-    void getMessages(token, conversationId, from.cursor)
-      .then(
-        (r) => {
-          if (
-            revision !== transcriptRevision.current ||
-            olderNow.current !== from ||
-            r.start + r.messages.length !== from.start
-          ) {
-            anchorScroll.current = null;
-            refreshTranscript();
-            return;
-          }
-          markStored(r.messages.map((m) => m.id), read);
-          setOlder({
-            messages: [...r.messages, ...from.messages],
-            start: r.start,
-            cursor: r.olderCursor,
-          });
-          if (read < reads.current.applied) return;
-          setMarks(r.compactions ?? []);
-          applyRatingSnapshot(r.ratings, r.rateableMessageIds);
-        },
-        (err: unknown) =>
-          setOlderError(
-            err instanceof Error ? err.message : "history failed to load",
-          ),
+    void readOlder()
+      .catch((err: unknown) =>
+        setOlderError(
+          err instanceof Error ? err.message : "history failed to load",
+        ),
       )
       .finally(() => setOlderLoading(false));
   };
@@ -739,20 +775,20 @@ function Chat({
   const eventsScope = useRef<AbortController | null>(null);
   const reopenEvents = useRef<((delayMs: number) => void) | null>(null);
   const [eventsUp, setEventsUp] = useState(true);
+  const sentHere = useRef(false);
   const transport = useMemo<ChatTransport<UIMessage>>(() => {
     const base = new DefaultChatTransport({
       api: "/api/app/chat",
       headers: token === null ? {} : { authorization: `Bearer ${token}` },
-      ...(nativePush
-        ? {
-            // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal into the caller's init; DefaultChatTransport requires the full fetch type
-            fetch: ((input: RequestInfo | URL, init?: RequestInit) => {
-              const signals = [streamScope.current.signal];
-              if (init?.signal != null) signals.push(init.signal);
-              return fetch(input, { ...init, signal: AbortSignal.any(signals) });
-            }) as typeof fetch,
-          }
-        : {}),
+      // oxlint-disable-next-line typescript/no-unsafe-type-assertion -- the wrapper only merges the abort scope signal and words a refusal; DefaultChatTransport requires the full fetch type
+      fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const signals = nativePush ? [streamScope.current.signal] : [];
+        if (init?.signal != null) signals.push(init.signal);
+        const response = await fetch(input, signals.length === 0 ? init : { ...init, signal: AbortSignal.any(signals) });
+        if (response.ok) return response;
+        const detail: unknown = await response.json().catch(() => null);
+        throw new Error(errorDetail(detail, statusFailure("Couldn't reload this reply", response.status)));
+      }) as typeof fetch,
       // Resumable streams: on mount, useChat(resume) asks the
       // transport to reconnect to a live turn — the GET returns the
       // wire's replay + tail, or 204 when nothing is running and
@@ -765,8 +801,12 @@ function Chat({
     });
     return {
       resumeStreamIsReplay: base.resumeStreamIsReplay,
-      sendMessages: (options) => base.sendMessages(options),
+      sendMessages: (options) => {
+        sentHere.current = true;
+        return base.sendMessages(options);
+      },
       reconnectToStream: async (options) => {
+        sentHere.current = false;
         if (nativePush && document.visibilityState === "hidden") return null;
         const { skipNetwork } = gate.beginReconnect();
         try {
@@ -827,7 +867,7 @@ function Chat({
       // waits for a real finish and the re-sync covers both.
       editBackup.current = null;
       // An aborted reader is not a finished reply — the bell belongs to the real finish.
-      if (!isAbort && !isError) notifyDone(title ?? "", messageText(message));
+      if (!isAbort && !isError) notifyDone(title ?? "", messageText(message), conversationId, sentHere.current);
       // Durable history is reconciled by the independent turn-end event.
     },
     onError: (err) => {
@@ -844,15 +884,15 @@ function Chat({
       const backup = editBackup.current;
       editBackup.current = null;
       if (backup === null) return;
-      reloadTranscript("replace", backup);
+      void reloadTranscript("replace", backup);
     },
   });
   const reloadTranscript = (mode: "merge" | "replace", fallback?: UIMessage[]) => {
     const revision = transcriptRevision.current;
     const read = ++reads.current.issued;
-    void getMessages(token, conversationId).then(
+    return getMessages(token, conversationId).then(
       (r) => {
-        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return r.messages;
         reads.current.applied = read;
         if (read > reads.current.failed) {
           reads.current.replace = false;
@@ -872,22 +912,24 @@ function Chat({
         markStored(r.messages.map((m) => m.id), read);
         applyRatingSnapshot(r.ratings, r.rateableMessageIds);
         setMarks(r.compactions ?? []);
+        return r.messages;
       },
       (err: unknown) => {
         console.warn("history re-read failed", err);
         if (fallback !== undefined) setMessages(fallback);
-        if (revision !== transcriptRevision.current || read < reads.current.applied) return;
+        if (revision !== transcriptRevision.current || read < reads.current.applied) return null;
         if (mode === "replace") reads.current.replace = true;
         reads.current.failed = Math.max(reads.current.failed, read);
-        if (read <= reads.current.counted) return;
+        if (read <= reads.current.counted) return null;
         reads.current.counted = reads.current.issued;
         setReadFailures((n) => n + 1);
+        return null;
       },
     );
   };
-  const retryRead = useEffectEvent(() =>
-    reloadTranscript(reads.current.replace && status !== "streaming" && status !== "submitted" ? "replace" : "merge"),
-  );
+  const retryRead = useEffectEvent(() => {
+    void reloadTranscript(reads.current.replace && status !== "streaming" && status !== "submitted" ? "replace" : "merge");
+  });
   useEffect(() => {
     if (readFailures === 0) return;
     const timer = setTimeout(
@@ -896,7 +938,9 @@ function Chat({
     );
     return () => clearTimeout(timer);
   }, [readFailures]);
-  const refreshTranscript = () => reloadTranscript("merge");
+  const refreshTranscript = () => {
+    void reloadTranscript("merge");
+  };
   const unstoredReplies = (rows: UIMessage[]) =>
     rows.filter((m) => m.role === "assistant" && !storedAsOf.has(m.id)).map((m) => m.id);
   const settleEarlierReplies = useEffectEvent(() => {
@@ -1133,7 +1177,7 @@ function Chat({
       }
     },
   );
-  const onIdle = useEffectEvent(() => reloadTranscript("merge"));
+  const onIdle = useEffectEvent(() => refreshTranscript());
   const onSettled = useEffectEvent(() => {
     if (turnStore.get().serverLive && !gate.readerAttached) resumeFromEvents();
   });
@@ -1186,9 +1230,14 @@ function Chat({
     });
     if (response.status !== 202) {
       const detail: unknown = await response.json().catch(() => null);
+      const reason = errorDetail(detail, "") || null;
+      if (response.status === 404 && (reason === "no such message" || reason === "no such user message"))
+        throw new Error("That message was already replaced, so nothing was sent.");
+      if (response.status === 404)
+        throw new Error("This chat was deleted, so nothing was sent. Copy your text to another chat.");
       throw new Error(
-        isObject(detail) && typeof detail.error === "string"
-          ? detail.error
+        reason !== null
+          ? reason
           : statusFailure("Couldn't send your message", response.status),
       );
     }
@@ -1200,12 +1249,19 @@ function Chat({
     return result;
   };
   const queuedSends = useRef(new Set<string>());
+  const [seek, setSeek] = useState<{ messageId: string; state: "looking" | "found" | "gone" | "failed" } | null>(null);
+  const seekAttempt = useRef(0);
+  const dropSeek = () => {
+    seekAttempt.current++;
+    setSeek(null);
+  };
   const submit = async (
     message: { parts?: UIMessage["parts"]; text?: string },
     whenBusy: "steer" | "followUp" = "steer",
   ): Promise<boolean> => {
     setLiveCtx(null);
     setSendFailure(null);
+    dropSeek();
     const optimistic: UIMessage = {
       id: crypto.randomUUID(),
       role: "user",
@@ -1258,7 +1314,13 @@ function Chat({
   useLayoutEffect(() => {
     submitLatest.current = submit;
   });
-  const onUiAction = useCallback((text: string) => void submitLatest.current({ text }), []);
+  const onUiAction = useCallback((text: string) => submitLatest.current({ text }), []);
+  const openNoteLatest = useRef(onOpenNote);
+  useLayoutEffect(() => {
+    openNoteLatest.current = onOpenNote;
+  });
+  const openNoteStable = useCallback((id: string) => openNoteLatest.current?.(id), []);
+  const rowOpenNote = onOpenNote === undefined ? undefined : openNoteStable;
 
   const mergeDraftRestore = (parts: UIMessage["parts"], ids: string[]) => {
     setDraftRestore((current) => ({
@@ -1336,17 +1398,76 @@ function Chat({
 
   const displayed = useMemo(() => [...older.messages, ...messages], [older, messages]);
   const lastMessage = displayed.at(-1);
-  const recordedFailure = lastMessage?.role === "system" ? unlandedMeta(lastMessage)?.failure : undefined;
+  const unlandedLast = lastMessage?.role === "system" ? unlandedMeta(lastMessage) : null;
+  const recordedFailure = unlandedLast?.failure;
+  const [turnSeen, setTurnSeen] = useState(false);
+  const replying = turn.eventsLive || turn.streamStatus === "streaming";
+  if (replying && !turnSeen) setTurnSeen(true);
+  const turnStatus = replying
+    ? "Goblin is replying."
+    : !turnSeen
+      ? ""
+      : unlandedLast === null ? "Reply finished." : "The turn ended without a reply.";
   const placedMedia = useMemo(() => placeSentMedia(displayed), [displayed]);
+  const reachMessage = async (messageId: string): Promise<boolean> => {
+    if (displayed.some((m) => m.id === messageId)) return true;
+    for (let tries = 0; tries < 3 && olderNow.current.cursor !== null; tries++) {
+      try {
+        if (await readOlder(messageId)) return true;
+      } catch (err) {
+        if (!(err instanceof ApiError && err.status === 404)) throw err;
+        break;
+      }
+    }
+    const newest = await reloadTranscript("merge");
+    if (newest === null) throw new Error("history failed to load");
+    return newest.some((m) => m.id === messageId);
+  };
+  const jumpToMessage = (messageId: string) => {
+    const attempt = ++seekAttempt.current;
+    setSeek({ messageId, state: "looking" });
+    void reachMessage(messageId).then(
+      (reached) => {
+        if (attempt === seekAttempt.current) setSeek({ messageId, state: reached ? "found" : "gone" });
+      },
+      (err: unknown) => {
+        console.warn("found message read failed", err);
+        if (attempt === seekAttempt.current) setSeek({ messageId, state: "failed" });
+      },
+    );
+  };
+  const takeJump = useEffectEvent((target: JumpTarget) => {
+    jumpToMessage(target.messageId);
+    onJumped?.(target.n);
+  });
+  useEffect(() => {
+    if (jumpTo !== undefined) takeJump(jumpTo);
+  }, [jumpTo]);
+  useEffect(() => {
+    if (seek?.state !== "found") return;
+    const holder = [...placedMedia.byReply].find(([, calls]) =>
+      [...calls.values()].some((records) => records.some((m) => m.id === seek.messageId)),
+    );
+    const row = messageRow(scrollRef.current, holder?.[0] ?? seek.messageId);
+    if (row === null) return;
+    setSeek(null);
+    follow.gesture("up");
+    flashRow(row, scrollRef.current);
+  }, [seek, displayed, placedMedia, follow]);
   const visible = useMemo(
     () => displayed.filter((m) => !placedMedia.hidden.has(m)),
     [displayed, placedMedia],
   );
-  // The retry affordance belongs to the newest answer — anything older
-  // gets copy/read only.
   const lastAssistantId = messages.findLast(
     (m) => m.role === "assistant" && !placedMedia.hidden.has(m),
   )?.id;
+  const newest = displayed.findLast(
+    (m) => m.role === "user" || (m.role === "assistant" ? !placedMedia.hidden.has(m) : unlandedMeta(m) !== null),
+  );
+  const retryId = busy || newest === undefined || newest.role === "user" ||
+    isHandoverCard(displayed.findLast((m) => m.role === "user")?.parts ?? [])
+    ? undefined
+    : newest.id;
   const liveReplyId = busy && replyStarted(displayed, turn.settledTailId ?? undefined)
     ? lastAssistantId
     : undefined;
@@ -1384,6 +1505,19 @@ function Chat({
     marksByIndex.set(mark.afterIndex, list);
   }
   const liveMark = viewMarks[viewMarks.length - 1];
+
+  const retry = () => {
+    setLiveCtx(null);
+    setSendFailure(null);
+    const lastUser = messages.findLast((item) => item.role === "user");
+    if (lastUser === undefined) return;
+    follow.followReply(lastUser.id);
+    setMessages(messages.slice(0, messages.indexOf(lastUser) + 1));
+    void trackSend(postChat({ retry: true })).catch((err: unknown) => {
+      refreshTranscript();
+      setSendFailure(sendFailureText(err, "retry failed"));
+    });
+  };
 
   const beginEdit = (m: UIMessage) => {
     if (busy) return;
@@ -1477,7 +1611,7 @@ function Chat({
             replaces: new Set(messages.slice(index).map((row) => row.id)),
           },
         ]);
-        reloadTranscript("replace");
+        void reloadTranscript("replace");
         setSendFailure(sendFailureText(err, "Couldn't save your edit. Try again."));
       },
     );
@@ -1580,7 +1714,7 @@ function Chat({
                 if (!marksByIndex.has(i)) return null;
               } else if (isHandoverCard(m.parts) || m.parts.some((part) => part.type === HANDOVER_STOP_PART)) {
                 el = (
-                  <div data-outline-anchor={m.role === "user" ? m.id : undefined}>
+                  <div data-outline-anchor={m.role === "user" ? m.id : undefined} data-message-id={m.id}>
                     <HandoverCard parts={m.parts} token={token} />
                   </div>
                 );
@@ -1609,7 +1743,7 @@ function Chat({
                         }
                         onSave={() => void saveEdit(m)}
                         onCancel={cancelEdit}
-                        onOpenNote={onOpenNote}
+                        onOpenNote={rowOpenNote}
                       />
                     ) : (
                       <>
@@ -1618,7 +1752,7 @@ function Chat({
                             parts={m.parts}
                             token={token}
                             conversationId={conversationId}
-                            onOpenNote={onOpenNote}
+                            onOpenNote={rowOpenNote}
                             clipFences
                           />
                         </UserFold>
@@ -1652,7 +1786,7 @@ function Chat({
                         token={token}
                         conversationId={conversationId}
                         messages={hasUiPart(m.parts) ? displayed : undefined}
-                        onOpenNote={onOpenNote}
+                        onOpenNote={rowOpenNote}
                       />
                     </div>
                   );
@@ -1661,6 +1795,13 @@ function Chat({
                   // reply: the streamed reply renders as the card the
                   // operator watched, the model-facing text stays a
                   // foldable note, and there is nothing to act on.
+                  const retryRow = m.id === retryId && (
+                    <div className="msg-actions record-actions">
+                      <button type="button" onClick={retry} aria-label="Retry">
+                        ↻ Retry
+                      </button>
+                    </div>
+                  );
                   const label =
                     unlanded.kind === "aborted"
                       ? "Stopped"
@@ -1683,7 +1824,7 @@ function Chat({
                           token={token}
                           conversationId={conversationId}
                           messages={hasUiPart(m.parts) ? displayed : undefined}
-                          onOpenNote={onOpenNote}
+                          onOpenNote={rowOpenNote}
                         />
                       </details>
                     </>
@@ -1691,14 +1832,14 @@ function Chat({
                   if (unlanded.reply !== null) {
                     const at = messageCreatedAt(m);
                     el = (
-                      <div className="msg assistant unlanded">
+                      <div className="msg assistant unlanded" data-message-id={m.id}>
                         <MessageParts
                           parts={unlanded.reply}
                           sentMedia={placedMedia.byReply.get(m.id)}
                           token={token}
                           conversationId={conversationId}
                           messages={hasUiPart(unlanded.reply) ? displayed : undefined}
-                          onOpenNote={onOpenNote}
+                          onOpenNote={rowOpenNote}
                           ended
                         />
                         <div className="msg-meta">
@@ -1711,10 +1852,16 @@ function Chat({
                           )}
                         </div>
                         {note}
+                        {retryRow}
                       </div>
                     );
                   } else {
-                    el = <div className="msg system">{note}</div>;
+                    el = (
+                      <div className="msg system" data-message-id={m.id}>
+                        {note}
+                        {retryRow}
+                      </div>
+                    );
                   }
                 }
               } else {
@@ -1745,33 +1892,19 @@ function Chat({
                       sentMedia={placedMedia.byReply.get(m.id)}
                       token={token}
                       conversationId={conversationId}
-                      busy={busy}
+                      busy={hasActionPart(m.parts) && busy}
                       working={m.id === liveReplyId}
                       streaming={
                         status === "streaming" && m.id === lastAssistantId
                       }
                       messages={hasUiPart(m.parts) ? displayed : undefined}
-                      onOpenNote={onOpenNote}
+                      onOpenNote={rowOpenNote}
                       onAction={onUiAction}
                     />
                     <ActionBar
                       message={m}
-                      isLastAssistant={m.id === lastAssistantId &&
-                        !isHandoverCard(displayed.findLast((message) => message.role === "user")?.parts ?? [])}
                       busy={busy}
-                      onRetry={() => {
-                        setLiveCtx(null);
-                        setSendFailure(null);
-                        const lastUserIndex = messages.map((item) => item.role).lastIndexOf("user");
-                        if (lastUserIndex < 0) return;
-                        // oxlint-disable-next-line typescript/no-non-null-assertion -- lastUserIndex is a found index (checked >= 0 just above), so it is in bounds
-                        follow.followReply(messages[lastUserIndex]!.id);
-                        setMessages(messages.slice(0, lastUserIndex + 1));
-                        void trackSend(postChat({ retry: true })).catch((err: unknown) => {
-                          refreshTranscript();
-                          setSendFailure(sendFailureText(err, "retry failed"));
-                        });
-                      }}
+                      onRetry={m.id === retryId ? retry : null}
                       token={token}
                       rateable={rateableIds.has(m.id)}
                       rating={ratings[m.id]?.rating ?? null}
@@ -1812,7 +1945,7 @@ function Chat({
                 </div>
               </div>
             )}
-            {pendingReadFailed !== null && (
+            {pendingReadFailed !== null && !deleted && (
               <LoadFailed what="your queued messages" reason={pendingReadFailed} onRetry={refreshPending} />
             )}
             {waitingItems.length > 0 && (
@@ -1847,23 +1980,45 @@ function Chat({
             </div>
           )}
         </div>
+        <span className="sr-only turn-status" role="status">{turnStatus}</span>
         <QuoteFab
           root={scrollRef}
           onQuote={(text, speaker, messageId) =>
             setQuote((q) => ({ text, speaker, messageId, n: q.n + 1 }))
           }
         />
-        {showBehind && (
+        {deleted && (
+          <p className="chat-behind" role="status">
+            This chat was deleted. Copy your text to another chat.
+          </p>
+        )}
+        {showBehind && !deleted && (
           <p className="chat-behind" role="status">
             Reconnecting. This chat may be behind.
           </p>
         )}
-        {readFailures > 1 && !behind && (
+        {readFailures > 1 && !behind && !deleted && (
           <p className="chat-behind" role="status">
             Couldn't load the latest messages. This chat may be out of date.{" "}
-            <button type="button" onClick={() => reloadTranscript("merge")}>
+            <button type="button" onClick={refreshTranscript}>
               Try again
             </button>
+          </p>
+        )}
+        {seek !== null && seek.state !== "found" && (
+          <p className="chat-behind found-note" role="status">
+            {seek.state === "looking" ? (
+              "Finding that message…"
+            ) : seek.state === "gone" ? (
+              "That message is no longer in this chat."
+            ) : (
+              <>
+                Couldn't load that message.{" "}
+                <button type="button" onClick={() => jumpToMessage(seek.messageId)}>
+                  Try again
+                </button>
+              </>
+            )}
           </p>
         )}
         {turn.stopError !== null && (
@@ -1881,14 +2036,12 @@ function Chat({
           draftScope={conversationId}
           busy={busy}
           liveCtx={liveCtx}
-          onOpenNote={onOpenNote}
+          onOpenNote={rowOpenNote}
           notes={notePins ? { kind: "chat", conversationId, rolling } : undefined}
           onGoToQuote={(messageId) => {
-            const source = scrollRef.current?.querySelector(`[data-message-id="${CSS.escape(messageId)}"]`);
-            if (!(source instanceof HTMLElement)) return false;
-            source.scrollIntoView({ block: "center" });
-            source.classList.add("quote-source-flash");
-            setTimeout(() => source.classList.remove("quote-source-flash"), 1200);
+            const source = messageRow(scrollRef.current, messageId);
+            if (source === null) return false;
+            flashRow(source, scrollRef.current);
             follow.gesture("up");
             return true;
           }}

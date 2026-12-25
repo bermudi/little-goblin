@@ -409,6 +409,34 @@ describe("Accounts & keys", () => {
 		});
 	});
 
+	for (const [name, said, url] of [
+		["lab/box", "Service names can't contain a slash.", "https://custom.test/v1"],
+		["claude", "Duplicate provider name: claude", "https://custom.test/v1"],
+		["typo", 'Provider "typo" needs a full base url, like https://host/v1.', "not a url"],
+	] as const) {
+		test(`a custom endpoint named ${name} is refused, and the form keeps what was typed`, async () => {
+			settings = parseConfig({ ...BASE, providers: { ...BASE.providers, claude: { kind: "claude-code" } } });
+			await mountSettings();
+			await openSection("Accounts & keys");
+			await click([...container.querySelectorAll("button")].find((b) => b.textContent === "+ Add model service"));
+			const select = container.querySelector('select[aria-label="add a service"]')!;
+			await act(async () => {
+				(select as HTMLSelectElement).value = "__custom";
+				select.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+			});
+			await settle();
+			const cards = () => container.querySelectorAll(".chain-card").length;
+			const before = cards();
+			await typeInto(container.querySelector('input[aria-label="service name"]')!, name);
+			await typeInto(container.querySelector('input[aria-label="custom base url"]')!, url);
+			await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Add service"));
+			expect(cards()).toBe(before);
+			expect(container.textContent).toContain(said);
+			expect((container.querySelector('input[aria-label="service name"]') as HTMLInputElement).value).toBe(name);
+			expect(savedBodies).toEqual([]);
+		});
+	}
+
 	test("service keys card lists the records chains and voice point at", async () => {
 		settings = parseConfig({
 			...BASE,
@@ -654,6 +682,13 @@ describe("Capabilities + memory", () => {
 		await click(container.querySelector('[aria-label="Sandboxed shell"]'));
 		await waitFor(() => savedBodies.length > 0, "capability save");
 		expect(savedBodies.at(-1)?.capabilities).toEqual({ sandbox: true });
+	});
+
+	test("the skill learning switch says a new skill waits for approval", async () => {
+		await mountSettings();
+		await openSection("Capabilities");
+		expect(container.textContent).toContain("proposes new skills for you to approve.");
+		expect(container.textContent).not.toContain("installs new skills on its own");
 	});
 
 	test("a needs-setup capability without an in-app form renders disabled with the hint", async () => {

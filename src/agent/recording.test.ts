@@ -51,9 +51,10 @@ function genUnboundedVideo(dest: string): void {
 		"libopus",
 		"-f",
 		"webm",
-		dest,
+		"pipe:1",
 	]);
 	if (gen.exitCode !== 0) throw new Error(`video gen: ${gen.stderr.toString()}`);
+	writeFileSync(dest, gen.stdout);
 }
 
 function genBounded(dest: string, seconds: number): void {
@@ -155,10 +156,22 @@ describe("normalizeRecordedAudio", () => {
 		const dir = tmpDir("goblin-rec-");
 		const f = join(dir, "clip.webm");
 		genUnboundedVideo(f);
+		expect(declaredDuration(f)).toBeNull();
 		const before = readFileSync(f);
 		const r = await normalizeRecordedAudio(f, "video/webm");
 		expect(r).toEqual({ fixed: false, mediaType: "video/webm" });
 		expect(readFileSync(f)).toEqual(before);
+	});
+
+	test("an unbounded file that is not a recorder container keeps its bytes", async () => {
+		if (!toolsPresent()) return;
+		const dir = tmpDir("goblin-rec-");
+		const f = join(dir, "clip.flac");
+		const gen = Bun.spawnSync(["ffmpeg", "-loglevel", "error", "-f", "lavfi", "-i", "sine=duration=1", "-f", "flac", "pipe:1"]);
+		writeFileSync(f, gen.stdout);
+		expect(declaredDuration(f)).toBeNull();
+		expect(await normalizeRecordedAudio(f, "audio/flac")).toEqual({ fixed: false, mediaType: "audio/flac" });
+		expect(readFileSync(f)).toEqual(Buffer.from(gen.stdout));
 	});
 
 	test("an unparseable upload throws so the caller can keep it verbatim", async () => {

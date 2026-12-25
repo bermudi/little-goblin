@@ -5,7 +5,8 @@
 import { z } from "zod";
 import { BoundaryError } from './boundary-error.ts';
 import type { BoundaryKind } from './boundary-error.ts';
-import { compareHistoryIds, decodeRfc2047, HistoryExpiredError } from './mail.ts';
+import { decodeHtmlEntities } from './html-entities.ts';
+import { compareHistoryIds, decodeRfc2047, HistoryExpiredError, readMailCheckpoint } from './mail.ts';
 import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
@@ -38,6 +39,7 @@ export interface GwsRunResult {
 	stderr: string;
 	truncated?: boolean;
 	outputCapped?: boolean;
+	timedOut?: boolean;
 }
 export type GwsRunner = (args: string[]) => Promise<GwsRunResult>;
 
@@ -54,6 +56,7 @@ const defaultRunner: GwsRunner = async (args) => {
 		stderr: r.timedOut ? `gws timed out after ${GWS_TIMEOUT_MS}ms` : r.stderr,
 		truncated: r.truncated,
 		outputCapped: r.outputCapped ?? false,
+		timedOut: r.timedOut,
 	};
 };
 
@@ -173,33 +176,38 @@ export class GwsApiError extends BoundaryError {
 	constructor(
 		message: string,
 		public readonly apiCode: string,
+		reason = "",
 	) {
-		super("gws", gwsKind(apiCode), message);
+		super("gws", gwsKind(apiCode, reason), message);
 		this.name = "GwsApiError";
 	}
 }
 
-function gwsKind(code: string): BoundaryKind {
+const RATE_REASONS = new Set(["rateLimitExceeded", "userRateLimitExceeded", "dailyLimitExceeded"]);
+
+function gwsKind(code: string, reason: string): BoundaryKind {
 	const n = Number(code);
 	if (n === 404) return "missing";
-	if (n === 429 || n >= 500) return "transient";
+	if (n === 429 || n >= 500 || (n === 403 && RATE_REASONS.has(reason))) return "transient";
 	return "fatal";
 }
 
 const errorEnvelopeSchema = z.object({
 	error: z.object({
 		code: z.union([z.number(), z.string().trim().min(1)]),
+		reason: z.string().optional().catch(undefined),
 	}),
 });
 
-function apiCode(stdout: string): string {
-	if (stdout.trim() === "") return "";
+function apiError(stdout: string): { code: string; reason?: string | undefined } {
+	const none = { code: "" };
+	if (stdout.trim() === "") return none;
 	let raw: unknown;
 	try {
 		raw = JSON.parse(stdout);
 	} catch (err) {
 		log.warn("gws failure output is not JSON — no API code", { boundary: "gws", error: String(err) });
-		return "";
+		return none;
 	}
 	const parsed = errorEnvelopeSchema.safeParse(raw);
 	if (!parsed.success) {
@@ -207,9 +215,9 @@ function apiCode(stdout: string): string {
 			boundary: "gws",
 			problem: z.prettifyError(parsed.error).slice(0, 200),
 		});
-		return "";
+		return none;
 	}
-	return String(parsed.data.error.code);
+	return { code: String(parsed.data.error.code), reason: parsed.data.error.reason };
 }
 
 export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
@@ -238,10 +246,11 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			return new BoundaryError("gws", kind, `${action} failed — ${why}`, { cause });
 		};
 		if (r.outputCapped) throw cutOff("fatal", "gws printed more than 1 MiB and was stopped");
+		if (r.timedOut) throw cutOff("transient", `gws timed out after ${GWS_TIMEOUT_MS}ms`);
 		if (r.code !== 0) {
-			const code = apiCode(r.stdout);
+			const { code, reason } = apiError(r.stdout);
 			const detail = (r.stderr || "").replace(/\s+/g, " ").trim().slice(0, 300);
-			const kind = gwsKind(code);
+			const kind = gwsKind(code, reason ?? "");
 			log[kind === "fatal" ? "error" : "warn"]("gws mail call failed", {
 				action, ...fields, status: r.code, ms, boundary: "gws", kind,
 			});
@@ -250,6 +259,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 					? `${action} failed — HTTP ${code}${detail ? ` — ${detail}` : ""}`
 					: `${action} failed — exit ${r.code}${detail ? ` — ${detail}` : ""}`,
 				code,
+				reason,
 			);
 		}
 		let data: unknown;
@@ -293,7 +303,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			from: header(body.payload, "From"),
 			subject: header(body.payload, "Subject"),
 			date: header(body.payload, "Date"),
-			snippet: str(body.snippet),
+			snippet: decodeHtmlEntities(str(body.snippet)),
 		};
 	}
 
@@ -364,10 +374,12 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 	async function matches(
 		history: MailHistory,
 		filter: string,
-		startHistoryId: string,
-	): Promise<{ hits: MailHit[]; historyId: string }> {
+		checkpoint: string,
+	): Promise<{ hits: MailHit[]; historyId: string; fired?: string[] }> {
+		const { historyId: startHistoryId, fired } = readMailCheckpoint(checkpoint);
+		const done = new Set(fired);
 		const records = history.records.filter((rec) => compareHistoryIds(rec.id, startHistoryId) > 0);
-		const added = new Set(records.flatMap((r) => r.ids));
+		const added = new Set(records.flatMap((r) => r.ids).filter((id) => !done.has(id)));
 		if (added.size === 0) return { hits: [], historyId: history.historyId };
 		// history.list takes no query — intersect the mailbox-wide
 		// arrivals with the filter's own recent matches (newest first),
@@ -403,10 +415,6 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		matched.reverse();
 		// Within a record, keep the oldest-first order the list established.
 		const order = new Map(matched.map((id, i) => [id, i] as const));
-		// Batch WHOLE records: taking a record takes all of its matches,
-		// and the batch stops before the record that would push it past
-		// the cap — that record re-arrives on the next poll from the
-		// record-boundary checkpoint below.
 		const batch: string[] = [];
 		const lastRecord = new Map(records.flatMap((rec) => rec.ids.map((id) => [id, rec.id] as const)));
 		let lastIncluded = "";
@@ -423,16 +431,11 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			}
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {
 				if (batch.length === 0) {
-					// A single record's burst alone exceeds the cap — a record
-					// is the smallest checkpoint unit, so the overflow can only
-					// be skipped, never deferred. Fire the first cap-many,
-					// advance past the record, and say exactly what was lost.
 					batch.push(...recMatched.slice(0, POLL_BATCH_CAP));
-					log.warn(
-						`Gmail collapsed a burst into one history record — ${recMatched.length - POLL_BATCH_CAP} matches skipped`,
-						{ filter, matched: recMatched.length, firing: POLL_BATCH_CAP },
-					);
-					lastIncluded = rec.id;
+					lastIncluded = records[records.indexOf(rec) - 1]?.id ?? startHistoryId;
+					log.info("Gmail collapsed a burst into one history record — the rest fire next poll", {
+						filter, matched: recMatched.length, firing: POLL_BATCH_CAP,
+					});
 				}
 				truncated = true;
 				break;
@@ -465,53 +468,30 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				});
 			}
 		}
-		// Truncated → the last fired record's id, so the unfired
-		// remainder is still ahead of the cursor.
-		if (truncated) return { hits, historyId: lastIncluded };
-		// Search-index lag watermark: an arrival the filter's q search
-		// does not show may be a match whose index entry lags the history
-		// log, not a non-match — advancing the head over it would skip it
-		// forever. Hold the checkpoint at the last seen-consistent
-		// boundary: the record before the earliest unconfirmed arrival,
-		// so that record re-arrives next poll and is offered to the
-		// search again. The hold is bounded — once LAG_GRACE_RECORDS
-		// later records have accrued past the candidate (counted from
-		// this poll's list; a held checkpoint makes the list re-cover it
-		// each poll, so the count only grows) the arrival has had its
-		// chances and is treated as a non-match — and the hold never
-		// crosses a fired record (records at or before the checkpoint
-		// never re-arrive), so nothing already fired refires:
-		// at-least-once without duplicates.
 		const seen = new Set(matching.map((m) => m.id));
-		let prev = "";
+		const handled = new Set([...fired, ...batch]);
+		let prev = startHistoryId;
 		let held = "";
 		for (const [i, rec] of records.entries()) {
-			if (lastIncluded !== "" && compareHistoryIds(rec.id, lastIncluded) <= 0) {
-				prev = rec.id;
-				continue;
-			}
-			if (rec.ids.every((id) => seen.has(id))) {
-				prev = rec.id;
-				continue;
-			}
-			if (records.length - 1 - i < LAG_GRACE_RECORDS) {
-				// The earliest fresh unconfirmed record decides the hold;
-				// later ones sit behind it and re-arrive with it.
-				held = prev === "" ? startHistoryId : prev;
+			if (records.length - 1 - i < LAG_GRACE_RECORDS && !rec.ids.every((id) => seen.has(id) || done.has(id))) {
+				held = prev;
 				break;
 			}
-			// Aged out — given up as a non-match, but keep scanning:
-			// later records are newer and may still be within grace.
 			prev = rec.id;
 		}
-		if (held !== "") {
+		let historyId = truncated ? lastIncluded : history.historyId;
+		if (held !== "" && compareHistoryIds(held, historyId) < 0) {
+			historyId = held;
 			log.info(
 				"mail poll checkpoint held — arrivals the filter list does not show yet may still be indexing",
 				{ filter, boundary: held, head: history.historyId },
 			);
-			return { hits, historyId: held };
 		}
-		return { hits, historyId: history.historyId };
+		const ahead = new Set(
+			records.filter((rec) => compareHistoryIds(rec.id, historyId) > 0).flatMap((rec) => rec.ids),
+		);
+		const remembered = [...handled].filter((id) => ahead.has(id));
+		return { hits, historyId, ...(remembered.length > 0 ? { fired: remembered } : {}) };
 	}
 
 	async function profileHistoryId(): Promise<string> {
@@ -557,9 +537,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 				{ id: replyToId },
 			);
 		} catch (err) {
-			// A missing reply target is model-actionable (don't thread a
-			// ghost); anything else is a failure.
-			if (err instanceof GwsApiError && err.apiCode === "404") return null;
+			if (err instanceof GwsApiError && (err.apiCode === "404" || err.apiCode === "400")) return null;
 			throw err;
 		}
 		const body = parseOrThrow("reply.get", messageGetSchema, data);

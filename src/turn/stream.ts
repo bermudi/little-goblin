@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import { isLoopFinished, streamText, toUIMessageStream } from 'ai';
-import type { CallWarning, LanguageModel, ToolSet } from 'ai';
+import type { CallWarning, LanguageModel, TextStreamPart, ToolSet } from 'ai';
 import type {
 	Message,
 	MessageChunk,
@@ -10,6 +10,7 @@ import type { PromptMessage, ToolContent } from "../prompt-message.ts";
 import { COMPUTER_AGENT_TYPE } from "../agent-types.ts";
 import { quotaFromMetadata } from "../agent/codex/receipts.ts";
 import { stubbedFrameText } from "../frame-stubs.ts";
+import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import type { TurnInsert } from "../agent/turn-inserts.ts";
 import {
 	mergeFrozenDeclarations,
@@ -25,7 +26,7 @@ import {
 	isContextOverflow,
 	providerFailureMessage,
 } from "../agent/provider-errors.ts";
-import { fromSdkError } from "../agent/sdk-errors.ts";
+import { fromSdkError, unreadableReplyText } from "../agent/sdk-errors.ts";
 import { makeToolCallRepair } from "../agent/tool-repair.ts";
 import { log } from "../log.ts";
 import type { EvidenceLimits, ToolCallDigest } from "../reviewer-evidence.ts";
@@ -40,6 +41,12 @@ import { stepModelRef } from "./model-ref.ts";
 import { compactTriggerTokens } from "./compact-trigger.ts";
 import { PreemptSignal, transportFailureText } from "./overflow.ts";
 import type { StepRules } from "./step-rules.ts";
+import {
+	dropReplacedParts,
+	isRetryMark,
+	RETRIED_CALL,
+	startsOutput,
+} from "./retried-call.ts";
 import type { ForcedKind, TurnState } from './state.ts';
 import { convertSteeredMessage } from './view.ts';
 import type { ViewContext } from './view.ts';
@@ -397,6 +404,53 @@ export interface StreamDeps<M extends WireMember> {
 	fallbackMisses?: ReadonlyArray<{ ref: string; reason: string }> | undefined;
 }
 
+function withInserts(
+	partial: Message | null,
+	inserts: TurnInsert[],
+	unsentStep: number,
+	regeneratedItems: number,
+): Message | null {
+	const kept = inserts.flatMap((insert) => {
+		const items = insert.step === unsentStep
+			? insert.items.slice(0, insert.items.length - regeneratedItems)
+			: insert.items;
+		return items.length > 0 ? [{ step: insert.step, items }] : [];
+	});
+	if (partial === null || kept.length === 0) return partial;
+	return {
+		...partial,
+		parts: [{ type: INSERTS_PART, data: { inserts: kept } }, ...partial.parts],
+	};
+}
+
+function markRetriedCalls(keepsText: () => boolean): () => TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>> {
+	let attempts = 0;
+	return () => {
+		const retried = attempts++ > 0;
+		return new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+			start(controller) {
+				if (retried && !keepsText()) controller.enqueue({ type: "raw", rawValue: RETRIED_CALL });
+			},
+		});
+	};
+}
+
+function showRetryMarks(
+	stream: ReadableStream<TextStreamPart<ToolSet>>,
+): ReadableStream<TextStreamPart<ToolSet>> {
+	return stream.pipeThrough(
+		new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+			transform(part, controller) {
+				controller.enqueue(
+					part.type === "raw" && part.rawValue === RETRIED_CALL
+						? { type: "custom", kind: RETRIED_CALL }
+						: part,
+				);
+			},
+		}),
+	);
+}
+
 export async function driveStream<M extends WireMember>(
 	deps: StreamDeps<M>,
 ): Promise<StreamOutcome> {
@@ -424,9 +478,12 @@ export async function driveStream<M extends WireMember>(
 		partialResponse: null as Message | null,
 		responseMessage: null as Message | null,
 		inserts: [] as TurnInsert[],
+		preparedStep: 0,
+		regeneratedItems: 0,
 	};
 	const rules = deps.rules;
 	const steers = recorder.steers;
+	const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
 	const noteInserts = (
 		stepNumber: number,
 		warnMsgs: PromptMessage[],
@@ -445,7 +502,7 @@ export async function driveStream<M extends WireMember>(
 			...nudge.map((message) => ({ kind: "text" as const, text: textOf(message) })),
 		];
 		if (items.length === 0) return;
-		const priorStarts = deps.partial?.parts.filter((part) => part.type === "step-start").length ?? 0;
+		attempt.regeneratedItems = contextNote.length + nudge.length;
 		attempt.inserts.push({ step: priorStarts + stepNumber, items });
 	};
 	const frozenActive = deps.step.frozenToolsJson !== undefined && deps.step.toolsInInput !== true;
@@ -458,6 +515,7 @@ export async function driveStream<M extends WireMember>(
 		const arm = rules.beforeCall(stepNumber, staged);
 		if (arm !== null) throw new PreemptSignal(arm, stepNumber);
 	};
+	let filterRetry = false;
 	const result = streamText({
 		allowSystemInMessages: deps.step.toolsInInput === true,
 		tools: sdkTools,
@@ -467,6 +525,7 @@ export async function driveStream<M extends WireMember>(
 		repairToolCall: makeToolCallRepair(convId),
 		...(deps.step.maxRetries !== undefined ? { maxRetries: deps.step.maxRetries } : {}),
 		prepareStep: async ({ messages: stepMessages, steps, stepNumber }) => {
+			attempt.preparedStep = stepNumber;
 			const prevInput = steps.at(-1)?.usage.inputTokens;
 			const contextUsed = rules.contextFill()?.used ?? null;
 			const uncapped = deps.step.uncapped === true;
@@ -567,13 +626,18 @@ export async function driveStream<M extends WireMember>(
 		stopWhen: [isLoopFinished(), () => state.isLandingIssued()],
 		abortSignal: deps.signal,
 		streamRetries: 0,
+		experimental_transform: markRetriedCalls(() => filterRetry),
 		onError: async ({ error }) => {
 			const failure = fromSdkError(error);
+			const filterRetryUsed = rules.filterRetryUsed();
 			const retry = await rules.callFailed(failure, {
 				step: recorder.stepCount,
 				midStream: isObject(error) && streamSurfaceErrors.has(error),
 			});
-			if (retry) return { retry: true };
+			if (retry) {
+				filterRetry = !filterRetryUsed && rules.filterRetryUsed();
+				return { retry: true };
+			}
 			attempt.rawError = failure;
 			log.error("model stream error", error, { conversation: convId });
 		},
@@ -612,7 +676,7 @@ export async function driveStream<M extends WireMember>(
 		});
 
 	const uiStream = toUIMessageStream<ToolSet, Message>({
-		stream: result.stream,
+		stream: showRetryMarks(result.stream),
 		sendReasoning: true,
 		...(deps.partial ? { originalMessages: [deps.partial] } : {}),
 		generateMessageId: randomUUID,
@@ -651,6 +715,7 @@ export async function driveStream<M extends WireMember>(
 			return (
 				transportFailureText(error) ??
 				providerFailureMessage(converted) ??
+				unreadableReplyText(error) ??
 				(error instanceof Error ? error.message : String(error))
 			);
 		},
@@ -671,9 +736,27 @@ export async function driveStream<M extends WireMember>(
 	});
 
 	const providerExecutedIds = new Set<string>();
+	let retried = false;
+	let outputInCall = false;
 	try {
 		for await (const chunk of uiStream) {
 			deps.assertAuthority();
+			if (isRetryMark(chunk)) {
+				retried = true;
+				continue;
+			}
+			if (chunk.type === "start-step" || chunk.type === "finish-step") {
+				retried = false;
+				outputInCall = false;
+			}
+			if (startsOutput(chunk)) {
+				if (retried && outputInCall) {
+					recorder.emit({ type: "reset-step" });
+					recorder.callReplaced();
+				}
+				retried = false;
+				outputInCall = true;
+			}
 			if (chunk.type === "error") {
 				attempt.sawErrorPart = true;
 				const overflow = isContextOverflow(chunk.errorText) || isContextOverflow(attempt.rawError);
@@ -789,7 +872,12 @@ export async function driveStream<M extends WireMember>(
 		return recorder.failed({
 			errorText: attempt.streamError,
 			rawError: attempt.rawError,
-			partial: attempt.partialResponse,
+			partial: withInserts(
+				dropReplacedParts(attempt.partialResponse),
+				attempt.inserts,
+				priorStarts + attempt.preparedStep,
+				attempt.regeneratedItems,
+			),
 			errorHeld: attempt.errorHeld,
 			...(attempt.preemptInfo !== null ? { preempt: attempt.preemptInfo } : {}),
 			window: windowCapture(),
@@ -809,7 +897,7 @@ export async function driveStream<M extends WireMember>(
 	});
 	deps.assertAuthority();
 	return recorder.ok({
-		responseMessage: attempt.responseMessage,
+		responseMessage: dropReplacedParts(attempt.responseMessage),
 		usage,
 		finishReason,
 		window: windowCapture(),

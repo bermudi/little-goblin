@@ -7,7 +7,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { ApiError } from "./api.ts";
-import { bytes, relTime, relTimeAgo, useLoad } from "./opsShared.tsx";
+import { bytes, relTime, relTimeAgo, ts, useLoad } from "./opsShared.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -159,4 +159,20 @@ test("relTimeAgo adds ago to counts and leaves now, dates and blanks alone", () 
 	expect(ago(30 * 86_400_000)).toBe(relTime(new Date(now - 30 * 86_400_000).toISOString(), now));
 	expect(relTimeAgo(null, now)).toBe("—");
 	expect(relTimeAgo("not a date", now)).toBe("");
+});
+
+test("a date from another year says which year", () => {
+	const now = Date.parse("2027-01-15T12:00:00Z");
+	const old = relTime("2025-03-04T12:00:00Z", now);
+	expect(old).toContain("2025");
+	expect(relTime("2027-01-02T12:00:00Z", now)).not.toContain("2027");
+	expect(ts("2025-03-04T12:00:00Z", "UTC", now)).toContain("2025");
+	expect(ts("2028-01-04T12:00:00Z", "UTC", now)).toContain("2028");
+	expect(ts("2027-01-02T12:00:00Z", "UTC", now)).not.toContain("2027");
+});
+
+test("the year of a date is read in the zone it is shown in", () => {
+	const now = Date.parse("2027-01-01T03:00:00Z");
+	expect(ts("2026-12-31T15:00:00Z", "America/Mexico_City", now)).not.toContain("2026");
+	expect(ts("2026-12-31T15:00:00Z", "UTC", now)).toContain("2026");
 });

@@ -1,7 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { openStore } from "../../conversation.ts";
+import { localTime } from "../../local-time.ts";
 import { setLogFile } from "../../log.ts";
 import { openNotes } from "../../notes.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
@@ -9,7 +10,7 @@ import { openSources } from "../../sources.ts";
 import { useHome, waitUntil } from "../../testkit.ts";
 import { noteTool } from "./note.ts";
 import { bashTool } from "./bash.ts";
-import { withGoblinCommands } from "./goblin-channel.ts";
+import { commandRuntime, withGoblinCommands } from "./goblin-channel.ts";
 import { declarationsOf } from "../tool-declarations.ts";
 import { policyOf as realPolicyOf } from "../tool-policy.ts";
 
@@ -99,6 +100,75 @@ async function run(
 	) as Record<string, unknown>;
 }
 
+describe("a goblin command channel", () => {
+	const channel = () => {
+		let dispatched = 0;
+		const replies: { id: number; code: number; stderr: string }[] = [];
+		const replied = Promise.withResolvers<boolean>();
+		const runtime = commandRuntime({
+			tools: { note: noteTool({ notes: {} as never, conversation: "c" }) },
+			dispatch: () => {
+				dispatched++;
+				return {};
+			},
+			toolCallId: "bash1",
+		});
+		return {
+			runtime,
+			replies,
+			replied: replied.promise,
+			dispatched: () => dispatched,
+			say: (argv: string[]) =>
+				runtime.handle({ id: 1, argv }, (value) => {
+					replies.push(value as (typeof replies)[number]);
+					replied.resolve(true);
+				}),
+		};
+	};
+
+	test("a call arriving after its bash call ended runs nothing", async () => {
+		const h = channel();
+		await h.runtime.settle();
+		h.say(["note", "list"]);
+		await h.replied;
+		expect(h.replies).toMatchObject([{ code: 75 }]);
+		expect(h.dispatched()).toBe(0);
+		h.runtime.close();
+	});
+
+	test("a call whose bash call ends while it is being checked runs nothing", async () => {
+		const h = channel();
+		h.say(["note", "list"]);
+		await h.runtime.settle();
+		await h.replied;
+		expect(h.replies).toMatchObject([{ code: 75 }]);
+		expect(h.dispatched()).toBe(0);
+		h.runtime.close();
+	});
+
+	test.each([
+		["help for a tool that is not here", ["nope", "--help"], "not available in this chat"],
+		["a list passed as --json", ["note", "list", "--json", "[1]"], "--json needs an object"],
+		["a second action after the first", ["note", "read", "--action", "archive", "--id", "n"], "unknown option --action"],
+	])("%s is answered with a refusal and runs nothing", async (_name, argv, message) => {
+		const h = channel();
+		h.say(argv);
+		await h.replied;
+		expect(h.replies[0]?.stderr).toContain(message);
+		expect(h.replies[0]?.code).toBe(2);
+		expect(h.dispatched()).toBe(0);
+		h.runtime.close();
+	});
+
+	test("closing removes the channel's files", () => {
+		const h = channel();
+		const env = h.runtime.env.BASH_ENV ?? "";
+		expect(existsSync(env)).toBe(true);
+		h.runtime.close();
+		expect(existsSync(dirname(env))).toBe(false);
+	});
+});
+
 describe("goblin command channel at the bash boundary", () => {
 	test("pipes, stdin, help, and hides the inherited channel from ordinary Bun", async () => {
 		const h = setup();
@@ -114,6 +184,40 @@ describe("goblin command channel at the bash boundary", () => {
 			const created = h.notes.list().find((note) => note.title === "T");
 			expect(created).toBeDefined();
 			expect(h.notes.get(created!.id)?.body).toBe("hello");
+		} finally {
+			h.close();
+		}
+	});
+
+	test("note read shows the note's revision, and keeps it out of a pipe", async () => {
+		const h = setup();
+		try {
+			const note = h.notes.create({ title: "Shopping", body: "eggs and rye bread", conversation: "" }, "agent");
+			const shown = await run(h, `goblin note read --id ${note.id}`);
+			expect(shown.output).toContain("eggs and rye bread");
+			expect(shown.output).toContain(`"updated": "${localTime(note.updatedAt)}"`);
+			const piped = await run(h, `goblin note read --id ${note.id} 2>/dev/null | grep -c updated`);
+			expect(piped.output).toStartWith("0\n");
+		} finally {
+			h.close();
+		}
+	});
+
+	test("a mistyped option says how to write it", async () => {
+		const h = setup();
+		try {
+			const cases = [
+				["goblin note create --title=A --body x", "write the value after a space: --title A"],
+				["goblin note create --title My note --body x", "unexpected \"note\". Quote a value that has spaces"],
+				["goblin note create --title A --body", "--body needs a value"],
+				["goblin note create --heading A", "unknown option --heading. Run goblin note --help"],
+			] as const;
+			for (const [command, expected] of cases) {
+				const output = await run(h, command);
+				expect(output.exit_code, command).toBe(2);
+				expect(output.output, command).toContain(expected);
+			}
+			expect(h.notes.list()).toHaveLength(0);
 		} finally {
 			h.close();
 		}

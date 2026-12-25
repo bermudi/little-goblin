@@ -72,6 +72,7 @@ describe("app config", () => {
 				body: JSON.stringify({ model: "zai/glm-5.3", thinking: "xhigh" }),
 			});
 			expect(clamped.status).toBe(200);
+			expect(await clamped.json()).toMatchObject({ thinking: "max", thinkingClamped: { from: "xhigh", to: "max" } });
 			expect(configRef.current.model).toBe("zai/glm-5.3");
 			expect(configRef.current.thinking).toBe("max");
 			expect(configRef.current.telegram).toMatchObject({ model: "zai/m", thinking: "medium" });
@@ -100,6 +101,21 @@ describe("app config", () => {
 					})
 				).status,
 			).toBe(422);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("the shown thinking level is always one the model offers", async () => {
+		const { http, call, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			configRef.current = { ...configRef.current, thinking: "off" };
+			const view = (await (await call("/api/app/config")).json()) as {
+				thinking: string;
+				thinkingLevels: string[];
+			};
+			expect(view.thinkingLevels).not.toContain("off");
+			expect(view.thinkingLevels).toContain(view.thinking);
 		} finally {
 			http.stop();
 		}

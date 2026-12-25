@@ -1,7 +1,7 @@
 import type { Api } from "grammy";
 import { channelOf, parseAddress } from "../conversation-address.ts";
 import { log } from "../log.ts";
-import { proposalFingerprint } from "../skill-decisions.ts";
+import { proposalFingerprint } from "../skill-fingerprint.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { skillDiscardData, skillInstallData } from "./skill-approval.ts";
 
@@ -19,11 +19,28 @@ export function parseConversationAddress(
 
 const ROLL_MARKER = "— new conversation —";
 
-export async function sendRollMarker(
-	api: Api,
-	chatId: number,
-	toConversation: string,
-): Promise<void> {
+const markersInFlight = new WeakMap<Api, Map<number, Promise<void>>>();
+
+export function rollMarkerInFlight(api: Api, chatId: number): Promise<void> | undefined {
+	return markersInFlight.get(api)?.get(chatId);
+}
+
+export function afterRollMarker<T>(api: Api, chatId: number, send: () => Promise<T>): Promise<T> {
+	const marker = rollMarkerInFlight(api, chatId);
+	return marker === undefined ? send() : marker.then(send);
+}
+
+export function sendRollMarker(api: Api, chatId: number, toConversation: string): Promise<void> {
+	const chats = markersInFlight.get(api) ?? new Map<number, Promise<void>>();
+	markersInFlight.set(api, chats);
+	const sending = deliverRollMarker(api, chatId, toConversation).finally(() => {
+		if (chats.get(chatId) === sending) chats.delete(chatId);
+	});
+	chats.set(chatId, sending);
+	return sending;
+}
+
+async function deliverRollMarker(api: Api, chatId: number, toConversation: string): Promise<void> {
 	try {
 		await withTimeout(
 			api.sendMessage(chatId, ROLL_MARKER, { disable_notification: true }),

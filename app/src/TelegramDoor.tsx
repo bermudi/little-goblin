@@ -73,6 +73,7 @@ export function TelegramDoor() {
 							key={p.key}
 							type="button"
 							className={page === p.key ? "rail-op on" : "rail-op"}
+							aria-current={page === p.key ? "page" : undefined}
 							onClick={() => {
 								void openPage(p.key);
 								setNavOpen(false);

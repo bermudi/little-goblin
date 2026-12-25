@@ -6,12 +6,13 @@ List model services and add one. Storing a key hasn't been driven yet.
 
 ## How to get to it (user POV)
 
-Sidebar → Settings → Accounts & keys → + Add model service.
+You → Settings → Accounts & keys → + Add model service.
 
 ## Driving it with agent-browser
 
 ```sh
-ab click 'button[aria-label="Settings"]'
+ab find role button click --name 'You' --exact
+ab find role menuitem click --name 'Settings'
 ab find role button click --name 'Accounts & keys ChatGPT, model services, API keys'
 ab find role button click --name '+ Add model service'
 ab select '[aria-label="add a service"]' 'OpenRouter'

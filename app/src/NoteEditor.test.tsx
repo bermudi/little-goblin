@@ -501,6 +501,37 @@ describe("NoteEditor save loop", () => {
 		expect(patches).toHaveLength(0);
 	});
 
+	test("the note body is a named text field, also while a rewrite locks it", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const body = () => container.querySelector(".ProseMirror");
+		expect(body()?.getAttribute("aria-label")).toBe("Note body");
+		expect(body()?.getAttribute("role")).toBe("textbox");
+		expect(body()?.getAttribute("aria-multiline")).toBe("true");
+		await openFlow(ref, 1, 3);
+		expect(body()?.getAttribute("aria-label")).toBe("Note body");
+	});
+
+	test("a rewrite moves the keyboard to the instruction, then to the result, then back to the note", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await select(ref, 1, 3);
+		await clickBtn("Rewrite selection");
+		await settle();
+		const field = container.querySelector(".note-rewrite-field textarea");
+		expect(document.activeElement === field).toBe(true);
+		await typeInstruction("tighten it");
+		await clickBtn("Generate rewrite");
+		await until(() => container.querySelector(".note-rewrite-preview") !== null, "the preview");
+		await tick(0);
+		expect(document.activeElement === container.querySelector(".note-rewrite-preview")).toBe(true);
+		await clickBtn("Discard");
+		await tick(0);
+		expect(document.activeElement?.classList.contains("ProseMirror")).toBe(true);
+	});
+
 	test("reload() rebases on the serialized form — still nothing to save", async () => {
 		root = createRoot(container);
 		const ref = await mount();
@@ -785,6 +816,89 @@ describe("NoteEditor save loop", () => {
 		// The body went out too — serialized (`-` normalizes to `*`),
 		// even though it equals the baseline.
 		expect(patches[0]!.body.body).toBe("* a\n* b\n");
+	});
+
+	test("a Keep mine save that fails is retried with your title, not the body alone", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await edit(ref, "mine body");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		failPatchOnce = { status: 503, body: { error: "down" } };
+		await act(async () => ref.current?.resolve("mine", other, "My Title"));
+		await until(() => patches.length === 2, "the retried save");
+		await settle();
+		expect(patches[1]!.body.title).toBe("My Title");
+		expect(patches[1]!.body.body).toBe("mine body\n");
+	});
+
+	test("a Keep mine save that fails on an unedited body is still retried, and your body stays", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		rejectPatchOnce = true;
+		await act(async () => ref.current?.resolve("mine", other, "My Title"));
+		expect(ref.current?.dirty()).toBe(true);
+		await until(() => patches.length === 2, "the retried save");
+		await settle();
+		expect(patches[1]!.body.title).toBe("My Title");
+		expect(patches[1]!.body.body).toBe("* a\n* b\n");
+		expect(ref.current?.dirty()).toBe(false);
+		await tick(DELAY * 6);
+		expect(patches).toHaveLength(2);
+	});
+
+	test("Load theirs after a failed Keep mine drops the pending forced save", async () => {
+		root = createRoot(container);
+		const ref = await mount("- a\n- b", 200);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		rejectPatchOnce = true;
+		await act(async () => ref.current?.resolve("mine", other, "My Title"));
+		await act(async () => ref.current?.resolve("theirs", other));
+		expect(ref.current?.dirty()).toBe(false);
+		await tick(500);
+		expect(patches).toHaveLength(1);
+	});
+
+	test("Load theirs unblocks saving: the next edit goes out", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		const other = theirs();
+		await act(async () => ref.current?.conflict(other));
+		await act(async () => ref.current?.resolve("theirs", other));
+		await edit(ref, "after theirs");
+		await until(() => patches.length === 1, "the save after loading theirs");
+		expect(patches[0]!.body.body).toBe("after theirs\n");
+	});
+
+	test("discarding drops the recovery draft, so the text does not come back on the next visit", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 5_000);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await edit(ref, "thrown away");
+		await notice();
+		expect(storedDraft()?.body).toBe("thrown away\n");
+		await act(async () => ref.current?.discard());
+		expect(storedDraft()).toBeNull();
+	});
+
+	test("a closed editor whose last save cannot get through stops after one try", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 5_000);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await edit(ref, "last words");
+		rejectPatchOnce = true;
+		await act(async () => root!.unmount());
+		root = null;
+		await settle();
+		expect(patches).toHaveLength(1);
+		expect(storedDraft()?.body).toBe("last words\n");
 	});
 
 	test("adoptRev refuses a moved server body while dirty, adopts while clean", async () => {
@@ -2060,6 +2174,57 @@ describe("formatting toolbar", () => {
 		await until(() => patches.length >= 1, "the format save");
 		await settle();
 		expect(patches.at(-1)!.body.body).toBe("Title\n");
+	});
+
+	test("Text style names a deep heading and Paragraph turns it back into text", async () => {
+		root = createRoot(container);
+		const ref = await mount("#### Title", DELAY);
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
+		await select(ref, 2, 2);
+		const sel = container.querySelector<HTMLButtonElement>('[aria-label="Text style"]')!;
+		await until(() => sel.textContent?.includes("Heading 4") === true, "the deep heading name");
+		await act(async () => sel.click());
+		await tick(0);
+		const paragraph = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find((item) =>
+			item.textContent?.includes("Paragraph"),
+		)!;
+		await act(async () => paragraph.click());
+		await until(() => patches.length >= 1, "the format save");
+		await settle();
+		expect(patches.at(-1)!.body.body).toBe("Title\n");
+	});
+
+	test("Text style names a code block and Paragraph turns it back into text", async () => {
+		root = createRoot(container);
+		const ref = await mount("```\nlet x\n```", DELAY);
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
+		await select(ref, 2, 2);
+		const sel = container.querySelector<HTMLButtonElement>('[aria-label="Text style"]')!;
+		await until(() => sel.textContent?.includes("Code block") === true, "the code block name");
+		await act(async () => sel.click());
+		await tick(0);
+		const paragraph = Array.from(container.querySelectorAll<HTMLElement>('[role="option"]')).find((item) =>
+			item.textContent?.includes("Paragraph"),
+		)!;
+		await act(async () => paragraph.click());
+		await until(() => patches.length >= 1, "the format save");
+		await settle();
+		expect(patches.at(-1)!.body.body).toBe("let x\n");
+	});
+
+	test("an input method Escape in the link field keeps the link row open", async () => {
+		root = createRoot(container);
+		const ref = await mount("hello world", DELAY);
+		await until(() => ref.current?.editor() !== null && container.querySelector('[role="toolbar"][aria-label="Formatting"]') !== null, "the formatting toolbar");
+		await select(ref, 1, 6);
+		await act(async () => tool("link").click());
+		const input = container.querySelector<HTMLInputElement>('[aria-label="Link address"]')!;
+		await act(async () => {
+			input.dispatchEvent(
+				new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, isComposing: true }) as unknown as Event,
+			);
+		});
+		expect(container.querySelector(".note-fmt-link")).not.toBeNull();
 	});
 
 	test("applying a link returns focus to the note", async () => {

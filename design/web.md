@@ -64,12 +64,18 @@ not a native tool. MCP stays out, with its return conditions on record
   every later request in the history; a tool read takes only what the
   model needs. The rendering no longer depends on the model, so a model
   switch does not change it.
+- **A page is read as it says it is written.** The text is decoded with
+  the charset in the `Content-Type` header or the page's own `<meta>`,
+  and UTF-8 when neither names one. A file that starts `%PDF-` is a PDF
+  whatever type the server claims.
 - **No silent dead ends** (hermes' `web_extract`, adopted): an unsupported
   type, an oversized body, or a JS-shell page refuses with its named
   recovery (browser skill for JS shells; bash otherwise); overflow reads
   are footer-named with the saved file and the `sed -n` command that
-  pages it — never a silent
-  empty result.
+  pages it, or a byte-range command when a line is too long to page by
+  line (minified JSON) — never a silent
+  empty result. The saved file is content-addressed, so fetching the
+  same URL again never changes what an earlier footer names.
 - **No SSRF policy — recorded as a ruling.** `bash` already has full
   network access, so pretending `fetch` is a boundary is security theater;
   the boundary is the tool set, same as `bash`. Loopback/LAN fetches are
@@ -139,7 +145,7 @@ not a native tool. MCP stays out, with its return conditions on record
 
 ## Public lookups (#1160)
 
-A [public lookup](../GLOSSARY.md#public-lookup) lets a chat that read
+A [public lookup](../GLOSSARY.md) lets a chat that read
 outside content ask for public web work without loosening the normal
 tools. The parent model writes a short brief and calls `public_lookup`.
 Approval is always required, even in an unmarked chat: the call files
@@ -188,7 +194,7 @@ Egress uses the guarded transport only, at each hop:
   connected address is checked against the pinned one.
 
 The tool is declared only in chats whose first prompt came after this
-change: the [frozen tools](../GLOSSARY.md#frozen-tools) rule keeps an
+change: the [frozen tools](../GLOSSARY.md) rule keeps an
 open chat's tool list (#1137). When `fetch`, `search` or an `agent`
 spawn is refused, the refusal names the real reason: `public_lookup`
 is mounted, the chat predates it, or it is unavailable on this

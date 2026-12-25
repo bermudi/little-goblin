@@ -416,6 +416,15 @@ describe("app attention", () => {
 			sourceIds: ["u1", "a1"],
 		});
 		tracker.recordFailure("app/chat-01");
+		const submitted = memStore.memoryQueue.get(memStore.memoryQueue.enqueue(memClient.target, {
+			id: "exchange/app/chat-01/2/a",
+			content: "Operator: more\nGoblin: sure",
+			timestamp: "2026-10-01T00:01:00.000Z",
+			conversationId: "app/chat-01",
+			sourceIds: ["u2", "a2"],
+		}));
+		if (submitted === null) throw new Error("expected queued memory");
+		memStore.memoryQueue.update(submitted, "submitted", 0, null);
 		let recallOk: boolean | null = false;
 		const { http, call } = setup({
 			token: APP_TOKEN_NAME,
@@ -438,7 +447,7 @@ describe("app attention", () => {
 			const body = (await res.json()) as AppAttentionResponse;
 			const outage = body.items.find((i) => i.kind === "memory-outage");
 			expect(outage?.title).toBe("Memory can't reach its service");
-			expect(outage?.detail).toContain("1 exchange queued locally");
+			expect(outage?.detail).toContain("2 exchanges queued locally");
 			expect(outage?.target).toEqual({ kind: "page", page: "memory" });
 			expect(outage?.createdAt).toBe(
 				new Date(tracker.current()?.startedAt ?? 0).toISOString(),
@@ -462,6 +471,33 @@ describe("app attention", () => {
 			http.stop();
 			memStore.close();
 		}
+	});
+
+	test("lists a waiting browser sign-in and only the delegations that wait for input", () => {
+		const delegation = (id: number, status: "running" | "needs_input" | "done") => ({
+			id, name: `worker-${id}`, harness: "pi", cwd: "/tmp", task: "report", chatId: 0, threadId: null,
+			appConversation: null, agentName: `g${id}`, workspaceId: `g${id}`, paneId: `g${id}`, status,
+			baselineSeq: null, promptedAt: "2026-10-21T00:00:00.000Z", promptPending: false,
+			createdAt: "2026-10-21T00:00:00.000Z", finishedAt: null,
+		});
+		const body = attentionBody({
+			browserSignins: {
+				attention: () => [{
+					id: "s1", parentConversationId: "app/parent", childConversationId: "app/child", desktop: "work",
+					state: "open", documentUrl: "https://example.test/login", createdAt: "2026-10-21T00:01:00.000Z",
+				}],
+			} as never,
+			operator: {
+				delegations: {
+					list: () => [delegation(1, "running"), delegation(2, "needs_input"), delegation(3, "done")],
+					active: () => [],
+				},
+			},
+		});
+		expect(body.items.map((item) => item.id)).toEqual(["delegation-input:2", "browser-signin:s1"]);
+		expect(body.items[1]).toMatchObject({
+			detail: "Waiting for a private sign-in choice", conversationId: "app/parent", childConversationId: "app/child", desktop: "work",
+		});
 	});
 
 	test("missing owners are explicit rather than empty state", async () => {

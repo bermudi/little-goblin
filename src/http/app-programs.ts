@@ -2,16 +2,18 @@ import { z } from "zod";
 import { log } from "../log.ts";
 import { PROPOSAL_CHARTER_MAX } from "../program-proposals.ts";
 import type { ProgramOpResult } from "../program-ops.ts";
+import { LATENESS_NEEDS_CRON } from "../programs.ts";
 import type { Program } from "../programs.ts";
 import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import type { AppProgramMutationResponse, AppProgramView } from "./app-wire.ts";
+import { forPerson, refusalText } from "./refusal-words.ts";
 
 const patchBody = z
 	.object({
-		name: z.string().min(1).max(100).optional(),
-		charter: z.string().min(1).max(PROPOSAL_CHARTER_MAX).optional(),
-		cron: z.string().min(5).nullable().optional(),
+		name: z.string().min(1).max(100, forPerson("A program name can be at most 100 characters.")).optional(),
+		charter: z.string().min(1).max(PROPOSAL_CHARTER_MAX, forPerson(`Instructions can be at most ${PROPOSAL_CHARTER_MAX.toLocaleString("en-US")} characters.`)).optional(),
+		cron: z.string().min(1).nullable().optional(),
 		maxLatenessMinutes: z
 			.number()
 			.int()
@@ -19,7 +21,7 @@ const patchBody = z
 			.max(Number.MAX_SAFE_INTEGER)
 			.nullable()
 			.optional(),
-		mailFilter: z.string().min(1).max(500).nullable().optional(),
+		mailFilter: z.string().min(1).max(500, forPerson("A mail filter can be at most 500 characters.")).nullable().optional(),
 		runMode: z.enum(["chat", "fresh"]).optional(),
 	})
 	.strict();
@@ -45,7 +47,7 @@ async function parsedJson<T>(req: Request, schema: z.ZodType<T>): Promise<T | Re
 	const parsed = schema.safeParse(json);
 	if (!parsed.success) {
 		return Response.json(
-			{ error: z.prettifyError(parsed.error) },
+			{ error: refusalText(parsed.error) },
 			{ status: 422, headers: NO_STORE },
 		);
 	}
@@ -92,7 +94,7 @@ function resultResponse(result: ProgramOpResult): Response {
 				status: "proposal",
 				message: result.posted
 					? `proposal #${result.proposal.id} is pending approval`
-					: (result.error ?? `proposal #${result.proposal.id} is pending approval`),
+					: `proposal #${result.proposal.id} is waiting for your approval — its card could not be posted in the chat. Nothing changes until you approve it under Pending approvals.`,
 				proposalId: result.proposal.id,
 			};
 			return Response.json(body, { headers: NO_STORE });
@@ -106,8 +108,12 @@ function resultResponse(result: ProgramOpResult): Response {
 			return Response.json(body, { headers: NO_STORE });
 		}
 		case "error": {
-			const body: AppProgramMutationResponse = { status: "error", message: result.message };
 			const status = result.message.startsWith("no program") ? 404 : 422;
+			const said = result.message === LATENESS_NEEDS_CRON ? "max lateness needs a cron schedule — clear max lateness too" : result.message;
+			const body: AppProgramMutationResponse = {
+				status: "error",
+				message: status === 404 ? "That program was already deleted." : said,
+			};
 			return Response.json(body, { status, headers: NO_STORE });
 		}
 	}

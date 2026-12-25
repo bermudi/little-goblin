@@ -15,7 +15,7 @@ the operator's approval. Reads and the watcher still use `gws`. The Gmail
 MCP server has no change-feed tool for the watcher; this change does not
 settle the policy for reads or for consumer accounts.
 
-Mail reads and watcher events are fenced as untrusted and scored for prompt
+Mail searches, reads and watcher events are fenced as untrusted and scored for prompt
 injection. Scoring fails open on outage, with the outage indicated; without
 the gate, watcher events are unscored. A model with bash can call gws directly
 and bypass the wrapper, so this is not a hard security boundary. Event text
@@ -52,6 +52,11 @@ waited for a tap, and a draft from yesterday could not be changed.
 
 Every new draft requires its own operator approval. A correction cannot
 recall mail already sent.
+
+Deleting a chat withdraws its pending mail drafts and rejects the program and
+bot proposals that wait on it. A deleted day of the Rolling chat still
+withdraws its drafts, but hands its proposals on
+([programs](programs.md)).
 
 Editing or retrying a chat message also withdraws pending mail drafts
 whose approval cards are in the discarded part of the exchange. An edit
@@ -135,10 +140,14 @@ the pending submit.
 
 Gmail search indexing can lag history. The watcher holds an unconfirmed
 arrival for a bounded grace of about 50 subsequent history records
-(2026-10-23); history IDs are not a distance measure. Residual loss is
-accepted for arrivals that outlast the grace, fall outside a full search
-page, or precede a later match already fired. The watcher warns when a
-full page or oversized collapsed record can hide matches.
+(2026-10-23); history IDs are not a distance measure. The hold may sit
+before mail that already fired, including a record that carries both, so
+the checkpoint also names the fired messages past the cursor (#1229).
+They are stored beside the history id, so an older release still reads
+the cursor and at worst fires those once more. Residual loss is accepted
+for arrivals that outlast the grace or fall outside a full search page.
+A history record with more matches than one tick fires is taken in
+several ticks. The watcher warns when a full page can hide matches.
 
 Each tick reads the history once for every program with a filter,
 starting at the oldest stored cursor; each program then takes only the
@@ -223,15 +232,15 @@ restart, and keeping the clock on disk is not worth new saved state
 (operator, 2026-12-16, PR #1171).
 
 The server's mailbox generation (UIDVALIDITY) and last scanned UID are
-the fast path. The per-mailbox [seen record](../GLOSSARY.md#seen-record)
+the fast path. The per-mailbox [seen record](../GLOSSARY.md)
 tracks handled identities for about 90 days. It uses `Message-ID` with a
 hash of From, Date, Subject and size so the scanner can identify mail
 without an ID and distinguish different messages with the same ID. It
 stores hashes and local handling times only. If the generation changes,
-Goblin tells the operator in the [Rolling chat](../GLOSSARY.md#rolling-chat),
+Goblin tells the operator in the [Rolling chat](../GLOSSARY.md),
 rescans the whole inbox and skips seen identities.
 
-A mailbox [watch](../GLOSSARY.md#watch) is one-shot. A read-only inbox
+A mailbox [watch](../GLOSSARY.md) is one-shot. A read-only inbox
 open at creation takes the generation and the next unique message ID
 (UIDNEXT) as the start of the watch. Before saving the watch, Goblin
 catches the seen record up to that position, processing older active
@@ -251,7 +260,7 @@ move if catch-up takes longer than a second. Test watches saved by
 older builds without the catch-up snapshot keep the stricter
 later-second check after reset.
 
-The watch and its [wake](../GLOSSARY.md#wake) commit
+The watch and its [wake](../GLOSSARY.md) commit
 together before the scanner records that the mail was handled. A crash
 between them can repeat the scan but not the wake. Preserve the mailbox
 journal and cursor alongside the database if moving a running setup.
@@ -272,5 +281,5 @@ The address, login and IMAP host identify the inbox account. A change
 to the port, TLS mode or local password record does not reset watches,
 message references or the seen record. Removing the mailbox config
 pauses its watches. If a different account is configured, Goblin tells the
-operator in the [Rolling chat](../GLOSSARY.md#rolling-chat) and cancels
+operator in the [Rolling chat](../GLOSSARY.md) and cancels
 watches from the old account instead of applying them to the new inbox.

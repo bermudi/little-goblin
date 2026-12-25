@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppBot, AppBotMemory, AppBotPatch, AppConfigView } from "../../src/http/app-wire.ts";
 import { getBotMemory, getConfig, moveBotChatBack, patchBot, previewConfig } from "./api.ts";
@@ -37,8 +37,16 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 	const [memoryAttempt, setMemoryAttempt] = useState(0);
 	const [configError, setConfigError] = useState<string | null>(null);
 	const [configAttempt, setConfigAttempt] = useState(0);
+	const served = useRef({ name, instructions, model, thinking });
 	useEffect(() => {
-		setDraft({ name, instructions, model, thinking });
+		const before = served.current;
+		served.current = { name, instructions, model, thinking };
+		setDraft((d) => ({
+			name: d.name === before.name ? name : d.name,
+			instructions: d.instructions === before.instructions ? instructions : d.instructions,
+			model: d.model === before.model ? model : d.model,
+			thinking: d.thinking === before.thinking ? thinking : d.thinking,
+		}));
 	}, [name, instructions, model, thinking]);
 	useEffect(() => {
 		let active = true;
@@ -73,8 +81,10 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		!selectedConfig.thinkingLevels.includes(draft.thinking) ? selectedConfig.thinking : draft.thinking;
 	const thinkingOptions = selectedConfig?.thinkingLevels ?? (displayedThinking === "" ? [] : [displayedThinking]);
 	const modelSettingsChanged = draft.model !== model || draft.thinking !== thinking;
-	const saveBlocked = pending || (modelSettingsChanged && selectedConfig === null);
+	const nameless = draft.name.trim() === "";
+	const saveBlocked = pending || nameless || (modelSettingsChanged && selectedConfig === null);
 	const dirty = modelSettingsChanged || draft.name !== name || draft.instructions !== instructions;
+	useEffect(() => setError(null), [draft.name, draft.instructions, draft.model, draft.thinking]);
 	useEffect(() => {
 		onDirtyChange(dirty);
 		return () => onDirtyChange(false);
@@ -105,7 +115,11 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 		}
 		if (Object.keys(patch).length === 0) return;
 		setPending(true); setError(null);
-		try { await patchBot(token, bot.id, patch); await onChanged(); }
+		try {
+			await patchBot(token, bot.id, patch);
+			served.current = draft;
+			await onChanged();
+		}
 		catch (err) { setError(err instanceof Error ? err.message : String(err)); }
 		finally { setPending(false); }
 	};
@@ -148,6 +162,7 @@ export function BotPage({ token, bot, tab, working, onOpenMain, onChanged, onDir
 			</TabsPanel>
 		</Tabs>
 		{configError !== null && <LoadFailed what="the model settings" reason={configError} onRetry={() => setConfigAttempt((n) => n + 1)} />}
+		{nameless && <p className="err-inline" role="alert">A bot needs a name.</p>}
 		{error !== null && <p className="err-inline" role="alert">{error}</p>}
 		{needsPreview && typeof preview === "string" && <p className="err-inline" role="alert">{preview}</p>}
 	</div>;

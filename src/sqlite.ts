@@ -12,6 +12,14 @@ import type { Database } from "bun:sqlite";
 // (always a bug) must still fail loud within seconds rather than hang.
 export const SQLITE_BUSY_TIMEOUT_MS = 2_000;
 
+export function lockOnBegin(db: Database): void {
+	const transaction = db.transaction.bind(db);
+	db.transaction = <A extends unknown[], T>(work: (...args: A) => T) => {
+		const { deferred, immediate, exclusive } = transaction(work);
+		return Object.assign((...args: A) => immediate(...args), { deferred, immediate, exclusive });
+	};
+}
+
 export function reserveSiblingRowId(db: Database, legacyTable: "mail_outbox" | "watches"): number {
 	const next = db.query<{ seq: number }, [string]>(
 		"UPDATE sqlite_sequence SET seq = seq + 1 WHERE name = ? RETURNING seq",

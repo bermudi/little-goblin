@@ -3,8 +3,10 @@
 // code-made parts the model never touches — verbatim operator messages
 // and an identifier index — so a later fold cannot paraphrase them away.
 
+import { z } from "zod";
 import type { Message } from "../message.ts";
 import { isMachineryMessage } from "../tags.ts";
+import { headOf } from "../text-head.ts";
 
 export const REQUIRED_HEADINGS = [
 	"## Decisions",
@@ -39,6 +41,8 @@ ${REQUIRED_HEADINGS.join("\n")}
 Under ## Decisions: what was decided and done, with rationale. Under ## Open TODOs: unfinished multi-step work and its state. Under ## Constraints/Rules: standing instructions and preferences the operator gave. Under ## Pending user asks: every unresolved operator request — never omit one; record completed requests elsewhere. Under ## Exact identifiers: literal values exactly as seen (IDs, URLs, file paths, ports, hashes, dates, times).
 When a previous summary is present, re-distill it with the new messages and drop stale duplicates. Omit small talk and process chatter. Never invent anything not present in the span.`;
 
+const voiceNoteSchema = z.object({ speech: z.literal(true), transcript: z.string() });
+
 // A real operator message: user role, not a legacy resume request
 // (#594 removed the writer; old rows still carry the marker), not
 // machinery speech (program fires, delegation and agent notices).
@@ -47,7 +51,11 @@ export function operatorText(message: Message): string | null {
 	const meta = message.metadata;
 	if (typeof meta === "object" && meta !== null && "goblinResume" in meta) return null;
 	const text = message.parts
-		.flatMap((p) => (p.type === "text" ? [p.text] : []))
+		.flatMap((p) => {
+			if (p.type === "text") return [p.text];
+			if (p.type !== "data-attachment") return [];
+			return voiceNoteSchema.safeParse(p.data).data?.transcript ?? [];
+		})
 		.join("\n")
 		.trim();
 	if (text === "" || isMachineryMessage(message)) return null;
@@ -101,7 +109,7 @@ function withinBudget(items: readonly string[], tokenBudget: number): string[] {
 		if (chars + line > tokenBudget * 4) {
 			// One oversized newest item still rides, cut — never an empty list
 			// because the latest operator message was long.
-			if (out.length === 0) out.push(`${item.slice(0, tokenBudget * 4 - 40)}… [truncated]`);
+			if (out.length === 0) out.push(`${headOf(item, tokenBudget * 4 - 40)}… [truncated]`);
 			break;
 		}
 		out.push(item);
@@ -133,14 +141,15 @@ export function composeSummary(modelText: string, parts: CodeMade): string {
 		...section(QUOTES_HEADING, parts.quotes),
 		...section(INDEX_HEADING, parts.identifiers),
 	];
-	return code.length === 0 ? modelText : `${modelText}\n\n${CODE_MADE_MARKER}\n${code.join("\n")}`;
+	const own = modelText.replaceAll(CODE_MADE_MARKER, "");
+	return code.length === 0 ? own : `${own}\n\n${CODE_MADE_MARKER}\n${code.join("\n")}`;
 }
 
 // The inverse: a stored summary back into the model's text (what the next
 // fold's summarizer sees) and the code-made parts (what code carries).
 // A pre-stage-2 summary has no marker: all of it is model text.
 export function parseSummary(stored: string): { modelText: string; parts: CodeMade } {
-	const at = stored.indexOf(`\n\n${CODE_MADE_MARKER}\n`);
+	const at = stored.lastIndexOf(`\n\n${CODE_MADE_MARKER}\n`);
 	if (at < 0) return { modelText: stored, parts: { quotes: [], identifiers: [] } };
 	const parts: CodeMade = { quotes: [], identifiers: [] };
 	let into: string[] | null = null;
@@ -169,7 +178,7 @@ export function correctiveInstruction(reasons: readonly string[], latestAsk: str
 		...reasons.map((r) => `- ${r}`),
 		`Use exactly these headings, in order: ${REQUIRED_HEADINGS.join(", ")}.`,
 		...(latestAsk !== null
-			? [`The latest operator request, to reflect (under ## Pending user asks if unresolved): ${JSON.stringify(latestAsk.slice(0, 2_000))}`]
+			? [`The latest operator request, to reflect (under ## Pending user asks if unresolved): ${JSON.stringify(latestAsk.slice(0, 2_000).toWellFormed())}`]
 			: []),
 	].join("\n");
 }

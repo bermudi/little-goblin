@@ -1,6 +1,6 @@
-import { useState } from "react";
+import { useLayoutEffect, useRef, useState } from "react";
 import { cssVars } from "./cssVars.ts";
-import { LoadFailed } from "./opsShared.tsx";
+import { LoadFailed, takeFocus } from "./opsShared.tsx";
 
 // A row already flattened for display — App owns the title/preview rules.
 export type ArchiveRow = {
@@ -51,6 +51,7 @@ export function ArchiveView({
 }) {
 	const [filter, setFilter] = useState("");
 	const [shown, setShown] = useState(PAGE_SIZE);
+	const region = useRef<HTMLDivElement>(null);
 	const needle = filter.trim().toLowerCase();
 	const matching =
 		needle === ""
@@ -66,8 +67,19 @@ export function ArchiveView({
 		else groups.push({ month, rows: [r] });
 	}
 
+	const listed = groups.flatMap((g) => g.rows.map((r) => r.id));
+	const before = useRef<{ ids: string[]; total: number }>({ ids: listed, total: rows.length });
+	useLayoutEffect(() => {
+		const { ids, total } = before.current;
+		before.current = { ids: listed, total: rows.length };
+		if (rows.length >= total) return;
+		const gone = ids.findIndex((id) => !listed.includes(id));
+		const links = region.current?.querySelectorAll<HTMLElement>(".dt-row a");
+		takeFocus(links?.[Math.min(Math.max(gone, 0), links.length - 1)] ?? region.current);
+	});
+
 	return (
-		<div className="ops">
+		<div className="ops archivepage" tabIndex={-1} ref={region}>
 			<h2 className="ops-h2">
 				Archive {loaded && <span className="count">{rows.length}</span>}
 			</h2>
@@ -91,7 +103,7 @@ export function ArchiveView({
 			)}
 			{loadFailed && <LoadFailed what="the archive" onRetry={onRetry} />}
 			{rows.length === 0 && loaded && (
-				<p className="empty">Nothing archived — archive a chat from the rail to shelve it here.</p>
+				<p className="empty">Nothing archived yet. Archive a chat from the chat list and it shows here.</p>
 			)}
 			{!loaded && !loadFailed && <p className="empty">Loading…</p>}
 			{rows.length > 0 && matching.length === 0 && (
@@ -130,7 +142,7 @@ export function ArchiveView({
 									{dayOf(r.updatedAt)}
 								</span>
 								<span className="dt-cell dt-status dt-actions">
-									<button type="button" className="ghost" onClick={() => onUnarchive(r.id)}>
+									<button type="button" className="ghost" aria-label={`Unarchive ${r.label}`} onClick={() => onUnarchive(r.id)}>
 										Unarchive
 									</button>
 									<button

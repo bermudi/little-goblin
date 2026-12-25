@@ -330,11 +330,15 @@ export function createChatGptLogin(deps: {
 				});
 			} catch (err) {
 				if (pending?.id !== id) return; // cancelled or superseded mid-flight
-				fail("poll", "device token poll failed", { err });
-				return;
+				log.warn("chatgpt login poll did not answer, polling again", err);
+				continue;
 			}
 			if (pending?.id !== id) return;
 			if (res.status === 403 || res.status === 404) continue; // still pending
+			if (res.status === 429 || res.status >= 500) {
+				log.warn("chatgpt login poll refused for now, polling again", { status: res.status });
+				continue;
+			}
 			if (!res.ok) {
 				fail("poll", `device token poll failed: HTTP ${res.status}`, { status: res.status });
 				return;

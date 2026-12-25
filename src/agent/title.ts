@@ -22,7 +22,7 @@ export async function generateTopicTitle(
 	firstText: string,
 	avoid?: string,
 ): Promise<string | null> {
-	const input = firstText.slice(0, MAX_INPUT_CHARS);
+	const input = cut(firstText, MAX_INPUT_CHARS);
 	// A re-title (avoid set) names the whole chat, not its opening, and
 	// must not hand back the title the operator already has.
 	const result = await generate({
@@ -55,18 +55,34 @@ export async function generateTopicTitle(
 	return title;
 }
 
+function cut(text: string, max: number): string {
+	if (text.length <= max) return text;
+	const high = text.charCodeAt(max - 1);
+	return text.slice(0, high >= 0xd800 && high <= 0xdbff ? max - 1 : max);
+}
+
+function undecorated(line: string): string {
+	const text = line
+		.trim()
+		.replace(/^(?:[#>]+(?:\s+|$))+/, "")
+		.replace(/\s+#+$/, "")
+		.replace(/[\s.…]+$/, "");
+	const wrapped = /^(["'`]|\*{1,3}|_{1,3})(.*)\1$/.exec(text);
+	if (wrapped !== null && !(wrapped[2] ?? "").includes(wrapped[1]?.[0] ?? "")) return undecorated(wrapped[2] ?? "");
+	const stray = /^(["`*])\1*|(["`*])\2*$/.exec(text)?.[0];
+	if (stray !== undefined && text.split(stray[0] ?? "").length - 1 === stray.length) {
+		return undecorated(text.startsWith(stray) ? text.slice(stray.length) : text.slice(0, -stray.length));
+	}
+	return text;
+}
+
 // Strip the quote/markdown decoration the model was told not to add;
 // enforce the Telegram cap.
 export function sanitizeTitle(raw: string): string | null {
-	const first = raw.split("\n", 1)[0] ?? "";
-	const title = first
-		.replace(/^[\s"'`#*_>]+/, "")
-		.replace(/[\s"'`#*_>.…]+$/, "")
-		.replace(/\s+/g, " ");
+	const first = raw.trim().split("\n", 1)[0] ?? "";
+	const title = undecorated(first.replace(/\s+/g, " "));
 	if (title === "") return null;
-	if (title.length <= MAX_TITLE_CHARS) return title;
-	const high = title.charCodeAt(MAX_TITLE_CHARS - 1);
-	return title.slice(0, high >= 0xd800 && high <= 0xdbff ? MAX_TITLE_CHARS - 1 : MAX_TITLE_CHARS);
+	return cut(title, MAX_TITLE_CHARS);
 }
 
 // The dedicated titleModel wins; unset, the conversation's own model

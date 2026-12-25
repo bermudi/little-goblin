@@ -7,6 +7,7 @@ import { abortedError, clampChars, fetchOk, fenceUntrusted, postJson, readJson, 
 import type { SearchHit, WebToolDeps, WebControl } from './web.ts';
 import { errorMessage, isObject } from "../../narrow.ts";
 import { parseHtmlDocument } from "../../linkedom.ts";
+import { decodeHtmlEntities } from "../../html-entities.ts";
 
 const TIMEOUT_MS = 15_000;
 const DDG_HTML_CAP = 8 * 1024 * 1024;
@@ -289,14 +290,7 @@ function unwrapDdgHref(href: string): string {
 }
 
 function stripTags(html: string): string {
-	return html
-		.replace(/<[^>]*>/g, "")
-		.replace(/&amp;/g, "&")
-		.replace(/&lt;/g, "<")
-		.replace(/&gt;/g, ">")
-		.replace(/&quot;/g, '"')
-		.replace(/&#x27;|&#39;/g, "'")
-		.replace(/&nbsp;/g, " ")
+	return decodeHtmlEntities(html.replace(/<[^>]*>/g, ""))
 		.replace(/\s+/g, " ")
 		.trim();
 }

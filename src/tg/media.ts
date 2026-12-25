@@ -14,6 +14,14 @@ export interface IncomingMedia {
 	transcribable?: boolean;
 }
 
+const TYPE_NAME = /^[\w.+-]{1,127}\/[\w.+-]{1,127}$/;
+
+function declaredType(declared: string | undefined, fallback: string): string {
+	if (declared === undefined) return fallback;
+	const name = declared.replace(/;.*$/, "").trim();
+	return TYPE_NAME.test(name) ? name : "application/octet-stream";
+}
+
 export function mediaFromMessage(msg: {
 	photo?: { file_id: string; file_unique_id: string; width: number }[];
 	live_photo?: {
@@ -61,7 +69,7 @@ export function mediaFromMessage(msg: {
 			fileId: lp.file_id,
 			fileUniqueId: lp.file_unique_id,
 			fileName: `live-photo-${lp.file_unique_id}.mp4`,
-			mimeType: lp.mime_type ?? "video/mp4",
+			mimeType: declaredType(lp.mime_type, "video/mp4"),
 		};
 	}
 	if (msg.photo && msg.photo.length > 0) {
@@ -84,7 +92,7 @@ export function mediaFromMessage(msg: {
 			fileId: d.file_id,
 			fileUniqueId: d.file_unique_id,
 			fileName: d.file_name ?? `doc-${d.file_unique_id}`,
-			mimeType: d.mime_type ?? "application/octet-stream",
+			mimeType: declaredType(d.mime_type, "application/octet-stream"),
 		};
 	}
 	if (msg.voice) {
@@ -92,7 +100,7 @@ export function mediaFromMessage(msg: {
 			fileId: msg.voice.file_id,
 			fileUniqueId: msg.voice.file_unique_id,
 			fileName: `voice-${msg.voice.file_unique_id}.ogg`,
-			mimeType: msg.voice.mime_type ?? "audio/ogg",
+			mimeType: declaredType(msg.voice.mime_type, "audio/ogg"),
 			transcribable: true,
 		};
 	}
@@ -101,7 +109,7 @@ export function mediaFromMessage(msg: {
 			fileId: msg.audio.file_id,
 			fileUniqueId: msg.audio.file_unique_id,
 			fileName: msg.audio.file_name ?? `audio-${msg.audio.file_unique_id}`,
-			mimeType: msg.audio.mime_type ?? "audio/mpeg",
+			mimeType: declaredType(msg.audio.mime_type, "audio/mpeg"),
 		};
 	}
 	if (msg.video) {
@@ -109,7 +117,7 @@ export function mediaFromMessage(msg: {
 			fileId: msg.video.file_id,
 			fileUniqueId: msg.video.file_unique_id,
 			fileName: msg.video.file_name ?? `video-${msg.video.file_unique_id}.mp4`,
-			mimeType: msg.video.mime_type ?? "video/mp4",
+			mimeType: declaredType(msg.video.mime_type, "video/mp4"),
 		};
 	}
 	if (msg.animation) {
@@ -118,7 +126,7 @@ export function mediaFromMessage(msg: {
 			fileId: a.file_id,
 			fileUniqueId: a.file_unique_id,
 			fileName: a.file_name ?? `animation-${a.file_unique_id}.mp4`,
-			mimeType: a.mime_type ?? "video/mp4",
+			mimeType: declaredType(a.mime_type, "video/mp4"),
 		};
 	}
 	if (msg.video_note) {
@@ -134,10 +142,11 @@ export function mediaFromMessage(msg: {
 		const s = msg.sticker;
 		const staticImage = s.is_animated !== true && s.is_video !== true;
 		const video = s.is_video === true;
+		const extension = video ? "webm" : staticImage ? "webp" : "tgs";
 		return {
 			fileId: s.file_id,
 			fileUniqueId: s.file_unique_id,
-			fileName: `sticker-${s.file_unique_id}.${video ? "webm" : "webp"}`,
+			fileName: `sticker-${s.file_unique_id}.${extension}`,
 			mimeType: video ? "video/webm" : staticImage ? "image/webp" : "application/octet-stream",
 		};
 	}
@@ -191,6 +200,10 @@ export function unhandledMediaKind(msg: {
 	story?: unknown;
 	dice?: unknown;
 	paid_media?: unknown;
+	checklist?: unknown;
+	game?: unknown;
+	invoice?: unknown;
+	giveaway?: unknown;
 }): string | null {
 	if (msg.location !== undefined) return "a location";
 	if (msg.venue !== undefined) return "a venue";
@@ -199,6 +212,10 @@ export function unhandledMediaKind(msg: {
 	if (msg.story !== undefined) return "a story";
 	if (msg.dice !== undefined) return "a dice roll";
 	if (msg.paid_media !== undefined) return "paid media";
+	if (msg.checklist !== undefined) return "a checklist";
+	if (msg.game !== undefined) return "a game";
+	if (msg.invoice !== undefined) return "an invoice";
+	if (msg.giveaway !== undefined) return "a giveaway";
 	return null;
 }
 

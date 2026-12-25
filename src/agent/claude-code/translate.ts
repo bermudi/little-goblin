@@ -104,6 +104,7 @@ export interface ClaudeInitEvent {
 export interface ClaudeStreamFrameEvent {
 	type: "stream";
 	event: ClaudeStreamEvent;
+	abandoned?: true;
 }
 
 export interface ClaudeAssistantEvent {
@@ -137,6 +138,11 @@ export interface ClaudeCompactBoundaryEvent {
 export interface ClaudeApiRetryEvent {
 	type: "api_retry";
 	status: number | null;
+}
+
+export interface ClaudeRateLimitEvent {
+	type: "rate_limit";
+	resetsAt: number | null;
 }
 
 export interface ClaudeResultEvent {
@@ -175,6 +181,7 @@ export type ClaudeEvent =
 	| ClaudeUserEvent
 	| ClaudeCompactBoundaryEvent
 	| ClaudeApiRetryEvent
+	| ClaudeRateLimitEvent
 	| ClaudeResultEvent
 	| ClaudeFoldedEvent;
 

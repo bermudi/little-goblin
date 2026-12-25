@@ -85,6 +85,7 @@ export class MemoryQueue {
 			error TEXT,
 			settled_at INTEGER,
 			retried_at INTEGER,
+			withdrawn INTEGER,
 			UNIQUE(target, document_id)
 		)`);
 		// settled_at: when the row reached completed. retried_at: the
@@ -96,7 +97,7 @@ export class MemoryQueue {
 				.all()
 				.map((c) => c.name),
 		);
-		for (const column of ["settled_at", "retried_at"]) {
+		for (const column of ["settled_at", "retried_at", "withdrawn"]) {
 			if (!columns.has(column)) db.run(`ALTER TABLE memory_outbox ADD COLUMN ${column} INTEGER`);
 		}
 		db.run(
@@ -173,8 +174,18 @@ export class MemoryQueue {
 		});
 	}
 
+	private trackUnsettledWithdrawn(target: string): void {
+		const changed = this.db.run(
+			`UPDATE memory_outbox SET state = 'submitted'
+			 WHERE target = ? AND state = 'pending' AND withdrawn = 1 AND operation_id IS NOT ?`,
+			[target, this.inflight?.operationId ?? null],
+		).changes;
+		if (changed > 0) log.info("memory retention withdrawn mid-send — checking it, not sending again", { rows: Number(changed) });
+	}
+
 	next(target: string, now: number): MemoryQueueItem | null {
 		targetSchema.parse(target);
+		this.trackUnsettledWithdrawn(target);
 		const query = this.db.query(
 			`SELECT rowid, * FROM memory_outbox WHERE target = ? AND state IN ('pending', 'submitted')
 			 AND next_attempt <= ? ORDER BY CASE WHEN state = 'pending' THEN 0 ELSE 1 END, rowid LIMIT 1`,
@@ -236,7 +247,7 @@ export class MemoryQueue {
 		state: MemoryQueueItem["state"],
 		nextAttempt: number,
 		error: string | null,
-	): void {
+	): MemoryQueueItem["state"] {
 		const change = this.db.run(
 			`UPDATE memory_outbox SET state = ?, next_attempt = ?, attempts = attempts + 1, error = ?,
 			 settled_at = COALESCE(?, settled_at)
@@ -262,6 +273,17 @@ export class MemoryQueue {
 			nextAttempt,
 			error,
 		});
+		if (state !== "blocked") return state;
+		const dismissed = this.db.run(
+			"UPDATE memory_outbox SET state = 'dismissed' WHERE operation_id = ? AND state = 'blocked' AND withdrawn = 1",
+			[item.operation_id],
+		);
+		if (dismissed.changes !== 1) return state;
+		log.info("memory retention dismissed — withdrawn before it was refused", {
+			operation: item.operation_id,
+			document: item.document_id,
+		});
+		return "dismissed";
 	}
 
 	documentDestinations(documentId: string): {
@@ -315,10 +337,11 @@ export class MemoryQueue {
 		return Number(change.changes);
 	}
 
-	private purgePending(match: (doc: MemoryDocument) => boolean): number {
+	private withdraw(match: (doc: MemoryDocument) => boolean): number {
 		const rows = this.db
-			.query<{ rowid: number; operation_id: string; payload: string }, []>(
-				`SELECT rowid, operation_id, payload FROM memory_outbox WHERE state = 'pending'`,
+			.query<{ rowid: number; operation_id: string; payload: string; state: string }, []>(
+				`SELECT rowid, operation_id, payload, state FROM memory_outbox
+				 WHERE state IN ('pending', 'submitted', 'blocked')`,
 			)
 			.all();
 		let removed = 0;
@@ -332,10 +355,21 @@ export class MemoryQueue {
 				}
 				doc = parsed.data;
 			} catch (err) {
-				this.quarantine(row, err);
+				if (row.state !== "blocked") this.quarantine(row, err);
 				continue;
 			}
 			if (!match(doc)) continue;
+			if (row.state === "blocked") {
+				removed += Number(
+					this.db.run(
+						"UPDATE memory_outbox SET state = 'dismissed', withdrawn = 1 WHERE operation_id = ? AND state = 'blocked'",
+						[row.operation_id],
+					).changes,
+				);
+				continue;
+			}
+			this.db.run("UPDATE memory_outbox SET withdrawn = 1 WHERE operation_id = ?", [row.operation_id]);
+			if (row.state === "submitted") continue;
 			if (this.inflight !== null && this.inflight.operationId === row.operation_id) {
 				this.inflight.cancelRequested = true;
 				log.info("memory retention cancel deferred — submit in flight", {
@@ -354,7 +388,7 @@ export class MemoryQueue {
 	}
 
 	cancelConversation(conversationId: string): number {
-		return this.purgePending((doc) => doc.conversationId === conversationId);
+		return this.withdraw((doc) => doc.conversationId === conversationId);
 	}
 
 	// An edit deleted the exchanges at and after anchorSeq: their queued
@@ -364,7 +398,7 @@ export class MemoryQueue {
 	// separator and only the remainder is split.
 	cancelAnchoredFrom(conversationId: string, anchorSeq: number): number {
 		const prefix = `exchange/${conversationId}/`;
-		return this.purgePending((doc) => {
+		return this.withdraw((doc) => {
 			if (doc.conversationId !== conversationId || !doc.id.startsWith(prefix)) return false;
 			const anchor = Number(doc.id.slice(prefix.length).split("/")[0]);
 			return Number.isSafeInteger(anchor) && anchor >= anchorSeq;
@@ -503,7 +537,7 @@ export class MemoryQueue {
 		const causes = this.db
 			.query<{ error: string | null; count: number; since: string | null }, [string]>(
 				`SELECT ${CAUSE_KEY} AS error, COUNT(*) AS count,
-				 MIN(CASE WHEN json_valid(payload) THEN json_extract(payload, '$.timestamp') END) AS since
+				 MIN(CASE WHEN json_valid(payload) THEN strftime('%Y-%m-%dT%H:%M:%fZ', json_extract(payload, '$.timestamp')) END) AS since
 				 FROM memory_outbox WHERE target = ? AND state = 'blocked'
 				 GROUP BY 1 ORDER BY count DESC LIMIT 20`,
 			)
@@ -692,7 +726,7 @@ export class MemoryQueueWorker {
 			return true;
 		}
 		if (state === "submitted") delayMs = backoffMs(item.attempts);
-		this.queue.update(item, state, this.clock() + delayMs, error);
+		if (this.queue.update(item, state, this.clock() + delayMs, error) === "dismissed") return true;
 		const conversationId = item.document.conversationId;
 		if (transportFailure) this.observe?.({ ok: false, transport: true, conversationId });
 		else if (state === "submitted" || state === "completed")

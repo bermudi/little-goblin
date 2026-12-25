@@ -75,12 +75,23 @@ function balancedParen(s: string, from: number): number {
 
 const isWord = (c: string | undefined) => c !== undefined && /[\p{L}\p{N}]/u.test(c);
 
+const BARE_URL = /https?:\/\/[\p{L}\p{M}\p{N}\-._~:/?#[\]@!$&'()*+,;=%]+/uy;
+
 function renderInline(s: string): string {
 	let out = "";
 	let i = 0;
 	while (i < s.length) {
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- i < s.length bounds the index
 		const c = s[i]!;
+		if (c === "h") {
+			BARE_URL.lastIndex = i;
+			const url = BARE_URL.exec(s)?.[0];
+			if (url !== undefined) {
+				out += escapeHtml(url);
+				i += url.length;
+				continue;
+			}
+		}
 		if (c === "`") {
 			let run = 1;
 			while (s[i + run] === "`") run++;
@@ -259,7 +270,7 @@ export function renderTelegramHtml(src: string): string {
 		closeQuote();
 		const heading = /^#{1,6}[ \t]+(.*)$/.exec(line);
 		if (heading !== null) {
-			out.push(`<b>${renderInline(matchGroup(heading, 1))}</b>`);
+			out.push(`<b>${renderInline(matchGroup(heading, 1).trimEnd().replace(/(?<![ \t])[ \t]+#+$/, ""))}</b>`);
 			continue;
 		}
 		out.push(renderInline(line));

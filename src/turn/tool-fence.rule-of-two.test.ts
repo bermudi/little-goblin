@@ -2,10 +2,10 @@ import { Database } from "bun:sqlite";
 import { expect, spyOn, test } from "bun:test";
 import { realpathSync, writeFileSync } from "node:fs";
 import { z } from "zod";
-import { defineTool, type Tools } from "../tool.ts";
-import { policyOf } from "../agent/tool-policy.ts";
+import { defineTool, type ToolCallContext, type Tools } from "../tool.ts";
+import { policyOf, type ToolRule } from "../agent/tool-policy.ts";
 import { openPublicGrantWriter, openSources } from "../sources.ts";
-import { replayKey } from "../turn-journal.ts";
+import { replayKey, type TurnJournal } from "../turn-journal.ts";
 import type { RetryGuard } from "./retry-guard.ts";
 import { fenceTools } from "./tool-fence.ts";
 import { watchTool } from "../agent/tools/watch.ts";
@@ -18,7 +18,7 @@ import { searchTool } from "../agent/tools/search.ts";
 import { HindsightClient } from "../memory/hindsight.ts";
 import { memorySearchTool } from "../agent/tools/memory.ts";
 import { memoryReflectTool } from "../agent/tools/memory-reflect.ts";
-import { tmpDir } from "../testkit.ts";
+import { deferred, tmpDir } from "../testkit.ts";
 import { log } from "../log.ts";
 
 function execute(tools: Tools, name: string, input: unknown, toolCallId: string, viaScript?: string) {
@@ -1488,4 +1488,184 @@ test("a marked chat still lets a scheduled turn report its outcome, but not chan
 	} finally {
 		db.close();
 	}
+});
+
+function policed(
+	defs: Record<string, { rule: ToolRule; run: (options: ToolCallContext) => unknown; command?: boolean }>,
+	extra: Partial<Parameters<typeof fenceTools>[0]> = {},
+) {
+	const h = setup();
+	const tools = fenceTools({
+		tools: Object.fromEntries(
+			Object.entries(defs).map(([name, def]) => [
+				name,
+				defineTool({ description: name, input: z.object({}), execute: (_input, options) => def.run(options) }),
+			]),
+		),
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		sources: h.sources,
+		policyOf: (name) => ({
+			...policyOf(name),
+			command: defs[name]?.command === true,
+			approvable: true,
+			alwaysApprove: false,
+			rule: () => defs[name]!.rule,
+		}),
+		...extra,
+	});
+	const call = async (name: string, id = name, more: { viaScript?: string; viaBash?: string } = {}): Promise<unknown> =>
+		await executeWith(tools, name, {}, id, more);
+	return { ...h, call };
+}
+
+const look: ToolRule = { read: "lookup", acts: false };
+const write: ToolRule = { read: "none", acts: true };
+
+test("a lookup that does not say where its answer came from marks the chat", async () => {
+	const h = policed({ look: { rule: look, run: () => "found" } });
+	await h.call("look");
+	expect(h.sources.isMarked("c")).toBe(true);
+});
+
+test("one untrusted source among several marks the chat, whatever is read after it", async () => {
+	const h = policed({
+		look: {
+			rule: look,
+			run: (options) => {
+				options.noteRead?.({ trust: "untrusted", origins: ["web"] });
+				options.noteRead?.({ trust: "trusted", origins: ["note"] });
+				return "found";
+			},
+		},
+	});
+	await h.call("look");
+	expect(h.sources.isMarked("c")).toBe(true);
+});
+
+test("an untrusted lookup that lands while a write runs is withheld, and allowed once the write ends", async () => {
+	const gate = deferred<void>();
+	const h = policed({
+		send: { rule: write, run: () => gate.promise.then(() => "sent") },
+		look: { rule: look, run: () => "found" },
+	});
+	const sending = h.call("send");
+	expect(await h.call("look", "l1")).toMatchObject({ error: expect.stringContaining("action is in flight") });
+	gate.resolve();
+	await sending;
+	expect(await h.call("look", "l2")).toBe("found");
+});
+
+test("a write that throws at once no longer counts as running", async () => {
+	const h = policed({
+		send: {
+			rule: write,
+			run: () => {
+				throw new Error("disk full");
+			},
+		},
+		read: { rule: { read: "untrusted", acts: false }, run: () => "page" },
+	});
+	await expect(h.call("send")).rejects.toThrow("disk full");
+	expect(await h.call("read")).toBe("page");
+});
+
+test("a request that could not be filed does not block the next one", async () => {
+	let tries = 0;
+	const h = policed(
+		{ send: { rule: write, run: () => "sent" } },
+		{
+			fileActionRequest: async () => {
+				if (tries++ === 0) throw new Error("card store busy");
+				return { id: 7 };
+			},
+		},
+	);
+	h.sources.markConversation("c", ["web"]);
+	await expect(h.call("send", "s1")).rejects.toThrow("card store busy");
+	expect(await h.call("send", "s2")).toMatchObject({ pending: 7 });
+});
+
+test("a filed request is journaled as its call's result, so recovery does not file it again", async () => {
+	const results: unknown[] = [];
+	const journal = {
+		noteToolDispatch() {},
+		noteToolResult: (runId: string, callId: string, value: unknown) => results.push([runId, callId, value]),
+		noteToolError() {},
+	} as unknown as TurnJournal;
+	const h = policed(
+		{ send: { rule: write, run: () => "sent" } },
+		{ journal, runId: "run-1", fileActionRequest: () => ({ id: 7 }) },
+	);
+	h.sources.markConversation("c", ["web"]);
+	await h.call("send", "s1");
+	expect(results).toEqual([["run-1", "s1", expect.objectContaining({ pending: 7 })]]);
+});
+
+test("a command run from inside bash cannot file a request once the chat turns out to be marked", async () => {
+	const gate = deferred<void>();
+	const filed: string[] = [];
+	const h = policed(
+		{
+			bash: { rule: write, run: () => gate.promise.then(() => "done") },
+			send: { rule: write, run: () => "sent", command: true },
+		},
+		{
+			fileActionRequest: ({ tool }) => {
+				filed.push(tool);
+				return { id: 7 };
+			},
+		},
+	);
+	const running = h.call("bash", "b1");
+	h.sources.markConversation("c", ["wake"]);
+	expect(await h.call("send", "s1", { viaBash: "b1" })).toHaveProperty("error");
+	expect(filed).toEqual([]);
+	gate.resolve();
+	await running;
+});
+
+test("a command naming a bash call that is not running counts as its own call", async () => {
+	const h = policed({ read: { rule: { read: "untrusted", acts: false }, run: () => "page", command: true } });
+	await h.call("read", "r1", { viaBash: "ended" });
+	expect(h.sources.isMarked("c")).toBe(true);
+});
+
+test("a file going to your own chat does not hide a read made beside it", async () => {
+	const { sources } = setup();
+	sources.markConversation("c", ["web:example.test"]);
+	const gate = deferred<void>();
+	const fenced = fenceTools({
+		tools: {
+			send_file: defineTool({
+				description: "send",
+				input: z.object({}),
+				execute: async () => {
+					await gate.promise;
+					return { sent: "a.txt" };
+				},
+			}),
+			read_file: defineTool({
+				description: "read",
+				input: z.object({}),
+				execute: (_input, options) => {
+					options.noteRead?.({ trust: "untrusted", origins: ["unknown"] });
+					return { text: "file words" };
+				},
+			}),
+		},
+		convId: "c",
+		epoch: 1,
+		journal: undefined,
+		checkAuthority: () => {},
+		sources,
+		operatorChat: () => true,
+	});
+	const sending = Promise.resolve(execute(fenced, "send_file", {}, "send"));
+	const read = await execute(fenced, "read_file", {}, "read");
+	gate.resolve();
+	expect(await sending).toEqual({ sent: "a.txt" });
+	expect(read).toEqual({ text: "file words" });
 });

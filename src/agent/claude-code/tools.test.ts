@@ -2,10 +2,11 @@
 // and the degraded schema fallback — driven through invoke() (the same
 // closures the MCP registration holds), no child CLI.
 
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as sdk from "@anthropic-ai/claude-agent-sdk";
 import { z } from "zod";
 import { defineTool, type Tools } from "../../tool.ts";
-import { callToolResult, createToolBridge } from "./tools.ts";
+import { callToolResult, createToolBridge, refuseToolExecutors } from "./tools.ts";
 import { Database } from "bun:sqlite";
 import { openSources } from "../../sources.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
@@ -296,5 +297,107 @@ describe("callToolResult", () => {
 		expect(image.type).toBe("image");
 		expect(image.mimeType).toBe("image/png");
 		expect(Buffer.from(image.data, "base64")).toEqual(Buffer.from(png));
+	});
+});
+
+function registered(surface: Tools) {
+	const spy = spyOn(sdk, "tool");
+	try {
+		createToolBridge({ convId: "c", tools: surface });
+		return new Map(
+			spy.mock.calls.map(([name, , shape, handler]) => [name, { shape, handler }] as const),
+		);
+	} finally {
+		spy.mockRestore();
+	}
+}
+
+describe("what the CLI is told and handed back", () => {
+	test("an optional argument stays optional in the declared tool", () => {
+		const declared = registered(tools()).get("ui")?.shape;
+		expect(declared).toBeDefined();
+		expect(z.object(declared as z.ZodRawShape).safeParse({ kind: "k" }).success).toBe(true);
+		expect(z.object(declared as z.ZodRawShape).safeParse({}).success).toBe(false);
+	});
+
+	test("structured results reach the model as JSON, not as [object Object]", async () => {
+		const surface = registered({
+			...tools(),
+			record: defineTool({
+				description: "returns a record",
+				input: z.object({}),
+				execute: async () => ({ id: 7 }),
+			}),
+		});
+		const answer = async (name: string) =>
+			(await surface.get(name)?.handler({}, {}))?.content;
+		expect(await answer("record")).toEqual([{ type: "text", text: '{"id":7}' }]);
+		expect(await answer("shaper")).toEqual([{ type: "text", text: '{"shaped":true}' }]);
+	});
+
+	test("stopping the turn reaches the running tool", async () => {
+		const controller = new AbortController();
+		let seen: AbortSignal | undefined;
+		const b = createToolBridge({
+			convId: "c",
+			signal: controller.signal,
+			tools: {
+				wait: defineTool({
+					description: "w",
+					input: z.object({}),
+					execute: async (_input, options) => {
+						seen = options.abortSignal;
+						return "ok";
+					},
+				}),
+			},
+		});
+		await b.invoke("wait", {});
+		expect(seen).toBe(controller.signal);
+	});
+
+	test("a failed call is matched to its result, a running one is not", async () => {
+		let release = (): void => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const b = createToolBridge({
+			convId: "c",
+			tools: {
+				slow: defineTool({
+					description: "s",
+					input: z.object({}),
+					execute: async (): Promise<string> => {
+						await gate;
+						throw new Error("boom");
+					},
+				}),
+			},
+		});
+		const call = b.invoke("slow", {});
+		expect(b.adoptResult("slow", {})).toBeNull();
+		release();
+		await call;
+		expect(b.adoptResult("slow", {})?.error).toBe("boom");
+	});
+
+	test("a compaction summary can see the tools but not run them", async () => {
+		let ran = 0;
+		const b = createToolBridge({
+			convId: "c",
+			tools: refuseToolExecutors({
+				send: defineTool({
+					description: "s",
+					input: z.object({}),
+					execute: async () => {
+						ran += 1;
+						return "sent";
+					},
+				}),
+			}),
+		});
+		expect(b.toolNames()).toEqual(["send"]);
+		expect((await b.invoke("send", {})).output).toContain("refused");
+		expect(ran).toBe(0);
 	});
 });

@@ -120,6 +120,12 @@ describe("vision tool", () => {
 		expect(visionDestinationIsLocal(d.configRef.current, "zai/glm-5.3-flash")).toBe(false);
 	});
 
+	test("a remote vision model is declared remote, so a marked chat cannot send it an image unasked", () => {
+		const d = deps();
+		d.configRef.current.providers.zai = { kind: "openai-compatible", baseUrl: "https://remote.example/v1", auth: "zai" };
+		expect(visionTool(workdir(), d).policyContext?.({})).toEqual({ destination: "remote" });
+	});
+
 	test("blank questions are rejected before any I/O or model call", async () => {
 		const dir = workdir();
 		writeFileSync(join(dir, "q.png"), pngBytes(1, 1));
@@ -245,6 +251,21 @@ describe("vision tool", () => {
 		).execute!({ path: "huge.png", prompt: "q" }, opts)) as { error?: string };
 		expect(out.error).toContain("ffmpeg");
 		expect(out.error).toContain("cap");
+	});
+
+	test("the ffmpeg recovery runs as written for a name with spaces and quotes", async () => {
+		const dir = workdir();
+		writeFileSync(
+			join(dir, "my dog's photo.png"),
+			Buffer.concat([pngBytes(10, 10), Buffer.alloc(8 * 1024 * 1024)]),
+		);
+		const out = (await visionTool(
+			dir,
+			deps(async () => unusedEdge()),
+		).execute!({ path: "my dog's photo.png", prompt: "q" }, opts)) as { error?: string };
+		const command = /e\.g\. (ffmpeg .*)$/.exec(out.error ?? "")?.[1] ?? "";
+		const shown = Bun.spawnSync(["/bin/sh", "-c", `set -- ${command}; printf '%s' "$3"`]);
+		expect(shown.stdout.toString()).toBe("my dog's photo.png");
 	});
 
 	test("missing file errors, directories error, special files refused", async () => {

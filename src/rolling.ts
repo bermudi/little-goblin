@@ -11,6 +11,7 @@ import type { Runtime } from "./runtime.ts";
 import { after } from './timing.ts';
 import type { Timer } from './timing.ts';
 import { isObject } from "./narrow.ts";
+import { headOf } from "./text-head.ts";
 
 
 // Telegram: private chat ids are positive, group ids negative.
@@ -186,7 +187,7 @@ export function projectRollText(parts: readonly Message["parts"][number][]): str
 				out.push(`[file: ${typeof ref?.filename === "string" ? ref.filename : "unnamed"}]`);
 			}
 		}
-		return out.join("\n").slice(0, HEAD_CHARS);
+		return headOf(out.join("\n"), HEAD_CHARS);
 	}
 	const out: string[] = [];
 	for (const part of parts) {
@@ -204,7 +205,7 @@ export function projectRollText(parts: readonly Message["parts"][number][]): str
 			out.push(`[file: ${typeof ref?.filename === "string" ? ref.filename : "unnamed"}]`);
 		}
 	}
-	return out.join("\n").slice(0, HEAD_CHARS);
+	return headOf(out.join("\n"), HEAD_CHARS);
 }
 
 // A missing side is the rare all-assistant or unrenderable edge — it
@@ -230,11 +231,11 @@ export function checkState(history: Message[], gapMinutes: number, burstText: st
 			index === 0
 				? exchange
 				: {
-						user: exchange.user.slice(0, OLDER_CHARS),
-						assistant: exchange.assistant.slice(0, OLDER_CHARS),
+						user: headOf(exchange.user, OLDER_CHARS),
+						assistant: headOf(exchange.assistant, OLDER_CHARS),
 					},
 		),
-		next: burstText.slice(0, HEAD_CHARS),
+		next: headOf(burstText, HEAD_CHARS),
 	});
 }
 

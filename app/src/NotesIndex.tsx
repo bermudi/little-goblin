@@ -92,9 +92,13 @@ export function NotesIndex({
 		};
 	}, []);
 
+	const askedQuery = useRef("");
+
 	useEffect(() => {
 		let cancelled = false;
+		const typingDelay = query === askedQuery.current ? 0 : 200;
 		const timer = setTimeout(() => {
+			askedQuery.current = query;
 			void listNotes(token, { ...(filter === "all" ? {} : { owner: filter }), q: query, archived }).then(
 				(next) => {
 					if (cancelled) return;
@@ -106,7 +110,7 @@ export function NotesIndex({
 					setListError(err instanceof Error ? err.message : String(err));
 				},
 			);
-		}, 200);
+		}, typingDelay);
 		return () => {
 			cancelled = true;
 			clearTimeout(timer);
@@ -293,7 +297,10 @@ export function NotesIndex({
 									Permanently delete {count} {count === 1 ? "note" : "notes"}?
 								</AlertDialogTitle>
 								<AlertDialogDescription>
-									This deletes the notes and all their versions. Copies already
+									{count === 1
+										? "This deletes the note and all its versions."
+										: "This deletes the notes and all their versions."}{" "}
+									Copies already
 									sent in chats stay in chat history.
 								</AlertDialogDescription>
 								<div className="confirm-actions">

@@ -8,6 +8,7 @@ import { memoryStatus, parkedForgetNote } from "../memory/mod.ts";
 import { conversationOfDocId, splitSaves } from "../memory/saves.ts";
 import type { OperatorDeps, OperatorRequest } from "./operator-deps.ts";
 import { fail, json, methodNotAllowed, readBody } from "./operator-http.ts";
+import { forPerson, refusalText } from "./refusal-words.ts";
 import type {
 	MemoriesListResponse,
 	MemoryBlockedResponse,
@@ -77,7 +78,7 @@ export async function memoryRoute(r: OperatorRequest): Promise<Response | null> 
 			limit: url.searchParams.get("limit") ?? undefined,
 			offset: url.searchParams.get("offset") ?? undefined,
 		});
-		if (!parsed.success) return fail(z.prettifyError(parsed.error), 422);
+		if (!parsed.success) return fail(refusalText(parsed.error), 422);
 		try {
 			const { q, limit, offset } = parsed.data;
 			// Hindsight filters only by id substring, so splitting kept from
@@ -131,7 +132,7 @@ export async function memoryRoute(r: OperatorRequest): Promise<Response | null> 
 			limit: url.searchParams.get("limit") ?? undefined,
 			offset: url.searchParams.get("offset") ?? undefined,
 		});
-		if (!parsed.success) return fail(z.prettifyError(parsed.error), 422);
+		if (!parsed.success) return fail(refusalText(parsed.error), 422);
 		try {
 			const { conversation, q, limit, offset } = parsed.data;
 			let page: MemoryDocPage<MemoryDocSummary>;
@@ -454,6 +455,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 			blockedConversations: [],
 			blockedCauses: [],
 			retry: null,
+			outageSince: null,
 		};
 	}
 	const mem = gate;
@@ -476,6 +478,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 			: null;
 	const retry = queue !== undefined && target !== undefined ? queue.retryProgress(target) : null;
 	const lastSave = queue !== undefined && target !== undefined ? queue.lastSaveAt(target) : null;
+	const outage = mem.outage?.() ?? null;
 	return {
 		state: status.state,
 		detail: status.detail,
@@ -517,6 +520,7 @@ export function memoryStatusResponse(deps: OperatorDeps): MemoryStatusResponse {
 							name: conversationName(mem, c.conversationId),
 						})),
 					},
+		outageSince: outage === null ? null : new Date(outage.startedAt).toISOString(),
 	};
 }
 
@@ -547,15 +551,17 @@ function memoryFactItem(source: MemoryFact): MemoryFactItem {
 	};
 }
 
+const SEARCH_TOO_LONG = forPerson("Search is too long");
+
 const savesQuerySchema = z.object({
-	q: z.string().min(1).max(256).optional(),
+	q: z.string().min(1).max(256, SEARCH_TOO_LONG).optional(),
 	limit: z.coerce.number().int().min(1).max(100).default(20),
 	offset: z.coerce.number().int().min(0).default(0),
 });
 
 const browseQuerySchema = z
 	.object({
-		q: z.string().min(1).max(256).optional(),
+		q: z.string().min(1).max(256, SEARCH_TOO_LONG).optional(),
 		conversation: z.string().min(1).max(256).optional(),
 		limit: z.coerce.number().int().min(1).max(100).default(25),
 		offset: z.coerce.number().int().min(0).default(0),

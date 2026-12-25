@@ -104,7 +104,7 @@ export function startTelegramProgramApproval(
 		}
 		if (outcome.kind === "needs-public-url") {
 			await answer(
-				"publicUrl isn't set — set it in the mini app, then approve again; the proposal stays pending",
+				"publicUrl isn't set — add it to goblin.json5 and restart Goblin, then approve again; the proposal stays pending",
 			);
 			return;
 		}

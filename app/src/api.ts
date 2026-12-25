@@ -114,6 +114,7 @@ import type {
 } from "../../src/http/operator-wire.ts";
 import { APP_LIVE_VERSION_HEADER } from "../../src/http/app-live-topics.ts";
 import { z } from "zod";
+import { holdReload } from "./holds.ts";
 
 // sessionStorage, not localStorage — /t/ and /app/ are one origin, so
 // nothing origin-scoped isolates this key from the mini app's scripts;
@@ -173,9 +174,10 @@ export const UNREADABLE_AFTER_CHANGE =
 
 const errorBodySchema = z.looseObject({ error: z.string().optional(), message: z.string().optional() });
 
-function errorDetail(body: unknown, fallback: string): string {
+export function errorDetail(body: unknown, fallback: string): string {
 	const parsed = errorBodySchema.safeParse(body);
-	return parsed.success ? (parsed.data.error ?? parsed.data.message ?? fallback) : fallback;
+	const said = parsed.success ? (parsed.data.error ?? parsed.data.message) : undefined;
+	return said === undefined || said === "internal" ? fallback : said;
 }
 
 const appConversationItemSchema = z.object({
@@ -838,13 +840,13 @@ export function getMessages(
 	token: string | null,
 	id: string,
 	before?: string,
+	through?: string,
 ): Promise<AppMessageList> {
-	return request(
-		token,
-		`/api/app/conversations/${appSegment(id)}/messages${
-			before === undefined ? "" : `?before=${encodeURIComponent(before)}`
-		}`,
-	);
+	const query = [
+		...(before === undefined ? [] : [`before=${encodeURIComponent(before)}`]),
+		...(through === undefined ? [] : [`through=${encodeURIComponent(through)}`]),
+	].join("&");
+	return request(token, `/api/app/conversations/${appSegment(id)}/messages${query === "" ? "" : `?${query}`}`);
 }
 
 // The document reader — bytes through the same door and auth as
@@ -931,7 +933,12 @@ export async function uploadAttachment(
 ): Promise<AppAttachmentResponse> {
 	const form = new FormData();
 	form.append("file", file, file.name);
-	return request(token, "/api/app/attachments", { method: "POST", body: form });
+	const release = holdReload();
+	try {
+		return await request(token, "/api/app/attachments", { method: "POST", body: form });
+	} finally {
+		release();
+	}
 }
 
 // The app conversation ids are full "app/<id>" addresses — path segments
@@ -1376,11 +1383,12 @@ export function decideSkill(
 	token: string | null,
 	name: string,
 	action: "install" | "discard",
+	fingerprint: string | null,
 ): Promise<SkillDecideResponse> {
 	return request(token, "/api/app/skills/decide", {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ name, action } satisfies SkillDecideBody),
+		body: JSON.stringify({ name, action, fingerprint } satisfies SkillDecideBody),
 	});
 }
 

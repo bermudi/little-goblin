@@ -1,3 +1,5 @@
+import { isComposing } from "@ui-sdk/core";
+import { headOf } from "../../../src/text-head.ts";
 import {
 	forwardRef,
 	useCallback,
@@ -19,7 +21,11 @@ import { history, redo, undo } from "@milkdown/kit/prose/history";
 import { inlineChipLabel } from "../../../src/inline-parts.ts";
 import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
-import { fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
+import { isInlineImage } from "./inlineImage.ts";
+import { downloadInApp } from "../download.ts";
+import { openPhoto } from "../photoViewer.tsx";
+import type { Photo } from "../photoViewer.tsx";
 import { isButtonElement, isElement, matchesOf } from "../domTarget.ts";
 import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
 import { chipKey, normalizeDraft, parseChip, sameDraft } from './draft.ts';
@@ -60,7 +66,7 @@ function chipName(chip: Chip): string {
 	if (chip.kind === "quote") {
 		if (chip.comment) return chip.comment;
 		const text = chip.text.replace(/\s+/g, " ").trim();
-		return text.length > 40 ? `${text.slice(0, 40)}…` : text;
+		return text.length > 40 ? `${headOf(text, 40)}…` : text;
 	}
 	if (chip.kind === "note") return chip.title === "" ? "note" : chip.title;
 	if (chip.kind === "skill") {
@@ -673,10 +679,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				const currentEmpty =
 					current.childCount === 1 && current.child(0).content.size === 0;
 				const blocks: PMNode[] = [];
-				incoming.forEach((child) => blocks.push(child));
+				if (resolved.items.length > 0) incoming.forEach((child) => blocks.push(child));
 				if (blocks.length > 0 && !currentEmpty && current.content.size > 0)
 					blocks.push(boxSchema.nodes.paragraph.create());
-				if (!currentEmpty) current.forEach((child) => blocks.push(child));
+				if (!currentEmpty || blocks.length === 0) current.forEach((child) => blocks.push(child));
 				view.dispatch(view.state.tr.replaceWith(0, current.content.size, Fragment.fromArray(blocks)));
 				if (resolved.shelf.length > 0) {
 					const keys = new Set(shelfRef.current.map(chipKey));
@@ -776,6 +782,10 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 										: undefined
 								}
 								onOpenNote={(id) => onOpenNoteRef.current?.(id)}
+								onViewPhoto={(photo) => {
+									setPop(null);
+									openPhoto(photo, viewRef.current?.dom ?? null);
+								}}
 								{...(onGoToQuoteRef.current === undefined
 									? {}
 									: {
@@ -816,6 +826,7 @@ function QuoteComment({ initial, onSave, onCancel }: {
 				value={comment}
 				onInput={(event) => setComment(event.currentTarget.value)}
 				onKeyDown={(event) => {
+					if (isComposing(event)) return;
 					if (event.key === "Enter") event.stopPropagation();
 					if (event.key === "Escape") {
 						event.preventDefault();
@@ -932,6 +943,7 @@ export function ChipDetails({
 	thumbUrl,
 	onOpenNote,
 	onGoToQuote,
+	onViewPhoto,
 	onRemove,
 	readOnly = false,
 }: {
@@ -940,60 +952,34 @@ export function ChipDetails({
 	thumbUrl?: string | undefined;
 	onOpenNote: (id: string) => void;
 	onGoToQuote?: (id: string) => boolean;
+	onViewPhoto: (photo: Photo) => void;
 	onRemove: () => void;
 	readOnly?: boolean | undefined;
 }) {
 	const [openError, setOpenError] = useState<string | null>(null);
 	const [quoteError, setQuoteError] = useState<string | null>(null);
-	const [href, setHref] = useState<string | null>(thumbUrl ?? null);
-	const navigated = useRef(false);
 	const readyFile = chip.kind === "file" && chip.state === "ready";
 	const messageId = chip.kind === "quote" ? chip.messageId : undefined;
-	const openImage = readyFile && chip.ref.mediaType.startsWith("image/");
-	const downloadFile = readyFile && !chip.ref.mediaType.startsWith("image/");
-	useEffect(() => {
-		navigated.current = false;
-		setHref(null);
-		if (!openImage) return;
-		if (thumbUrl !== undefined) {
-			setHref(thumbUrl);
-			return;
-		}
+	const openImage = readyFile && isInlineImage(chip.ref.mediaType);
+	const downloadFile = readyFile && !isInlineImage(chip.ref.mediaType);
+	const viewPhoto = () => {
 		if (chip.kind !== "file" || chip.state !== "ready") return;
-		let live = true;
-		let url: string | null = null;
-		void fetchAttachmentUrl(token, chip.ref.path).then(
-			(u) => {
-				if (live) {
-					url = u;
-					setHref(u);
-				} else {
-					URL.revokeObjectURL(u);
-				}
-			},
-			(e: unknown) => {
-				if (live) setOpenError(e instanceof Error ? e.message : "download failed");
-			},
-		);
-		return () => {
-			live = false;
-			if (url !== null && !navigated.current) URL.revokeObjectURL(url);
-		};
-	}, [openImage, chip, token, thumbUrl]);
+		const { path, filename } = chip.ref;
+		onViewPhoto({
+			name: filename,
+			src: thumbUrl ?? (async () => (await fetchAttachment(token, path)).blob()),
+		});
+	};
 	const open = () => {
 		if (chip.kind !== "file" || chip.state !== "ready") return;
 		const { path, filename } = chip.ref;
 		setOpenError(null);
+		if (downloadInApp(filename, () => fetchAttachment(token, path))) return;
 		void fetchAttachmentUrl(token, path).then(
 			(u) => {
 				const a = document.createElement("a");
 				a.href = u;
-				if (openImage) {
-					a.target = "_blank";
-					a.rel = "noopener";
-				} else {
-					a.download = filename;
-				}
+				a.download = filename;
 				a.click();
 				setTimeout(() => URL.revokeObjectURL(u), 60000);
 			},
@@ -1031,18 +1017,10 @@ export function ChipDetails({
 					{quoteError !== null && <p role="status">{quoteError}</p>}
 				</>
 			)}
-			{openImage && href !== null && (
-				<a
-					href={href}
-					target="_blank"
-					rel="noreferrer"
-					onClick={() => {
-						navigated.current = true;
-						setTimeout(() => URL.revokeObjectURL(href), 60000);
-					}}
-				>
+			{openImage && (
+				<button type="button" onClick={viewPhoto}>
 					Open
-				</a>
+				</button>
 			)}
 			{downloadFile && (
 				<button type="button" onClick={open}>

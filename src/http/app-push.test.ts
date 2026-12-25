@@ -101,6 +101,14 @@ describe("app push routes", () => {
 				body: JSON.stringify({ endpoint: "not-a-url", keys: {} }),
 			});
 			expect(invalid.status).toBe(400);
+			for (const method of ["POST", "DELETE"]) {
+				const cut = await call("/api/app/push/subscription", {
+					method,
+					headers: { "content-type": "application/json" },
+					body: "{",
+				});
+				expect(cut.status).toBe(400);
+			}
 			const insecure = await call("/api/app/push/subscription", {
 				method: "POST",
 				headers: { "content-type": "application/json" },
@@ -177,6 +185,16 @@ describe("app push routes", () => {
 			expect(await (await call("/api/app/push")).json()).toEqual({ configured: false, subscriptions: [] });
 			expect(await (await call(androidPath, mutate("DELETE", { installationId }))).json()).toEqual({ removed: true });
 			expect(await (await call(androidStatusPath)).json()).toEqual({ configured: true, registered: false });
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("an Android status question about a malformed installation is refused", async () => {
+		const { http, call } = wired();
+		try {
+			expect((await call(`${androidPath}?installationId=not-an-id`)).status).toBe(400);
+			expect((await call(androidStatusPath)).status).toBe(200);
 		} finally {
 			http.stop();
 		}
@@ -299,6 +317,24 @@ describe("app push routes", () => {
 				{ msg: "app Android push route failed", method: "GET", error: "Error", code: "SQLITE_BUSY" },
 			]);
 			expect(JSON.stringify(lines)).not.toContain("fixture:android_1");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a Web Push failure answers without the server's error text", async () => {
+		const { http, call, appDeps } = wired({
+			configured: () => true,
+			send: () => Promise.resolve("sent"),
+		});
+		try {
+			appDeps.push!.status = () => Promise.reject(new Error("EACCES: open '/private/push.json'"));
+			let res: Response | undefined;
+			await captureLogs(async () => {
+				res = await call("/api/app/push");
+			});
+			expect(res?.status).toBe(500);
+			expect(await res?.json()).toEqual({ error: "internal" });
 		} finally {
 			http.stop();
 		}

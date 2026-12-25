@@ -17,18 +17,21 @@ export interface ProviderFacts {
 	readonly body?: string | undefined;
 	/** A verdict the vendor typed as an error code, not prose. */
 	readonly verdict?: ProviderVerdict | undefined;
+	readonly quotaResetsAt?: number | undefined;
 }
 
 export class ProviderError extends Error {
 	readonly status: number | undefined;
 	readonly body: string | undefined;
 	readonly verdict: ProviderVerdict | undefined;
+	readonly quotaResetsAt: number | undefined;
 	constructor(message: string, facts: ProviderFacts, options?: { cause?: unknown }) {
 		super(message, options);
 		this.name = "ProviderError";
 		this.status = facts.status;
 		this.body = facts.body;
 		this.verdict = facts.verdict;
+		this.quotaResetsAt = facts.quotaResetsAt;
 	}
 }
 
@@ -48,7 +51,9 @@ interface Collected {
 	// credits; Brave search's observed 402 "Usage limit exceeded.").
 	quotaWall: boolean;
 	transientVerdict: boolean;
+	timedOut: boolean;
 	statuses: number[];
+	quotaResetsAt: number | undefined;
 }
 
 function collect(value: unknown, depth: number, seen: Set<object>, out: Collected): void {
@@ -62,11 +67,13 @@ function collect(value: unknown, depth: number, seen: Set<object>, out: Collecte
 	seen.add(value);
 	if (value instanceof ProviderContentFilterError) out.contentFiltered = true;
 	out.texts.push(value.message);
+	if (value.name === "TimeoutError") out.timedOut = true;
 	if (value instanceof ProviderError) {
 		if (value.status !== undefined) out.statuses.push(value.status);
 		if (value.status === 429) out.rateLimited = true;
 		if (value.status === 402 || value.verdict === "quota") out.quotaWall = true;
 		if (value.verdict === "transient") out.transientVerdict = true;
+		if (value.quotaResetsAt !== undefined) out.quotaResetsAt = Math.max(value.quotaResetsAt, out.quotaResetsAt ?? 0);
 		if (value.body !== undefined) out.texts.push(value.body);
 	}
 	collect(value.cause, depth + 1, seen, out);
@@ -82,7 +89,9 @@ function collectAll(err: unknown): Collected {
 		contentFiltered: false,
 		quotaWall: false,
 		transientVerdict: false,
+		timedOut: false,
 		statuses: [],
+		quotaResetsAt: undefined,
 	};
 	collect(err, 0, new Set(), collected);
 	return collected;
@@ -193,6 +202,7 @@ const TRANSIENT_PHRASES = [
 	"other side closed",
 	"premature close",
 	"network connection lost",
+	"ended without a finish reason",
 	// Codex reports overload in-stream (HTTP 200, then `response.failed`),
 	// so no 5xx status reaches the status check below. Observed body
 	// (goblin.log 2026-10-26T01:52:51Z): {"type":"service_unavailable_error",
@@ -221,6 +231,8 @@ const QUOTA_PHRASES = [
 	"usage limit exceeded",
 	"insufficient balance",
 	"insufficient_quota",
+	"usage_limit_reached",
+	"usage_not_included",
 ];
 
 function quotaByPhrases(text: string): boolean {
@@ -231,6 +243,7 @@ const QUOTA_RESET = /will reset at (\d{4}-\d{2}-\d{2}[ t]\d{2}:\d{2}:\d{2})/;
 export interface QuotaExhausted {
 	// The provider's stated reset, verbatim — it carries no timezone.
 	resetAt?: string;
+	returnsAt?: string;
 }
 
 // Quota wins over the 429 status that usually carries it.
@@ -239,7 +252,11 @@ export function quotaExhausted(err: unknown): QuotaExhausted | null {
 	const text = collected.texts.join("\n").toLowerCase();
 	if (!collected.quotaWall && !quotaByPhrases(text)) return null;
 	const resetAt = QUOTA_RESET.exec(text)?.[1];
-	return resetAt === undefined ? {} : { resetAt };
+	const returnsAt = collected.quotaResetsAt;
+	return {
+		...(resetAt === undefined ? {} : { resetAt }),
+		...(returnsAt === undefined ? {} : { returnsAt: new Date(returnsAt).toISOString() }),
+	};
 }
 
 // Availability-class only. Content filters and context overflows are
@@ -260,7 +277,7 @@ export function isTransientTurnFailure(err: unknown): boolean {
 	for (const status of collected.statuses) {
 		if (status === 408 || status === 425 || status === 429 || status >= 500) return true;
 	}
-	if (collected.transientVerdict) return true;
+	if (collected.transientVerdict || collected.timedOut) return true;
 	for (const phrase of TRANSIENT_PHRASES) {
 		if (text.includes(phrase)) return true;
 	}
@@ -275,15 +292,34 @@ const QUOTA_FAILURE_MESSAGE =
 const CONTENT_FILTER_FAILURE_MESSAGE =
 	"The provider's content filter blocked this request again. Rephrase the message or switch models.";
 
+function returnTime(resetsAt: number | undefined, now: number): string | null {
+	if (resetsAt === undefined) return null;
+	const at = new Date(Math.ceil(resetsAt / 60_000) * 60_000);
+	if (at.getTime() <= now) return null;
+	const clock = at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
+	if (at.toDateString() === new Date(now).toDateString()) return clock;
+	return `${at.toLocaleDateString("en-US", { month: "short", day: "numeric" })}, ${clock}`;
+}
+
+export function quotaReturnTime(err: unknown, now: number): string | null {
+	return returnTime(collectAll(err).quotaResetsAt, now);
+}
+
 export function providerFailureMessage(
 	err: unknown,
-	retry: "send" | "compact" = "send",
+	retry: "send" | "compact" | "try" = "send",
+	now = Date.now(),
 ): string | null {
 	const collected = collectAll(err);
-	const again = retry === "compact" ? "compact again" : "send again";
+	const again = `${retry} again`;
 	if (contentFilterDetected(collected)) return CONTENT_FILTER_FAILURE_MESSAGE;
 	const text = collected.texts.join("\n").toLowerCase();
-	if (collected.quotaWall || quotaByPhrases(text)) return QUOTA_FAILURE_MESSAGE;
+	if (collected.quotaWall || quotaByPhrases(text)) {
+		const when = returnTime(collected.quotaResetsAt, now);
+		return when === null
+			? QUOTA_FAILURE_MESSAGE
+			: `The provider quota is exhausted. Try again after ${when}, or switch models.`;
+	}
 	if (collected.statuses.some((status) => status === 401 || status === 403)) {
 		return `The provider denied access to this model. Check the provider's key or sign-in, then ${again}.`;
 	}

@@ -17,6 +17,12 @@ import type { PromptContent } from "./translate.ts";
 import { isObject } from "../../narrow.ts";
 
 const TOOL_RESULT_CAP = 4000;
+const ROLE_MARKER =
+	/(^|[\n\r\u2028\u2029])([^\S\n\r\u2028\u2029]*)\[(?=(?:operator|goblin|system|tool result)\]|tool call:|system event:)/gi;
+
+export function quoteRoleMarkers(text: string): string {
+	return text.replace(ROLE_MARKER, "$1$2\\[");
+}
 const truncationNote = (n: number): string => `[… ${n} characters truncated]`;
 
 // FilePart data / ImagePart image: base64 text, a data: URL, or raw
@@ -68,7 +74,7 @@ function mediaBlock(mediaType: string, data: unknown, filename?: string): Prompt
 function capped(text: string): string {
 	if (text.length <= TOOL_RESULT_CAP) return text;
 	const keep = TOOL_RESULT_CAP - 24;
-	return `${text.slice(0, keep)}${truncationNote(text.length - keep)}`;
+	return `${text.slice(0, keep).toWellFormed()}${truncationNote(text.length - keep)}`;
 }
 
 // The AI SDK's ToolResultOutput shapes, rendered to text. A content
@@ -188,7 +194,7 @@ function messageBlocks(msg: PromptMessage, out: PromptContent["blocks"]): void {
 				if (part.type === "tool-result") {
 					out.push({
 						kind: "text",
-						text: `[tool result]\n${capped(outputText(part.output))}`,
+						text: `[tool result]\n${quoteRoleMarkers(capped(outputText(part.output)))}`,
 					});
 				}
 			}

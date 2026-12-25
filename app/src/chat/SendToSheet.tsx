@@ -49,6 +49,8 @@ export function SendToSheet({
 			.sort((left, right) => Date.parse(right.updatedAt) - Date.parse(left.updatedAt));
 	}, [conversations, query]);
 	const itemCount = share.files.length;
+	const noun = share.files.every((file) => file.type.startsWith("image/")) ? "photo" : "file";
+	const countLabel = `${itemCount} ${itemCount === 1 ? noun : `${noun}s`}`;
 	return (
 		<Drawer open onOpenChange={(open) => {
 			if (!open) onClose();
@@ -69,9 +71,9 @@ export function SendToSheet({
 						) : share.subject !== null && share.subject !== "" ? (
 							<p>{share.subject}</p>
 						) : (
-							<p>{itemCount === 1 ? "1 photo" : `${itemCount} photos`}</p>
+							<p>{share.files.map((file) => file.name).join(", ")}</p>
 						)}
-						<span>{itemCount === 0 ? "Text" : `${itemCount} ${itemCount === 1 ? "photo" : "photos"}`}</span>
+						<span>{itemCount === 0 ? "Text" : countLabel}</span>
 					</section>
 					<label className="send-to-search">
 						<span className="sr-only">Search chats</span>
@@ -106,7 +108,7 @@ export function SendToSheet({
 								{flatTitle(conversation.title) ?? "new conversation"}
 							</button>
 						))}
-						{recent.length === 0 && <p className="empty">No matching chats.</p>}
+						{recent.length === 0 && <p className="empty">{query.trim() === "" ? "No side chats yet." : "No matching chats."}</p>}
 					</section>
 				</div>
 			</DrawerContent>

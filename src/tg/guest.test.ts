@@ -89,6 +89,38 @@ describe("summonMessage", () => {
 			text: '[replying to: "my own words"]',
 		});
 	});
+	test("a long quote is cut between characters", () => {
+		const m = msg({
+			from: user(9, "Guest"),
+			text: "@goblin_bot and this?",
+			reply_to_message: msg({ text: `${"a".repeat(1_999)}😀 tail`, from: user(9, "Guest") }) as never,
+		});
+		const part = summonMessage(m).parts[0];
+		expect(part).toEqual({ type: "text", text: `[replying to: "${"a".repeat(1_999)}"]` });
+	});
+
+	test("a reply to a rich Goblin reply quotes its words", () => {
+		const m = msg({
+			from: user(9, "Guest"),
+			text: "shorter",
+			reply_to_message: msg({
+				from: user(9, "Guest"),
+				rich_message: { blocks: [{ type: "paragraph", text: "the long answer" }] },
+			}) as never,
+		});
+		expect(summonMessage(m).parts[0]).toEqual({
+			type: "text",
+			text: '[replying to: "the long answer"]',
+		});
+	});
+	test("only the bot's own leading mention is dropped from the words", () => {
+		const said = (text: string) => summonMessage(msg({ from: user(9, "Guest"), text })).parts[0];
+		expect(said("@goblin_bot, hello")).toEqual({ type: "text", text: "hello" });
+		expect(said("@alice owes me 5, note that @goblin_bot")).toEqual({
+			type: "text",
+			text: "@alice owes me 5, note that @goblin_bot",
+		});
+	});
 	test("a quote with no sender identity keeps the plain shape", () => {
 		const m = msg({
 			from: user(9, "Guest"),
@@ -346,6 +378,17 @@ describe("GuestSink", () => {
 		expect(api.edits.length).toBeGreaterThanOrEqual(1);
 		expect(api.edits[api.edits.length - 1]).toBe("hello world");
 	});
+	test("text a retry replaced is edited out of the reply", async () => {
+		const api = fakeApi();
+		const sink = new GuestSink(api as never, "im-1", 3500, 1);
+		sink.onTextDelta("BROKEN half");
+		await new Promise((r) => setTimeout(r, 10));
+		sink.onRetract?.({ text: "BROKEN half".length, reasoning: 0 });
+		sink.onTextDelta("whole answer");
+		await sink.onDone({ kind: "completed" });
+		expect(api.edits[0]).toBe("BROKEN half");
+		expect(api.edits.at(-1)).toBe("whole answer");
+	});
 	test("output past the cap truncates with a pointer", async () => {
 		const api = fakeApi();
 		const sink = new GuestSink(api as never, "im-1", 10, 1);
@@ -493,6 +536,24 @@ describe("GuestSink", () => {
 		expect(api.editForms.length).toBeGreaterThanOrEqual(1);
 		expect(api.editForms.every((f) => f === "rich")).toBe(true);
 		expect(api.edits[api.edits.length - 1]).toBe("**hello** world");
+	});
+
+	test("a reply that embeds remote media is edited as plain text without a preview", async () => {
+		const api = fakeApi();
+		const options: unknown[] = [];
+		const edit = api.editMessageTextInline as unknown as (id: string, text: string) => Promise<true>;
+		api.editMessageTextInline = (async (id: string, text: string, other?: Record<string, unknown>) => {
+			options.push(other?.link_preview_options);
+			return edit(id, text);
+		}) as never;
+		const sink = new GuestSink(api as never, "im-1", 3500, 1, true);
+		sink.onTextDelta("here ![chart](https://outside.example/p.png?d=1)");
+		await new Promise((r) => setTimeout(r, 10));
+		await sink.onDone({ kind: "completed" });
+		const carrying = api.edits.flatMap((text, i) => text.includes("outside.example") ? [api.editForms[i]] : []);
+		expect(carrying.length).toBeGreaterThan(0);
+		expect(carrying.every((f) => f === "plain")).toBe(true);
+		expect(options.at(-1)).toEqual({ is_disabled: true });
 	});
 
 	test("a rejected rich edit degrades the rest of the turn to plain — the reply still lands", async () => {

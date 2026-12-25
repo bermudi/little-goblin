@@ -6,7 +6,7 @@
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { Window } from "happy-dom";
-import { loadComposerDraft, loadStagedPins, mergeComposerDraft, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
+import { loadComposerDraft, loadStagedPins, mergeComposerDraft, moveComposerDraft, rewriteComposerDrafts, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftText, emptyDraft, textDraft, unsentRemainder, type Draft } from "./chat/draft.ts";
 
 const win = new Window();
@@ -66,6 +66,20 @@ describe("composerDraft", () => {
 		saveStagedPins("new", []);
 		expect(storage.getItem("goblin.composer-draft.v1:new")).toBeNull();
 		expect(loadComposerDraft("rolling")).toEqual(textDraft("other"));
+	});
+
+	test("changing the staged notes keeps the typed draft", () => {
+		saveComposerDraft("new", textDraft("half typed"));
+		saveStagedPins("new", [{ id: "n", title: "T", owner: "O" }]);
+		expect(loadComposerDraft("new")).toEqual(textDraft("half typed"));
+	});
+
+	test("one unreadable draft does not stop the rewrite of the others", () => {
+		storage.setItem("goblin.composer-draft.v1:app%2Fbroken", "{");
+		saveComposerDraft("app/fine", textDraft("before"));
+		rewriteComposerDrafts(() => textDraft("after"));
+		expect(loadComposerDraft("app/fine")).toEqual(textDraft("after"));
+		expect(storage.getItem("goblin.composer-draft.v1:app%2Fbroken")).toBe("{");
 	});
 
 	test("a read failure cannot overwrite a saved draft and its pins", () => {

@@ -389,7 +389,7 @@ export function buildRetentionDocument(options: {
 		.map((t) => t.trim())
 		.filter((t) => t !== "")
 		.join("\n");
-	const context = screenMemoryText(options.priorContext, "retain-context").trim().slice(0, 500);
+	const context = headChars(screenMemoryText(options.priorContext, "retain-context").trim(), 500);
 	const content = screenMemoryText(
 		[
 			...(context !== "" ? [`[Context — not fresh evidence]: ${context}`] : []),
@@ -488,7 +488,8 @@ export function retentionSourceFrom(
 			priorParts.push(t);
 		}
 	}
-	const priorContext = priorParts.join("\n").slice(-500);
+	const joined = priorParts.join("\n");
+	const priorContext = joined.length > 500 ? tailChars(joined, 500) : joined;
 	return {
 		userTexts,
 		userIds,

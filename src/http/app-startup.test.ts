@@ -99,3 +99,19 @@ test("startup timing refuses non-POST, invalid bodies and unexpected keys", asyn
 		http.stop();
 	}
 });
+
+test("a startup report with an unbounded resource list is refused", async () => {
+	const { http, call } = setup({ token: APP_TOKEN_NAME });
+	try {
+		const send = (count: number) =>
+			call("/api/app/startup", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ ...validBody, resources: Array(count).fill(validBody.resources[0]) }),
+			});
+		expect((await send(30)).status).toBe(204);
+		expect((await send(31)).status).toBe(400);
+	} finally {
+		http.stop();
+	}
+});

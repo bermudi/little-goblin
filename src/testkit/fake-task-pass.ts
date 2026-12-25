@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { fakeTaskShare, fakeTaskWrapKey } from "./prepare-fake-task-pass.ts";
 
-const state = process.cwd();
+const state = process.env.GOBLIN_HOME === undefined ? process.cwd() : join(process.env.GOBLIN_HOME, "state");
 const session = join(state, "pass-cli-task");
 const log = join(state, "fake-task-pass.log");
 const modePath = join(state, "fake-task-pass-mode");
@@ -51,13 +51,12 @@ async function main(): Promise<number> {
 	if (process.env.PROTON_PASS_SESSION_DIR !== session) return 15;
 	if (Object.keys(process.env).some((key) => key.startsWith("PROTON_PASS_") &&
 		key !== "PROTON_PASS_SESSION_DIR" && key !== "PROTON_PASS_AGENT_REASON")) return 16;
-	if (args.join(" ") === "info --output json") {
+	const plainInfo = args.join(" ") === "info";
+	if (plainInfo || args.join(" ") === "info --output json") {
 		appendFileSync(log, "info\n");
 		if (existsSync(join(session, ".ended")) || !existsSync(join(session, fakeTaskWrapKey))) return 14;
-		process.stdout.write(JSON.stringify({
-			personal_access_token_name: mode === "owner" ? "goblin-dev" :
-				mode === "other" ? "[Agent] another-agent" : "[Agent] goblin-dev",
-		}));
+		const name = mode === "owner" ? "goblin-dev" : mode === "other" ? "[Agent] another-agent" : "[Agent] goblin-dev";
+		process.stdout.write(plainInfo ? `Personal Access Token: ${name}\n` : JSON.stringify({ personal_access_token_name: name }));
 		return 0;
 	}
 	if (args[0] === "run" && args[1] === "--" && args.length > 2) return run(args.slice(2));

@@ -4,10 +4,14 @@ import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
 import type { ChatTransport, UIMessage } from 'ai';
 import {
+  appSegment,
   branchConversation,
   getMessages,
+  getPendingInputs,
   parseAppChatResponse,
+  statusFailure,
   stopConversation,
+  UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { Outline } from "./Outline.tsx";
@@ -51,6 +55,7 @@ import type {
   AppRatedReply,
 } from "../../src/http/app-wire.ts";
 import { ResumeGate } from "./chat/resumeGate.ts";
+import { describe, LoadFailed } from "./opsShared.tsx";
 import { createTurnStore, isBusy, needsFreshConnection, replyStarted, useTurnView } from "./chat/turnView.ts";
 import { makeSseParser } from "./sse.ts";
 import { useLiveStoreOrNull } from "./useLive.tsx";
@@ -114,9 +119,9 @@ function isUiParts(value: unknown): value is UIMessage["parts"] {
 
 export function parseDequeueParts(value: unknown): UIMessage["parts"] {
   const parsed = z.looseObject({ message: pendingMessageSchema }).safeParse(value);
-  if (!parsed.success) throw new Error(`bad dequeue response: ${z.prettifyError(parsed.error)}`);
+  if (!parsed.success) throw new Error(UNREADABLE_AFTER_CHANGE, { cause: parsed.error });
   const parts: unknown = parsed.data.message.parts;
-  if (!isUiParts(parts)) throw new Error("bad dequeue response: parts shape");
+  if (!isUiParts(parts)) throw new Error(UNREADABLE_AFTER_CHANGE);
   return parts;
 }
 
@@ -341,10 +346,10 @@ function EditMessageBox({
       />
       <div className="msg-edit-tools">
         <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
-          file
+          File
         </button>
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
-          skill
+          Skill
         </button>
       </div>
       {uploadErrors.map((message) => (
@@ -358,7 +363,7 @@ function EditMessageBox({
         </div>
       )}
       <div className="msg-edit-actions">
-        <button type="button" onClick={onCancel}>cancel</button>
+        <button type="button" onClick={onCancel}>Cancel</button>
         <button
           type="button"
           className="primary"
@@ -369,7 +374,7 @@ function EditMessageBox({
             currentUploadState !== "ready"
           }
         >
-          save &amp; resend
+          Save and resend
         </button>
       </div>
       {skillPickerOpen && (
@@ -379,6 +384,37 @@ function EditMessageBox({
           onStage={stageSkill}
         />
       )}
+    </div>
+  );
+}
+
+const LOADING_SHAPE_AFTER_MS = 200;
+
+function ChatLoading() {
+  const [shown, setShown] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setShown(true), LOADING_SHAPE_AFTER_MS);
+    return () => clearTimeout(timer);
+  }, []);
+  return (
+    <div className="chat chat-loading">
+      <div className="transcript">
+        {shown && (
+          <div className="transcript-inner">
+            <span className="sr-only" role="status">Loading chat</span>
+            <div className="chat-loading-shape" aria-hidden="true">
+              <div className="skel chat-loading-asked" />
+              <div className="skel" />
+              <div className="skel skel-a" />
+              <div className="skel chat-loading-asked" />
+              <div className="skel" />
+              <div className="skel" />
+              <div className="skel skel-b" />
+            </div>
+          </div>
+        )}
+      </div>
+      <div className="composer chat-loading-composer" aria-hidden="true" />
     </div>
   );
 }
@@ -404,6 +440,7 @@ export function ChatView({
   onRollingAccepted,
   onFollowStarted,
   header,
+  placeholder,
   now = Date.now(),
 }: {
   token: string | null;
@@ -430,6 +467,7 @@ export function ChatView({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
+  placeholder?: string | undefined;
   now?: number;
 }) {
   const [initial, setInitial] = useState<{
@@ -441,6 +479,7 @@ export function ChatView({
     compactions: AppCompactionMark[];
   } | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [focusOnce, setFocusOnce] = useState(focusSignal ?? 0);
   useEffect(() => {
     if (initial !== null && focusOnce !== 0) setFocusOnce(0);
@@ -479,11 +518,20 @@ export function ChatView({
     return () => {
       live = false;
     };
-  }, [token, conversationId]);
+  }, [token, conversationId, loadAttempt]);
 
   if (loadError !== null)
-    return <div className="error">History failed to load: {loadError}</div>;
-  if (initial === null) return <div className="loading">…</div>;
+    return (
+      <div className="chat">
+        <div className="transcript">
+          <LoadFailed what="this chat" reason={loadError} onRetry={() => {
+            setLoadError(null);
+            setLoadAttempt((n) => n + 1);
+          }} />
+        </div>
+      </div>
+    );
+  if (initial === null) return <ChatLoading />;
   return (
     <NoteConversationContext value={conversationId}>
       <Chat
@@ -513,6 +561,7 @@ export function ChatView({
         onRollingAccepted={onRollingAccepted}
         onFollowStarted={onFollowStarted}
         header={header}
+        placeholder={placeholder}
         now={now}
       />
     </NoteConversationContext>
@@ -546,6 +595,7 @@ function Chat({
   onRollingAccepted,
   onFollowStarted,
   header,
+  placeholder,
   now,
 }: {
   token: string | null;
@@ -578,6 +628,7 @@ function Chat({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
+  placeholder?: string | undefined;
   now: number;
 }) {
   // The transport only reconnects; sends go through postChat. token
@@ -709,7 +760,7 @@ function Chat({
       // append, so the conversation id keeps the app channel's
       // shape.
       prepareReconnectToStreamRequest: ({ id }) => ({
-        api: `/api/app/conversations/${encodeURIComponent(id.slice(4))}/stream`,
+        api: `/api/app/conversations/${appSegment(id)}/stream`,
       }),
     });
     return {
@@ -858,6 +909,7 @@ function Chat({
   const newestId = messages.at(-1)?.id;
   useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
+  const [pendingReadFailed, setPendingReadFailed] = useState<string | null>(null);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
     source?: "pending-edit";
@@ -872,16 +924,15 @@ function Chat({
     };
   }, []);
   const refreshPending = () => {
-    void fetch(
-      `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending`,
-      { headers: token === null ? {} : { authorization: `Bearer ${token}` } },
-    )
-      .then(async (response) => {
-        if (!response.ok) throw new Error(`pending input failed (${response.status})`);
-        const value: unknown = await response.json();
+    void getPendingInputs(token, conversationId)
+      .then((value) => {
         setPendingItems(parsePendingItems(value));
+        setPendingReadFailed(null);
       })
-      .catch((err: unknown) => console.warn("pending input read failed", err));
+      .catch((err: unknown) => {
+        console.warn("pending input read failed", err);
+        setPendingReadFailed(describe(err));
+      });
   };
   const refreshPendingOnMount = useEffectEvent(() => refreshPending());
   useEffect(() => {
@@ -942,7 +993,7 @@ function Chat({
         turnStore.dispatch({ type: "connect" });
         try {
           const response = await fetch(
-            `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/events`,
+            `/api/app/conversations/${appSegment(conversationId)}/events`,
             {
               headers: token === null ? {} : { authorization: `Bearer ${token}` },
               signal: AbortSignal.any([controller.signal, attempt.signal]),
@@ -1138,7 +1189,7 @@ function Chat({
       throw new Error(
         isObject(detail) && typeof detail.error === "string"
           ? detail.error
-          : `send failed (${response.status})`,
+          : statusFailure("Couldn't send your message", response.status),
       );
     }
     const raw: unknown = await response.json();
@@ -1148,6 +1199,7 @@ function Chat({
       onRollingAccepted?.(result.conversationId, result.rolled, postedMessageId);
     return result;
   };
+  const queuedSends = useRef(new Set<string>());
   const submit = async (
     message: { parts?: UIMessage["parts"]; text?: string },
     whenBusy: "steer" | "followUp" = "steer",
@@ -1191,13 +1243,14 @@ function Chat({
       }
       return true;
     } catch (err) {
+      queuedSends.current.delete(optimistic.id);
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       if (isConnectionDrop(err)) {
         const warn = deliveryWarnings.get(conversationId);
         if (warn) warn();
         else deliveryWarnings.set(conversationId, null);
-      } else setSendFailure(sendFailureText(err, "send failed"));
+      } else setSendFailure(sendFailureText(err, "Couldn't send your message. Try again."));
       return false;
     }
   };
@@ -1219,7 +1272,7 @@ function Chat({
     takenPendingIds.current.add(item.id);
     try {
       const response = await fetch(
-        `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending/${encodeURIComponent(item.id)}`,
+        `/api/app/conversations/${appSegment(conversationId)}/pending/${encodeURIComponent(item.id)}`,
         {
           method: "DELETE",
           headers: token === null ? {} : { authorization: `Bearer ${token}` },
@@ -1230,7 +1283,7 @@ function Chat({
         refreshTranscript();
         return;
       }
-      if (!response.ok) throw new Error(`pending input action failed (${response.status})`);
+      if (!response.ok) throw new Error(statusFailure("Couldn't update the queued message", response.status));
       const raw: unknown = await response.json();
       const parts = parseDequeueParts(raw);
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
@@ -1238,14 +1291,14 @@ function Chat({
       refreshPending();
     } catch (err) {
       takenPendingIds.current.delete(item.id);
-      setSendFailure(err instanceof Error ? err.message : "pending input action failed");
+      setSendFailure(err instanceof Error ? err.message : "Couldn't update the queued message. Try again.");
     }
   };
 
   const returnPendingRow = async (id: string): Promise<void> => {
     try {
       const response = await fetch(
-        `/api/app/conversations/${encodeURIComponent(conversationId.slice(4))}/pending/${encodeURIComponent(id)}`,
+        `/api/app/conversations/${appSegment(conversationId)}/pending/${encodeURIComponent(id)}`,
         {
           method: "DELETE",
           headers: token === null ? {} : { authorization: `Bearer ${token}` },
@@ -1258,7 +1311,19 @@ function Chat({
     }
   };
 
-  const { stick } = follow;
+  const { stick, followQueued } = follow;
+  const noteQueued = useEffectEvent((items: AppPendingInput[]) => {
+    for (const { mode, status: sent, message } of items)
+      if (mode === "followUp" && sent === "waiting" && !messages.some((m) => m.id === message.id))
+        queuedSends.current.add(message.id);
+  });
+  useLayoutEffect(() => noteQueued(pendingItems), [pendingItems]);
+  useLayoutEffect(() => {
+    const started = messages.findLast((m) => queuedSends.current.has(m.id));
+    if (started === undefined) return;
+    for (const m of messages) queuedSends.current.delete(m.id);
+    followQueued(started.id);
+  }, [followQueued, messages]);
   useLayoutEffect(stick, [stick, messages, busy]);
 
   const [firstSend] = useState(seed);
@@ -1413,7 +1478,7 @@ function Chat({
           },
         ]);
         reloadTranscript("replace");
-        setSendFailure(sendFailureText(err, "edit failed"));
+        setSendFailure(sendFailureText(err, "Couldn't save your edit. Try again."));
       },
     );
   };
@@ -1571,8 +1636,17 @@ function Chat({
               } else if (m.role === "system") {
                 const unlanded = unlandedMeta(m);
                 if (unlanded === null) {
+                  const speaks = m.parts.some((part) => part.type === "text" && part.text.trim() !== "");
                   el = (
-                    <div className={isBotReport(m) ? "msg system report" : "msg system"}>
+                    <div
+                      className={
+                        isBotReport(m)
+                          ? "msg system report"
+                          : speaks
+                            ? "msg system notice"
+                            : "msg system"
+                      }
+                    >
                       <MessageParts
                         parts={m.parts}
                         token={token}
@@ -1734,9 +1808,12 @@ function Chat({
                   <summary><LiveWork /></summary>
                 </details>
                 <div className="msg-actions pending-actions" aria-hidden="true">
-                  <button tabIndex={-1}>copy</button>
+                  <button tabIndex={-1}>Copy</button>
                 </div>
               </div>
+            )}
+            {pendingReadFailed !== null && (
+              <LoadFailed what="your queued messages" reason={pendingReadFailed} onRetry={refreshPending} />
             )}
             {waitingItems.length > 0 && (
               <section className="pending-inputs" aria-label="Pending input">
@@ -1796,6 +1873,7 @@ function Chat({
           </div>
         )}
         <Composer
+          {...(placeholder === undefined ? {} : { placeholder })}
           token={token}
           conversationId={conversationId}
           shared={shared}

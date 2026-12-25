@@ -13,6 +13,7 @@ import { boxView } from "./chat/MessageBox.tsx";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
 import type { SkillPreviewResponse } from "../../src/http/operator-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 const jsonResponse = (body: unknown, status = 200): Response =>
 	new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
@@ -89,6 +90,7 @@ describe("Composer skill staging", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("CustomEvent", win.CustomEvent);
@@ -357,6 +359,21 @@ describe("Composer skill staging", () => {
 		});
 	const skillParts = (parts: UIMessage["parts"]) =>
 		parts.filter((p) => p.type === "data-skill").map((p) => (p as { data: unknown }).data);
+
+	test("the picker opens on its filter and Escape returns focus to its button", async () => {
+		root = createRoot(container);
+		await act(async () => root?.render(<ComposerHarness />));
+		const active = () => (win.document.activeElement as unknown as HTMLElement | null)?.getAttribute("aria-label");
+		const opener = container.querySelector<HTMLElement>('button[aria-label="Invoke a skill"]');
+		opener?.focus();
+		await act(async () => opener?.click());
+		expect(active()).toBe("Filter skills");
+		await act(async () => {
+			win.document.activeElement?.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+		});
+		expect(container.querySelector('[role="dialog"]')).toBeNull();
+		expect(active()).toBe("Invoke a skill");
+	});
 
 	test("draft restore preserves repeated skill mentions", async () => {
 		root = createRoot(container);

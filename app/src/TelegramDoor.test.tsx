@@ -10,6 +10,7 @@ import {
 } from "../../src/config-schema.ts";
 import { TelegramDoor } from "./TelegramDoor.tsx";
 import { clickConfirm, confirmText } from "./testkit.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // The mini app's settings door shares the PWA's leave ask (#802): its
 // in-app sheet doesn't block the page, so the editor's autosave must
@@ -54,7 +55,11 @@ describe("telegram door leave ask", () => {
 			["getComputedStyle", win.getComputedStyle],
 			["IS_REACT_ACT_ENVIRONMENT", true],
 		] as const) {
-			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Reflect.set(globalThis, name, value);
+		}
+		for (const [name, value] of sdkDomGlobals(win)) {
+			if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 			Reflect.set(globalThis, name, value);
 		}
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -116,6 +121,21 @@ describe("telegram door leave ask", () => {
 		});
 		await settle();
 	};
+
+	test("the door honours the width the app stored, narrow without one", async () => {
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<TelegramDoor />);
+		});
+		expect(container.querySelector("main")?.className).toBe("");
+		await act(async () => root?.unmount());
+		win.localStorage.setItem("goblin.chat-width.v1", "wide");
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(<TelegramDoor />);
+		});
+		expect(container.querySelector("main")?.className).toBe("chat-wide");
+	});
 
 	test("Discard while the edit is held: the editor never writes it", async () => {
 		root = createRoot(container);

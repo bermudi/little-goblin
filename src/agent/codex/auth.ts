@@ -200,7 +200,10 @@ async function refreshAuth(path: string, fetchImpl: FetchLike): Promise<CodexAut
 		JSON.stringify(
 			{
 				...existing,
-				tokens: { ...(isObject(existing.tokens) ? existing.tokens : undefined), ...tokens },
+				tokens: {
+					...(isObject(existing.tokens) && !Array.isArray(existing.tokens) ? existing.tokens : undefined),
+					...tokens,
+				},
 				last_refresh: new Date().toISOString(),
 			},
 			null,

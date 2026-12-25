@@ -8,6 +8,7 @@ import type { Message } from "../message.ts";
 import { attachmentPart } from "../agent/attachments.ts";
 import { promptText, serializePrompt } from "../agent/claude-code/prompt.ts";
 import { summaryMessage } from "../conversation-events.ts";
+import { reminderNotice } from "../reminders.ts";
 import {
 	ADDITIONAL_TOOLS_PREFIX,
 	INCREMENTAL_TOOLS_NOTICE,
@@ -528,6 +529,25 @@ describe("the model view", () => {
 			`[system event: ${event}]`,
 			"what did you save?",
 		]);
+	});
+
+	test("a posted reminder reaches the model as a labelled system event, never as the operator's own message", async () => {
+		const history = entries([
+			user("u1", "remind me every weekday at 8 to take my pills"),
+			asst("a1", "Done. I will remind you each weekday at 8."),
+			{ id: "r1", role: "system", parts: [{ type: "text", text: reminderNotice("Take your pills", new Date("2026-12-22T07:00:00Z"), new Date("2026-12-22T07:00:05Z")) }] },
+			user("u2", "snooze it 20 min"),
+		]);
+		const view = await build(history);
+		expect(texts(view)).toEqual([
+			"remind me every weekday at 8 to take my pills",
+			"Done. I will remind you each weekday at 8.",
+			"[system event: Reminder: Take your pills]",
+			"snooze it 20 min",
+		]);
+		const reminder = texts(view)[2]!;
+		expect(reminder.startsWith("[system event: ")).toBe(true);
+		expect(history.find((entry) => entry.message.id === "r1")?.message.role).toBe("system");
 	});
 
 	test("an unconvertible message degrades alone — burst-mates keep their text", async () => {

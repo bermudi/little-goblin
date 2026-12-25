@@ -20,9 +20,10 @@ const MAX_ENTRIES = 128;
 // Spec name rule: 1–64 chars, a-z0-9 and hyphens, no leading/trailing
 // hyphen, no consecutive hyphens.
 export const NAME_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const NAME_MAX = 64;
 
 const frontmatterSchema = z.object({
-	name: z.string().min(1).max(64),
+	name: z.string().min(1).max(NAME_MAX),
 	description: z.string().min(1).max(1024),
 	license: z.string().optional(),
 	compatibility: z.string().min(1).max(500).optional(),

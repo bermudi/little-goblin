@@ -26,6 +26,8 @@ import type { BotProposals } from "../bot-proposals.ts";
 import type { openActionRequests } from "../action-requests.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import type { ProgramOps } from "../program-ops.ts";
+import type { Reminders } from "../reminders.ts";
+import type { Watches } from "../watches.ts";
 import type { AppPush } from "../app-push.ts";
 import type { AppConfigPatchResponse, AppConfigView, AppNoteRewriteRequest } from "./app-wire.ts";
 import type { AppLive } from "./live-version.ts";
@@ -33,8 +35,26 @@ import type { OperatorDeps } from "./operator-deps.ts";
 import type { Desktops } from "../desktops.ts";
 import type { DevelopmentInput } from "../wake-store.ts";
 import type { DesktopStreams } from "./desktop-streams.ts";
+import { readBodyBytesCapped } from "./check.ts";
 
 export const NO_STORE = { "cache-control": "no-store" };
+
+export const JSON_BODY_CAP = 16 * 1024 * 1024;
+
+const OWN_BODY_LIMIT = /^\/api\/app\/(?:task-secrets|browser-signins)\//;
+
+export async function capJsonBody(req: Request): Promise<Request | Response> {
+	if (OWN_BODY_LIMIT.test(new URL(req.url).pathname)) return req;
+	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
+	if (mediaType !== "application/json" || req.body === null) return req;
+	const bytes = await readBodyBytesCapped(req, JSON_BODY_CAP);
+	if (bytes === null) {
+		return Response.json({ error: "request body too large" }, { status: 413, headers: NO_STORE });
+	}
+	const headers = new Headers(req.headers);
+	headers.delete("content-length");
+	return new Request(req.url, { method: req.method, headers, body: bytes, signal: req.signal });
+}
 
 export function jsonBodyRefusal(req: Request): Response | null {
 	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
@@ -121,6 +141,10 @@ export interface AppChannelDeps {
 		action?: ReturnType<typeof openActionRequests>;
 	};
 	programOps?: ProgramOps;
+	reminders?: {
+		watches: Pick<Watches, "active" | "get" | "cancel">;
+		repeating: Pick<Reminders, "active" | "cancelAny">;
+	};
 	push?: AppPush;
 	desktops?: AppDesktopsDeps;
 }

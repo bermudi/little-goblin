@@ -5,11 +5,13 @@
 // stored rows; only modelEntries rewrites, and only in memory.
 
 import type { Database } from "bun:sqlite";
+import { z } from "zod";
 import type { Message } from "./message.ts";
+import { mentionName } from "./inline-parts.ts";
 import { log } from "./log.ts";
 import { corruptPlaceholder, parseEvent, projectionKey, ftsTerms, summaryMessage, toFtsQuery } from './conversation-events.ts';
 import type { Compaction } from './conversation-events.ts';
-import { corruptRowId } from "./tags.ts";
+import { corruptRowId, isMachineryMessage } from "./tags.ts";
 import type { ConversationQueries } from "./conversation-queries.ts";
 import { messageText } from "./memory/mod.ts";
 
@@ -30,6 +32,8 @@ export interface HistorySearchOptions {
 	demote?: (hit: HistoryHit) => boolean;
 }
 
+export type HistoryViewer = Pick<HistorySearchOptions, "channelPrefix" | "botId" | "viewedBy">;
+
 export interface HistoryContextRow {
 	seq: number;
 	role: string;
@@ -47,6 +51,7 @@ export interface HistorySlimEntry {
 	createdAt: string;
 }
 
+const attachmentRef = z.object({ filename: z.string().optional(), path: z.string().optional() });
 const DISTINCTIVE_SHARE = 0.5;
 const SEARCH_LIMIT_MAX = 50;
 const DEMOTED_PAGE = 64;
@@ -66,6 +71,14 @@ interface WeighedTerm {
 
 type SearchScope = readonly [string | null, string | null, string | null, number, number | null, string];
 
+function wordlessNames(message: Message): string {
+	return message.parts.flatMap((part) => {
+		if (part.type !== "data-attachment") return mentionName(part) ?? [];
+		const ref = attachmentRef.safeParse(part.data).data;
+		return [`[attachment: ${ref?.filename ?? ref?.path ?? "unnamed"}]`];
+	}).join(" ");
+}
+
 export function makeConversationHistory(
 	db: Database,
 	queries: Pick<
@@ -84,6 +97,7 @@ export function makeConversationHistory(
 		| "qSearchCount"
 		| "qMatching"
 		| "qSearchable"
+		| "qSaidBetween"
 		| "qContext"
 	>,
 	getCompaction: (id: string) => Compaction | null,
@@ -103,6 +117,7 @@ export function makeConversationHistory(
 		qSearchCount,
 		qMatching,
 		qSearchable,
+		qSaidBetween,
 		qContext,
 	} = queries;
 
@@ -232,10 +247,26 @@ export function makeConversationHistory(
 		return [...found, ...repeats.hits, ...demoted];
 	}
 
-	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}): HistoryHit[] {
-		const { channelPrefix, botId, viewedBy, demote } = options;
+	function scopeFor({ channelPrefix, botId, viewedBy }: HistoryViewer): SearchScope {
 		const fold = viewedBy === undefined ? null : getCompaction(viewedBy);
-		const scope: SearchScope = [channelPrefix ?? null, botId ?? null, viewedBy ?? null, fold?.boundarySeq ?? 0, fold?.split?.seq ?? null, "[]"];
+		return [channelPrefix ?? null, botId ?? null, viewedBy ?? null, fold?.boundarySeq ?? 0, fold?.split?.seq ?? null, "[]"];
+	}
+
+	function saidBetween(from: Date, before: Date, viewer: HistoryViewer = {}): HistoryHit[] {
+		const said: HistoryHit[] = [];
+		for (const r of qSaidBetween.iterate(...scopeFor(viewer), from.toISOString(), before.toISOString())) {
+			const message = parseEvent(r.cid, r.seq, r.role, r.data);
+			if (message === null || isMachineryMessage(message)) continue;
+			const text = messageText(message).trim() || wordlessNames(message);
+			if (text === "") continue;
+			said.push({ conversationId: r.cid, title: r.title, seq: r.seq, role: r.role, text, createdAt: r.created_at });
+		}
+		return said;
+	}
+
+	function searchHistory(query: string, limit: number, options: HistorySearchOptions = {}): HistoryHit[] {
+		const { demote } = options;
+		const scope = scopeFor(options);
 		const wanted = Math.max(1, Math.min(limit, SEARCH_LIMIT_MAX));
 		const top = (rows: readonly RowHit[]) => rows.slice(0, wanted).map((r) => r.hit);
 		if (options.match === "any") return top(relatedHits(query, scope, wanted, demote));
@@ -462,6 +493,7 @@ export function makeConversationHistory(
 	return {
 		messageEvent,
 		searchHistory,
+		saidBetween,
 		eventContext,
 		history,
 		historyEntries,

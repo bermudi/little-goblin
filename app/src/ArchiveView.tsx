@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { cssVars } from "./cssVars.ts";
+import { LoadFailed } from "./opsShared.tsx";
 
 // A row already flattened for display — App owns the title/preview rules.
 export type ArchiveRow = {
@@ -32,12 +33,18 @@ const dayOf = (iso: string) =>
 export function ArchiveView({
 	rows,
 	error,
+	loaded,
+	loadFailed,
+	onRetry,
 	onOpen,
 	onUnarchive,
 	onDelete,
 }: {
 	rows: ArchiveRow[];
 	error: string | null;
+	loaded: boolean;
+	loadFailed: boolean;
+	onRetry: () => unknown;
 	onOpen: (id: string) => void;
 	onUnarchive: (id: string) => void;
 	onDelete: (id: string) => void;
@@ -62,7 +69,7 @@ export function ArchiveView({
 	return (
 		<div className="ops">
 			<h2 className="ops-h2">
-				Archive <span className="count">{rows.length}</span>
+				Archive {loaded && <span className="count">{rows.length}</span>}
 			</h2>
 			{rows.length > 0 && (
 				<input
@@ -82,9 +89,11 @@ export function ArchiveView({
 					{error}
 				</p>
 			)}
-			{rows.length === 0 && (
+			{loadFailed && <LoadFailed what="the archive" onRetry={onRetry} />}
+			{rows.length === 0 && loaded && (
 				<p className="empty">Nothing archived — archive a chat from the rail to shelve it here.</p>
 			)}
+			{!loaded && !loadFailed && <p className="empty">Loading…</p>}
 			{rows.length > 0 && matching.length === 0 && (
 				<p className="empty">No archived chat matches.</p>
 			)}

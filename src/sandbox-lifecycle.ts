@@ -194,7 +194,14 @@ export function makeContainerLifecycle(deps: ContainerLifecycleDeps): ContainerL
 				return null;
 			});
 			if (ins?.state !== "missing") {
-				await podman.rm(name, conv);
+				try {
+					await podman.rm(name, conv);
+				} catch (rmErr) {
+					log.warn("sandbox cleanup removal failed — reporting the original failure", rmErr, {
+						conversation: conv,
+						container: name,
+					});
+				}
 				bumpGeneration(conv);
 			}
 			throw err;

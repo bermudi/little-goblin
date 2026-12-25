@@ -3,13 +3,13 @@
 
 import { FileText } from "lucide-react";
 import { Clip, ErrBox, PathChip } from './bits.tsx';
+import { bytes } from "../opsShared.tsx";
 import type { ToolView } from './bits.tsx';
 import { readInputSchema, readOutputSchema } from "./schemas.ts";
 import {
   byteLen,
   clipHead,
   firstLine,
-  fmtBytes,
   joinSummary,
 } from "./parse.ts";
 
@@ -45,7 +45,7 @@ export const readView: ToolView = {
           <div className="meta-row">
             <PathChip path={path ?? "(unknown path)"} />
             <span className="tool-meta">
-              {span} · {fmtBytes(byteLen(content))}
+              {span} · {bytes(byteLen(content))}
             </span>
           </div>
           {content !== "" && <Clip text={clipHead(content, 4000)} />}

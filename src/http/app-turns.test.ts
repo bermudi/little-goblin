@@ -9,21 +9,43 @@ interface EventReader {
 	cancel(): Promise<void>;
 }
 
+const unread = new WeakMap<EventReader, string>();
+
 async function nextEvent(reader: EventReader): Promise<unknown> {
 	const decoder = new TextDecoder();
-	let buffer = "";
+	let buffer = unread.get(reader) ?? "";
 	for (;;) {
+		const end = buffer.indexOf("\n\n");
+		if (end !== -1) {
+			const frame = buffer.slice(0, end);
+			buffer = buffer.slice(end + 2);
+			const data = frame.split("\n").find((line) => line.startsWith("data: "));
+			if (data !== undefined) {
+				unread.set(reader, buffer);
+				return JSON.parse(data.slice(6)) as unknown;
+			}
+			continue;
+		}
 		const { value, done } = await reader.read();
 		if (done) throw new Error("event stream closed before the expected event");
 		buffer += decoder.decode(value, { stream: true });
-		const end = buffer.indexOf("\n\n");
-		if (end === -1) continue;
-		const frame = buffer.slice(0, end);
-		buffer = buffer.slice(end + 2);
-		const data = frame.split("\n").find((line) => line.startsWith("data: "));
-		if (data !== undefined) return JSON.parse(data.slice(6)) as unknown;
 	}
 }
+
+describe("nextEvent", () => {
+	test("keeps a second frame that arrived in the same chunk", async () => {
+		const chunks = [new TextEncoder().encode('data: {"n":1}\n\ndata: {"n":2}\n\n')];
+		const reader: EventReader = {
+			read: async () => {
+				const value = chunks.shift();
+				return value === undefined ? { done: true } : { value, done: false };
+			},
+			cancel: async () => {},
+		};
+		expect(await nextEvent(reader)).toEqual({ n: 1 });
+		expect(await nextEvent(reader)).toEqual({ n: 2 });
+	});
+});
 
 describe("app conversation events", () => {
 	test("sends keepalives while an event stream is idle", async () => {

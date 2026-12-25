@@ -635,8 +635,8 @@ def secret_lookup(command: str) -> str:
     """An auth record's `!` command becomes the secret's lookup verbatim,
     under two fixes. Units run with PATH missing ~/.local/bin (pass-keys
     lives there), so prepend it via $HOME — never a literal operator home.
-    And the shell driver returns stdout byte-exact, so defend against a
-    trailing newline breaking the credential."""
+    And the shell driver returns stdout byte-exact, so strip newlines (a
+    credential is one line) rather than let one break it."""
     return f"env PATH=$HOME/.local/bin:$PATH {command} | tr -d '\\n'"
 
 
@@ -720,7 +720,9 @@ def restore_secrets(previous: dict[str, dict[str, str]]) -> None:
 def apply_secret_block(path: Path, env_names: list[str]) -> None:
     """Write the provider-scoped Secret= lines into the installed API
     Quadlet's marked region. Lines carry no values — each names a secret
-    whose mount start.py exports."""
+    whose mount start.py exports. A Secret= line for the same name outside
+    the markers (the shipped file carries one for the LLM key) is dropped,
+    so each secret is mounted once."""
     text = path.read_text()
     lines = [f"Secret={name},type=mount" for name in env_names]
     block = SECRET_BLOCK_BEGIN + "\n" + "\n".join(lines)
@@ -731,6 +733,11 @@ def apply_secret_block(path: Path, env_names: list[str]) -> None:
              "(docs/memory.md → migration)")
     before, _, rest = text.partition(SECRET_BLOCK_BEGIN)
     _, _, after = rest.partition(SECRET_BLOCK_END)
+    managed = set(lines)
+    before = "".join(line for line in before.splitlines(keepends=True)
+                     if line.strip() not in managed)
+    after = "".join(line for line in after.splitlines(keepends=True)
+                    if line.strip() not in managed)
     write_file_atomic(path, before + block + after,
                       path.stat().st_mode & 0o777)
 

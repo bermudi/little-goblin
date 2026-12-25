@@ -30,6 +30,7 @@ import {
 	type System1Question,
 } from "../src/system1.ts";
 import { LOOP_STUCK_SCORE } from "../src/turn/state.ts";
+import { median } from "./median.ts";
 
 type Check = "loop" | "injection" | "reviewer" | "follow-up";
 
@@ -681,8 +682,6 @@ interface Score {
 	ms: number;
 }
 
-const median = (xs: number[]): number =>
-	[...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)] ?? Number.NaN;
 const fmt = (n: number): string => (Number.isFinite(n) ? n.toFixed(2) : "  - ");
 
 // Per-request log lines would bury the report on stdout.

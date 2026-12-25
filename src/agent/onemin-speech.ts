@@ -172,26 +172,27 @@ async function callFeature(
 		}
 		await sleep(Math.min(pollIntervalMs, remaining));
 		const uuid = record.uuid;
+		let polled: Awaited<ReturnType<typeof readEnvelope>>;
 		try {
-			const polled = await readEnvelope(
+			polled = await readEnvelope(
 				"onemin",
 				await fetchFn(`${RESULTS_URL}/${encodeURIComponent(uuid)}`, {
 					headers: { "API-KEY": key },
 					signal: b.signal,
 				}),
 			);
-			if (polled === null) {
-				// Get Result API → Not Found: HTTP 200 with aiRecord null
-				// — the uuid is unknown, deleted, expired, or belongs to
-				// another team's key. Name it; do not pretend a shape broke.
-				throw new Error(
-					`onemin: no such result record (uuid ${uuid}) — deleted, expired, or another key's record`,
-				);
-			}
-			record = polled;
 		} catch (err) {
 			throw new Error(`onemin: result poll failed (uuid ${uuid}) — ${errorMessage(err)}`);
 		}
+		if (polled === null) {
+			// Get Result API → Not Found: HTTP 200 with aiRecord null
+			// — the uuid is unknown, deleted, expired, or belongs to
+			// another team's key. Name it; do not pretend a shape broke.
+			throw new Error(
+				`onemin: no such result record (uuid ${uuid}) — deleted, expired, or another key's record`,
+			);
+		}
+		record = polled;
 	}
 	if (record.status !== "SUCCESS") {
 		// FAILURE carries the error object in resultObject (Get Result
@@ -404,6 +405,13 @@ export function oneminEngine(
 					throw new Error(`onemin: SUCCESS without a resultObject array (uuid ${record.uuid})`);
 				}
 				const text = results[0] ?? "";
+				if (results.length > 1) {
+					log.warn("onemin transcription returned more than one result — using the first", {
+						model: cfg.model,
+						results: results.length,
+						uuid: record.uuid,
+					});
+				}
 				log.debug("onemin transcription complete", {
 					model: cfg.model,
 					file: file.filename,

@@ -260,6 +260,19 @@ describe("conversation store", () => {
 		store.close();
 	});
 
+	test("a row whose part lacks a field its type needs degrades to a placeholder", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [msg("good"), msg("bad")]);
+		store.db.run("UPDATE events SET data = ? WHERE seq = 2", [
+			JSON.stringify({ v: 1, message: { id: "bad", role: "user", parts: [{ type: "text" }] } }),
+		]);
+		const history = store.history(c.id);
+		expect(history).toHaveLength(2);
+		expect((history[1]!.parts[0] as { text: string }).text).toContain("unreadable history row");
+		store.close();
+	});
+
 	test("search and context skip a corrupt row that history placeholders", () => {
 		const path = tmpDb("goblin-test-");
 		const store = openStore(path);

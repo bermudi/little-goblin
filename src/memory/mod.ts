@@ -32,7 +32,7 @@ export function buildMemoryClient(
 	return new HindsightClient({
 		baseUrl: cfg.baseUrl,
 		bankId: cfg.bankId,
-		...(authName ? { auth: () => auth.resolve(authName) } : {}),
+		...(authName ? { auth: () => auth.resolve(authName), authRecord: authName } : {}),
 	});
 }
 
@@ -44,7 +44,7 @@ export function buildDestinationClient(
 	return new HindsightClient({
 		baseUrl: destination.baseUrl,
 		bankId: destination.bankId,
-		...(authName !== null ? { auth: () => auth.resolve(authName) } : {}),
+		...(authName !== null ? { auth: () => auth.resolve(authName), authRecord: authName } : {}),
 	});
 }
 
@@ -692,6 +692,14 @@ export interface MemoryStatus {
 	blockedDetail: BlockedRetention[];
 }
 
+export function parkedForgetNote(deleting: number, memory: "on" | "off" | "restart"): string {
+	if (deleting === 0) return "";
+	const rows = `${deleting} outbox row${deleting === 1 ? "" : "s"} awaiting forget confirmation`;
+	if (memory === "off") return `${rows} — turn memory back on, then retry /forget delete <documentId>`;
+	if (memory === "restart") return `${rows} — restart to apply the new memory destination, then retry /forget delete <documentId>`;
+	return `${rows} — retry /forget delete <documentId> (not /memory retry)`;
+}
+
 export function memoryStatus(options: {
 	enabled: boolean;
 	counts: MemoryQueueCounts;
@@ -702,10 +710,7 @@ export function memoryStatus(options: {
 }): MemoryStatus {
 	const pending = options.counts.pending + options.counts.submitted;
 	const deleting = options.deletingAll;
-	const forgetNote =
-		deleting > 0
-			? `${deleting} outbox row${deleting === 1 ? "" : "s"} awaiting forget confirmation — retry /forget delete <documentId> (not /memory retry)`
-			: "";
+	const forgetNote = parkedForgetNote(deleting, options.enabled ? "on" : "off");
 	if (!options.enabled) {
 		return {
 			state: "disabled",

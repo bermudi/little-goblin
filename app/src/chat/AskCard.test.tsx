@@ -145,3 +145,23 @@ test("open ask card follows later assistant text", async () => {
 	expect(card).not.toBeNull();
 	expect(reply!.compareDocumentPosition(card!) & win.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
 });
+
+test("a double tap on a choice sends the answer once", async () => {
+	oldFetch = globalThis.fetch;
+	const posts: string[] = [];
+	globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		if (init?.method !== "POST") return Response.json({ items: [{ id: "ask:12" }], unavailable: [] });
+		posts.push(String(input));
+		return new Promise<Response>(() => {});
+	}) as unknown as typeof fetch;
+	const actions: string[] = [];
+	await mount(<LiveProvider store={liveStore()}><AskCard part={part("open")} onAction={(text) => actions.push(text)} busy={false} token={null} /></LiveProvider>);
+	const choice = container.querySelector<HTMLButtonElement>(".ui-choice")!;
+	await act(async () => {
+		choice.click();
+		choice.click();
+	});
+	expect(actions).toEqual(["[ask] When should the nudge fire? → 9:00"]);
+	expect(posts).toHaveLength(1);
+	expect(choice.disabled).toBe(true);
+});

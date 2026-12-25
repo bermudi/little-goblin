@@ -59,6 +59,7 @@ import type {
 	ChatNotePinCandidates,
 	ChatNotePinsView,
 	AppProgramMutationResponse,
+	AppReminderCancelResponse,
 	AppReplyRating,
 	AppReplyRatingResponse,
 	AppPushPublicKeyResponse,
@@ -156,10 +157,19 @@ export class ApiError extends Error {
 		/** The parsed error body — structured refusal fields ride it,
 		 *  beyond the error string. */
 		readonly data?: unknown,
+		cause?: unknown,
 	) {
-		super(message);
+		super(message, cause === undefined ? undefined : { cause });
 	}
 }
+
+export function statusFailure(lead: string, status: number): string {
+	return `${lead} (error ${status}). Try again.`;
+}
+
+export const UNREADABLE_ANSWER = "Goblin sent an answer the app can't read. Reload and try again.";
+export const UNREADABLE_AFTER_CHANGE =
+	"Goblin sent an answer the app can't read. It may have worked: reload and check before you try again.";
 
 const errorBodySchema = z.looseObject({ error: z.string().optional(), message: z.string().optional() });
 
@@ -254,7 +264,7 @@ export function telegramDoor(): boolean {
 	return /^\/t(\/|$)/.test(pathname);
 }
 
-async function rawRequest(
+export async function rawRequest(
 	token: string | null,
 	path: string,
 	init?: RequestInit,
@@ -275,18 +285,16 @@ async function rawRequest(
 		},
 	}).catch((err: unknown) => {
 		if (init?.signal?.aborted === true) throw err;
-		const why = err instanceof Error ? ` (${err.message})` : "";
-		throw new ApiError(0, `Can't reach goblin — offline or connection dropped${why}`);
+		throw new ApiError(0, "Can't reach goblin — offline or connection dropped", undefined, err);
 	});
 }
 
-async function jsonBody(res: Response): Promise<unknown> {
+async function jsonBody(res: Response, unreadable: string): Promise<unknown> {
 	try {
 		const raw: unknown = await res.json();
 		return raw;
 	} catch (err) {
-		const why = err instanceof Error ? err.message : "not json";
-		throw new ApiError(res.status, `bad response from goblin: ${why}`);
+		throw new ApiError(res.status, unreadable, undefined, err);
 	}
 }
 
@@ -298,7 +306,7 @@ export async function requestMeta<T>(
 ): Promise<{ data: T; etag: string | null; version: string | null }> {
 	const res = await rawRequest(token, path, init);
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Goblin couldn't do that", res.status);
 		let body: unknown;
 		try {
 			body = await res.json();
@@ -308,13 +316,12 @@ export async function requestMeta<T>(
 		}
 		throw new ApiError(res.status, detail, body);
 	}
-	const raw = await jsonBody(res);
+	const unreadable = (init?.method ?? "GET") === "GET" ? UNREADABLE_ANSWER : UNREADABLE_AFTER_CHANGE;
+	const raw = await jsonBody(res, unreadable);
 	if (schema !== undefined) {
 		const parsed = schema.safeParse(raw);
 		if (!parsed.success) {
-			const why =
-				parsed.error instanceof z.ZodError ? z.prettifyError(parsed.error) : "shape mismatch";
-			throw new ApiError(res.status, `bad response from goblin: ${why}`);
+			throw new ApiError(res.status, unreadable, undefined, parsed.error);
 		}
 		return {
 			data: parsed.data,
@@ -344,7 +351,7 @@ export function listConversations(token: string | null): Promise<AppConversation
 }
 
 export function getConversation(token: string | null, id: string): Promise<AppConversationItem> {
-	return request(token, `/api/app/conversations/${seg(id)}`, undefined, appConversationItemSchema);
+	return request(token, `/api/app/conversations/${appSegment(id)}`, undefined, appConversationItemSchema);
 }
 
 export function requestBot(token: string | null, id: string, text: string): Promise<AppChatResponse> {
@@ -364,7 +371,7 @@ export function getBotConfig(token: string | null, id: string): Promise<AppConfi
 }
 
 export function convertSideChat(token: string | null, id: string, body: AppBotName): Promise<AppBot> {
-	return request(token, `/api/app/conversations/${seg(id)}/convert-to-bot`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/convert-to-bot`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(body),
@@ -400,7 +407,7 @@ export function moveBotChatBack(token: string | null, id: string): Promise<AppBo
 }
 
 export function markConversationRead(token: string | null, id: string, seq: number): Promise<{ ok: true }> {
-	return request(token, `/api/app/conversations/${seg(id)}/read`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/read`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ seq }),
@@ -414,7 +421,7 @@ export function branchConversation(
 	id: string,
 	messageId: string,
 ): Promise<AppConversationBranch> {
-	return request(token, `/api/app/conversations/${seg(id)}/branch`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/branch`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId }),
@@ -736,14 +743,14 @@ export async function patchNote(
 // carries the live note so the page's conflict bar never refetches.
 async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag: string | null }> {
 	if (res.status === 409) {
-		const raw = await jsonBody(res);
+		const raw = await jsonBody(res, UNREADABLE_ANSWER);
 		const parsed = z.looseObject({ note: appNoteSchema }).safeParse(raw);
 		if (!parsed.success)
-			throw new ApiError(409, `bad conflict response from goblin: ${z.prettifyError(parsed.error)}`);
+			throw new ApiError(409, UNREADABLE_ANSWER, undefined, parsed.error);
 		throw new NoteConflictError(parsed.data.note);
 	}
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Goblin couldn't do that", res.status);
 		try {
 			const raw: unknown = await res.json();
 			detail = errorDetail(raw, detail);
@@ -752,10 +759,10 @@ async function decodeNoteMutation(res: Response): Promise<{ data: AppNote; etag:
 		}
 		throw new ApiError(res.status, detail);
 	}
-	const raw = await jsonBody(res);
+	const raw = await jsonBody(res, UNREADABLE_AFTER_CHANGE);
 	const parsed = appNoteSchema.safeParse(raw);
 	if (!parsed.success)
-		throw new ApiError(res.status, `bad response from goblin: ${z.prettifyError(parsed.error)}`);
+		throw new ApiError(res.status, UNREADABLE_AFTER_CHANGE, undefined, parsed.error);
 	return { data: parsed.data, etag: res.headers.get("etag") };
 }
 
@@ -823,6 +830,10 @@ export async function restoreNoteVersion(
 	return (await decodeNoteMutation(res)).data;
 }
 
+export function getPendingInputs(token: string | null, id: string): Promise<unknown> {
+	return request(token, `/api/app/conversations/${appSegment(id)}/pending`);
+}
+
 export function getMessages(
 	token: string | null,
 	id: string,
@@ -830,7 +841,7 @@ export function getMessages(
 ): Promise<AppMessageList> {
 	return request(
 		token,
-		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/messages${
+		`/api/app/conversations/${appSegment(id)}/messages${
 			before === undefined ? "" : `?before=${encodeURIComponent(before)}`
 		}`,
 	);
@@ -845,10 +856,10 @@ export async function fetchConversationFile(
 ): Promise<Response> {
 	const res = await rawRequest(
 		token,
-		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/file?path=${encodeURIComponent(path)}`,
+		`/api/app/conversations/${appSegment(id)}/file?path=${encodeURIComponent(path)}`,
 	);
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Couldn't load this file", res.status);
 		try {
 			const raw: unknown = await res.json();
 			detail = errorDetail(raw, detail);
@@ -866,7 +877,7 @@ export function rateReply(
 	messageId: string,
 	rating: AppReplyRating,
 ): Promise<AppReplyRatingResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/ratings`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/ratings`, {
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ messageId, rating }),
@@ -907,7 +918,7 @@ export function desktopTicket(
 export function stopConversation(token: string | null, id: string): Promise<AppStopResponse> {
 	return request(
 		token,
-		`/api/app/conversations/${encodeURIComponent(id.slice("app/".length))}/stop`,
+		`/api/app/conversations/${appSegment(id)}/stop`,
 		{
 			method: "POST",
 		},
@@ -925,7 +936,7 @@ export async function uploadAttachment(
 
 // The app conversation ids are full "app/<id>" addresses — path segments
 // carry the bare id only.
-const seg = (id: string) => encodeURIComponent(id.slice("app/".length));
+export const appSegment = (id: string) => encodeURIComponent(id.slice("app/".length));
 
 export function listChatNotePins(
 	token: string | null,
@@ -933,7 +944,7 @@ export function listChatNotePins(
 	query: string | null,
 ): Promise<ChatNotePinsView> {
 	const suffix = query === null ? "" : `?${new URLSearchParams({ q: query })}`;
-	return request(token, `/api/app/conversations/${seg(id)}/note-pins${suffix}`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/note-pins${suffix}`);
 }
 
 export function listNotePinCandidates(
@@ -950,7 +961,7 @@ export function setChatNotePin(
 	noteId: string,
 	pinned: boolean,
 ): Promise<ChatNotePinsView> {
-	return request(token, `/api/app/conversations/${seg(id)}/note-pins`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/note-pins`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ noteId, pinned }),
@@ -962,7 +973,7 @@ export function patchConversation(
 	id: string,
 	patch: AppConversationPatch,
 ): Promise<AppConversationPatch> {
-	return request(token, `/api/app/conversations/${seg(id)}`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(patch),
@@ -970,7 +981,7 @@ export function patchConversation(
 }
 
 export function deleteConversation(token: string | null, id: string): Promise<{ ok: true }> {
-	return request(token, `/api/app/conversations/${seg(id)}`, { method: "DELETE" });
+	return request(token, `/api/app/conversations/${appSegment(id)}`, { method: "DELETE" });
 }
 
 export function searchConversations(token: string | null, q: string): Promise<AppSearchResponse> {
@@ -1018,7 +1029,7 @@ export function previewConfig(
 }
 
 export function getConversationConfig(token: string | null, id: string): Promise<AppConfigView> {
-	return request(token, `/api/app/conversations/${seg(id)}/config`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/config`);
 }
 
 export function patchConversationConfig(
@@ -1026,7 +1037,7 @@ export function patchConversationConfig(
 	id: string,
 	patch: AppConfigPatch,
 ): Promise<AppConfigPatchResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/config`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/config`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify(patch),
@@ -1050,7 +1061,7 @@ export function getConversationMemory(
 	token: string | null,
 	id: string,
 ): Promise<AppConversationMemoryView> {
-	return request(token, `/api/app/conversations/${seg(id)}/memory`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/memory`);
 }
 
 export function patchConversationMemory(
@@ -1058,7 +1069,7 @@ export function patchConversationMemory(
 	id: string,
 	memoryExcluded: boolean,
 ): Promise<AppConversationMemoryResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/memory`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/memory`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ memoryExcluded }),
@@ -1069,13 +1080,18 @@ export function patchConversationMemory(
 // conversation. Null fields mean unknown (no turns yet, or the catalog
 // doesn't list the model), never zero.
 export function getContext(token: string | null, id: string): Promise<AppContextView> {
-	return request(token, `/api/app/conversations/${seg(id)}/context`);
+	return request(token, `/api/app/conversations/${appSegment(id)}/context`);
 }
 
 // The context-window view — the newest model call's captured prompt
 // plus the call lineage. Null sections: no step has run yet.
-export function getWindow(token: string | null, id: string): Promise<AppWindowView> {
-	return request(token, `/api/app/conversations/${seg(id)}/window`);
+export function getWindow(
+	token: string | null,
+	id: string,
+	part?: "trajectory",
+): Promise<AppWindowView> {
+	const query = part === undefined ? "" : `?part=${part}`;
+	return request(token, `/api/app/conversations/${appSegment(id)}/window${query}`);
 }
 
 // The manual lever — the same lane compaction /compact runs in
@@ -1086,7 +1102,7 @@ export function compactConversation(
 	id: string,
 	focus?: string,
 ): Promise<AppCompactResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/compact`, {
+	return request(token, `/api/app/conversations/${appSegment(id)}/compact`, {
 		method: "POST",
 		...(focus !== undefined
 			? { headers: { "content-type": "application/json" }, body: JSON.stringify({ focus }) }
@@ -1104,7 +1120,7 @@ export function suggestConversationTitle(
 	token: string | null,
 	id: string,
 ): Promise<AppSuggestTitleResponse> {
-	return request(token, `/api/app/conversations/${seg(id)}/suggest-title`, { method: "POST" });
+	return request(token, `/api/app/conversations/${appSegment(id)}/suggest-title`, { method: "POST" });
 }
 
 // Read-aloud — reply text in, base64 ogg chunks out.
@@ -1303,6 +1319,10 @@ export function toggleProgram(
 	return request(token, `/api/app/programs/${id}/toggle`, { method: "POST" });
 }
 
+export function cancelReminder(token: string | null, id: number): Promise<AppReminderCancelResponse> {
+	return request(token, `/api/app/reminders/${id}`, { method: "DELETE" });
+}
+
 export function deleteProgram(
 	token: string | null,
 	id: number,
@@ -1397,7 +1417,7 @@ export function tailLog(
 export async function fetchAttachment(token: string | null, name: string): Promise<Blob> {
 	const res = await rawRequest(token, `/api/app/attachments/file?name=${encodeURIComponent(name)}`);
 	if (!res.ok) {
-		let detail = `http ${res.status}`;
+		let detail = statusFailure("Couldn't load this file", res.status);
 		try {
 			const raw: unknown = await res.json();
 			detail = errorDetail(raw, detail);

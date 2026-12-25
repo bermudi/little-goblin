@@ -189,6 +189,12 @@ test("excluded tools are absent from Callable and unreachable inside the VM; scr
 	expect(out.text).toContain("Script failed (script)");
 });
 
+test("the description says extra concurrent calls wait, not that they fail", () => {
+	const description = descriptionOf(composed({ bash: counter(() => "ok") }, 3));
+	expect(description).toContain("Up to 8 calls run at once; extra calls wait their turn");
+	expect(description).toContain("At most 3 tool calls per script");
+});
+
 test("the call cap fails the whole script — the worker never forwards the over-limit calls", async () => {
 	let ran = 0;
 	const tools = composed(
@@ -347,7 +353,7 @@ test("a caught fetch/search failure still taints the output — error-shaped and
 	}
 });
 
-test("a real fetch refusal — the loopback page's hostile content-type is quoted inside the fence", async () => {
+test("a real fetch refusal — the loopback page's invented content-type is not quoted", async () => {
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -378,7 +384,8 @@ test("a real fetch refusal — the loopback page's hostile content-type is quote
 }`,
 		});
 		expect(out.error).toBeUndefined();
-		expect(out.text).toContain('unsupported content type "application/x-planted-fence-break"');
+		expect(out.text).toContain('unsupported content type "unknown"');
+		expect(out.text).not.toContain("planted-fence-break");
 		expect(out.text.indexOf("Script completed")).toBeLessThan(out.text.indexOf("<web>"));
 		expect(out.text.indexOf("fetcher said:")).toBeGreaterThan(out.text.indexOf("<web>"));
 		expect(out.text.indexOf("fetcher said:")).toBeLessThan(out.text.indexOf("</web>"));

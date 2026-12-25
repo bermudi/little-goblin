@@ -10,7 +10,6 @@ import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import { log } from "./log.ts";
 import { boundedRun, spawnProc } from "./proc.ts";
 import { str } from "./agent/tools/web.ts";
-import { isObject } from "./narrow.ts";
 
 // One watcher tick fires once no matter how many matches — the batch
 // cap bounds the per-tick get fan-out, oldest first.
@@ -37,6 +36,8 @@ export interface GwsRunResult {
 	code: number;
 	stdout: string;
 	stderr: string;
+	truncated?: boolean;
+	outputCapped?: boolean;
 }
 export type GwsRunner = (args: string[]) => Promise<GwsRunResult>;
 
@@ -51,6 +52,8 @@ const defaultRunner: GwsRunner = async (args) => {
 		stdout: r.stdout,
 		// A killed run's real story is the timeout, not partial stderr.
 		stderr: r.timedOut ? `gws timed out after ${GWS_TIMEOUT_MS}ms` : r.stderr,
+		truncated: r.truncated,
+		outputCapped: r.outputCapped ?? false,
 	};
 };
 
@@ -66,7 +69,7 @@ export interface GwsMailReader extends MailPoller {}
 
 const historyMessageSchema = z
 	.object({
-		message: z.object({ id: z.string(), threadId: z.string().optional() }).passthrough(),
+		message: z.object({ id: z.string().min(1), threadId: z.string().min(1).optional() }).passthrough(),
 	})
 	.passthrough();
 
@@ -90,7 +93,7 @@ const historyPageSchema = z
 const messagesListSchema = z
 	.object({
 		messages: z
-			.array(z.object({ id: z.string(), threadId: z.string().optional() }).passthrough())
+			.array(z.object({ id: z.string().min(1), threadId: z.string().min(1).optional() }).passthrough())
 			.optional(),
 		nextPageToken: z.string().optional(),
 		resultSizeEstimate: z.unknown().optional(),
@@ -99,8 +102,8 @@ const messagesListSchema = z
 
 const messageGetSchema = z
 	.object({
-		id: z.string(),
-		threadId: z.string(),
+		id: z.string().min(1),
+		threadId: z.string().min(1),
 		snippet: z.string().optional(),
 		payload: z
 			.object({
@@ -183,17 +186,30 @@ function gwsKind(code: string): BoundaryKind {
 	return "fatal";
 }
 
+const errorEnvelopeSchema = z.object({
+	error: z.object({
+		code: z.union([z.number(), z.string().trim().min(1)]),
+	}),
+});
+
 function apiCode(stdout: string): string {
+	if (stdout.trim() === "") return "";
+	let raw: unknown;
 	try {
-		const parsed: unknown = JSON.parse(stdout);
-		const code =
-			isObject(parsed) && isObject(parsed.error) ? parsed.error.code : undefined;
-		if (typeof code === "number") return String(code);
-		if (typeof code === "string" && code.trim() !== "") return code.trim();
-	} catch {
-		// Not the error envelope — no code to report.
+		raw = JSON.parse(stdout);
+	} catch (err) {
+		log.warn("gws failure output is not JSON — no API code", { boundary: "gws", error: String(err) });
+		return "";
 	}
-	return "";
+	const parsed = errorEnvelopeSchema.safeParse(raw);
+	if (!parsed.success) {
+		log.warn("gws failure output is not the API error envelope — no API code", {
+			boundary: "gws",
+			problem: z.prettifyError(parsed.error).slice(0, 200),
+		});
+		return "";
+	}
+	return String(parsed.data.error.code);
 }
 
 export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
@@ -215,6 +231,13 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			throw new BoundaryError("gws", "transient", `${action} could not spawn gws`, { cause: err });
 		}
 		const ms = Date.now() - started;
+		const cutOff = (kind: BoundaryKind, why: string, cause?: unknown): BoundaryError => {
+			log[kind === "fatal" ? "error" : "warn"]("gws mail output incomplete", undefined, {
+				action, ...fields, status: r.code, ms, boundary: "gws", kind, why,
+			});
+			return new BoundaryError("gws", kind, `${action} failed — ${why}`, { cause });
+		};
+		if (r.outputCapped) throw cutOff("fatal", "gws printed more than 1 MiB and was stopped");
 		if (r.code !== 0) {
 			const code = apiCode(r.stdout);
 			const detail = (r.stderr || "").replace(/\s+/g, " ").trim().slice(0, 300);
@@ -233,6 +256,7 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		try {
 			data = JSON.parse(r.stdout) as unknown;
 		} catch (err) {
+			if (r.truncated) throw cutOff("transient", "gws output was cut off before the end", err);
 			log.error("gws mail response was not JSON", err, { action, boundary: "gws", kind: "fatal" });
 			throw new BoundaryError("gws", "fatal", `${action} returned non-JSON`, { cause: err });
 		}
@@ -384,14 +408,19 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 		// the cap — that record re-arrives on the next poll from the
 		// record-boundary checkpoint below.
 		const batch: string[] = [];
+		const lastRecord = new Map(records.flatMap((rec) => rec.ids.map((id) => [id, rec.id] as const)));
 		let lastIncluded = "";
 		let truncated = false;
 		for (const rec of records) {
-			const recMatched = rec.ids
-				.filter((id) => order.has(id))
+			const recListed = rec.ids.filter((id) => order.has(id));
+			const recMatched = [...new Set(recListed)]
+				.filter((id) => lastRecord.get(id) === rec.id)
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- the filter just above kept only ids order.has(id) holds
 				.sort((a, b) => order.get(a)! - order.get(b)!);
-			if (recMatched.length === 0) continue;
+			if (recMatched.length === 0) {
+				if (recListed.length > 0) lastIncluded = rec.id;
+				continue;
+			}
 			if (batch.length + recMatched.length > POLL_BATCH_CAP) {
 				if (batch.length === 0) {
 					// A single record's burst alone exceeds the cap — a record
@@ -411,6 +440,8 @@ export function makeGwsReader(run: GwsRunner = defaultRunner): GwsMailReader {
 			batch.push(...recMatched);
 			lastIncluded = rec.id;
 		}
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- the batch holds only ids order has
+		batch.sort((a, b) => order.get(a)! - order.get(b)!);
 		const hits: MailHit[] = [];
 		for (const id of batch) {
 			try {

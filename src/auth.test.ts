@@ -102,7 +102,7 @@ describe("auth.jsonl", () => {
 	});
 });
 
-describe("pass-cli poison (DESIGN.md: Proton Pass)", () => {
+describe("pass-cli poison (design/auth.md: Proton Pass)", () => {
 	test("a !command invoking pass-cli directly is poisoned — rejects without spawning", async () => {
 		const dir = useHome("goblin-auth-");
 		const marker = join(dir, "spawned");
@@ -116,7 +116,7 @@ describe("pass-cli poison (DESIGN.md: Proton Pass)", () => {
 		expect(auth.has("p")).toBe(true);
 		expect(auth.names()).toContain("p");
 		await expect(auth.resolve("p")).rejects.toThrow(
-			'"p" invokes pass-cli directly — that runs as the owner session; route it through pass-keys',
+			'"p" invokes pass-cli directly — that runs as the owner session; route it through pass-keys (design/auth.md: Proton Pass)',
 		);
 		expect(existsSync(marker)).toBe(false);
 	});

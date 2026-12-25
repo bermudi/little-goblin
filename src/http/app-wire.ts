@@ -462,6 +462,7 @@ export interface AppContextView {
 	output: number | null;
 	cacheRead: number | null;
 	cacheWrite: number | null;
+	estimated: boolean;
 	cacheHitRate: number | null;
 	avgCacheHitRate: number | null;
 	limit: number | null;
@@ -773,6 +774,26 @@ export interface AppProgramView {
 	nextRun: string | null;
 	lastSkippedAt: string | null;
 	lastSkipReason: string | null;
+}
+
+export interface AppReminderItem {
+	id: number;
+	kind: "once" | "repeating";
+	text: string;
+	at: string;
+	cron: string | null;
+	until: string | null;
+	everyDays: number | null;
+	everyWeeks: number | null;
+}
+
+export interface AppRemindersResponse {
+	reminders: AppReminderItem[];
+	serverTimeZone: string;
+}
+
+export interface AppReminderCancelResponse {
+	cancelled: number;
 }
 
 export interface AppProgramMutationResponse {

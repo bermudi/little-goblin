@@ -4,8 +4,11 @@
 // exit code + stderr on failure.
 
 import { describe, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { log, setLogFile, setLogWriter } from "./log.ts";
-import { HistoryExpiredError, type MailHit } from "./mail.ts";
+import { compareHistoryIds, HistoryExpiredError, type MailHit } from "./mail.ts";
 import { GwsApiError, makeGwsReader, type GwsRunner } from "./mail-gws.ts";
 import { envelope, fakeGws, msgGet } from "./testkit/fake-gws.ts";
 
@@ -125,6 +128,57 @@ describe("gws mail reader", () => {
 		expect(out).toEqual({ records: [{ id: "120", ids: ["late"] }], historyId: "150" });
 	});
 
+	test("one message listed in two history records fires once", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		const { run } = fakeGws({
+			history: () => ({
+				history: [record("110", ["m1"]), record("111", ["m1", "m2"])],
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "m2" }, { id: "m1" }] }),
+		});
+		const out = await poll(run, "is:unread", "100");
+		expect(out.hits.map((hit) => hit.id)).toEqual(["m1", "m2"]);
+	});
+
+	test("a full batch does not leave a repeated message to fire on the next poll", async () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `m${i + 1}`);
+		const history = [
+			...ids.slice(0, 10).map((m, i) => ({ id: String(101 + i), m })),
+			{ id: "111", m: "m1" },
+			{ id: "112", m: "m11" },
+		].map(({ id, m }) => ({ id, messagesAdded: [{ message: { id: m } }] }));
+		const { run } = fakeGws({
+			history: () => ({ history, historyId: "120" }),
+			list: () => ({ messages: ids.toReversed().map((id) => ({ id })) }),
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(ids.slice(0, 10));
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits.map((hit) => hit.id)).toEqual(["m11"]);
+	});
+
+	test("a repeated message in the record the full batch leaves for later fires once", async () => {
+		const ids = Array.from({ length: 11 }, (_, i) => `m${i + 1}`);
+		const history = [
+			...ids.slice(0, 10).map((m, i) => ({ id: String(101 + i), messages: [m] })),
+			{ id: "111", messages: ["m1", "m11"] },
+		].map(({ id, messages }) => ({ id, messagesAdded: messages.map((m) => ({ message: { id: m } })) }));
+		const { run } = fakeGws({
+			history: (p) => ({ history: history.filter((r) => Number(r.id) > Number(p.startHistoryId)), historyId: "120" }),
+			list: () => ({ messages: ids.toReversed().map((id) => ({ id })) }),
+		});
+		const first = await poll(run, "is:unread", "100");
+		const second = await poll(run, "is:unread", first.historyId);
+		const third = await poll(run, "is:unread", second.historyId);
+		expect(first.hits.length).toBeGreaterThan(0);
+		expect([...first.hits, ...second.hits].map((hit) => hit.id).toSorted()).toEqual(ids.toSorted());
+		expect(third.hits).toEqual([]);
+	});
+
 	test("matches offers each cursor only the records after it", async () => {
 		const { run, calls } = fakeGws({
 			history: () => ({
@@ -208,6 +262,21 @@ describe("gws mail reader", () => {
 		await expect(makeGwsReader(record).history("100")).rejects.toThrow(/poll\.history returned an unexpected shape/);
 		await expect(makeGwsReader(page).history("100")).rejects.toThrow(/poll\.history returned an unexpected shape/);
 		await expect(makeGwsReader(profile).profileHistoryId()).rejects.toThrow(/profile\.get returned an unexpected shape/);
+	});
+
+	test("an empty message or thread id is provider drift and fails loud", async () => {
+		const history: GwsRunner = async () => ({
+			code: 0,
+			stdout: JSON.stringify({ history: [{ id: "100", messagesAdded: [{ message: { id: "" } }] }], historyId: "200" }),
+			stderr: "",
+		});
+		const noThread: GwsRunner = async () => ({
+			code: 0,
+			stdout: JSON.stringify({ id: "m1", threadId: "" }),
+			stderr: "",
+		});
+		await expect(makeGwsReader(history).history("1")).rejects.toThrow(/poll\.history returned an unexpected shape/);
+		await expect(makeGwsReader(noThread).threadFor("m1")).rejects.toThrow(/unexpected shape/);
 	});
 
 	test("poll sorts records ascending and batches whole records at the cap", async () => {
@@ -389,6 +458,56 @@ describe("gws mail reader", () => {
 		expect(second.historyId).toBe("110");
 	});
 
+	test("a record holding an already fired message does not hold the cursor below it", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		const { run } = fakeGws({
+			history: (p) => ({
+				history: [
+					record("110", ["m1"]),
+					record("111", ["m1", "m2"]),
+				].filter((r) => Number(r.id) > Number(p.startHistoryId)),
+				historyId: "120",
+			}),
+			list: () => ({ messages: [{ id: "m1" }] }),
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
+		expect(compareHistoryIds(first.historyId, "111")).toBeGreaterThanOrEqual(0);
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits).toEqual([]);
+	});
+
+	test("the lag hold keeps an unconfirmed arrival ahead of the cursor and fires it once listed", async () => {
+		const record = (id: string, messages: string[]) => ({
+			id,
+			messagesAdded: messages.map((m) => ({ message: { id: m } })),
+		});
+		let listCall = 0;
+		const { run } = fakeGws({
+			history: (p) => ({
+				history: [
+					record("110", ["m1"]),
+					record("111", ["m2"]),
+				].filter((r) => Number(r.id) > Number(p.startHistoryId)),
+				historyId: "120",
+			}),
+			list: () =>
+				++listCall === 1
+					? { messages: [{ id: "m1" }] }
+					: { messages: [{ id: "m2" }, { id: "m1" }] },
+		});
+		const first = await poll(run, "is:unread", "100");
+		expect(first.hits.map((hit) => hit.id)).toEqual(["m1"]);
+		expect(first.historyId).toBe("110");
+		expect(compareHistoryIds(first.historyId, "111")).toBeLessThan(0);
+		const second = await poll(run, "is:unread", first.historyId);
+		expect(second.hits.map((hit) => hit.id)).toEqual(["m2"]);
+		expect(second.historyId).toBe("120");
+	});
+
 	test("an arrival that outlasts the grace window is treated as a non-match — the cursor advances", async () => {
 		// Grace is counted in records observed after the candidate —
 		// history ids are opaque and gappy, their distance means nothing.
@@ -468,6 +587,19 @@ describe("gws mail reader", () => {
 		await expect(makeGwsReader(run).history("1")).rejects.toThrow(
 			"poll.history failed — HTTP 401",
 		);
+	});
+
+	test("failure output that is not the API error envelope names itself and falls back to the exit code", async () => {
+		const warning = spyOn(log, "warn").mockImplementation(() => {});
+		try {
+			for (const stdout of ['{"error":"boom"}', '{"error":{"code":"  "}}', "<html>bad gateway</html>"]) {
+				const { run } = fakeGws({ fail: { code: 2, stdout, stderr: "boom" } });
+				await expect(makeGwsReader(run).history("1")).rejects.toThrow("poll.history failed — exit 2");
+			}
+			expect(warning.mock.calls.filter((c) => String(c[0]).startsWith("gws failure output"))).toHaveLength(3);
+		} finally {
+			warning.mockRestore();
+		}
 	});
 
 	test("a repeated history page token fails loud with the cursor unchanged", async () => {
@@ -599,5 +731,19 @@ describe("gws mail reader", () => {
 			throw new Error("spawn gws ENOENT");
 		};
 		await expect(makeGwsReader(run).profileHistoryId()).rejects.toThrow("could not spawn gws");
+	});
+
+	test("output past the size limit is reported as such, not as bad JSON", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "goblin-gws-"));
+		writeFileSync(join(dir, "gws"), "#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' a\n", { mode: 0o755 });
+		const path = process.env.PATH;
+		process.env.PATH = `${dir}:/usr/bin:/bin`;
+		try {
+			const err = await makeGwsReader().profileHistoryId().catch((e: unknown) => e);
+			expect(err).toMatchObject({ kind: "fatal", boundary: "gws" });
+			expect(String(err)).toContain("more than 1 MiB");
+		} finally {
+			process.env.PATH = path;
+		}
 	});
 });

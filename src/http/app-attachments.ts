@@ -103,7 +103,8 @@ export async function handleAttachmentsRoute(
 		if (!(await blob.exists())) {
 			return Response.json({ error: "not found" }, { status: 404, headers: NO_STORE });
 		}
-		const type = blob.type === "" ? "application/octet-stream" : blob.type;
+		const type =
+			blob.type === "" || blob.type.startsWith("image/svg") ? "application/octet-stream" : blob.type;
 		return new Response(blob, {
 			headers: {
 				"content-type": type,

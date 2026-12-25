@@ -9,6 +9,7 @@ import type { AppActionRequest } from "../../src/http/app-wire.ts";
 import { ActionApprovalCard, ApprovalCard, ApprovalsPanel, useApprovals } from "./Approvals.tsx";
 import { HookUrlReveals, revealHookUrl } from "./hookReveals.tsx";
 import { LiveStore } from "./live.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 let win: Window;
 let container: HTMLElement;
@@ -27,7 +28,11 @@ beforeEach(() => {
 		["navigator", win.navigator],
 		["IS_REACT_ACT_ENVIRONMENT", true],
 	] as const) {
-		globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Reflect.set(globalThis, name, value);
+	}
+	for (const [name, value] of sdkDomGlobals(win)) {
+		if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 		Reflect.set(globalThis, name, value);
 	}
 });
@@ -155,6 +160,30 @@ test("an approval the server cannot apply shows the server's reason, not the sta
 	await act(async () => cardButton("Approve")?.click());
 	expect(container.textContent).toContain("publicUrl isn't set");
 	expect(container.textContent).not.toContain("http 422");
+});
+
+test("a program approval shows one busy line while the decision runs", async () => {
+	let release: () => void = () => {};
+	const gate = new Promise<void>((resolve) => { release = resolve; });
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") return Response.json({ programs: [PROPOSAL], mail: [] });
+			if (url.pathname === "/api/app/approvals/program/7" && init?.method === "POST") {
+				await gate;
+				return Response.json({ status: "activated", message: "Program activated." });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<Page />)));
+	await act(async () => { cardButton("Approve")?.click(); });
+	const busy = () => container.textContent!.split("Working…").length - 1;
+	expect(busy()).toBe(1);
+	await act(async () => release());
+	expect(busy()).toBe(0);
 });
 
 test("an action card shows exact arguments and posts one approval decision", async () => {

@@ -459,7 +459,7 @@ export async function driveClaude<M extends WireMember>(
 		emit({ type: "start-step" });
 	};
 
-	const failCall = (stage: "read" | "provider-error" | "no-finish", error?: unknown): void => {
+	const failCall = (stage: "read" | "provider-error" | "cancel" | "no-finish", error?: unknown): void => {
 		if (engineState.callId === null) return;
 		engineState.callOpen = false;
 		engineState.obs?.fail();
@@ -935,12 +935,12 @@ export async function driveClaude<M extends WireMember>(
 			}
 			flushAssistant();
 		} catch (err) {
+			failCall(deps.signal.aborted ? "cancel" : "read", err);
 			// A fenced/stopped turn must surface as the authority error, not a
 			// provider failure — /stop and shutdown ride this path.
 			deps.assertAuthority();
 			engineState.rawError = err;
 			if (deps.signal.aborted) throw err;
-			failCall("read", err);
 			log.error("model stream error", err, { conversation: convId, model: label });
 			engineState.streamError =
 				engineState.resultFrame !== null && engineState.resultFrame.isError
@@ -971,6 +971,8 @@ export async function driveClaude<M extends WireMember>(
 			failCall("provider-error", engineState.rawError);
 			log.error("model stream error", engineState.rawError, { conversation: convId, model: label });
 		}
+
+		if (engineState.callOpen) failCall("no-finish");
 
 		// Zero effect means nothing content-bearing reached the wire —
 		// no finished step, no first token, no reconstructed parts. Only

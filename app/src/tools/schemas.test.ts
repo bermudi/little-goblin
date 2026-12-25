@@ -1,4 +1,14 @@
 import { describe, expect, test } from "bun:test";
+import type { z } from "zod";
+import type { AuthStore } from "../../../src/auth.ts";
+import type { Config } from "../../../src/config-schema.ts";
+import { zodInputJsonSchema } from "../../../src/tool.ts";
+import { bashTool } from "../../../src/agent/tools/bash.ts";
+import { editFileTool } from "../../../src/agent/tools/edit.ts";
+import { fetchTool } from "../../../src/agent/tools/fetch.ts";
+import { readFileTool } from "../../../src/agent/tools/read.ts";
+import { searchTool } from "../../../src/agent/tools/search.ts";
+import { writeFileTool } from "../../../src/agent/tools/write.ts";
 import {
 	bashInputSchema,
 	bashOutputSchema,
@@ -96,4 +106,31 @@ describe("tool wire schemas", () => {
 		expect(writeOutputSchema.safeParse({ path: "/a.ts", bytes: 2041 }).success).toBe(true);
 		expect(writeOutputSchema.safeParse({ bytes: "2041" }).success).toBe(false);
 	});
+});
+
+describe("tool input parity with the server", () => {
+	const auth: AuthStore = { resolve: async () => "key", has: () => true, names: () => [] };
+	const web = { configRef: { current: {} as Config }, auth };
+	const cases: [string, z.ZodObject, { input: z.ZodType }][] = [
+		["search", searchInputSchema, searchTool(web)],
+		["fetch", fetchInputSchema, fetchTool(web)],
+		["bash", bashInputSchema, bashTool("/tmp")],
+		["read", readInputSchema, readFileTool("/tmp")],
+		["edit", editInputSchema, editFileTool("/tmp")],
+		["write", writeInputSchema, writeFileTool("/tmp")],
+	];
+
+	for (const [name, client, server] of cases) {
+		test(`${name}: every field the client reads is on the server's input`, () => {
+			const wire = zodInputJsonSchema(server.input);
+			const properties = Object.keys(
+				typeof wire.properties === "object" && wire.properties !== null ? wire.properties : {},
+			);
+			const required = Array.isArray(wire.required) ? wire.required : [];
+			for (const [field, schema] of Object.entries(client.shape)) {
+				expect(properties).toContain(field);
+				if (!schema.safeParse(undefined).success) expect(required).toContain(field);
+			}
+		});
+	}
 });

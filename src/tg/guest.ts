@@ -26,8 +26,6 @@ export interface GuestStore {
 }
 
 export function openGuestStore(db: Database): GuestStore {
-	db.run("DROP TABLE IF EXISTS guest_open_chats");
-	db.run("DROP TABLE IF EXISTS guest_turns");
 	db.run(`CREATE TABLE IF NOT EXISTS guest_dedup (
 		update_id INTEGER PRIMARY KEY,
 		seen_at TEXT NOT NULL
@@ -512,7 +510,7 @@ export async function handleGuestUpdate(
 				inlineMessageId,
 				freshCfg.outputChars,
 				GUEST_EDIT_INTERVAL_MS,
-				env.configRef.current.telegram.richReplies ?? false,
+				env.configRef.current.telegram.richReplies,
 			),
 		);
 		log.info("guest summons", {

@@ -45,8 +45,8 @@
 :root {
 	--app-bg: #0d0d0d;
 	--app-fg: #e8e8ea;
-	--app-fg-muted: color-mix(in oklab, var(--app-fg) 62%, var(--app-bg));
-	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 55%, var(--app-bg));
+	--app-fg-muted: color-mix(in oklab, var(--app-fg) 72%, var(--app-bg));
+	--app-fg-subtle: color-mix(in oklab, var(--app-fg) 64%, var(--app-bg));
 	/* Decorative hairline for cards and separators. */
 	--app-border: color-mix(in oklab, var(--app-fg) 10%, transparent);
 	/* Controls (fields, selects, buttons) must read at rest in both themes.
@@ -74,8 +74,8 @@
 	--app-gray-950: color-mix(in oklab, var(--app-bg) 10%, var(--app-fg));
 
 	/* Links and filenames-in-prose only. */
-	--app-accent: #a78bfa;
-	--app-danger: #f87171;
+	--app-accent: #a98dfc;
+	--app-danger: #fc7474;
 	--app-success: #4ade80;
 	--app-warning: #facc15;
 
@@ -94,11 +94,12 @@
 	:root {
 		--app-bg: #ffffff;
 		--app-fg: #1f1f23;
-		--app-accent: #6d28d9;
-		--app-danger: #dc2626;
-		--app-success: #15803d;
-		--app-warning: #b45309;
-		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 58%, var(--app-bg));
+		--app-accent: #6a27d2;
+		--app-danger: #a71d1d;
+		--app-success: #10632f;
+		--app-warning: #8b4007;
+		--app-fg-muted: color-mix(in oklab, var(--app-fg) 76%, var(--app-bg));
+		--app-fg-subtle: color-mix(in oklab, var(--app-fg) 68%, var(--app-bg));
 		color-scheme: light;
 	}
 }
@@ -176,6 +177,17 @@ button {
 }
 button:disabled {
 	cursor: default;
+}
+@media (hover: hover) {
+	button:where(:hover:not(:disabled)) {
+		background-color: var(--app-hover);
+	}
+}
+button:where(:active:not(:disabled)) {
+	filter: brightness(0.85);
+}
+button:where(:disabled) {
+	opacity: 0.55;
 }
 button:focus-visible,
 input:focus-visible,
@@ -1292,6 +1304,27 @@ header h1 {
 .error {
 	color: var(--app-danger);
 	padding: 0.75rem 1rem;
+}
+.chat-loading-shape {
+	display: flex;
+	flex-direction: column;
+	gap: 0.7rem;
+	padding-bottom: 1.25rem;
+}
+.chat-loading-shape .chat-loading-asked {
+	align-self: flex-end;
+	width: 45%;
+	height: 2.25rem;
+	border-radius: 16px;
+	margin-block: 0.5rem;
+}
+.chat-loading-composer {
+	height: 5.03rem;
+}
+@media (max-width: 720px) {
+	.chat-loading-composer {
+		height: 5.37rem;
+	}
 }
 .chat .error {
 	margin: 0 1rem;
@@ -3613,6 +3646,22 @@ button.pathchip:hover svg {
 	padding: 0.5rem 0.4rem;
 	font-size: 12.5px;
 }
+.load-failed {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.25rem 0.75rem;
+}
+.load-failed .error {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.load-failed .ghost {
+	margin-inline-start: 1rem;
+}
+.ops .load-failed .ghost {
+	margin-inline-start: 0.4rem;
+}
 
 /* ---------- non-chat page building blocks (#168, option B) ----------
    Lists of like things are a data table; long text is a prose block;
@@ -3961,7 +4010,7 @@ button.pathchip:hover svg {
 }
 .del-harness {
 	border-top: 1px solid var(--app-border);
-	padding: 0.7rem 0;
+	padding-block: 0.7rem;
 	display: flex;
 	flex-direction: column;
 	gap: 0.55rem;
@@ -4832,6 +4881,14 @@ button.pathchip:hover svg {
 	font-size: 12px;
 	color: var(--app-fg-muted);
 }
+[data-slot="dialog-content"].msheet,
+[data-slot="alert-dialog-content"].msheet {
+	position: fixed;
+	inset: 0;
+	margin: auto auto 0;
+	padding: 0;
+	color: var(--app-fg);
+}
 @media (min-width: 721px) {
 	.veil {
 		align-items: center;
@@ -4840,17 +4897,17 @@ button.pathchip:hover svg {
 		border-radius: 14px;
 		border-bottom: 1px solid var(--app-divider);
 	}
+	[data-slot="dialog-content"].msheet,
+	[data-slot="alert-dialog-content"].msheet {
+		margin: auto;
+	}
 }
 
 /* ---------- confirm sheet (confirm.tsx) ----------
-   window.confirm's replacement — a question in the app's own chrome.
-   It must stand over every sheet (they carry asks of their own) and the
-   undo toast: a pending question blocks work underneath. The neutral
-   skin is scoped :not(.danger) so a destructive confirm keeps the
-   shared .danger look declared further down. */
-.confirm-veil {
-	z-index: 70;
-}
+   window.confirm's replacement — a question in the app's own chrome. It
+   opens in the top layer, so it stands over every sheet and the undo
+   toast. The neutral skin is scoped :not(.danger) so a destructive
+   confirm keeps the shared .danger look declared further down. */
 .confirm-sheet {
 	max-width: 26rem;
 }
@@ -4862,6 +4919,7 @@ button.pathchip:hover svg {
 }
 .confirm-msg {
 	margin: 0;
+	font-weight: inherit;
 	font-size: 13px;
 	line-height: 1.5;
 }
@@ -5299,6 +5357,23 @@ button.pathchip:hover svg {
 	font-size: 13px;
 	line-height: 1.5;
 	color: var(--app-fg-muted);
+}
+.msg.system.notice {
+	font-size: 15px;
+	line-height: 1.6;
+	color: var(--app-fg);
+	text-align: left;
+	padding-left: 0.75rem;
+	border-left: 2px solid var(--app-control-border);
+}
+.msg.system.notice p {
+	margin: 0.55em 0;
+}
+.msg.system.notice p:first-child {
+	margin-top: 0;
+}
+.msg.system.notice p:last-child {
+	margin-bottom: 0;
 }
 
 .msg.system.report {
@@ -6492,16 +6567,30 @@ select.ui-input option {
 }
 
 /* ---------- undo toast (design/app.md → Undo) ---------- */
-.undo-toast {
+.undo-region,
+.undo-toast.share-error {
 	position: fixed;
-	left: 50%;
-	top: 3.25rem;
+	inset: 3.25rem auto auto 50%;
+	width: max-content;
 	transform: translateX(-50%);
 	z-index: 60;
+	max-width: min(28rem, calc(100vw - 2rem));
+}
+.undo-region {
+	margin: 0;
+	padding: 0;
+	border: 0;
+	background: none;
+	overflow: visible;
+	pointer-events: none;
+}
+.undo-region .undo-toast {
+	pointer-events: auto;
+}
+.undo-toast {
 	display: flex;
 	align-items: center;
 	gap: 0.5rem;
-	max-width: min(28rem, calc(100vw - 2rem));
 	padding: 0.45rem 0.5rem 0.45rem 0.85rem;
 	border: 1px solid var(--app-control-border);
 	border-radius: 10px;
@@ -6533,13 +6622,12 @@ select.ui-input option {
 	background: var(--app-hover);
 }
 @media (max-width: 720px) {
-	.undo-toast {
-		left: 0.75rem;
-		right: 0.75rem;
-		top: auto;
+	.undo-region,
+	.undo-toast.share-error {
+		inset: auto 0.75rem calc(4.5rem + env(safe-area-inset-bottom)) 0.75rem;
+		width: auto;
 		transform: none;
 		max-width: none;
-		bottom: calc(4.5rem + env(safe-area-inset-bottom));
 	}
 }
 
@@ -10081,6 +10169,23 @@ button.goblin-panel-row:hover {
 }
 .desktop-pane-sheet .desktop-pane-actions {
 	flex-wrap: wrap;
+}
+
+.programs-page .reminders-table .dt-head,
+.programs-page .reminders-table .dt-row {
+	grid-template-columns: var(--dt-cols) 1rem;
+}
+.reminders-table .dt-cell {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+.reminders-table .dt-cell small {
+	display: block;
+}
+@container (max-width: 40rem) {
+	.programs-page .reminders-table .dt-row {
+		grid-template-columns: minmax(0, 1fr) auto 1rem;
+	}
 }
 
 .hook-reveals {

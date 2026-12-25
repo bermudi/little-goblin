@@ -108,6 +108,10 @@ describe("thinkingLevelsFor — the ladder is the model's own set", () => {
 	test("glm-5.2 toggles and tops out at max", () => {
 		expect(thinkingLevelsFor("openai-compatible", "glm-5.2")).toEqual(["off", "high", "max"]);
 	});
+	test("a bare glm-6 takes the modern ladder; a bare glm-5 stays on the toggle", () => {
+		expect(thinkingLevelsFor("openai-compatible", "glm-6")).toEqual(["low", "high", "max"]);
+		expect(thinkingLevelsFor("openai-compatible", "glm-5")).toEqual(["off", "low"]);
+	});
 	test("older glm is a bare toggle", () => {
 		expect(thinkingLevelsFor("openai-compatible", "glm-4.6")).toEqual(["off", "low"]);
 	});
@@ -444,6 +448,13 @@ describe("1min relay — the effort knob is OpenAI-only", () => {
 			onemin: { reasoningEffort: "none" },
 		});
 		expect(thinkingOptions(cfg, "onemin/gpt-6-luna", "high")).toEqual({
+			onemin: { reasoningEffort: "none" },
+		});
+	});
+
+	test("a suffixed gpt-6 sol/luna id gets the same disable as the bare id", () => {
+		expect(thinkingLevelsFor("openai-compatible", "gpt-6-sol-2026-05", base)).toEqual(["off"]);
+		expect(thinkingOptions(cfg, "onemin/gpt-6-luna-mini", "high")).toEqual({
 			onemin: { reasoningEffort: "none" },
 		});
 	});

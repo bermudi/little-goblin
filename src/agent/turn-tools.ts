@@ -7,6 +7,8 @@
 // through this same function so the drift comparison reads the set the
 // resumed attempt would actually get.
 
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import type { TurnToolMaker } from "../turn/tool-authority.ts";
 import type { ConfigRef } from "../config.ts";
 import { splitModelRef, type Config } from "../config-schema.ts";
@@ -16,6 +18,8 @@ import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import { paths } from "../home-layout.ts";
+import { log } from "../log.ts";
+import { isErrno } from "../errno.ts";
 import type { AuthStore } from "../auth.ts";
 import type { NoteStore } from "../notes.ts";
 import type { BotProposals } from "../bot-proposals.ts";
@@ -45,6 +49,7 @@ import { publicLookupTool, type PublicLookupDeps } from "./tools/public-lookup.t
 import { requestSecretTool } from "./tools/request-secret.ts";
 import { frozenToolsFor } from "./frozen-tools.ts";
 import type { T3 } from "../t3.ts";
+import type { Reminders } from "../reminders.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
 import type { Asks } from "../asks.ts";
@@ -87,14 +92,15 @@ export interface TurnToolsDeps {
 	): DelegateToolDeps | undefined;
 	// Only the approval gate's request closure — the send credential
 	// lives behind the taps.
-	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft">;
-	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "handoverRoots">;
+	mail: Pick<MailApproval, "requestDraft" | "withdrawDraft" | "waitingDrafts">;
+	mailbox?: Omit<MailboxToolDeps, "conversationId" | "requestDraft" | "withdrawDraft" | "waitingDrafts" | "handoverRoots">;
 	programApproval: Pick<ProgramApproval, "requestApproval">;
 	visionDepsFor(conv: Conversation): VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
 	t3: T3;
 	watches: Watches;
+	reminders: Reminders;
 	posts: Pick<Posts, "add">;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
@@ -188,6 +194,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const tools = makeTools({
 			watch: {
 				watches: deps.watches,
+				reminders: deps.reminders,
 				conversationId: conv.id,
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
@@ -213,6 +220,14 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							dirs: [paths.skills(), paths.skillsProposed()],
 							conversation: conv.id,
 							record: (skill: string) => deps.noteSkillWrite?.(conv.id, skill),
+							wroteByCall: (skill: string, dir: string) => {
+								try {
+									if (statSync(join(dir, "SKILL.md")).isFile()) context?.noteSkillWrite?.(skill);
+								} catch (err) {
+									if (isErrno(err) && err.code === "ENOENT") return;
+									log.error("skill write descriptor check failed", err, { skill, dir });
+								}
+							},
 						},
 					}
 				: {}),
@@ -306,12 +321,13 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 								return mail.requestDraft(input, { target: targetOf(conv) });
 							},
 							withdrawDraft: (id) => mail.withdrawDraft(id, "gmail", { target: targetOf(conv) }),
+							waitingDrafts: () => mail.waitingDrafts("gmail", { target: targetOf(conv) }),
 						}
 					: undefined,
 			mailbox: channel === "app" && conv.persona === "personal" && conv.agentType === null &&
 				deps.mailbox !== undefined &&
 				(frozen.mailbox === "kept" || (frozen.mailbox === "open" && deps.mailbox.reader() !== null))
-				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, ...watchHandover }
+				? { ...deps.mailbox, conversationId: conv.id, requestDraft: mail.requestDraft, withdrawDraft: mail.withdrawDraft, waitingDrafts: mail.waitingDrafts, ...watchHandover }
 				: undefined,
 			history: {
 				store,
@@ -428,6 +444,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		// at this turn's start: a malformed type file fails the turn
 		// here, loud, naming the file.
 		let surfaced = tools;
+		const scripting = configRef.current.scripting;
+		let childAllows: readonly string[] | null = null;
 		if (conv.agentType !== null) {
 			if (agents === null) {
 				throw new Error(
@@ -445,6 +463,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				const tool = tools[name];
 				if (tool !== undefined) picked[name] = tool;
 			}
+			childAllows = allow;
 			surfaced = picked as typeof tools;
 		} else if (agents !== null) {
 			surfaced = withAgent(tools, {
@@ -455,7 +474,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				// carries — the computer type's desktop tools plus
 				// ask_operator (agent.ts childToolAllowlist).
 				intrinsicTools: agentChildToolNames(desktops !== null),
-			});
+			}, scripting ? ["script"] : []);
 		}
 		// Guest mode: hard toolset exclusion after assembly.
 		const guestFiltered = filterGuests(conv, surfaced);
@@ -463,8 +482,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			? withGoblinCommands(guestFiltered, conv.id)
 			: guestFiltered;
 		// script composes the filtered set; refiltering keeps it out of the guest persona's allowlist.
-		const scripting = configRef.current.scripting;
-		const mountedTools = scripting
+		const mountedTools = scripting && (childAllows === null || childAllows.includes("script"))
 			? filterGuests(
 					conv,
 					withScript(filtered, {

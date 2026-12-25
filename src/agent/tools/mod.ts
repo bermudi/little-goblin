@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { isDeclared, type Tools } from "../../tool.ts";
 import { MEMORY_DEFAULTS } from "../../memory/policy.ts";
 import { log } from "../../log.ts";
@@ -172,6 +173,8 @@ export function makeTools(options: MakeToolsOptions): Tools {
 	const onWrite = skillWrites === undefined ? undefined : (abs: string) => {
 		const skill = skillUnderPath(skillWrites.dirs, abs);
 		if (skill === null) return;
+		const root = skillWrites.dirs.find((dir) => skillUnderPath([dir], abs) === skill);
+		if (root !== undefined) skillWrites.wroteByCall?.(skill, join(root, skill));
 		try {
 			skillWrites.record(skill);
 		} catch (err) {

@@ -1,8 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { setLogFile } from "./log.ts";
+import { log, setLogFile } from "./log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { openStore, type ConversationStore } from "./conversation.ts";
 import {
@@ -70,6 +70,23 @@ describe("the write path", () => {
 		expect(notes.getVersion(n.id, version.rev)!.body.length).toBeGreaterThan(1_000_000);
 		expect(() => notes.restore(n.id, version.rev, small.rev)).toThrow(NoteInputError);
 		expect(notes.get(n.id)).toEqual(small);
+	});
+
+	test("restoring content the note already has does not log a restore", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "same" });
+		notes.write(n.id, { body: "other" }, "agent");
+		notes.write(n.id, { body: "same" }, "agent");
+		const info = spyOn(log, "info");
+		try {
+			const current = notes.get(n.id)!;
+			expect(notes.restore(n.id, 1, current.rev).rev).toBe(current.rev);
+			const messages = info.mock.calls.map((c) => c[0]);
+			expect(messages).not.toContain("note restored");
+			expect(messages).toContain("note restore changed nothing");
+		} finally {
+			info.mockRestore();
+		}
 	});
 
 	test("agent/append/restore writes version every time", () => {
@@ -154,6 +171,29 @@ describe("the write path", () => {
 		expect(versions[99]!.rev).toBe(6);
 	});
 
+	test.each([
+		["- [ ] rice\n- [x] beans\n", "- [ ] olive oil\n", "- [ ] rice\n- [x] beans\n- [ ] olive oil\n"],
+		["1. one\n2. two", "3. three", "1. one\n2. two\n3. three"],
+		["- rice", "\n- olive oil", "- rice\n- olive oil"],
+		["- rice", "Buy it on Friday.", "- rice\n\nBuy it on Friday."],
+		["A paragraph.", "- rice", "A paragraph.\n\n- rice"],
+		["-5 degrees", "-6 degrees", "-5 degrees\n\n-6 degrees"],
+		["", "- rice", "- rice"],
+		["- rice\r\n", "\r\n- olive oil\r\n", "- rice\r\n- olive oil\r\n"],
+		["- rice\r\n\r\n", "- olive oil", "- rice\r\n- olive oil"],
+		["One.\r\nTwo.", "Three.", "One.\r\nTwo.\r\n\r\nThree."],
+		["- [ ] coffee\n  ground, medium roast", "- [ ] milk", "- [ ] coffee\n  ground, medium roast\n- [ ] milk"],
+		["1. one\n   more\n   still more\n", "2. two", "1. one\n   more\n   still more\n2. two"],
+		["- coffee\r\n  ground", "- milk", "- coffee\r\n  ground\r\n- milk"],
+		["- coffee\n  ground\n\nA note.", "- milk", "- coffee\n  ground\n\nA note.\n\n- milk"],
+		["Notes\n  indented aside", "- rice", "Notes\n  indented aside\n\n- rice"],
+		["- coffee\n  ground", "Buy it.", "- coffee\n  ground\n\nBuy it."],
+	])("append to %j joins lists without a blank line and keeps paragraphs apart", (body, text, expected) => {
+		const { notes } = setup();
+		const n = notes.create({ title: "Shopping", body });
+		expect(notes.append(n.id, text, "agent").body).toBe(expected);
+	});
+
 	test("the body cap is enforced at the store — create, write, and accreting appends", () => {
 		const { notes } = setup();
 		const over = "x".repeat(NOTE_BODY_MAX + 1);
@@ -166,6 +206,28 @@ describe("the write path", () => {
 		notes.write(n.id, { body: almost }, "agent");
 		expect(() => notes.append(n.id, "z".repeat(10), "agent")).toThrow(NoteInputError);
 		expect(notes.get(n.id)!.body).toBe(almost);
+	});
+
+	test("the write log and the refusal log count characters, the unit the cap uses", () => {
+		const { notes } = setup();
+		const info = spyOn(log, "info");
+		try {
+			const n = notes.create({ title: "t", body: "é" });
+			notes.write(n.id, { body: "éé" }, "app");
+			expect(info).toHaveBeenCalledWith(
+				"note write",
+				expect.objectContaining({ charsBefore: 1, charsAfter: 2 }),
+			);
+			expect(() => notes.write(n.id, { body: "é".repeat(NOTE_BODY_MAX + 1) }, "app")).toThrow(
+				NoteInputError,
+			);
+			expect(info).toHaveBeenCalledWith(
+				"note body size refused",
+				expect.objectContaining({ chars: NOTE_BODY_MAX + 1, previousChars: 2, maxChars: NOTE_BODY_MAX }),
+			);
+		} finally {
+			info.mockRestore();
+		}
 	});
 
 	test("an archived note is read-only — every content door refuses, unarchive lifts it", () => {
@@ -410,6 +472,19 @@ describe("search and scope", () => {
 });
 
 describe("flags, moves, and delete", () => {
+	test("repeating a flag or a move that already holds changes nothing", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "x" });
+		const pinned = notes.setPinned(n.id, true);
+		expect(notes.setPinned(n.id, true)).toEqual(pinned);
+		expect(notes.setArchived(n.id, false)).toEqual(pinned);
+		notes.batch([notes.get(n.id)!], { action: "move", owner: { botId: null } });
+		const moved = notes.get(n.id)!;
+		notes.batch([moved], { action: "move", owner: { botId: null } });
+		expect(notes.get(n.id)).toEqual(moved);
+		expect(moved.stateRev).toBe(pinned.stateRev + 1);
+	});
+
 	test("pin/archive/move never bump rev or write versions — state_rev moves", () => {
 		const { notes } = setup();
 		const n = notes.create({ title: "t", body: "x" });

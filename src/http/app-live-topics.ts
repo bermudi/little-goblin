@@ -6,6 +6,7 @@ export const APP_LIVE_TOPICS = [
 	"approvals",
 	"activity",
 	"programs",
+	"reminders",
 	"delegations",
 	"skills",
 ] as const;

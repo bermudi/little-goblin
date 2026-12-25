@@ -12,6 +12,7 @@ import {
 } from "../../src/config-schema.ts";
 import { SettingsView } from "./SettingsView.tsx";
 import type { ConfigPostBody, ProviderModelCatalog } from "../../src/http/operator-wire.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 describe("main branch regressions", () => {
 	// The pending service-name departure guard: a half-typed name sits in
@@ -81,7 +82,11 @@ describe("main branch regressions", () => {
 			["NodeFilter", (win as unknown as { NodeFilter: unknown }).NodeFilter],
 			["IS_REACT_ACT_ENVIRONMENT", true],
 		] as const) {
-			globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+			Reflect.set(globalThis, name, value);
+		}
+		for (const [name, value] of sdkDomGlobals(win)) {
+			if (!globals.has(name)) globals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
 			Reflect.set(globalThis, name, value);
 		}
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
@@ -737,11 +742,11 @@ describe("main branch regressions", () => {
 		await waitFor(() => savedBodies.length > 0, "the refused rename save");
 		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
 		await waitFor(
-			() => [...container.querySelectorAll("button")].some((b) => b.textContent === "retry"),
+			() => [...container.querySelectorAll("button")].some((b) => b.textContent === "Retry"),
 			"the retry button",
 		);
 		saveStatus = 200;
-		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "retry"));
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Retry"));
 		await waitFor(() => savedBodies.length > 1, "the retry save");
 		expect(savedBodies.at(-1)?.renamedProviders).toEqual({ main: "primary" });
 		await waitFor(() => lastDirty() === false, "the guard to clear after the ack");
@@ -1192,7 +1197,7 @@ describe("quiet harbor regressions", () => {
 			installGlobal("window", win);
 			installGlobal("document", win.document);
 			installGlobal("navigator", win.navigator);
-			installGlobal("HTMLFieldSetElement", win.HTMLFieldSetElement);
+			for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 			installGlobal("localStorage", win.localStorage);
 			installGlobal("Event", win.Event);
 			installGlobal("CustomEvent", win.CustomEvent);
@@ -1268,7 +1273,7 @@ describe("quiet harbor regressions", () => {
 
 		const savebar = () => container.querySelector(".savebar-msg")?.textContent ?? "";
 		const retryButton = () =>
-			[...container.querySelectorAll("button")].find((b) => b.textContent === "retry");
+			[...container.querySelectorAll("button")].find((b) => b.textContent === "Retry");
 
 		// Log level lives in System; the seg flips an ordinary autosaved field.
 		async function editLogLevel(): Promise<void> {

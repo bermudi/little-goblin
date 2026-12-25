@@ -1,5 +1,6 @@
 import type { UIMessage } from "ai";
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { Drawer, DrawerBackdrop, DrawerContent, DrawerTitle } from "@ui-sdk/react/drawer";
 import { Dialog, DialogContent, DialogTitle } from "@ui-sdk/react/dialog";
 import {
@@ -40,9 +41,11 @@ import {
 	patchConversation,
 	rollRollingChat,
 	setChatNotePin,
+	statusFailure,
 	telegramDoor,
+	UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
-import { describe } from "./opsShared.tsx";
+import { describe, LoadFailed, relTime } from "./opsShared.tsx";
 import { composerDraftStorageKey, loadStagedPins, moveComposerDraft, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
 import { draftFromMessages } from "./chat/draft.ts";
 import { handOffComposerDraft } from "./chat/useSubmit.ts";
@@ -58,7 +61,7 @@ import { conversationActions } from "./conversationActions.ts";
 import { loadChatWidth, saveChatWidth } from './chatWidth.ts';
 import type { ChatWidth } from './chatWidth.ts';
 import { loadSideChatsOpen, saveSideChatsOpen } from "./railFolders.ts";
-import { ConversationRow, relTime } from "./ConversationList.tsx";
+import { ConversationRow } from "./ConversationList.tsx";
 import { HomeList, useHomeList } from './HomeList.tsx';
 import type { RenderRow } from './HomeList.tsx';
 import { useMarkRead } from "./useMarkRead.ts";
@@ -120,7 +123,7 @@ function refusedNoteIds(body: unknown): string[] | null {
 function startFailureText(err: unknown): string {
 	if (err instanceof ApiError && err.status === 0)
 		return "Couldn't start a conversation — can't reach goblin. Check the connection, then resend.";
-	const why = err instanceof Error ? err.message : String(err);
+	const why = (err instanceof Error ? err.message : String(err)).replace(/\.$/, "");
 	return `Couldn't start a conversation: ${why}. Your message is still here.`;
 }
 
@@ -169,7 +172,7 @@ function AppShell() {
 						err instanceof ApiError
 							? err.status === 0
 								? err.message
-								: `The app channel answered ${err.status} — check goblin's log.`
+								: `Goblin had a problem (error ${err.status}). Check its log.`
 							: describe(err),
 					);
 				}
@@ -1000,7 +1003,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				return next;
 			});
 		setRowError(null);
-		setHeldDeletes((prev) => new Set(prev).add(c.id));
+		flushSync(() => setHeldDeletes((prev) => new Set(prev).add(c.id)));
 		rowRemoved(c.id);
 		undoToast.show({
 			message: `Deleted "${rowLabel(c)}"`,
@@ -1236,7 +1239,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const seq = navigationSeq.current;
 		const messageId = crypto.randomUUID();
 		const result = await requestBot(token, messageId, text);
-		if (!("conversationId" in result)) throw new Error("The request has no main chat.");
+		if (!("conversationId" in result)) throw new Error(UNREADABLE_AFTER_CHANGE);
 		setBotRequestDraft((draft) => draft.trim() === text ? "" : draft);
 		if (seq === navigationSeq.current) {
 			setRollingViewing(null);
@@ -1399,7 +1402,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							</>
 						)}
 					</div>
-					{listError !== null && <p className="error">Couldn't refresh the list.</p>}
+					{listError !== null && <LoadFailed what="the chat list" reason={convError === null ? null : describe(convError)} onRetry={conversationsLive.refresh} />}
 					{rowError !== null && <p className="error" role="alert">{rowError}</p>}
 					{youMenu}
 				</nav>
@@ -1471,6 +1474,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						</button>
 					)}
 					<h1 className={page === "chat" || page === "rolling" ? "sr-only" : undefined}>goblin</h1>
+					{composeStaged && (
+						<span className="header-title main-title">
+							{stagedBot === undefined ? "New side chat" : `New side chat with ${stagedBot.name}`}
+						</span>
+					)}
 					{page === "chat" && current !== null && (
 						headerRenaming && currentConv !== undefined ? (
 							<div className="header-title-editor">
@@ -1618,6 +1626,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							className="rail-search chatlist-search"
 							type="search"
 							placeholder="Search history"
+							aria-label="Search history"
 							value={query}
 							onChange={(e) => setQuery(e.target.value)}
 							onKeyDown={(e) => {
@@ -1634,7 +1643,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 									home.list.bots.length === 0 && archived.length === 0 && (
 									<p className="empty">Nothing here yet — start a conversation.</p>
 								)}
-								{listError !== null && <p className="error">Couldn't refresh the list.</p>}
+								{listError !== null && <LoadFailed what="the chat list" reason={convError === null ? null : describe(convError)} onRetry={conversationsLive.refresh} />}
 								{rowError !== null && (
 									<p className="error" role="alert">
 										{rowError}
@@ -1709,6 +1718,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							updatedAt: c.updatedAt,
 						}))}
 						error={rowError}
+						loaded={conversations !== null}
+						loadFailed={convError !== null}
+						onRetry={conversationsLive.refresh}
 						onOpen={openConversation}
 						onUnarchive={(id) => {
 							const c = archived.find((x) => x.id === id);
@@ -1811,7 +1823,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					) : (
 						<div className="ops">
 							{convError !== null
-								? <p className="error" role="alert">Couldn't load bot settings.</p>
+								? <LoadFailed what="bot settings" onRetry={conversationsLive.refresh} />
 								: <p className="empty">{conversations === null ? "Loading bot…" : "No such bot."}</p>}
 						</div>
 					)
@@ -1825,7 +1837,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 										Pick a conversation, or say something — a new one starts here.
 									</p>
 									{startFailure && (
-										<p className="error">
+										<p className="error" role="alert">
 											{startFailure}
 										</p>
 									)}
@@ -1864,6 +1876,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								shared={sharedFor({ kind: "conversation", id: current })}
 								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
+								placeholder={currentBot === undefined ? undefined : `Message ${currentBot.name}`}
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
 								onSendAccepted={() => void acted("conversations")}
@@ -1943,14 +1956,14 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 											}
 											const why = typeof body === "object" && body !== null && "error" in body && typeof body.error === "string"
 												? `: ${body.error}`
-												: ` (${response.status})`;
+												: ` (error ${response.status})`;
 											setStartFailure(`Message rejected${why}. Your draft is still here.`);
 											return false;
 										}
-										if (response.status !== 202) throw new Error(`send failed (${response.status})`);
+										if (response.status !== 202) throw new Error(statusFailure("Couldn't send your message", response.status));
 										const result = parseAppChatResponse(await response.json());
 										if (!("conversationId" in result))
-											throw new Error("rolling send returned no conversation id");
+											throw new Error(UNREADABLE_AFTER_CHANGE);
 										const pinsSaved = removeStagedPins("rolling", pinned.map((pin) => pin.id));
 										setRollingViewing(null);
 										setRollingRouted(result.conversationId);

@@ -21,6 +21,7 @@ import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
 import { makeWatches, type Watches } from "../watches.ts";
+import type { Reminders } from "../reminders.ts";
 import { log, setLogFile, setLogWriter } from "../log.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import { mailboxHash, type MailboxMessage, type MailboxReader } from "../mailbox.ts";
@@ -158,6 +159,7 @@ describe("hosted web_search remains unmounted", () => {
 			t3: fakeT3(() => []).t3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -548,15 +550,23 @@ describe("hosted web_search remains unmounted", () => {
 		expect("search" in other).toBe(true);
 	});
 
-	test("bash skill writes retain the conversation id", async () => {
+	test("bash skill writes reach the turn and retain the conversation id", async () => {
 		useHome("goblin-skill-write-");
 		const writes: [string, string][] = [];
+		const turnWrites: string[] = [];
 		mkdirSync(join(paths.skills(), "demo"), { recursive: true });
 		writeFileSync(join(paths.skills(), "demo", "SKILL.md"), "x\n");
 		const convValue = conv("codex/gpt-6.1-sol");
 		const tools = rigTools(cfgFor("off"), convValue, null, (conversationId, skill) =>
 			writes.push([conversationId, skill]),
-		)(convValue);
+		)(convValue, undefined, undefined, undefined, {
+			runId: "run-1",
+			sourceMessageId: () => "m1",
+			sourceInputSeq: () => null,
+			inputSeqs: () => new Set(),
+			contextFill: () => null,
+			noteSkillWrite: (skill) => turnWrites.push(skill),
+		});
 		const bash = tools.bash;
 		if (bash === undefined || !("execute" in bash)) throw new Error("Expected bash");
 		await bash.execute(
@@ -564,6 +574,96 @@ describe("hosted web_search remains unmounted", () => {
 			{ toolCallId: "skill-write" },
 		);
 		expect(writes).toEqual([[convValue.id, "demo"], [convValue.id, "draft"]]);
+		expect(turnWrites).toEqual(["demo", "draft"]);
+	});
+
+	test("skill notes need a SKILL.md in the catalog or the proposed drafts", async () => {
+		useHome("goblin-skill-note-md-");
+		mkdirSync(paths.workspace(), { recursive: true });
+		const records: [string, string][] = [];
+		const turnWrites: string[] = [];
+		const convValue = conv("zai/glm-5.3");
+		const tools = rigTools(
+			cfgFor("off"),
+			convValue,
+			{ text: "", sources: [], toolsJson: null },
+			(conversationId, skill) => records.push([conversationId, skill]),
+		)(convValue, undefined, undefined, undefined, {
+			runId: "run-1",
+			sourceMessageId: () => "m1",
+			sourceInputSeq: () => null,
+			inputSeqs: () => new Set(),
+			contextFill: () => null,
+			noteSkillWrite: (skill) => turnWrites.push(skill),
+		});
+		const bash = tools.bash;
+		const writeFile = tools.write_file;
+		const editFile = tools.edit_file;
+		if (
+			bash === undefined ||
+			!("execute" in bash) ||
+			writeFile === undefined ||
+			!("execute" in writeFile) ||
+			editFile === undefined ||
+			!("execute" in editFile)
+		) {
+			throw new Error("Expected bash, write_file and edit_file");
+		}
+
+		await bash.execute(
+			{ command: "mkdir -p skills-proposed/weekly-report" },
+			{ toolCallId: "mkdir" },
+		);
+		expect(turnWrites).toEqual([]);
+		expect(records).toEqual([[convValue.id, "weekly-report"]]);
+
+		await writeFile.execute(
+			{ path: "skills-proposed/weekly-report/notes.md", content: "notes\n" },
+			{ toolCallId: "support" },
+		);
+		expect(turnWrites).toEqual([]);
+		await writeFile.execute(
+			{ path: "skills-proposed/weekly-report/SKILL.md", content: "x\n" },
+			{ toolCallId: "descriptor" },
+		);
+		expect(turnWrites).toEqual(["weekly-report"]);
+
+		turnWrites.length = 0;
+		mkdirSync(join(paths.skills(), "demo"), { recursive: true });
+		writeFileSync(join(paths.skills(), "demo", "SKILL.md"), "x\n");
+		writeFileSync(join(paths.skills(), "demo", "ref.md"), "old\n");
+		await editFile.execute(
+			{
+				path: "skills/demo/ref.md",
+				old_string: "old",
+				new_string: "new",
+			},
+			{ toolCallId: "edit-support" },
+		);
+		expect(turnWrites).toEqual(["demo"]);
+
+		turnWrites.length = 0;
+		await bash.execute({ command: "mkdir -p skills-proposed/demo" }, { toolCallId: "same-name" });
+		await writeFile.execute(
+			{ path: "skills-proposed/demo/notes.md", content: "notes\n" },
+			{ toolCallId: "same-name-support" },
+		);
+		expect(turnWrites).toEqual([]);
+
+		await bash.execute(
+			{ command: "rm skills/demo/SKILL.md" },
+			{ toolCallId: "remove-descriptor" },
+		);
+		expect(turnWrites).toEqual([]);
+		expect(records).toEqual([
+			[convValue.id, "weekly-report"],
+			[convValue.id, "weekly-report"],
+			[convValue.id, "weekly-report"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
+			[convValue.id, "demo"],
+		]);
 	});
 
 	test("default Codex declarations fit in a stored part and test conversation", () => {
@@ -694,9 +794,9 @@ describe("agent tool mount", () => {
 		lastTurnTools: () => null,
 		fixedWorkdir: () => null,
 		bots: { membership: () => null },
-	} as unknown as ConversationStore) =>
+	} as unknown as ConversationStore, config = {} as Config) =>
 		makeTurnTools({
-			configRef: { current: {} as Config, ttsDown: false },
+			configRef: { current: config, ttsDown: false },
 			auth: {} as unknown as AuthStore,
 			store,
 			sources: testSourcesFor(parentConv.id, childConv.id),
@@ -708,6 +808,7 @@ describe("agent tool mount", () => {
 			t3: {} as unknown as T3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -743,6 +844,41 @@ describe("agent tool mount", () => {
 		for (const banned of ["agent", "delegate", "speak", "memory_search", "note", "ui", "ask"]) {
 			expect(names).not.toContain(banned);
 		}
+	});
+
+	test("a child gets script only when its allowlist names it", () => {
+		const scripting = { scripting: { maxCalls: 5 } } as unknown as Config;
+		const mounted = (allow: string[]) => {
+			const engine = { allowlistFor: () => allow, desktopFor: () => null } as unknown as AgentChildren;
+			return Object.keys(rigTools(engine, undefined, scripting)(childConv));
+		};
+		expect(mounted(["fetch"])).toEqual(["fetch"]);
+		expect(mounted(["fetch", "script"])).toEqual(["fetch", "script"]);
+		expect(Object.keys(rigTools(null, undefined, scripting)(parentConv))).toContain("script");
+	});
+
+	test("a spawn passes script on to the default type and to a type that names it", async () => {
+		useHome("goblin-child-script-");
+		mkdirSync(paths.agentTypes(), { recursive: true });
+		writeFileSync(join(paths.agentTypes(), "narrow.md"), "---\ndescription: d\ntools: [fetch]\n---\nBody.\n");
+		writeFileSync(join(paths.agentTypes(), "scripted.md"), "---\ndescription: d\ntools: [fetch, script]\n---\nBody.\n");
+		const spawned: Record<string, readonly string[]> = {};
+		const engine = {
+			spawn: async (input: { type: { name: string }; tools: readonly string[] }) => {
+				spawned[input.type.name] = input.tools;
+				const child = { conversationId: "app/agent-2", type: input.type.name, status: "failed", task: "t", desktop: null };
+				return { child, queued: false, spawnError: "stop here" };
+			},
+		} as unknown as AgentChildren;
+		const config = { scripting: { maxCalls: 5 } } as unknown as Config;
+		const agent = rigTools(engine, undefined, config)(parentConv).agent;
+		if (agent === undefined || isHosted(agent)) throw new Error("agent not mounted");
+		for (const type of ["general", "narrow", "scripted"]) {
+			await agent.execute({ action: "spawn", type, task: "t" }, { toolCallId: type });
+		}
+		expect(spawned.general).toContain("script");
+		expect(spawned.narrow).toEqual(["fetch"]);
+		expect(spawned.scripted).toEqual(["fetch", "script"]);
 	});
 
 	test("a fetch-only child gets a no-bash truncation footer; a parent with bash keeps bash paging", async () => {
@@ -906,6 +1042,7 @@ describe("computer child mount", () => {
 			t3: {} as unknown as T3,
 			now: () => new Date(0),
 			watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 			posts: { add: () => { throw new Error("unused"); } },
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
@@ -1048,6 +1185,7 @@ describe("public lookup tool mount", () => {
 				t3: {} as unknown as T3,
 				now: () => new Date(0),
 				watches: {} as unknown as Watches,
+			reminders: {} as unknown as Reminders,
 				posts: { add: () => { throw new Error("unused"); } },
 				asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 				github: {} as unknown as GitHub,

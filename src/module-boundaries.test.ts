@@ -23,14 +23,14 @@ import { dirname, join, relative, resolve, sep } from "node:path";
 const SRC = import.meta.dir;
 const ROOT = resolve(SRC, "..");
 
-const GRAMMY_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*)["']grammy(?:\/[^"']*)?["']/;
+const GRAMMY_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']grammy(?:\/[^"']*)?["']/;
 const PI_IMPORT =
-	/(?:\bfrom\s*|\bimport\s*\(\s*)["']@earendil-works\/(?:pi-durable|pi-ai|chord|pi-schema)(?:\/[^"']*)?["']/;
+	/(?:\bfrom\s*|\bimport\s*\(?\s*)["']@earendil-works\/(?:pi-durable|pi-ai|chord|pi-schema)(?:\/[^"']*)?["']/;
 const CLAUDE_SDK_IMPORT =
-	/(?:\bfrom\s*|\bimport\s*\(\s*)["']@anthropic-ai\/claude-agent-sdk(?:\/[^"']*)?["']/;
-const RUNTIME_IMPORT = /(?:\bfrom\s*|\bimport\s*\(\s*)["']\.\.\/runtime\.ts["']/;
+	/(?:\bfrom\s*|\bimport\s*\(?\s*)["']@anthropic-ai\/claude-agent-sdk(?:\/[^"']*)?["']/;
+const RUNTIME_IMPORT = /(?:\bfrom\s*|\bimport\s*\(?\s*)["']\.\.\/runtime\.ts["']/;
 const SIBLING_MOD_IMPORT =
-	/(?:\bimport\b|\bexport\b)(?!\s*type\b)[^;]*from\s*["']\.\/mod\.ts["']|\bimport\s*\(\s*["']\.\/mod\.ts["']\s*\)/;
+	/(?:\bimport\b|\bexport\b)(?!\s*type\b)[^;]*from\s*["']\.\/mod\.ts["']|\bimport\s*\(\s*["']\.\/mod\.ts["']\s*\)|\bimport\s*["']\.\/mod\.ts["']/;
 
 // Every import form that carries a specifier: `from "…"` (static
 // import/export, `import type` included), dynamic `import("…")` —
@@ -43,6 +43,7 @@ const BARE_SPEC = /\bimport\s*["']([^"']+)["']/g;
 const AI_SDK_IMPORTERS = [
 	"scripts/probe-tool-image.ts",
 	"scripts/replay-v7-history.ts",
+	"scripts/ui-probe-errors.ts",
 	"scripts/ui-probe.ts",
 	"src/agent/codex/model.ts",
 	"src/agent/filter-stream.ts",
@@ -429,14 +430,21 @@ describe("module boundaries", () => {
 		expect(offenders).toEqual([]);
 	});
 
+	test("import patterns catch bare, dynamic and subpath forms", () => {
+		for (const source of [
+			'import { Bot } from "grammy";',
+			'import "grammy";',
+			'await import("grammy/types");',
+			'import "grammy/types";',
+		]) {
+			expect(GRAMMY_IMPORT.test(source)).toBe(true);
+		}
+		expect(GRAMMY_IMPORT.test('import "./grammy-helper.ts";')).toBe(false);
+	});
+
 	test("grammy is imported only under src/tg", () => {
 		const offenders = walk(SRC)
-			.filter(
-				(file) =>
-					!rel(file)
-						.split("/")
-						.some((part) => GRAMMY_EXEMPT_DIRS.has(part)),
-			)
+			.filter((file) => !GRAMMY_EXEMPT_DIRS.has(rel(file).split("/")[0] ?? ""))
 			.filter((file) => !file.endsWith(".test.ts"))
 			.filter((file) => GRAMMY_IMPORT.test(readFileSync(file, "utf8")))
 			.map(rel);

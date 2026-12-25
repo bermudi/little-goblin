@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { LITTLE_GOBLIN_BOT_ID } from "./bots.ts";
+import { appAddress } from "./conversation-address.ts";
 import { deliverProgramAlerts } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { openSources } from "./sources.ts";
@@ -35,13 +37,18 @@ function rig() {
 		new Date(Date.now() - 5 * 60_000),
 	);
 	const emitted: string[] = [];
-	const pushed: string[] = [];
+	const pushed: { conversationId: string; key: string }[] = [];
 	const deliver = () => deliverProgramAlerts({
 		store,
 		sources,
 		config: () => config,
 		emitHistory: (id) => emitted.push(id),
-		push: { notifyNotice: (_id, notice) => { pushed.push(notice.key); return Promise.resolve(); } },
+		push: {
+			notifyNotice: (id, notice) => {
+				pushed.push({ conversationId: id, key: notice.key });
+				return Promise.resolve();
+			},
+		},
 	});
 	function finishRun(reply: string, at = new Date()) {
 		const id = programs.runs.start(program.id, at, at);
@@ -49,9 +56,62 @@ function rig() {
 		programs.runs.finish(id, "turn_completed", at, reply);
 		return id;
 	}
+	const sideChat = (id: string) => {
+		const chat = store.resolve(appAddress(id), "/w");
+		store.bots.attachSideChat(chat.id, LITTLE_GOBLIN_BOT_ID);
+		return chat;
+	};
+	const createProgram = (
+		target: string,
+		name = "watering",
+		runMode: "chat" | "fresh" = "fresh",
+	) =>
+		programs.create(
+			{ name, cron: "* * * * *", charter: "c", address: { target }, runMode },
+			new Date(Date.now() - 5 * 60_000),
+		);
+	function freshRun(
+		programId: number,
+		opts: {
+			at?: Date;
+			message?: string;
+			outcome?: "done" | "no_change" | "blocked" | "needs_operator";
+			reason?: string | null;
+			status?: "turn_completed" | "turn_failed" | "interrupted";
+		} = {},
+	) {
+		const at = opts.at ?? new Date();
+		const id = programs.runs.start(programId, at, at);
+		const runChat = store.resolve(appAddress(`run-${id}`), "/w");
+		const target = programs.get(programId)?.target;
+		const membership = target === undefined ? null : store.bots.membership(target);
+		if (membership !== null) store.bots.attachSideChat(runChat.id, membership.botId);
+		programs.runs.attachConversation(id, runChat.id);
+		if (opts.outcome !== undefined) {
+			const reason =
+				opts.reason === undefined ? (opts.outcome === "no_change" ? null : "checked") : opts.reason;
+			programs.runs.report(id, opts.outcome, reason, at, opts.message ?? null);
+		}
+		programs.runs.finish(id, opts.status ?? "turn_completed", at);
+		return { id, runChat };
+	}
 	const texts = (conversationId: string) =>
 		store.history(conversationId).flatMap((m) => m.parts.flatMap((p) => (p.type === "text" ? [p.text] : [])));
-	return { store, sources, programs, bot, program, emitted, pushed, deliver, finishRun, texts };
+	return {
+		store,
+		sources,
+		programs,
+		bot,
+		program,
+		emitted,
+		pushed,
+		deliver,
+		finishRun,
+		sideChat,
+		createProgram,
+		freshRun,
+		texts,
+	};
 }
 
 describe("bot report delivery", () => {
@@ -112,5 +172,138 @@ describe("bot report delivery", () => {
 		r.deliver();
 		expect(r.sources.isMarked(roll.id)).toBe(false);
 		expect(r.texts(roll.id)).toEqual([]);
+	});
+});
+
+describe("program alert destination", () => {
+	test("a fresh run's message lands in the program's own side chat", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const roll = r.store.rollApp(config);
+		const program = r.createProgram(side.id);
+		const { id } = r.freshRun(program.id, { outcome: "done", message: "Watered the plants" });
+		r.deliver();
+		expect(r.texts(side.id)).toEqual([expect.stringContaining("**watering:** Watered the plants")]);
+		expect(r.texts(roll.id)).toEqual([]);
+		expect(r.emitted).toEqual([side.id]);
+		expect(r.pushed).toEqual([{ conversationId: side.id, key: `program-run:${id}` }]);
+	});
+
+	test("a fresh run's blocked and failed notices land in the program's own side chat", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const roll = r.store.rollApp(config);
+		const program = r.createProgram(side.id);
+		const at = new Date();
+		r.freshRun(program.id, { at, outcome: "blocked", reason: "No access" });
+		r.freshRun(program.id, { at: new Date(at.getTime() + 60_000), status: "turn_failed" });
+		r.deliver();
+		const texts = r.texts(side.id);
+		expect(texts).toHaveLength(2);
+		expect(texts[0]).toContain("reported a blocker");
+		expect(texts[1]).toContain("failed during execution");
+		expect(r.texts(roll.id)).toEqual([]);
+		expect(r.emitted).toEqual([side.id]);
+	});
+
+	test("a deleted or archived side chat falls back to the Rolling chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const deleted = r.sideChat("deleted-side");
+		const deletedProgram = r.createProgram(deleted.id, "gone");
+		r.freshRun(deletedProgram.id, { outcome: "done", message: "For the deleted chat" });
+		r.store.deleteConversation(deleted.id);
+		r.deliver();
+		expect(r.texts(roll.id)).toEqual([expect.stringContaining("For the deleted chat")]);
+		expect(r.emitted).toEqual([roll.id]);
+
+		const archived = r.sideChat("archived-side");
+		const archivedProgram = r.createProgram(archived.id, "archived");
+		r.freshRun(archivedProgram.id, { outcome: "done", message: "For the archived chat" });
+		r.store.setMeta(archived.id, { archived: true });
+		r.emitted.length = 0;
+		r.deliver();
+		expect(r.texts(roll.id)).toHaveLength(2);
+		expect(r.texts(archived.id)).toEqual([]);
+		expect(r.emitted).toEqual([roll.id]);
+	});
+
+	test("a program pinned to an old roll posts in the newest roll", () => {
+		const r = rig();
+		const old = r.store.rollApp(config);
+		const newest = r.store.rollApp(config);
+		const program = r.createProgram(old.id, "rolling", "chat");
+		const at = new Date();
+		const id = r.programs.runs.start(program.id, at, at);
+		r.programs.runs.finish(id, "turn_failed", at);
+		r.deliver();
+		expect(r.texts(old.id)).toEqual([]);
+		expect(r.texts(newest.id)).toEqual([expect.stringContaining("failed during execution")]);
+		expect(r.emitted).toEqual([newest.id]);
+	});
+
+	test("a custom bot's fresh run keeps its notices in the Rolling chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const program = r.createProgram(r.bot.mainConversationId, "bot fresh", "fresh");
+		r.freshRun(program.id, { outcome: "done", message: "Bot news" });
+		r.freshRun(program.id, { at: new Date(Date.now() + 60_000), status: "turn_failed" });
+		r.deliver();
+		const texts = r.texts(roll.id);
+		expect(texts).toHaveLength(2);
+		expect(texts[0]).toContain("Bot news");
+		expect(texts[1]).toContain("failed during execution");
+		expect(r.texts(r.bot.mainConversationId)).toEqual([]);
+	});
+
+	test("two side-chat programs delivered together emit and ring each chat", () => {
+		const r = rig();
+		const first = r.sideChat("first-side");
+		const second = r.sideChat("second-side");
+		const firstProgram = r.createProgram(first.id, "first");
+		const secondProgram = r.createProgram(second.id, "second");
+		const firstRun = r.freshRun(firstProgram.id, { outcome: "done", message: "First news" });
+		const secondRun = r.freshRun(secondProgram.id, { outcome: "done", message: "Second news" });
+		r.deliver();
+		expect(r.texts(first.id)).toEqual([expect.stringContaining("First news")]);
+		expect(r.texts(second.id)).toEqual([expect.stringContaining("Second news")]);
+		expect(r.emitted).toEqual([first.id, second.id]);
+		expect(r.pushed).toEqual([
+			{ conversationId: first.id, key: `program-run:${firstRun.id}` },
+			{ conversationId: second.id, key: `program-run:${secondRun.id}` },
+		]);
+	});
+
+	test("a side-chat notice does not start a Rolling chat", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const program = r.createProgram(side.id);
+		r.freshRun(program.id, { outcome: "done", message: "Only in side" });
+		r.deliver();
+		expect(r.texts(side.id)).toEqual([expect.stringContaining("Only in side")]);
+		expect(r.store.currentAppRoll()).toBeNull();
+		expect(r.store.appRollChain(5)).toEqual([]);
+		expect(r.emitted).toEqual([side.id]);
+	});
+
+	test("a Telegram program's failure goes to the Rolling chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const program = r.programs.create(
+			{
+				name: "telegram",
+				cron: "* * * * *",
+				charter: "c",
+				address: { chatId: -100, threadId: 7 },
+				runMode: "chat",
+			},
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const at = new Date();
+		const id = r.programs.runs.start(program.id, at, at);
+		r.programs.runs.finish(id, "turn_failed", at);
+		r.deliver();
+		expect(r.texts(roll.id)).toEqual([expect.stringContaining("failed during execution")]);
+		expect(r.emitted).toEqual([roll.id]);
 	});
 });

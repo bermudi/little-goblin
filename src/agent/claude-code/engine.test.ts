@@ -800,6 +800,49 @@ describe("driveClaude — failures and recovery", () => {
 		expect(outcome.holdForRecovery).toBe(false);
 	});
 
+	test("a stop mid-stream settles the cache observation row", async () => {
+		const db = new Database(":memory:");
+		const observation = openCacheObservation(db);
+		const controller = new AbortController();
+		const gate = Promise.withResolvers<void>();
+		const r = rig({ signal: controller.signal });
+		const fake = fakeClaude([
+			{
+				kind: "stream-text",
+				text: "partial",
+				hold: { onEnter: () => controller.abort(), until: gate.promise },
+			},
+		]);
+		await driveClaude(
+			{ query: fake.query, auth: fakeAuth, configRef: fakeConfigRef(), configDir: "/tmp", observation },
+			{ ...r.deps },
+		).catch(() => {});
+		gate.resolve();
+		const rows = db.query<{ status: string }, []>("SELECT status FROM model_cache_calls").all();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]!.status).not.toBe("started");
+		db.close();
+	});
+
+	test("a stream that ends without a closing message settles its cache observation row", async () => {
+		const db = new Database(":memory:");
+		const observation = openCacheObservation(db);
+		await run(
+			[
+				{
+					kind: "raw",
+					events: [{ type: "stream", event: { type: "message_start", message: { model: "fake", usage: null } } }],
+				},
+			],
+			{},
+			{ observation },
+		);
+		const rows = db.query<{ status: string }, []>("SELECT status FROM model_cache_calls").all();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]!.status).not.toBe("started");
+		db.close();
+	});
+
 	test("a fenced turn surfaces the authority error, not a provider failure", async () => {
 		const controller = new AbortController();
 		let fences = 0;

@@ -25,6 +25,7 @@ export interface NoteToolDeps {
 const listSchema = z.object({
 	action: z.literal("list"),
 	query: z.string().optional(),
+	archived: z.boolean().optional(),
 });
 const READ_CHARS = 64_000;
 const LIST_LIMIT = 200;
@@ -45,7 +46,8 @@ const readSchema = z.object({
 const createSchema = z.object({
 	action: z.literal("create"),
 	title: z.string().min(1).max(200),
-	body: z.string().max(NOTE_BODY_MAX).optional(),
+	body: z.string({ error: "create needs the note's text in body; an empty body makes an empty note" }).max(NOTE_BODY_MAX),
+	text: z.undefined({ error: "create takes the content in body, not text" }).optional(),
 });
 const appendSchema = z.object({
 	action: z.literal("append"),
@@ -74,6 +76,10 @@ const rangeSchema = z.object({
 		.min(1)
 		.max(500),
 });
+const archiveSchema = z.object({
+	action: z.enum(["archive", "restore"]),
+	id: z.string().min(1),
+});
 const actionSchema = z.discriminatedUnion("action", [
 	listSchema,
 	readSchema,
@@ -81,12 +87,14 @@ const actionSchema = z.discriminatedUnion("action", [
 	appendSchema,
 	replaceSchema,
 	rangeSchema,
+	archiveSchema,
 ]);
 
-const legacyActions = ["list", "read", "create", "append", "replace", "replace_range"] as const;
+const legacyActions = ["list", "read", "create", "append", "replace", "replace_range", "archive", "restore"] as const;
 const inputShape = {
 	action: z.enum(legacyActions),
 	query: z.string().optional(),
+	archived: z.boolean().optional(),
 	id: z.string().optional(),
 	offset: z.number().int().min(0).optional(),
 	title: z.string().optional(),
@@ -102,6 +110,7 @@ const projectEraInputShape = {
 const legacyInputShape = {
 	action: inputShape.action,
 	query: inputShape.query,
+	archived: inputShape.archived,
 	scope: projectEraInputShape.scope,
 	id: inputShape.id,
 	offset: inputShape.offset,
@@ -127,6 +136,7 @@ const editHistorySchema = z.discriminatedUnion("action", [
 	appendSchema.extend(editMessageShape),
 	replaceSchema.extend(editMessageShape),
 	rangeSchema.extend(editMessageShape),
+	archiveSchema,
 	z.object({
 		action: z.literal("history"),
 		id: readSchema.shape.id,
@@ -150,9 +160,30 @@ function validateAction(schema: typeof actionSchema | typeof editHistorySchema) 
 	};
 }
 
-export const noteInputSchema = z.object(inputShape).superRefine(validateAction(actionSchema));
-const legacyNoteInputSchema = z.object(legacyInputShape)
-	.superRefine(validateAction(actionSchema));
+const MISPLACED_BODY_FIELDS = ["text", "content", "markdown"] as const;
+
+function refuseMisplacedBody<T extends z.ZodType>(schema: T) {
+	return z.preprocess((raw, ctx) => {
+		if (typeof raw !== "object" || raw === null || !("action" in raw) || raw.action !== "create") return raw;
+		for (const field of MISPLACED_BODY_FIELDS) {
+			if (field in raw && (raw as Record<string, unknown>)[field] !== undefined) {
+				ctx.addIssue({
+					code: "custom",
+					path: [field],
+					message: `create needs the note's text in body, not ${field}`,
+				});
+			}
+		}
+		return raw;
+	}, schema);
+}
+
+export const noteInputSchema = refuseMisplacedBody(
+	z.object(inputShape).superRefine(validateAction(actionSchema)),
+);
+const legacyNoteInputSchema = refuseMisplacedBody(
+	z.object(legacyInputShape).superRefine(validateAction(actionSchema)),
+);
 const historyInputShape = {
 	...inputShape,
 	action: z.enum([...legacyActions, "history", "diff"]),
@@ -160,14 +191,16 @@ const historyInputShape = {
 	what: editMessageShape.what.optional().describe("Required on edits. Summarize what changed"),
 	reason: editMessageShape.reason.optional().describe("Required on edits. Explain why"),
 };
-const noteHistoryInputSchema = z.object(historyInputShape).superRefine(validateAction(editHistorySchema));
-const legacyNoteHistoryInputSchema = z.object({
+const noteHistoryInputSchema = refuseMisplacedBody(
+	z.object(historyInputShape).superRefine(validateAction(editHistorySchema)),
+);
+const legacyNoteHistoryInputSchema = refuseMisplacedBody(z.object({
 	...legacyInputShape,
 	action: historyInputShape.action,
 	before: historyInputShape.before,
 	what: historyInputShape.what,
 	reason: historyInputShape.reason,
-}).superRefine(validateAction(editHistorySchema));
+}).superRefine(validateAction(editHistorySchema)));
 
 export const NOTE_HISTORY_DESCRIPTION = " For every edit, provide `what` changed and the `reason` for it. Use history with id to see authors and messages; use its before cursor for earlier edits. Use diff with id and rev to read changed text, paging with nextOffset.";
 
@@ -220,8 +253,8 @@ function unavailable(id: string): { error: string } {
 	return { error: `note ${id} belongs to another bot; this chat can't use it` };
 }
 
-const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range swaps expected, the exact text now in the body, for text. expected must be in the note once: include enough of the line, or give start, its character offset in the full body. To add a line, put the line next to it in expected and repeat it in text. To delete a line, put it and its line break in expected and leave text empty. If expected is not found, the note changed — read it again. replace swaps the whole body, the title or both, and requires the rev read returned; to rename a note, give only title; to clear it, give an empty body. read returns up to 64000 chars of body — page longer notes with offset. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. List shows the notes this chat can use; create makes one owned by this chat's bot.";
-const LEGACY_NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. Archived notes are read-only. `where`/scope \"here\" means this conversation's project (loose notes when unbound).";
+const NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range swaps expected, the exact text now in the body, for text. expected must be in the note once: include enough of the line, or give start, its character offset in the full body. To add a line, put the line next to it in expected and repeat it in text. To delete a line, put it and its line break in expected and leave text empty. If expected is not found, the note changed — read it again. replace swaps the whole body, the title or both, and requires the rev read returned; to rename a note, give only title; to clear it, give an empty body. read returns up to 64000 chars of body — page longer notes with offset. Bodies cap at 1,000,000 chars — writes past it refuse. When the operator wants a note gone or deleted, use archive and say in a few words that it is put away and can come back: it leaves the list, keeps its text, and restore returns it. Archived notes are read-only; list shows them with archived true. List shows the notes this chat can use; create makes one owned by this chat's bot.";
+const LEGACY_NOTE_DESCRIPTION = "Notes are the operator's own writing — persistent pages they can watch you edit. Use read before editing. Prefer append or replace_range over replace: replace_range edits by UTF-16 character offsets into the body exactly as read returned it, each guarded by the text currently there; a mismatch means the note changed — read it again. replace requires the rev read returned. read returns up to 64000 chars of body — page longer notes with offset; replace_range offsets always count into the full body. Bodies cap at 1,000,000 chars — writes past it refuse. When the operator wants a note gone or deleted, use archive and say in a few words that it is put away and can come back: it leaves the list, keeps its text, and restore returns it. Archived notes are read-only; list shows them with archived true. `where`/scope \"here\" means this conversation's project (loose notes when unbound).";
 
 export const noteTool = (deps: NoteToolDeps) =>
 	defineTool({
@@ -261,6 +294,7 @@ export const noteTool = (deps: NoteToolDeps) =>
 						const rows = deps.notes.list({
 							...(chatBot === LITTLE_GOBLIN_NOTE_OWNER ? {} : { reachableBy: chatBot }),
 							...(input.query !== undefined ? { q: input.query } : {}),
+							...(input.archived === true ? { archived: true } : {}),
 							limit: LIST_LIMIT + 1,
 						});
 						const notes = rows.slice(0, LIST_LIMIT);
@@ -342,6 +376,16 @@ export const noteTool = (deps: NoteToolDeps) =>
 						const note = deps.notes.replaceRanges(input.id, input.edits, deps.conversation, message);
 						recordNoteSource(note, deps, prior ?? undefined);
 						return { note: noteView(note, deps, chatBot) };
+					}
+					case "archive":
+					case "restore": {
+						const archived = input.action === "archive";
+						const note = deps.notes.setArchived(input.id, archived, deps.conversation);
+						return {
+							note: noteView(note, deps, chatBot),
+							archived,
+							...(archived ? { status: "put away; the text is kept and restore brings it back" } : {}),
+						};
 					}
 					case "history":
 						if (blocked(input.id)) return unavailable(input.id);

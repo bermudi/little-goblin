@@ -30,6 +30,10 @@ rather than flashing an empty state while the next call is in progress.
 A failed read says it failed, with the server's reason, and offers a
 retry; kept figures are marked as possibly out of date (#236). Only a
 successful read with no usage is blamed on the provider.
+After a compaction, or a turn cut off before it reported, the last measure
+no longer matches what the next request sends. The read then sizes the
+change from stored history, and the gauge shows `~` and says "An
+estimate" until the next reply reports the exact size (#194).
 The denominator is goblin's compaction limit, not the model's window
 (2026-11-21): a 1.1M model compacts at 272k, so 100% means "the next
 fold" ([triggers](compaction.md#triggers)). The model's per-step context
@@ -201,6 +205,15 @@ column:
   helps, e.g. Programs, Memory, Status.
 - Chat stays as it is.
 
+**Reminders on the Programs page (2026-12-21, #1195).** A "Reminders" table
+sits above the programs, only when one exists. It lists every active
+reminder, one-time and repeating, with its text, when it comes next in words
+and Cancel. Cancel acts at once; it has no Undo, as the page has none. The
+list is the `reminders` live topic, so a reminder the chat sets or cancels
+appears or goes while the page is open. Routes: `GET /api/app/reminders` and
+`DELETE /api/app/reminders/<id>`; a second cancel answers 404 with a plain
+reason.
+
 Restoring dropped memory exchanges ("Save them now") is design only; it
 waits for memory tuning and is not built. Dropping them cannot be undone.
 
@@ -353,6 +366,23 @@ spellings owned by src/tags.ts) at a block start renders fenced as
 `status`, not as a transcript paragraph — it is the event envelope, and
 the prose after it in the same paragraph continues as text.
 
+**System notices read like a message.** A system message that has words
+of its own (a bot report, a reminder, news from a quiet job, an alert) is
+drawn as a notice: a reply's size, colour and markdown, left aligned, with
+a thin rule on its left to tell it from Goblin's own replies. It is often
+the main thing the operator came to read, so it is not drawn small and
+muted. The client tells the two apart by the text part alone; the server
+has no notice kind. A system message with no text (a card) and the
+"turn stopped" record keep the small muted event line.
+
+**Small text keeps 4.5:1.** Every text token (`--app-fg`, `-muted`,
+`-subtle`, accent, danger, success, warning) reads at 4.5:1 or more on
+the page, the raised grays and the control fill, and at 3:1 or more when
+hovered or pressed, in both themes. Muted and subtle stay apart from each
+other and from the main text. `app/src/styles.test.ts` resolves the tokens
+from the stylesheet and fails when one drops under. Change a shade in the
+shared tokens, never in a single rule.
+
 **A cramped column drops the width selector (ruling 2026-11-22, #891).**
 The chat header never wraps. When the chat column is too narrow for it,
 the Chat tools menu drops its Wide column item; the stored choice is kept. "Too narrow"
@@ -429,6 +459,10 @@ not its tail. On send, the view follows the reply only until the reply's
 first line reaches the top of the transcript, then holds there; the
 rest arrives below, and a "↓" button jumps to the end. Scrolling to the
 end by hand follows the tail again; any upward scroll lets go.
+
+A queued follow-up is held the same way when its message reaches the
+transcript, unless the operator has scrolled up (#855). A steer joins the
+running turn and keeps following the tail.
 
 The follow mode changes only on the operator's input, a mechanism
 borrowed from t3code's chat scroll: wheel, touch and page keys release it
@@ -1195,7 +1229,11 @@ feed and one copy of each list. It starts after the auth gate passes.
   changed since its last read began and is not the version it holds. While
   the feed is down, opening a page re-reads that page's lists. A failed read
   keeps the old data, shows the error above it, and tries again every 10 s
-  while the page is visible.
+  while the page is visible. A page whose own load failed says what did not
+  load and offers **Try again**.
+- **Words and dates.** Buttons use sentence case ("Try again", "Fetch file").
+  A date with a time reads like "Nov 7, 04:04 PM" (`ts` in `opsShared.tsx`);
+  the user's locale picks the clock.
 - **Own actions do not wait for the feed.** After an action the client
   re-reads the lists the action changed, so it works with the feed down.
   Only an own action clears a row error; a background re-read does not.
@@ -1325,11 +1363,16 @@ What the first version accepts:
   tool rows can qualify. The newest are kept. When a list is cut, the tab
   says so in one line above the chart: how many of how many it shows. The
   operator chose that note over a silent cut (2026-11-26).
-- **Refresh is manual.** The tab reads once per visit and when the
-  operator presses Refresh. It does not follow a running turn by itself.
-  The read carries the whole captured prompt, so following a turn needs a
-  lighter read first. Whether the tab should follow a turn is an open
-  question.
+- **The page follows a running turn (#960).** The app's live feed
+  already says which conversations are busy. While this conversation's
+  turn runs and the tab is visible, the page reads the trajectory alone
+  (`?part=trajectory`: calls, tool rows, runs and the clock, no captured
+  prompt) every 4 s, never two reads at once. Only calls and tool rows
+  are replaced, so scroll, the open tab, selections and open blocks stay.
+  The captured prompt is read in full when the page opens, on Refresh,
+  and once when the turn ends. A hidden tab reads nothing and reads again
+  when it is shown. When a read fails the page keeps its picture and says
+  how old it is.
 
 A call or a tool with no end is drawn as running only while its run is
 still open. When the process dies it leaves rows open forever, so in an
@@ -1445,7 +1488,8 @@ Options not taken: a capped rail list with "Show all", and search-only
 ### Undo (ruling 2026-11-07)
 
 Archiving a chat and deleting an archived chat both raise a six-second
-Undo toast (`undoToast.tsx`). Delete keeps its confirm first (operator,
+Undo toast (`undoToast.tsx`, a ui-sdk toast: announced to screen readers,
+never takes focus, Escape or a swipe dismisses it). Delete keeps its confirm first (operator,
 2026-11-07); the toast is a second chance, not a replacement. One toast at
 a time; a newer action settles the older one, so only the latest is
 undoable. Archive undo is an ordinary unarchive PATCH. Delete is
@@ -1714,6 +1758,13 @@ shapes, chosen by size and steps, never by taste:
 - Big or multi-step task → `.veil > .msheet` bottom sheet over the
   whole app — dim veil, tap-outside closes, centered card above
   721px (model sheet, the settings sheets, this skill sheet).
+
+Every sheet is a ui-sdk dialog through one component (`Sheet.tsx`):
+Tab stays inside, Escape closes only the top layer, and focus returns to
+what opened it. The confirm question (`confirm.tsx`) is a ui-sdk alert
+dialog: it opens on Cancel, Escape declines, and pressing outside it
+does nothing, so a question is never answered by a stray click (operator
+ruling 2026-11-16, #624).
 
 The skill sheet is the second kind. It had mounted bare inside the
 composer `<form>` — the model sheet's chrome without its veil, so the

@@ -4,7 +4,7 @@ import { appendFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from "no
 import { join } from "node:path";
 import { fakeTaskWrapKey } from "./prepare-fake-task-pass.ts";
 
-const state = process.cwd();
+const state = process.env.GOBLIN_HOME === undefined ? process.cwd() : join(process.env.GOBLIN_HOME, "state");
 const session = join(state, "pass-cli-task");
 const ledger = join(state, "fake-pass-keys-ledger.log");
 const args = Bun.argv.slice(2);

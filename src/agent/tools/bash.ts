@@ -11,7 +11,7 @@ import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
 import { commandBindingFor, commandRuntime } from "./goblin-channel.ts";
 import { TOOL_NAMES, policyOf } from "../tool-policy.ts";
 
-const MAX_CAPTURE = 4 * 1024 * 1024;
+export const MAX_CAPTURE = 4 * 1024 * 1024;
 const OUTPUT_BUDGET = 15_000;
 const DEFAULT_TIMEOUT_MS = 60_000;
 const MAX_TIMEOUT_MS = 10 * 60_000;
@@ -25,6 +25,7 @@ export interface SkillWrites {
 	dirs: string[];
 	conversation: string;
 	record(skill: string): void;
+	wroteByCall?(skill: string, dir: string): void;
 }
 
 type Fingerprint = string;
@@ -83,18 +84,27 @@ async function skillSnapshot(dirs: string[]): Promise<Map<string, Fingerprint>> 
 	return snapshot;
 }
 
+function namesSkill(command: string, skill: string): boolean {
+	return command.split(/[^a-z0-9-]+/i).includes(skill);
+}
+
 function recordSkillWrites(
 	before: Map<string, Fingerprint>,
 	after: Map<string, Fingerprint>,
 	writes: SkillWrites,
 	toolCallId: string,
+	command: string,
 ): void {
 	const names = new Set<string>();
 	for (const [key, fingerprint] of after) {
 		const previous = before.get(key);
 		if (previous === fingerprint) continue;
+		const slash = key.indexOf("/");
+		const name = key.slice(slash + 1);
+		const root = writes.dirs[Number(key.slice(0, slash))];
+		if (root !== undefined && namesSkill(command, name)) writes.wroteByCall?.(name, join(root, name));
 		if (previous === undefined && key.startsWith("0/")) continue;
-		names.add(key.slice(key.indexOf("/") + 1));
+		names.add(name);
 	}
 	for (const name of names) {
 		try {
@@ -205,7 +215,7 @@ export const bashTool = (
 				}
 				if (before !== undefined && hooks.skillWrites !== undefined) {
 					try {
-						recordSkillWrites(before, await skillSnapshot(hooks.skillWrites.dirs), hooks.skillWrites, toolCallId);
+						recordSkillWrites(before, await skillSnapshot(hooks.skillWrites.dirs), hooks.skillWrites, toolCallId, command);
 					} catch (err) {
 						log.error("skill write snapshot or record failed", err, { tool: "bash", toolCallId, phase: "after" });
 					}

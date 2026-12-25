@@ -13,15 +13,19 @@ import { durableWriteBytes, durableWriteFile } from "../../durable.ts";
 import { log } from "../../log.ts";
 import { truncatedFooter, windowText } from "./truncate.ts";
 import {
+	abortedError,
 	clampChars,
 	fetchOk,
 	fenceUntrusted,
+	looksBinary,
 	postJson,
 	readCapped,
 	readJson,
 	resMeta,
 	str,
+	VENDOR_ERROR_LOGGED,
 	type HttpMeta,
+	type WebControl,
 	type WebToolDeps,
 } from "./web.ts";
 
@@ -30,6 +34,48 @@ const LOCAL_TIMEOUT_MS = 20_000;
 const DOWNLOAD_CAP = 8 * 1024 * 1024;
 const DEFAULT_BUDGET = 15_000;
 const MIN_EXTRACT = 200;
+const FAILURES_SHOWN = 300;
+const ERROR_CODE = /^[a-z][a-z0-9_-]{0,39}$/i;
+const NAMED_TYPES = new Set([
+	"application/epub+zip",
+	"application/gzip",
+	"application/msword",
+	"application/octet-stream",
+	"application/rtf",
+	"application/vnd.ms-excel",
+	"application/vnd.ms-powerpoint",
+	"application/vnd.openxmlformats-officedocument.presentationml.presentation",
+	"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+	"application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+	"application/wasm",
+	"application/x-7z-compressed",
+	"application/x-tar",
+	"application/zip",
+	"audio/aac",
+	"audio/flac",
+	"audio/mp4",
+	"audio/mpeg",
+	"audio/ogg",
+	"audio/wav",
+	"audio/webm",
+	"font/woff",
+	"font/woff2",
+	"image/avif",
+	"image/bmp",
+	"image/gif",
+	"image/heic",
+	"image/jpeg",
+	"image/png",
+	"image/svg+xml",
+	"image/tiff",
+	"image/webp",
+	"image/x-icon",
+	"video/mp4",
+	"video/mpeg",
+	"video/ogg",
+	"video/quicktime",
+	"video/webm",
+]);
 
 const BASES = {
 	jina: "https://r.jina.ai",
@@ -74,9 +120,9 @@ interface Rejected {
 
 const extractors: Record<
 	Exclude<FetchKind, "local">,
-	(url: string, key: string | undefined, baseUrl?: string) => Promise<Extracted>
+	(url: string, key: string | undefined, baseUrl?: string, control?: WebControl) => Promise<Extracted>
 > = {
-	parallel: async (url, key, baseUrl) => {
+	parallel: async (url, key, baseUrl, control) => {
 		const { data, meta } = await postJson(
 			"parallel",
 			`${baseUrl ?? BASES.parallel}/v1/extract`,
@@ -87,6 +133,7 @@ const extractors: Record<
 				advanced_settings: { full_content: true },
 			},
 			TIMEOUT_MS,
+			control,
 		);
 		const body = data as { results?: unknown[]; errors?: unknown[]; warnings?: unknown };
 		if (Array.isArray(body.warnings) && body.warnings.length > 0) {
@@ -96,9 +143,9 @@ const extractors: Record<
 		if (!row) {
 			const err = (body.errors ?? [])[0] as Record<string, unknown> | undefined;
 			const status = typeof err?.http_status_code === "number" ? ` ${err.http_status_code}` : "";
-			throw new Error(
-				`parallel: extraction failed — ${str(err?.content) || str(err?.error_type) || "no result"}${status}`,
-			);
+			logRefusal("parallel", url, err?.content);
+			const code = str(err?.error_type);
+			throw new Error(`parallel: extraction failed — ${ERROR_CODE.test(code) ? code : "no result"}${status}`);
 		}
 		// A site that blocks Parallel's crawler comes back as a 200 with its
 		// cached stub: empty full_content plus a header excerpt. Excerpts are
@@ -107,7 +154,7 @@ const extractors: Record<
 		if (!text) throw new Error("parallel: no full content (site may block its crawler)");
 		return { title: str(row.title), text, meta };
 	},
-	tavily: async (url, key, baseUrl) => {
+	tavily: async (url, key, baseUrl, control) => {
 		const { data, meta } = await postJson(
 			"tavily",
 			`${baseUrl ?? BASES.tavily}/extract`,
@@ -117,16 +164,18 @@ const extractors: Record<
 				include_images: false,
 			},
 			TIMEOUT_MS,
+			control,
 		);
 		const body = data as { results?: unknown[]; failed_results?: unknown[] };
 		const row = (body.results ?? [])[0] as Record<string, unknown> | undefined;
 		if (!row) {
 			const fail = (body.failed_results ?? [])[0] as Record<string, unknown> | undefined;
-			throw new Error(`tavily: extraction failed — ${str(fail?.error) || "no result"}`);
+			logRefusal("tavily", url, fail?.error);
+			throw new Error("tavily: extraction failed — no result");
 		}
 		return { title: str(row.title), text: str(row.raw_content) || str(row.content), meta };
 	},
-	firecrawl: async (url, key, baseUrl) => {
+	firecrawl: async (url, key, baseUrl, control) => {
 		const { data, meta } = await postJson(
 			"firecrawl",
 			`${baseUrl ?? BASES.firecrawl}/v2/scrape`,
@@ -136,15 +185,17 @@ const extractors: Record<
 				formats: ["markdown"],
 			},
 			TIMEOUT_MS,
+			control,
 		);
 		const body = data as { success?: boolean; error?: string; data?: Record<string, unknown> };
 		if (body.success === false || !body.data) {
-			throw new Error(`firecrawl: ${str(body.error) || "scrape failed"}`);
+			logRefusal("firecrawl", url, body.error);
+			throw new Error("firecrawl: scrape failed");
 		}
 		const metadata = body.data.metadata as Record<string, unknown> | undefined;
 		return { title: str(metadata?.title), text: str(body.data.markdown), meta };
 	},
-	jina: async (url, key, baseUrl) => {
+	jina: async (url, key, baseUrl, control) => {
 		const res = await fetchOk(
 			"jina",
 			`${baseUrl ?? BASES.jina}/${url}`,
@@ -152,12 +203,21 @@ const extractors: Record<
 				headers: { Accept: "application/json", ...(key ? { Authorization: `Bearer ${key}` } : {}) },
 			},
 			TIMEOUT_MS,
+			control,
 		);
-		const { data, bytes } = await readJson("jina", res);
+		const { data, bytes } = await readJson("jina", res, { logBody: true });
 		const row = (data as { data?: Record<string, unknown> }).data;
 		return { title: str(row?.title), text: str(row?.content), meta: resMeta(res, bytes) };
 	},
 };
+
+function logRefusal(provider: string, url: string, words: unknown): void {
+	log.warn("web provider refused the page", {
+		provider,
+		url,
+		error: str(words).slice(0, VENDOR_ERROR_LOGGED),
+	});
+}
 
 // ---------- local ----------
 
@@ -166,6 +226,7 @@ const TEXTUAL = /^(text\/|application\/(json|xml|x-yaml|yaml|javascript|toml))/;
 async function localExtract(
 	url: string,
 	caps: { hasBash?: boolean; hasSendFile?: boolean } = {},
+	control?: WebControl,
 ): Promise<Extracted | Rejected> {
 	const hasBash = caps.hasBash ?? true;
 	const hasSendFile = caps.hasSendFile ?? true;
@@ -180,11 +241,13 @@ async function localExtract(
 			redirect: "follow",
 		},
 		LOCAL_TIMEOUT_MS,
+		control,
 	);
 	const contentType =
 		(res.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
 	const length = Number(res.headers.get("content-length") ?? 0);
 	if (length > DOWNLOAD_CAP) {
+		await res.body?.cancel().catch(() => {});
 		return {
 			error: hasBash
 				? `page is ${Math.round(length / 1024 / 1024)} MiB (cap 8 MiB) — use bash + curl for oversized fetches`
@@ -214,7 +277,8 @@ async function localExtract(
 	if (looksHtml) {
 		return { ...extractReadable(url, text), meta };
 	}
-	if (TEXTUAL.test(contentType) || contentType === "") {
+	const untypedBinary = contentType === "" && looksBinary(body.bytes, text);
+	if (TEXTUAL.test(contentType) || (contentType === "" && !untypedBinary)) {
 		return { title: "", text, meta };
 	}
 	if (contentType === "application/pdf") {
@@ -232,10 +296,14 @@ async function localExtract(
 		...(hasBash ? ["fetch it via bash to a file"] : []),
 		...(hasSendFile ? ["send_file to hand it to the operator"] : []),
 	].join(", or ");
+	const named = NAMED_TYPES.has(contentType) ? contentType : "unknown";
+	const what = untypedBinary
+		? "unsupported content: binary data with no content type"
+		: `unsupported content type "${named}"`;
 	return {
 		error: recovery
-			? `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes) — ${recovery}`
-			: `unsupported content type "${contentType}" (${body.bytes.byteLength} bytes)`,
+			? `${what} (${body.bytes.byteLength} bytes) — ${recovery}`
+			: `${what} (${body.bytes.byteLength} bytes)`,
 		kind: "binary",
 		meta,
 	};
@@ -288,7 +356,7 @@ export function shapeResult(
 		log.warn("web fetch cache write failed", err, { url, file });
 		return header + fenced + truncatedFooter(null, extracted.text.length, { pageWithBash, pageWithReadFile });
 	}
-	return header + fenced + truncatedFooter(file, extracted.text.length, { pageWithBash, pageWithReadFile });
+	return header + fenced + truncatedFooter(file, full.length, { pageWithBash, pageWithReadFile });
 }
 
 function cachePath(url: string): string {
@@ -319,6 +387,7 @@ export async function runFetchChain(
 	auth: AuthStore,
 	url: string,
 	caps: { hasBash?: boolean; hasSendFile?: boolean } = {},
+	control?: WebControl,
 ): Promise<FetchChainOutcome> {
 	const failures: FetchFailure[] = [];
 	let thin: { kind: FetchKind; meta: HttpMeta } | null = null;
@@ -328,11 +397,12 @@ export async function runFetchChain(
 		try {
 			let extracted: Extracted | Rejected;
 			if (kind === "local") {
-				extracted = await localExtract(url, caps);
+				extracted = await localExtract(url, caps, control);
 			} else {
 				const authName = "auth" in entry ? entry.auth : undefined;
 				const key = authName ? await auth.resolve(authName) : undefined;
-				extracted = await extractors[kind](url, key);
+				if (control?.signal?.aborted === true) throw abortedError("fetch");
+				extracted = await extractors[kind](url, key, undefined, control);
 			}
 			if (
 				kind === "local" &&
@@ -364,6 +434,7 @@ export async function runFetchChain(
 			}
 			return { extracted, servedBy: kind, failures };
 		} catch (err) {
+			if (control?.signal?.aborted === true) throw abortedError("fetch");
 			const raw = (err as Error).message;
 			const error = raw.startsWith(`${kind}:`) ? raw : `${kind}: ${raw}`;
 			failures.push({ kind, error });
@@ -374,7 +445,7 @@ export async function runFetchChain(
 			});
 		}
 	}
-	const summary = failures.map((f) => f.error).join("; ");
+	const summary = clampChars(failures.map((f) => f.error).join("; "), FAILURES_SHOWN);
 	if (thin !== null) {
 		return {
 			extracted: {
@@ -424,7 +495,7 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 				value: `Source: ${ref.url}\nPDF (${ref.size} bytes) saved to: ${ref.path}${hint ? `\n${hint}` : ""}`,
 			};
 		},
-		execute: async (input) => {
+		execute: async (input, options) => {
 			const entries = deps.configRef.current.fetch ?? [{ kind: "local" as const }];
 			const started = Date.now();
 			const budget = input.maxChars ?? DEFAULT_BUDGET;
@@ -436,10 +507,12 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 				extracted,
 				servedBy: kind,
 				failures,
-			} = await runFetchChain(entries, deps.auth, input.url, { hasBash, hasSendFile });
+			} = await runFetchChain(entries, deps.auth, input.url, { hasBash, hasSendFile }, {
+				signal: options.abortSignal,
+			});
 			const note =
 				failures.length > 0
-					? `(extracted via ${kind} — ${clampChars(failures.map((f) => f.error).join("; "), 300)})`
+					? `(extracted via ${kind} — ${clampChars(failures.map((f) => f.error).join("; "), FAILURES_SHOWN)})`
 					: undefined;
 			const logMeta = (m: HttpMeta) => ({
 				status: m.status,

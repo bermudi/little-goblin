@@ -261,5 +261,14 @@ describe("goblin-mail", () => {
 		const badMax = await run(["search", "is:unread", "lots"], { binDir: dir });
 		expect(badMax.code).not.toBe(0);
 		expect(badMax.err).toContain("max must be a positive integer");
+		const zeroMax = await run(["search", "is:unread", "0"], { binDir: dir });
+		expect(zeroMax.code).not.toBe(0);
+		expect(zeroMax.err).toContain("max must be a positive integer");
+		const extraSearch = await run(["search", "is:unread", "5", "extra"], { binDir: dir });
+		expect(extraSearch.code).not.toBe(0);
+		expect(extraSearch.err).toContain("usage: goblin-mail search");
+		const extraRead = await run(["read", "abc123", "extra"], { binDir: dir });
+		expect(extraRead.code).not.toBe(0);
+		expect(extraRead.err).toContain("usage: goblin-mail read");
 	});
 });

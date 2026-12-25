@@ -18,8 +18,10 @@ import {
 	listThreadSkills,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { MemoryDocDetail, MemoryDocRow, relTime, useMemoryDocSheet } from "./memoryShared.tsx";
-import { describe } from "./opsShared.tsx";
+import { MemoryDocDetail, MemoryDocRow, useMemoryDocSheet } from "./memoryShared.tsx";
+import { relTimeAgo } from "./opsShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
+import { Sheet, SheetTitle } from "./Sheet.tsx";
 
 const PAGE = 20;
 
@@ -65,7 +67,7 @@ function SkillRow({
 					</>
 				)}
 				{" · "}
-				{skill.kind === "reviewer" ? "distilled" : "authored"} {relTime(skill.firstAt)}
+				{skill.kind === "reviewer" ? "distilled" : "authored"} {relTimeAgo(skill.firstAt)}
 			</span>
 			{skill.pending && (
 				<span className="skill-decide">
@@ -73,10 +75,10 @@ function SkillRow({
 					    the labels name it so "discard" can't read as removing the
 					    installed copy. */}
 					<button type="button" className="pill" disabled={busy} onClick={() => decide("install")}>
-						{skill.state === "installed" ? "Install update" : "install"}
+						{skill.state === "installed" ? "Install update" : "Install"}
 					</button>
 					<button type="button" className="pill" disabled={busy} onClick={() => decide("discard")}>
-						{skill.state === "installed" ? "Discard update" : "discard"}
+						{skill.state === "installed" ? "Discard update" : "Discard"}
 					</button>
 				</span>
 			)}
@@ -101,7 +103,7 @@ export function ThreadSourcesSheet({
 	const [items, setItems] = useState<MemoryDocListItem[]>([]);
 	const [total, setTotal] = useState(0);
 	const [listLoading, setListLoading] = useState(false);
-	const [listErr, setListErr] = useState<string | null>(null);
+	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
 	const listSeq = useRef(0);
 	const skillSeq = useRef(0);
 	// Which bulk forget is in flight — one slot, so the three buttons
@@ -139,7 +141,7 @@ export function ThreadSourcesSheet({
 			(err: unknown) => {
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
-				setListErr(describe(err));
+				setListErr({ reason: describe(err), append });
 			},
 		);
 	};
@@ -258,11 +260,11 @@ export function ThreadSourcesSheet({
 	};
 
 	return (
-		<div className="veil on" onClick={(e) => e.target === e.currentTarget && onClose()}>
-			<div className="msheet thread-sources" role="dialog" aria-label="From this conversation">
+		<>
+			<Sheet onClose={onClose} className="thread-sources">
 				<div className="msheet-head">
-					<h3>From this thread{title !== null ? ` — ${title}` : ""}</h3>
-					<button type="button" aria-label="Close" title="Close" onClick={onClose}>
+					<SheetTitle>From this thread{title !== null ? ` — ${title}` : ""}</SheetTitle>
+					<button type="button" aria-label="Close" title="Close" autoFocus onClick={onClose}>
 						×
 					</button>
 				</div>
@@ -284,7 +286,7 @@ export function ThreadSourcesSheet({
 					) : (
 						<>
 							<h4 className="ops-h2">Skills generated here</h4>
-							{skillsErr !== null && <p className="error">{skillsErr}</p>}
+							{skillsErr !== null && <LoadFailed what="the skills from this thread" reason={skillsErr} onRetry={() => loadSkills()} />}
 							{skills === null && skillsErr === null && <p className="empty">Loading…</p>}
 							{skills !== null && skills.length === 0 && (
 								<p className="empty">No skills generated from this conversation.</p>
@@ -303,9 +305,9 @@ export function ThreadSourcesSheet({
 							)}
 							<h4 className="ops-h2">Retained exchanges</h4>
 							{sheet.detailErr !== null && <p className="error">{sheet.detailErr}</p>}
-							{listErr !== null && <p className="error">{listErr}</p>}
+							{listErr !== null && <LoadFailed what="the retained exchanges" reason={listErr.reason} onRetry={() => listErr.append ? loadDocs(items.length, true) : loadDocs(0, false)} />}
 							<div className="card">
-								{items.length === 0 && !listLoading && <p className="empty">Nothing retained.</p>}
+								{items.length === 0 && !listLoading && listErr === null && <p className="empty">Nothing retained.</p>}
 								{items.map((d) => (
 									<MemoryDocRow key={d.id} doc={d} onOpen={sheet.open} />
 								))}
@@ -350,9 +352,9 @@ export function ThreadSourcesSheet({
 						</>
 					)}
 				</div>
-			</div>
+			</Sheet>
 			{confirm.view}
 			{sheet.view}
-		</div>
+		</>
 	);
 }

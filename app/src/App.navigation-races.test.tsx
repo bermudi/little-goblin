@@ -131,6 +131,11 @@ describe("navigation races: late completions", () => {
 			"HTMLTextAreaElement",
 			"HTMLFieldSetElement",
 			"HTMLUnknownElement",
+			"ShadowRoot",
+			"ResizeObserver",
+			"NodeFilter",
+			"KeyboardEvent",
+			"PointerEvent",
 			"requestAnimationFrame",
 			"cancelAnimationFrame",
 		] as const) {

@@ -260,6 +260,7 @@ export interface ReviewDeps {
 	reply: Message | null;
 	toolCalls: string[];
 	digestRing: { id: string; entry: ToolCallDigest }[];
+	skillsWritten: string[];
 	tools?: Tools;
 }
 
@@ -274,14 +275,24 @@ export function submitTurnReview(deps: ReviewDeps): void {
 		deps.forgetTurn();
 		return;
 	}
-	const turnSeq = deps.nextTurnSeq();
+	const replyText = deps.reply ? messageText(deps.reply) : "";
+	const toolDigest = deps.digestRing.map((p) => p.entry);
+	const priorTurn = deps.priorTurn();
+	deps.rememberTurn({ operatorTexts: deps.source.userTexts, replyText, toolDigest });
+	if (deps.skillsWritten.length > 0) {
+		log.info("reviewer skipped — the turn wrote a skill", {
+			conversation: deps.convId,
+			skills: deps.skillsWritten,
+		});
+		return;
+	}
 	const snapshot: CompletedTurn = {
 		conversationId: deps.convId,
-		turnSeq,
+		turnSeq: deps.nextTurnSeq(),
 		operatorTexts: deps.source.userTexts,
-		replyText: deps.reply ? messageText(deps.reply) : "",
+		replyText,
 		toolNames: deps.toolCalls,
-		toolDigest: deps.digestRing.map((p) => p.entry),
+		toolDigest,
 		toolInventory: (() => {
 			const tools = deps.tools;
 			if (tools === undefined) return [];
@@ -294,12 +305,7 @@ export function submitTurnReview(deps: ReviewDeps): void {
 				});
 		})(),
 	};
-	void reviewer.considerTurn(snapshot, deps.priorTurn()).catch((err: unknown) => {
+	void reviewer.considerTurn(snapshot, priorTurn).catch((err: unknown) => {
 		log.error("reviewer failed", err, { conversation: deps.convId });
-	});
-	deps.rememberTurn({
-		operatorTexts: snapshot.operatorTexts,
-		replyText: snapshot.replyText,
-		toolDigest: snapshot.toolDigest,
 	});
 }

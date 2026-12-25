@@ -47,6 +47,19 @@ from a shell, copy just the fake `pass://` reference into `REF`:
 
 This uses only the fake CLI, not live Proton Pass writes, grants or resolution.
 
+## The pass-cli skill's session guard
+
+The guard in `deploy/skills/pass-cli/SKILL.md` runs plain `pass-cli info` and looks
+for `Personal Access Token` and `[Agent]` in its text. The fake answers plain `info`
+with `Personal Access Token: [Agent] goblin-dev` (the real output format is not
+checked), and `info --output json` as before. Both fakes find the session folder
+from `GOBLIN_HOME` (`$GOBLIN_HOME/state/pass-cli-task`), not from the current
+directory, so the guard works from any directory the Bash tool starts in. A
+renewal (`pass-keys login goblin-task`) recreates that same folder. The modes
+`owner` and `other` below make the guard fail with "could not be renewed". Run the
+guard block from the skill through Goblin's Bash tool with the fake's `fake-task-bin`
+first on `PATH` (the instance already does this).
+
 ## Ended session
 
 Write `state/pass-cli-task/.ended` inside the isolated home to make the

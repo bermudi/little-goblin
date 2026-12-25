@@ -4004,6 +4004,52 @@ describe("skill reviewer hook", () => {
 	});
 	}
 
+	test("a skill written before a mid-turn overflow still skips the review — the next turn gates", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			overflowCall(),
+			{ kind: "reply", parts: [{ type: "text", text: "saved the skill" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "clean answer" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 1000 },
+			makeTools: (_conv, _voice, _recording, _file, context) => ({
+				probe: defineTool({
+					description: "test tool",
+					input: z.object({}),
+					execute: async () => {
+						context?.noteSkillWrite?.("weekly-report");
+						return "ok";
+					},
+				}),
+			}),
+			deps: {
+				compaction: {
+					modelRef: () => "m",
+					contextWindow: () => 1000,
+					summarize: async (_c, _s, prompt) => foldSummary("folded past", prompt),
+				},
+			},
+		});
+		seedExchanges(r.store, r.conv.id);
+		const gated = { n: 0 };
+		r.runtime.setReviewer(countingReviewer(r, gated));
+		try {
+			expect(await submit(r, "save this as a skill").done).toEqual({ kind: "completed" });
+			await drain(r);
+			expect(script.requests()).toHaveLength(3);
+			expect(gated.n).toBe(0);
+			expect(await submit(r, "clean question").done).toEqual({ kind: "completed" });
+			await drain(r);
+			expect(gated.n).toBe(1);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a steer written under exclusion taints the consuming turn — no gate after re-enable", async () => {
 		const gate = deferred<void>();
 		const s = gatedToolModel("adjusted");

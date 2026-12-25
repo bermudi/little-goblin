@@ -7,6 +7,7 @@ import { cacheContractFor, cacheContractFresh } from '../agent/cache-contracts.t
 import type { CacheContract } from '../agent/cache-contracts.ts';
 import { authReferences, EXAMPLE_OPERATOR_ID, parseConfigValue } from "../config.ts";
 import type { Config } from '../config-schema.ts';
+import { isErrno } from "../errno.ts";
 import { failure, ProbeError, readBounded, result } from './shared.ts';
 import type { HealthResult } from './shared.ts';
 
@@ -139,13 +140,26 @@ export function cacheContracts(config: Config | undefined, home: string): Health
 export function authCheck(
 	home: string,
 	config?: Config,
-): { findings: HealthResult[]; profiles: Map<string, Set<string>>; names: Set<string> } {
+): {
+	findings: HealthResult[];
+	profiles: Map<string, Set<string>>;
+	names: Set<string>;
+	blocked: boolean;
+} {
 	const start = performance.now(),
 		scope = `caller-home:${home}`,
 		profiles = new Map<string, Set<string>>(),
 		names = new Set<string>();
 	try {
-		const raw = readBounded(join(home, "auth.jsonl"));
+		let absent = false;
+		let raw: { text: string; mode: number };
+		try {
+			raw = readBounded(join(home, "auth.jsonl"));
+		} catch (error) {
+			if (!isErrno(error) || error.code !== "ENOENT") throw error;
+			absent = true;
+			raw = { text: "", mode: 0o600 };
+		}
 		if ((raw.mode & 0o077) !== 0) throw new ProbeError("insecure-mode:clear-group-world-bits");
 		let records: AuthRecord[];
 		try {
@@ -191,13 +205,10 @@ export function authCheck(
 			needed.add(parsed.key);
 			profiles.set(parsed.profile, needed);
 		}
-		if (profiles.size > 8) {
-			profiles.clear();
-			throw new ProbeError("too-many-required-profiles");
-		}
 		return {
 			profiles,
 			names,
+			blocked: false,
 			findings: [
 				result(
 					"auth.metadata",
@@ -205,7 +216,9 @@ export function authCheck(
 					missing ? "fail" : "pass",
 					missing
 						? `${missing} referenced auth records missing; no resolution attempted`
-						: `Secure mode, record shapes and all-record poison lint valid; ${records.length} records inspected`,
+						: absent
+							? "No auth.jsonl, and the config references no auth records"
+							: `Secure mode, record shapes and all-record poison lint valid; ${records.length} records inspected`,
 					start,
 				),
 				result(
@@ -223,6 +236,7 @@ export function authCheck(
 		return {
 			profiles,
 			names,
+			blocked: true,
 			findings: [
 				failure("auth.metadata", scope, error, start, "Inspect auth.jsonl"),
 				result("auth.coverage", scope, "skip", "Blocked by auth.metadata; no auth values resolved"),

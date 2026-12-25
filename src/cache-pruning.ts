@@ -96,6 +96,15 @@ export function openCachePruning(deps: CachePruningDeps): {
 			(p) => p.routeKey === routeKey && p.settingsHash === settingsHash,
 		);
 		if (profile === undefined) return undefined;
+		if (profile.model !== modelRef) {
+			notice(
+				`model-label:${profile.model}`,
+				"cache pruning profile names a different model than this chat uses",
+				convId,
+				routeKey,
+				{ profileModel: profile.model, model: modelRef },
+			);
+		}
 		// Any byte of profile change is a new hash — replacing or
 		// reviewing the profile is the only lift for a contradiction.
 		const profileHash = sha256hex(stableStringify(profile));

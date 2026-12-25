@@ -160,8 +160,8 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			if (parsed.data.action === "list") return untrustedRead;
 			if (parsed.data.action === "cancel") return action;
 			if (parsed.data.action === "add") {
-				const details = z.object({ at: z.string().optional() }).passthrough().safeParse(input);
-				return details.success && details.data.at !== undefined ? action : boundedOutsideAction;
+				const details = z.object({ at: z.string().optional(), cron: z.string().optional() }).passthrough().safeParse(input);
+				return details.success && (details.data.at !== undefined || details.data.cron !== undefined) ? action : boundedOutsideAction;
 			}
 			return FAIL_CLOSED;
 		},
@@ -178,7 +178,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			stop: action,
 		}),
 	}),
-	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE, cancel: NONE }) }),
+	mail: P({ guestChannel: false, command: true, approvable: false, rule: actionRule({ send: NONE, cancel: NONE, waiting: untrustedRead }) }),
 	mailbox: P({
 		guestChannel: false, output: "untrusted",
 		rule: actionRule({
@@ -187,6 +187,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			watch: action,
 			draft: NONE,
 			cancel: NONE,
+			waiting: untrustedRead,
 		}),
 	}),
 	send_file: P({ guestChannel: false, approvable: false, rule: fixedRule(action) }),
@@ -210,13 +211,14 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 	web_search: P({ output: "untrusted", guestSandbox: true, rule: fixedRule(untrustedRead) }),
 	history_search: P({
 		replay: "safe", scriptable: true, guestChannel: false, command: true,
-		rule: actionRule({ search: sourceLookup, context: sourceLookup }),
+		rule: actionRule({ search: sourceLookup, days: sourceLookup, context: sourceLookup }),
 	}),
 	note: P({
 		guestChannel: false, command: true,
 		rule: actionRule({
 			list: sourceLookup, read: sourceLookup, history: sourceLookup, diff: sourceLookup,
 			create: action, append: action, replace: action, replace_range: action,
+			archive: action, restore: action,
 		}),
 	}),
 	sandbox: P({

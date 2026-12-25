@@ -29,6 +29,7 @@ import { z } from "zod";
 import { nextLogName, startupAction, withNameLock } from "./coordination.ts";
 import { hcSessionForHome, stopHcCore } from "../../../../src/hc.ts";
 import { fakeTaskShare, prepareFakeTaskPass } from "../../../../src/testkit/prepare-fake-task-pass.ts";
+import { prepareFakeGws } from "./fake-gws-bin.ts";
 import { fakeMailboxAddress, fixtureCa, fixturePorts, fixturePortsSchema, prepareFakeMailbox } from "./fake-mailbox.ts";
 
 const REPO = resolve(import.meta.dir, "../../../..");
@@ -162,9 +163,12 @@ interface IsolationFlags {
 export function isolatedEnv(
 	home: string, name: string, flags: IsolationFlags, source: NodeJS.ProcessEnv = process.env,
 ): Record<string, string> {
-	const path = source.PATH ?? "/usr/bin";
+	const fakeBins = [
+		...(flags.fakeMail ? [join(home, "fake-gws-bin")] : []),
+		...(flags.fakeTaskPass ? [join(home, "fake-task-bin")] : []),
+	];
 	return {
-		PATH: flags.fakeTaskPass ? `${join(home, "fake-task-bin")}:${path}` : path,
+		PATH: [...fakeBins, source.PATH ?? "/usr/bin"].join(":"),
 		HOME: join(home, "user-home"),
 		GOBLIN_HOME: home,
 		GOBLIN_VERIFY_INSTANCE: name,
@@ -190,6 +194,25 @@ export function isolatedEnv(
 				}
 			: {}),
 	};
+}
+
+const modeFlags = [
+	{ key: "fakeMail", env: "GOBLIN_VERIFY_MAIL", label: "fake mail mode" },
+	{ key: "fakeMailbox", env: "GOBLIN_VERIFY_MAILBOX", label: "mailbox fixture mode" },
+	{ key: "fakeTaskPass", env: "GOBLIN_TRY_TASK_SECRETS", label: "fake Proton Pass mode" },
+	{ key: "desktops", env: "GOBLIN_TRY_DESKTOPS", label: "desktop mode" },
+	{ key: "realModel", env: "GOBLIN_TRY_MODEL", label: "real model mode" },
+	{ key: "realMailbox", env: "GOBLIN_TRY_MAILBOX", label: "real mailbox opt-in" },
+] as const;
+type Modes = Record<(typeof modeFlags)[number]["key"], boolean>;
+
+export function modeChanges(recorded: Modes, wanted: Modes): string[] {
+	return modeFlags.flatMap(({ key, env, label }) =>
+		recorded[key] === wanted[key]
+			? []
+			: [recorded[key]
+				? `${label} changed: it started with ${env} set, this shell does not set it`
+				: `${label} changed: it started without ${env}, this shell sets it`]);
 }
 
 function seedHome(home: string, fakePort: number, realMailbox: boolean): void {
@@ -551,15 +574,16 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	const existing = readState(name);
 	if (existing !== null) {
 		if (ownsPid(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`)) {
-			if (startupAction(existing, current) === "reuse" && existing.fakeMail === fakeMail &&
-				existing.fakeMailbox === fakeMailbox &&
-				existing.fakeTaskPass === fakeTaskPass && existing.desktops === desktops &&
-				existing.realModel === realModel && existing.realMailbox === realMailbox) {
+			const reasons = [
+				...(startupAction(existing, current) === "reuse" ? [] : ["checkout path, commit or dirty state changed"]),
+				...modeChanges(existing, { fakeMail, fakeMailbox, fakeTaskPass, desktops, realModel, realMailbox }),
+			];
+			if (reasons.length === 0) {
 				note(`${name} reused: same checkout, commit, and dirty state`);
 				process.stdout.write(`${existing.url}\n`);
 				return;
 			}
-			note(`${name} restarting: checkout identity or an instance mode changed`);
+			note(`${name} restarting on a new, empty home: ${reasons.join("; ")}. To keep the home and its data, run: bun run try restart ${name}`);
 			stop(existing.goblinPid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			stop(existing.fakePid, `GOBLIN_VERIFY_INSTANCE=${name}`);
 			if (existing.hcSession !== undefined) stopHc(existing.home);
@@ -583,6 +607,7 @@ async function upUnlocked(name: string, real: { conversation: string | null } | 
 	const home = join(SCRATCH, name);
 	mkdirSync(home, { recursive: true });
 	if (fakeMailbox) prepareFakeMailbox(home);
+	if (fakeMail) prepareFakeGws(home);
 	mkdirSync(evidenceDir(name), { recursive: true });
 	const env = isolatedEnv(home, name, {
 		fakeMail,

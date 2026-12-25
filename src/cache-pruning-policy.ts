@@ -6,7 +6,6 @@
 import { z } from "zod";
 
 const digestSchema = z.string().regex(/^[a-f0-9]{64}$/);
-const sourceIdSchema = z.enum(["zai", "openrouter", "anthropic", "openai", "logfare"]);
 
 export const cachePruningProfileSchema = z
 	.object({
@@ -46,15 +45,3 @@ export const cachePruningSchema = z
 	});
 export type CachePruningPolicy = z.infer<typeof cachePruningSchema>;
 export type CachePruningProfile = z.infer<typeof cachePruningProfileSchema>;
-
-export const cacheSourceReportSchema = z.object({
-	reviewedAt: z.iso.datetime(),
-	checkedAt: z.iso.datetime(),
-	sources: z.array(
-		z.object({
-			id: sourceIdSchema,
-			url: z.url(),
-			status: z.enum(["unchanged", "changed", "unavailable", "unknown"]),
-		}),
-	),
-});

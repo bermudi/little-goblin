@@ -22,6 +22,12 @@ Rulings:
   credentials out of model history and logs. See the
   [program proposal store](../src/program-proposals.ts) and
   [app approval tests](../src/http/app-approvals.test.ts).
+- **A repeating reminder with fixed text needs no card** (operator,
+  2026-12-22, #1195). `watch` with
+  `cron` posts the text the operator asked for. No model runs and nothing
+  is submitted, so nothing gains authority. Work that looks, searches or
+  reports each time stays a program. App chats only. See
+  [Reminders](#reminders).
 - **Firing is one path for every trigger.** Cron tick, webhook hit, or
   anything later: the charter is submitted as an ordinary user message
   into the program's pinned conversation — one shared core, per-trigger
@@ -107,7 +113,18 @@ Rulings:
   the scheduler's own forward sequence (ruling 2026-10-12: a backward
   `.prev()` is a *different* sequence across DST — it skips the
   spring-forward landing hour and admits the fall-back repeated hour,
-  so catch-up lateness would lie late and on-time respectively). `null`
+  so catch-up lateness would lie late and on-time respectively). The
+  next occurrence is always later than the time it is computed from:
+  where the cron library steps back (the autumn change in a 45-minute
+  zone), the first matching minute after that time stands. When the
+  clocks go back, a job at a fixed time runs once, even when its first run
+  was late, and an hourly or minute job runs in both real hours: "every
+  hour" means every real hour. Where the change is 30 minutes, "every hour"
+  still means the full hour on the clock, so one gap is 90 minutes. When
+  the clocks go forward, a job set in the skipped time normally runs an
+  hour later that day. Accepted: in zones with an unusual change (Lord
+  Howe, 30 minutes; Chatham, at 02:45) such a job can miss that one day,
+  depending on when its next run was computed. `null`
   (the default) means unlimited lateness: fire once on wake. Missed
   occurrences coalesce — at most one fire per scan, advancing past
   every missed instance to the next future occurrence. Beyond grace:
@@ -135,7 +152,9 @@ and mail accounting remain unchanged.
 **Task reports** belong to the scheduled inputs admitted to the current
 turn. Each can report once while its program remains enabled. A completed
 turn without a report stays unconfirmed. A reported result is the agent's
-assessment. The skill owns any check against the outside world.
+assessment. The skill owns any check against the outside world. A report
+message has a 4000-character limit; a message that reaches the limit is
+refused, not stored cut.
 
 **Fresh runs** (2026-12-20, #1178). A scheduled fire of an app-targeted
 program can run in its own new, hidden chat instead of the program's pinned
@@ -151,19 +170,22 @@ own chat. Webhook and mail fires still land in the pinned chat. A retry of
 the same occurrence reuses the run's chat; a late skip creates none. The
 operator hears about a fresh run only when it is blocked, fails, is
 unconfirmed, needs the operator, or passes a message with its report; a
-reported message posts a notice that reads as a chat message: the program's
-name, the run's own words, and one link to its chat. The program's
-run history links each run to its chat, and the approval card shows the
-run mode. The model picks the mode when it drafts a program: `chat` when
-every run should bring a message (a reminder, a daily digest), `fresh` when
-the operator should hear only if something happens ("tell me if the price
-drops").
+reported message posts a notice in the program's own chat that reads as a
+chat message: the program's name, the run's own words, and one link to its
+chat. The program's run history links each run to its chat, and the
+approval card shows the run mode. The model picks the mode when it drafts a
+program: `chat` when every run should bring a message (a daily digest), `fresh` when the operator should hear only if something happens
+("tell me if the price drops").
 
-**Rolling chat alerts** cover failed submissions, missed grace windows,
+**Alerts** cover failed submissions, missed grace windows,
 interrupted or failed turns, blockers, requests for help and unconfirmed
-completion. The terminal transition queues the alert. The scheduler
-delivers it on a subsequent scan and acknowledges it in the same database
-transaction as the chat entry. Once that transaction commits, the alert rings
+completion. A notice posts in the program's own chat (its newest roll when
+that chat rolls), or in the Rolling chat when that chat is deleted or
+archived, the program is deleted, the target is Telegram, or the program
+belongs to a custom bot (operator, 2026-12-22, #1230). The terminal
+transition queues the alert. The scheduler delivers it on a subsequent
+scan and acknowledges it in the same database transaction as the chat
+entry. Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
 run's news arrives with the app closed. A chat run rings only when it never
 started (failed to submit, skipped as late): a turn that ended, even a forced
@@ -213,6 +235,34 @@ nothing else for the model, and it reads as above (name line, reply, link). The 
 
 **Programs page** shows the latest five scheduled executions, including
 any report alongside the turn status. Layout lives in design/app.md.
+
+## Reminders
+
+A repeating reminder is a row in its own table, `repeating_reminders`,
+never in `watches`, so an older release still reads `watches` as it was.
+Its ids come from the `watches` id counter, so a reminder and a watch
+never share an id. It counts toward the 32 per chat with watches, and a
+rolled chat's reminders follow the newest roll like watches do. Two
+scheduled times of one reminder are never less than 15 minutes apart. A
+late notice after downtime can come closer to the next one: the next one is
+on time and is not dropped for it. Creating one
+walks its real fire times (the scheduler's own next-fire function, in the
+server's zone) up to its `until` or a year ahead, at most 4000 fires, and
+refuses it if two are closer, naming both times; this takes daylight
+saving and month ends into account. Past that horizon the firing path
+holds the rule: it skips a fire under 15 minutes after the previous one
+and logs a warning. A reminder must also have a fire before its `until`. A reminder can also start later (`from`): "pause it until Monday"
+cancels it and adds it again with a start date. "Every other Friday" and
+"every 3 days" are a cron plus `everyWeeks` or `everyDays`: the cron gives
+the weekday and hour, and only every Nth week or day since the first fire
+counts. Weeks start on Monday. After downtime the missed fires collapse into one notice; over
+an hour late it says when it was due. The chat notice reaches the model
+as a `[system event: Reminder: …]` line, and the prompt says it is a
+reminder the model set, not a message from the operator. A deleted chat
+takes its reminders with it. The Programs page lists every active
+reminder, one-time and repeating, and cancels each. That includes one-time
+reminders set on Telegram: like programs, they are one operator's standing
+work, not a chat to read.
 
 Still out (machinery): proactive monitoring/heartbeat (programs are
 authority the operator granted, woken by a clock or an event — not an

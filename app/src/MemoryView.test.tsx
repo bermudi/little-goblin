@@ -4,6 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import { MemoryView } from "./MemoryView.tsx";
 import { withLive } from "./testkit.ts";
+import { sdkDomGlobals } from "./sdkDom.ts";
 
 // Mounted like ChatView's reload-window tests: the network is faked at
 // globalThis.fetch, the DOM is happy-dom, and the test drives clicks.
@@ -92,6 +93,7 @@ describe("MemoryView", () => {
 		installGlobal("window", win);
 		installGlobal("document", win.document);
 		installGlobal("navigator", win.navigator);
+		for (const [name, value] of sdkDomGlobals(win)) installGlobal(name, value);
 		installGlobal("localStorage", win.localStorage);
 		installGlobal("Event", win.Event);
 		installGlobal("CustomEvent", win.CustomEvent);
@@ -353,5 +355,27 @@ describe("MemoryView", () => {
 		expect(more().disabled).toBe(true);
 		await click(more());
 		expect(requests).toHaveLength(2);
+	});
+
+	test("Try again after a failed Load more asks for that page and keeps the rows", async () => {
+		const offsets: (string | null)[] = [];
+		globalThis.fetch = ((input: RequestInfo | URL) => {
+			const url = pathOf(input);
+			if (url.pathname.endsWith("/memory/status")) return Promise.resolve(json(STATUS));
+			offsets.push(url.searchParams.get("offset"));
+			if (offsets.length === 2) return Promise.resolve(json({ error: "page failed" }, 503));
+			const id = offsets.length === 1 ? "first-page" : "second-page";
+			return Promise.resolve(saves([{ ...DOC, id, conversationName: id }], 2));
+		}) as typeof fetch;
+		mount();
+		await flush();
+		await click(more());
+		await flush();
+		expect(container.textContent).toContain("page failed");
+		await click([...container.querySelectorAll("button")].find((b) => b.textContent === "Try again")!);
+		await flush();
+		expect(offsets).toEqual(["0", "1", "1"]);
+		expect(container.textContent).toContain("first-page");
+		expect(container.textContent).toContain("second-page");
 	});
 });

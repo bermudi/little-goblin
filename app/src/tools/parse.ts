@@ -16,6 +16,7 @@ export interface SearchHit {
 
 export interface SearchResult {
 	hits: SearchHit[];
+	empty?: string;
 	/** The "(via <kind> — <why>)" fallback note when the chain served it. */
 	note: string | null;
 }
@@ -52,7 +53,9 @@ export function stripHtml(html: string): string {
 // row when no hit exists) rather than vanishing while the count grows.
 export function parseSearchOutput(text: string): SearchResult | null {
 	const trimmed = text.trim();
-	if (trimmed === "No results.") return { hits: [], note: null };
+	const none = /^(No results\.|No matches\.[^\n]*)(?:\n([\s\S]*))?$/.exec(trimmed);
+	if (none !== null)
+		return { hits: [], empty: none[1] ?? trimmed, note: none[2] === undefined ? null : stripHtml(none[2]) };
 	const fence = /^<web>\n([\s\S]*?)\n<\/web>\n?([\s\S]*)$/.exec(trimmed);
 	if (fence === null) return null;
 	const hits: SearchHit[] = [];
@@ -97,8 +100,8 @@ export function parseSearchOutput(text: string): SearchResult | null {
 	}
 	// The tail is the standing fence note plus an optional fallback line;
 	// only the "(via …)" part is worth a row.
-	const via = /\(via [^\n]*\)/.exec(fence[2] ?? "");
-	return { hits, note: via === null ? null : stripHtml(via[0]) };
+	const aside = /\(via [^\n]*\)|^Part of the search [^\n]*/m.exec(fence[2] ?? "");
+	return { hits, note: aside === null ? null : stripHtml(aside[0]) };
 }
 
 export interface FetchText {
@@ -146,12 +149,6 @@ export function clipTail(text: string, max: number): string {
 export function firstLine(text: string, max = 72): string {
 	const line = text.split("\n", 1)[0] ?? "";
 	return line.length <= max ? line : `${line.slice(0, max - 1)}…`;
-}
-
-export function fmtBytes(n: number): string {
-	if (n < 1024) return `${n} B`;
-	if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
-	return `${(n / (1024 * 1024)).toFixed(1)} MB`;
 }
 
 export function fmtChars(n: number): string {

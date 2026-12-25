@@ -213,7 +213,13 @@ export function openWindowCapture(
 					`stored context window for ${conversationId} failed to decode: ${err instanceof Error ? err.message : String(err)}`,
 				);
 			}
-			const capture = captureSchema.parse(parsed);
+			const checked = captureSchema.safeParse(parsed);
+			if (!checked.success) {
+				throw new Error(
+					`stored context window for ${conversationId} has an unexpected shape: ${z.prettifyError(checked.error)}`,
+				);
+			}
+			const capture = checked.data;
 			return { capturedMs: raw.captured_ms, model: raw.model, step: raw.step, capture };
 		},
 	};

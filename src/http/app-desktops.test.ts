@@ -99,6 +99,7 @@ function rig(initial: DesktopRow | null = row(), kids: AgentChild[] = [child()])
 		throw new Error("not in this rig");
 	};
 	const pool: Desktops = {
+		close: () => {},
 		allocate: refuse,
 		list: () => (current === null ? [] : [current]),
 		get: (name) => (current !== null && current.name === name ? { ...current } : null),

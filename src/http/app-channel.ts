@@ -12,13 +12,14 @@ import { handleConversationsRoute } from "./app-conversations.ts";
 import { handleLiveRoute } from "./app-live.ts";
 import { handleNotesRoute } from "./app-notes.ts";
 import { handleProgramRoutes } from "./app-programs.ts";
+import { handleReminderRoutes } from "./app-reminders.ts";
 import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleSearchRoute } from "./app-search.ts";
 import { handleStartupRoute } from "./app-startup.ts";
 import { handleTaskSecretRoute } from "./app-task-secret.ts";
 import { handleBrowserSigninRoute } from "./app-browser-signins.ts";
-import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import { capJsonBody, jsonBodyRefusal, NO_STORE } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import { handleTurnsRoute } from "./app-turns.ts";
 import { handleOperatorRoute } from "./operator.ts";
@@ -48,14 +49,17 @@ const APP_OPERATOR_TAILS: Record<string, string> = {
 };
 
 export async function handleAppApi(
-	req: Request,
+	incoming: Request,
 	url: URL,
 	configuredToken: string | undefined,
 	deps: AppChannelDeps,
 ): Promise<Response> {
 	const path = url.pathname;
-	const refused = await appAuth(req, path, deps, configuredToken);
+	const refused = await appAuth(incoming, path, deps, configuredToken);
 	if (refused !== null) return refused;
+	const capped = await capJsonBody(incoming);
+	if (capped instanceof Response) return capped;
+	const req = capped;
 
 	const opTail =
 		APP_OPERATOR_TAILS[path] ??
@@ -104,6 +108,7 @@ export async function handleAppApi(
 		(await handleApprovalsRoute(req, url, deps)) ??
 		(await handlePromptReviewRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??
+		(await handleReminderRoutes(req, url, deps)) ??
 		(await handleAttentionRoute(req, url, deps)) ??
 		(await handleActivityRoute(req, url, deps)) ??
 		(await handleAppPushRoute(req, url, deps)) ??

@@ -149,7 +149,7 @@ describe("goblin command channel at the bash boundary", () => {
 	test("parallel commands serialize and retain their own replies", async () => {
 		const h = setup();
 		try {
-			const output = await run(h, "goblin note create --title A & goblin note create --title B & wait");
+			const output = await run(h, "goblin note create --title A --body x & goblin note create --title B --body x & wait");
 			const ids = [...String(output.output).matchAll(/\"id\": \"([^\"]+)\"/g)].map((match) => match[1]);
 			expect(ids).toHaveLength(2);
 			expect(new Set(ids).size).toBe(2);
@@ -236,7 +236,7 @@ describe("goblin command channel at the bash boundary", () => {
 			const resultPath = join(h.home, "late.result");
 			const codePath = join(h.home, "late.code");
 			const goPath = join(h.home, "go");
-			await run(h, `(${waitForFile(goPath)}; goblin note create --title LATE >${resultPath} 2>&1; echo $? >${codePath}) >/dev/null 2>&1 &`);
+			await run(h, `(${waitForFile(goPath)}; goblin note create --title LATE --body x >${resultPath} 2>&1; echo $? >${codePath}) >/dev/null 2>&1 &`);
 			writeFileSync(goPath, "");
 			await waitUntil(() => existsSync(codePath) && readFileSync(codePath, "utf8").trim() !== "", "late job finished", 10_000);
 			expect(h.notes.list().some((note) => note.title === "LATE")).toBe(false);
@@ -264,7 +264,7 @@ describe("goblin command channel at the bash boundary", () => {
 		accepted = join(h.home, "accepted");
 		try {
 			let settled = false;
-			const result = run(h, `goblin note create --title INFLIGHT >/dev/null 2>&1 & ${waitForFile(accepted)}`).then((output) => {
+			const result = run(h, `goblin note create --title INFLIGHT --body x >/dev/null 2>&1 & ${waitForFile(accepted)}`).then((output) => {
 				settled = true;
 				return output;
 			});
@@ -288,7 +288,7 @@ describe("goblin command channel at the bash boundary", () => {
 			if (!authorized) throw new Error("authority changed");
 		}, () => { authorized = false; });
 		try {
-			const output = await run(h, "goblin note create --title FIRST; goblin note create --title SECOND");
+			const output = await run(h, "goblin note create --title FIRST --body x; goblin note create --title SECOND --body x");
 			expect((output.calls as { ok: boolean }[]).map((call) => call.ok)).toEqual([true, false]);
 			expect(h.notes.list().map((note) => note.title)).toEqual(["FIRST"]);
 			expect(output.output).toContain("authority changed");
@@ -314,7 +314,7 @@ describe("goblin command channel at the bash boundary", () => {
 			const startedAt = Date.now();
 			const result = run(
 				h,
-				`setsid /bin/bash -c ': >${readyPath}; ${waitForFile(goPath)}; goblin note create --title LATE >${resultPath} 2>&1; echo $? >${codePath}' >/dev/null 2>&1 & ${waitForFile(readyPath)}; goblin note create --title HELD`,
+				`setsid /bin/bash -c ': >${readyPath}; ${waitForFile(goPath)}; goblin note create --title LATE --body x >${resultPath} 2>&1; echo $? >${codePath}' >/dev/null 2>&1 & ${waitForFile(readyPath)}; goblin note create --title HELD --body x`,
 				{ abortSignal: controller.signal },
 			);
 			await started;
@@ -345,7 +345,7 @@ describe("goblin command channel at the bash boundary", () => {
 		try {
 			const startedAt = Date.now();
 			const result = h.bash.execute(
-				{ command: "goblin note create --title HELD", timeout_ms: 1000 },
+				{ command: "goblin note create --title HELD --body x", timeout_ms: 1000 },
 				{ toolCallId: "timeout", messages: [], context: {} } as never,
 			) as Promise<Record<string, unknown>>;
 			await started;
@@ -368,7 +368,7 @@ describe("goblin command channel at the bash boundary", () => {
 		const controller = new AbortController();
 		try {
 			const startedAt = Date.now();
-			const result = run(h, `goblin note create --title HELD >/dev/null 2>&1 & ${waitForFile(join(h.home, "started"))}`, { abortSignal: controller.signal });
+			const result = run(h, `goblin note create --title HELD --body x >/dev/null 2>&1 & ${waitForFile(join(h.home, "started"))}`, { abortSignal: controller.signal });
 			await waitUntil(() => existsSync(join(h.home, "started")), "nested call started", 10_000);
 			await Bun.sleep(300);
 			controller.abort();
@@ -388,7 +388,7 @@ describe("goblin command channel at the bash boundary", () => {
 		});
 		try {
 			const output = await h.bash.execute(
-				{ command: `goblin note create --title HELD >/dev/null 2>&1 & ${waitForFile(join(h.home, "started"))}; head -c 6000000 /dev/zero | tr '\\0' x; sleep 10`, timeout_ms: 15_000 },
+				{ command: `goblin note create --title HELD --body x >/dev/null 2>&1 & ${waitForFile(join(h.home, "started"))}; head -c 6000000 /dev/zero | tr '\\0' x; sleep 10`, timeout_ms: 15_000 },
 				{ toolCallId: "cap", messages: [], context: {} } as never,
 			) as Record<string, unknown>;
 			expect(aborted).toBe(true);
@@ -410,7 +410,7 @@ describe("goblin command channel at the bash boundary", () => {
 		const controller = new AbortController();
 		try {
 			const startedAt = Date.now();
-			const result = run(h, "goblin note create --title STUCK", { abortSignal: controller.signal });
+			const result = run(h, "goblin note create --title STUCK --body x", { abortSignal: controller.signal });
 			await started;
 			controller.abort();
 			const output = await result;

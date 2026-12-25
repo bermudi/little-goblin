@@ -11,7 +11,7 @@ db="$home/state/goblin.sqlite"
 dir="$home/state/backups"
 keep="${1:-10}"
 
-[[ $keep =~ ^[0-9]+$ ]] && ((keep >= 1)) ||
+[[ $keep =~ ^[0-9]+$ ]] && keep=$((10#$keep)) && ((keep >= 1)) ||
 	{ echo "usage: backup-state.sh [keep]" >&2; exit 2; }
 [[ -f $db ]] || { echo "backup-state: no database at $db" >&2; exit 1; }
 command -v sqlite3 >/dev/null || { echo "backup-state: sqlite3 not on PATH" >&2; exit 1; }

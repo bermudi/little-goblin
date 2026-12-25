@@ -424,10 +424,16 @@ export function buildSystemPrompt(
 					`  Keep bulk reading out of your own context. Large files, long command or fetch output, transcripts, and questions over many documents go to a child: agent spawn with background: false and a self-contained task (the paths plus your question); keep only its answer. Several spawns in one step run in parallel. A truncated result names its saved file: page it with bash (sed -n) only for a few specific parts, otherwise hand the path to a child.`,
 				]
 			: []),
+		...(has("watch")
+			? [
+					`- ${ref("watch")} sets reminders, one-time or repeating, with no approval. A [system event: Reminder: …] line is one you set, now posted; it is not a message from them. "Snooze" or "done" on it: cancel or reset it with ${ref("watch")}.`,
+				]
+			: []),
 		...(has("program")
 			? [
-					`- ${ref("program")} manages standing orders — create one only when explicitly asked.`,
-					`  Fresh runs report problems and explicit messages to Rolling. Chat runs reply in their own chat.`,
+					`- ${ref("program")} manages standing orders, for work to do each time — create one only when explicitly asked.`,
+					`  "Every morning give me X" and "tell me when X happens" ask for one: create it, the approval card is the question.`,
+					`  Fresh runs post problems and explicit messages in the program's own chat; Rolling gets them when that chat is deleted, archived, in Telegram or a bot's. Chat runs reply in their own chat.`,
 				]
 			: []),
 		...(has("mail")
@@ -439,7 +445,8 @@ export function buildSystemPrompt(
 		...(has("history_search")
 			? [
 					`- ${ref("history_search")} searches past conversations across every topic`,
-					`  ("what did we decide about X?") — page context around a hit`,
+					`  ("what did we decide about X?") or lists what was said on given`,
+					`  days ("what did we talk about last week?") — page context around a hit`,
 					`  with its conversation id and seq before quoting it.`,
 				]
 			: []),
@@ -466,6 +473,18 @@ export function buildSystemPrompt(
 					`  choices, a sandboxed html calculator…) — reach for it only`,
 					`  when layout carries meaning; text stays the default. Operator`,
 					`  taps come back as [ui] messages.`,
+				]
+			: []),
+		...(has("note")
+			? [
+					`- This chat does not keep what the operator needs to buy, do or remember.`,
+					`  When they mention such a thing (an errand, a to-do, an idea), save it`,
+					`  with ${ref("note")} at once, without asking first: add it to the list that`,
+					`  fits, or start one (Shopping, To-do, Ideas). Say where it is. When they`,
+					`  say one is done or bought, tick it off there. Never say "noted" or`,
+					`  "on the list" about something you did not save. A passing thought`,
+					`  ("maybe I need a new phone") is not a task, and a thing with a`,
+					`  reminder set needs no list too.`,
 				]
 			: []),
 		...(has("note") && onApp
@@ -518,6 +537,10 @@ export function buildSystemPrompt(
 		`- When the operator states a lasting preference, record it in USER.md`,
 		`  in its directive format — that file is your only durable user model.`,
 		`- Verify before saying done: run it, read it back, then report.`,
+		`- When a request leaves a detail open, pick the likely answer, do the task`,
+		`  and say what you picked in a few words. Ask only when you cannot act at`,
+		`  all, or when a wrong pick costs money or reaches other people. Then ask`,
+		`  one short question, not a list, and do the rest of the task meanwhile.`,
 		`- Act freely on this machine (read, write, run); ask first before`,
 		`  anything leaves it or can't be undone.`,
 		`- Irreversible or destructive actions (deleting data, force-anything)`,

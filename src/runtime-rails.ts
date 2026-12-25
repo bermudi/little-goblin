@@ -32,6 +32,7 @@ export interface AttemptProgress {
 	authority: ToolAuthority | undefined;
 	filterRetryUsed: boolean;
 	errorHeld: boolean;
+	skillsWritten: Set<string>;
 }
 
 export interface AttemptScope {
@@ -126,6 +127,7 @@ export async function overflowRail(
 		outcome.recovery.ownedInputSeqs = [...a.ownedInputSeqs];
 		outcome.recovery.admissionExchangeExcluded = a.admissionExchangeExcluded;
 		outcome.recovery.fallback = a.record.fallback.trail;
+		outcome.recovery.skillsWritten = [...a.progress.skillsWritten];
 		return { kind: "resume", recovery: outcome.recovery, turns: outcome.members };
 	}
 	if (outcome.kind === "error") {

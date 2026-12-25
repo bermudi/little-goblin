@@ -1,7 +1,7 @@
 // Voice — speaking (tts) and transcription. Keys ride KeyStatus; the
 // whistle engine/weights stay opaque and round-trip through the draft.
 
-import { emptyTranscription, emptyTrEntry, switchTranscriptionKind, switchTtsKind, VOICE_SUGGESTIONS } from './settingsDraft.ts';
+import { emptyTranscription, emptyTrEntry, switchTranscriptionKind, switchTtsKind, TTS_KINDS, VOICE_SUGGESTIONS } from './settingsDraft.ts';
 import type { TranscriptionKind, TrEntryDraft } from './settingsDraft.ts';
 import { ChipsEditor, displayName, Field, KeyStatus, OrderedList, Row, SectionHead, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
@@ -167,12 +167,12 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 											? d
 											: {
 													...d,
-													tts: switchTtsKind(d.tts, (["edge", "openrouter", "logfare", "mimo", "onemin"] as const).find((k) => k === e.target.value) ?? d.tts.kind, ttsStash.current),
+													tts: switchTtsKind(d.tts, TTS_KINDS.find((k) => k === e.target.value) ?? d.tts.kind, ttsStash.current),
 												},
 									)
 								}
 							>
-								{(["edge", "openrouter", "logfare", "mimo", "onemin"] as const).map((k) => (
+								{TTS_KINDS.map((k) => (
 									<option key={k} value={k}>
 										{displayName(serviceNames, k)}
 									</option>

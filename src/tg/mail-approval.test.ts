@@ -362,6 +362,7 @@ describe("draft requests", () => {
 			`posting draft #${seenId} failed — the draft was cancelled; retry when delivery recovers (telegram channel is disabled)`,
 		);
 		expect(outbox.get(seenId)!.status).toBe("cancelled");
+		expect(outbox.get(seenId)!.decidedAt).toBe(NOW.toISOString());
 		outbox.close();
 	});
 

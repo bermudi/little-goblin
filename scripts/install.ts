@@ -124,6 +124,15 @@ async function command(argv: string[], label: string, timeoutMs = 30_000): Promi
 			result.exitCode === 2
 		)
 			throw new PoisonedAuth(result.stdout);
+		if (
+			label === "scan auth.jsonl for pass-cli records" &&
+			!result.timedOut &&
+			!result.truncated
+		) {
+			for (const line of result.stderr.split("\n")) {
+				if (line.startsWith("check-auth: ")) signal(line);
+			}
+		}
 		if (label === "start and accept current invocation") {
 			for (const line of result.stderr.split("\n")) {
 				if (!line.startsWith("install: ")) continue;

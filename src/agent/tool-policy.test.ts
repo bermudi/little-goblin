@@ -151,6 +151,10 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 		read: "none",
 		acts: true,
 	});
+	expect(policyOf("watch").rule({ action: "add", cron: "0 8 * * 1-5", until: "2026-12-31T23:00:00Z" })).toEqual({
+		read: "none",
+		acts: true,
+	});
 	expect(policyOf("watch").rule({ action: "add", pr: { repository: "org/repo", number: 1 } })).toEqual({
 		read: "untrusted",
 		acts: true,
@@ -224,7 +228,7 @@ test("every action value in each multi-action policy has a bounded classificatio
 		{ tool: "delegate", actions: ["start", "list", "read", "send", "answer", "stop"] },
 		{ tool: "desktop", actions: ["new", "list", "shot", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"] },
 		{ tool: "handover", actions: ["list", "send"] },
-		{ tool: "history_search", actions: ["search", "context"] },
+		{ tool: "history_search", actions: ["search", "days", "context"] },
 		{ tool: "mail", actions: ["send"] },
 		{ tool: "mailbox", actions: ["search", "read", "watch", "draft"] },
 		{ tool: "note", actions: ["list", "read", "create", "append", "replace", "replace_range", "history", "diff"] },

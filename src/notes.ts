@@ -48,9 +48,9 @@ function checkBodySize(body: string, previousLength = 0): void {
 	// Legacy oversized notes must remain editable without permitting more growth.
 	if (body.length <= Math.max(NOTE_BODY_MAX, previousLength)) return;
 	log.info("note body size refused", {
-		length: body.length,
-		previousLength,
-		max: NOTE_BODY_MAX,
+		chars: body.length,
+		previousChars: previousLength,
+		maxChars: NOTE_BODY_MAX,
 	});
 	throw new NoteInputError(
 		`note body exceeds ${NOTE_BODY_MAX} characters; existing oversized notes may only stay the same size or shrink`,
@@ -266,7 +266,7 @@ export interface NoteStore {
 	// or a stale panel rolls newer work back silently.
 	restore(id: string, rev: number, expectedRev: number): Note;
 	setPinned(id: string, pinned: boolean): Note;
-	setArchived(id: string, archived: boolean): Note;
+	setArchived(id: string, archived: boolean, conversation?: string): Note;
 	listVersions(id: string): NoteVersionMeta[];
 	getVersion(id: string, rev: number): NoteVersion | null;
 	listEdits(id: string, before?: number): NoteEditPage;
@@ -441,14 +441,31 @@ function toNote(r: NoteRow): Note {
 	};
 }
 
-function toVersionMeta(r: VersionRow): NoteVersionMeta {
+function toVersionMeta(
+	r: Pick<VersionRow, "rev" | "source" | "conversation" | "at">,
+	bytes: number,
+): NoteVersionMeta {
 	return {
 		rev: r.rev,
 		source: noteSource(r.source, "source"),
 		conversation: r.conversation,
 		at: r.at,
-		bytes: Buffer.byteLength(r.body_md),
+		bytes,
 	};
+}
+
+const LIST_ITEM = /^[ \t]*(?:[-*+]|\d+[.)])[ \t]/;
+const LIST_CONTINUATION = /^[ \t]+\S/;
+
+function endsInListItem(text: string): boolean {
+	let end = text.length;
+	for (;;) {
+		const start = text.lastIndexOf("\n", end - 1) + 1;
+		const line = text.slice(start, end).replace(/\r$/, "");
+		if (LIST_ITEM.test(line)) return true;
+		if (start === 0 || !LIST_CONTINUATION.test(line)) return false;
+		end = start - 1;
+	}
 }
 
 export function openNotes(
@@ -615,8 +632,8 @@ export function openNotes(
 			rev: updated.rev,
 			source,
 			conversation: opts.conversation ?? null,
-			bytesBefore: Buffer.byteLength(current.body),
-			bytesAfter: Buffer.byteLength(body),
+			charsBefore: current.body.length,
+			charsAfter: body.length,
 			versioned,
 		});
 		return updated;
@@ -633,6 +650,8 @@ export function openNotes(
 
 	function applyMove(id: string, owner: NoteOwner): void {
 		const botId = owner.botId;
+		const current = get(id);
+		if (current !== null && current.projectId === null && current.botId === botId) return;
 		db.run(
 			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
 			[botId, id],
@@ -640,21 +659,32 @@ export function openNotes(
 		log.info("note moved", { note: id, bot: botId });
 	}
 
-	function applyPin(id: string, pinned: boolean): void {
-		db.run("UPDATE notes SET pinned_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			pinned ? now().toISOString() : null,
+	function applyFlag(
+		id: string,
+		column: "pinned_at" | "archived_at",
+		name: "pinned" | "archived",
+		on: boolean,
+	): void {
+		const current = get(id);
+		const already = column === "pinned_at" ? current?.pinnedAt : current?.archivedAt;
+		if (current !== null && (already !== null) === on) return;
+		db.run(`UPDATE notes SET ${column} = ?, state_rev = state_rev + 1 WHERE id = ?`, [
+			on ? now().toISOString() : null,
 			id,
 		]);
-		log.info("note pinned", { note: id, pinned });
+		log.info(`note ${name}`, { note: id, [name]: on });
 	}
 
-	function applyArchive(id: string, archived: boolean): void {
-		db.run("UPDATE notes SET archived_at = ?, state_rev = state_rev + 1 WHERE id = ?", [
-			archived ? now().toISOString() : null,
-			id,
-		]);
-		log.info("note archived", { note: id, archived });
-	}
+	const patch: NoteStore["patch"] = (id, next, source, opts = {}) =>
+		db.transaction(() => {
+			mustGet(id);
+			if (next.pinned !== undefined) applyFlag(id, "pinned_at", "pinned", next.pinned);
+			if (next.title !== undefined || next.body !== undefined) {
+				applyWrite(id, next, source, opts);
+			}
+			if (next.archived !== undefined) applyFlag(id, "archived_at", "archived", next.archived);
+			return mustGet(id);
+		})();
 
 	const create = db.transaction((input: NoteCreate, source: "app" | "agent" = "app"): Note => {
 		const title = input.title.trim();
@@ -750,20 +780,14 @@ export function openNotes(
 			}));
 		},
 		write,
-		patch(id, next, source, opts = {}) {
-			return db.transaction(() => {
-				mustGet(id);
-				if (next.pinned !== undefined) applyPin(id, next.pinned);
-				if (next.title !== undefined || next.body !== undefined) {
-					applyWrite(id, next, source, opts);
-				}
-				if (next.archived !== undefined) applyArchive(id, next.archived);
-				return mustGet(id);
-			})();
-		},
+		patch,
 		append(id, text, source, conversation, message) {
 			const current = mustGet(id);
-			const body = current.body === "" ? text : `${current.body.replace(/\n+$/, "")}\n\n${text}`;
+			const kept = current.body.replace(/[\r\n]+$/, "");
+			const added = text.replace(/^[\r\n]+/, "");
+			const line = current.body.includes("\r\n") ? "\r\n" : "\n";
+			const gap = endsInListItem(kept) && LIST_ITEM.test(added) ? line : line + line;
+			const body = current.body === "" ? text : `${kept}${gap}${added}`;
 			return write(id, { body }, source, { ...message, conversation, expectedRev: current.rev });
 		},
 		replaceRanges(id, edits, conversation, message) {
@@ -796,40 +820,38 @@ export function openNotes(
 			return db.transaction(() => {
 				const version = qVersion.get(id, rev);
 				if (version === null) throw new NoteInputError(`note ${id} has no rev ${rev}`);
+				const before = mustGet(id);
 				const restored = applyWrite(
 					id,
 					{ title: version.title, body: version.body_md },
 					"restore",
 					{ expectedRev, what: `Restored revision ${rev}` },
 				);
-				log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
+				if (restored.rev === before.rev) {
+					log.info("note restore changed nothing", { note: id, fromRev: rev, rev: restored.rev });
+				} else {
+					log.info("note restored", { note: id, fromRev: rev, newRev: restored.rev });
+				}
 				return restored;
 			})();
 		},
-		setPinned(id, pinned) {
-			mustGet(id);
-			applyPin(id, pinned);
-			return mustGet(id);
-		},
-		setArchived(id, archived) {
-			mustGet(id);
-			applyArchive(id, archived);
-			return mustGet(id);
+		setPinned: (id, pinned) => patch(id, { pinned }, "app"),
+		setArchived(id, archived, conversation) {
+			return db.transaction(() => {
+				const current = mustGet(id);
+				if (conversation !== undefined) checkAgentWrite(current, conversation);
+				if ((current.archivedAt !== null) !== archived) applyFlag(id, "archived_at", "archived", archived);
+				return mustGet(id);
+			})();
 		},
 		listVersions(id) {
 			mustGet(id);
-			return qVersionMetas.all(id).map((r) => ({
-				rev: r.rev,
-				source: noteSource(r.source, "source"),
-				conversation: r.conversation,
-				at: r.at,
-				bytes: r.bytes,
-			}));
+			return qVersionMetas.all(id).map((r) => toVersionMeta(r, r.bytes));
 		},
 		getVersion(id, rev) {
 			mustGet(id);
 			const row = qVersion.get(id, rev);
-			return row === null ? null : { ...toVersionMeta(row), title: row.title, body: row.body_md };
+			return row === null ? null : { ...toVersionMeta(row, Buffer.byteLength(row.body_md)), title: row.title, body: row.body_md };
 		},
 		listEdits(id, before = Number.MAX_SAFE_INTEGER) {
 			if (qExists.get(id) === null) throw new NoteInputError(`no such note: ${id}`);
@@ -877,7 +899,7 @@ export function openNotes(
 						break;
 					case "archive":
 					case "restore":
-						applyArchive(id, batch.action === "archive");
+						applyFlag(id, "archived_at", "archived", batch.action === "archive");
 						break;
 					case "delete":
 						applyDelete(id);

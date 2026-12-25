@@ -158,53 +158,54 @@ export function bootChild(opts: {
 	void child.exited.then(() => {
 		dead = true;
 	});
-	const stdoutDone = (async () => {
+	const collectLines = async (stream: ReadableStream<Uint8Array>, into: string[]): Promise<void> => {
 		const dec = new TextDecoder();
 		let buf = "";
-		for await (const chunk of child.stdout) {
+		for await (const chunk of stream) {
 			buf += dec.decode(chunk, { stream: true });
 			const parts = buf.split("\n");
 			buf = parts.pop() ?? "";
-			for (const l of parts) if (l.length > 0) lines.push(l);
+			for (const l of parts) if (l.length > 0) into.push(l);
 		}
-		if (buf.length > 0) lines.push(buf);
-	})();
-	const stderrChunks: string[] = [];
-	const stderrDone = (async () => {
-		const dec = new TextDecoder();
-		for await (const chunk of child.stderr) stderrChunks.push(dec.decode(chunk));
-	})();
+		if (buf.length > 0) into.push(buf);
+	};
+	const stdoutDone = collectLines(child.stdout, lines);
+	const stderrLines: string[] = [];
+	const stderrDone = collectLines(child.stderr, stderrLines);
 
 	const port = { current: null as number | null };
+	let scanned = 0;
+	let listeningSeen = false;
 	const api: BootChild = {
 		home,
 		port: () => port.current,
-		lines: () => [...lines, ...stderrChunks],
+		lines: () => [...lines, ...stderrLines],
 		async waitLog(fragment, timeoutMs = 15000) {
 			const deadline = Date.now() + timeoutMs;
 			// stdout flushes through the pipe reader — poll until the line lands.
 			for (;;) {
-				const m = lines
-					.map((l) => {
-						try {
-							return JSON.parse(l) as { msg?: string; port?: number };
-						} catch {
-							return undefined;
+				for (; scanned < lines.length && !listeningSeen; scanned++) {
+					try {
+						const j = JSON.parse(lines[scanned] ?? "") as { msg?: string; port?: number };
+						if (j.msg === "http listening" && j.port !== undefined) {
+							port.current = j.port;
+							listeningSeen = true;
 						}
-					})
-					.find((j) => j?.msg === "http listening");
-				if (m?.port !== undefined) port.current = m.port;
+					} catch {
+						continue;
+					}
+				}
 				const hit = lines.find((l) => l.includes(fragment));
 				if (hit !== undefined) return hit;
 				if (Date.now() > deadline) {
 					throw new Error(
-						`timed out waiting for log '${fragment}' — saw:\n${lines.join("\n")}\n${stderrChunks.join("\n")}`,
+						`timed out waiting for log '${fragment}' — saw:\n${lines.join("\n")}\n${stderrLines.join("\n")}`,
 					);
 				}
 				if (dead) {
 					// Process died — fail with everything we saw.
 					throw new Error(
-						`child exited while waiting for '${fragment}' — saw:\n${lines.join("\n")}\n${stderrChunks.join("\n")}`,
+						`child exited while waiting for '${fragment}' — saw:\n${lines.join("\n")}\n${stderrLines.join("\n")}`,
 					);
 				}
 				await sleep(25);

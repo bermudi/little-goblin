@@ -23,6 +23,7 @@ export interface SchedulerDeps extends WakeDeps {
 	programs: ProgramsStore;
 	sources?: SourceStore;
 	flushScheduleAlerts?(): void;
+	flushReminders?(): void;
 	/** Scores fired event text before the turn lands. Absent = no
 	 *  check; a gate outage fails open, never a held fire. */
 	checkMail?: Pick<System1Client, "decide">;
@@ -66,10 +67,13 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 				log.error("scheduled execution alert pending until next scan", err, {});
 			}
 		}
-		// The due query runs from a synchronous interval callback: a throw
-		// here (an I/O error on the programs file) would be an uncaught
-		// exception — exit(1), and the same throw again five seconds into
-		// the restart. An error line per tick is the loud, non-fatal shape.
+		if (deps.flushReminders) {
+			try {
+				deps.flushReminders();
+			} catch (err) {
+				log.error("repeating reminders pending until next scan", err, {});
+			}
+		}
 		let due: Program[];
 		try {
 			due = deps.programs.due(now);

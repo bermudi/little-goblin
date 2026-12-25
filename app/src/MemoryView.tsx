@@ -8,8 +8,8 @@ import {
 	listMemorySaves,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { describe } from "./opsShared.tsx";
-import { relTime } from "./memoryShared.tsx";
+import { describe, LoadFailed } from "./opsShared.tsx";
+import { relTimeAgo } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import type {
 	MemoryDocDetailResponse,
@@ -40,7 +40,7 @@ type DocPanel =
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 const when = (iso: string | null) => {
-	const t = relTime(iso);
+	const t = relTimeAgo(iso);
 	return t === "now" ? "just now" : t;
 };
 
@@ -251,7 +251,7 @@ export function MemoryView({
 	const [nothingOpen, setNothingOpen] = useState(false);
 	const [loadedFilter, setLoadedFilter] = useState<SavesFilter | null>(null);
 	const [listLoading, setListLoading] = useState(false);
-	const [listErr, setListErr] = useState<string | null>(null);
+	const [listErr, setListErr] = useState<{ reason: string; append: boolean } | null>(null);
 	const [panels, setPanels] = useState<Record<string, DocPanel>>({});
 	const [forgetting, setForgetting] = useState<string | null>(null);
 	const [forgetErr, setForgetErr] = useState<string | null>(null);
@@ -279,6 +279,14 @@ export function MemoryView({
 			clearInterval(t);
 		};
 	}, [token, fast]);
+
+	const readStatus = () => getMemoryStatus(token).then(
+		(s) => {
+			setStatus(s);
+			setStatusErr(null);
+		},
+		(err: unknown) => setStatusErr(describe(err)),
+	);
 
 	const actOnBlocked = (action: "retry" | "dismiss") => {
 		setBlockedBusy(action);
@@ -321,7 +329,7 @@ export function MemoryView({
 			(err: unknown) => {
 				if (seq !== listSeq.current) return;
 				setListLoading(false);
-				setListErr(describe(err));
+				setListErr({ reason: describe(err), append });
 			},
 		);
 	};
@@ -415,10 +423,10 @@ export function MemoryView({
 	return (
 		<div className="ops mem-page">
 			{confirm.view}
-			{statusErr !== null && <p className="error">{statusErr}</p>}
+			{statusErr !== null && <LoadFailed what="memory status" reason={statusErr} onRetry={readStatus} />}
 			{blockedErr !== null && <p className="error">{blockedErr}</p>}
 			{status === null ? (
-				<p className="empty">Loading…</p>
+				statusErr === null && <p className="empty">Loading…</p>
 			) : (
 				<HealthLine health={healthOf(status)} />
 			)}
@@ -453,10 +461,13 @@ export function MemoryView({
 						autoCapitalize="off"
 						aria-label="filter exchanges"
 					/>
-					{listErr !== null && <p className="error">{listErr}</p>}
+					{listErr !== null && <LoadFailed what="recent saves" reason={listErr.reason} onRetry={() => {
+						if (listErr.append && canAppend && loadedFilter !== null) loadSaves(items.length, loadedFilter, true);
+						else loadSaves(0, latestFilter.current, false);
+					}} />}
 					{forgetErr !== null && <p className="error">{forgetErr}</p>}
 					{items.length === 0 ? (
-						<p className="empty">
+						listErr === null && <p className="empty">
 							{listLoading
 								? "Loading…"
 								: searching

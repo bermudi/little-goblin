@@ -50,8 +50,6 @@ const PIN_LABEL: Record<string, string> = {
 	system1: "system1 config",
 };
 
-// Counts as configured only as an object — a bare `false` disables
-// without counting.
 export const sandboxConfigured = (c: Config): boolean => typeof c.sandbox === "object";
 
 // ---------- the post-write reconcile ----------

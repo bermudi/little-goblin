@@ -562,7 +562,7 @@ export function Composer({
 					</span>
 					<span className="rec-hint">recording — press the mic again to send</span>
 					<button type="button" className="rec-cancel" onClick={() => stopRecording(true)}>
-						cancel
+						Cancel
 					</button>
 				</div>
 			)}
@@ -866,6 +866,7 @@ export function Composer({
 								}}
 								onToggleFavorite={starModel}
 								onClose={() => setModelSheetOpen(false)}
+								openedBy={modelBtnRef.current}
 							/>
 						)}
 					</>

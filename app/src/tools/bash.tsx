@@ -3,13 +3,13 @@
 
 import { SquareTerminal } from "lucide-react";
 import { Clip, CopyBtn, ErrBox } from './bits.tsx';
+import { bytes } from "../opsShared.tsx";
 import type { ToolView } from './bits.tsx';
 import { bashInputSchema, bashOutputSchema } from "./schemas.ts";
 import {
   byteLen,
   clipTail,
   firstLine,
-  fmtBytes,
   joinSummary,
 } from "./parse.ts";
 
@@ -69,7 +69,7 @@ export const bashView: ToolView = {
             )}
             {o.data.output !== "" && (
               <span className="tool-meta">
-                {fmtBytes(byteLen(o.data.output))}
+                {bytes(byteLen(o.data.output))}
               </span>
             )}
           </div>

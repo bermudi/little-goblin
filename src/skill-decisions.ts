@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { accessSync, constants, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
+import { accessSync, constants, mkdirSync, readdirSync, readFileSync, readlinkSync, renameSync, rmSync } from "node:fs";
 import { dirname, join } from "node:path";
 import type { Message } from "./message.ts";
 import { log } from "./log.ts";
@@ -7,6 +7,7 @@ import { stagingRoot } from "./reviewer-staging.ts";
 import type { SkillSourceRow } from "./skill-provenance.ts";
 import { fileWithin } from "./stateview.ts";
 import { isErrno } from "./errno.ts";
+import { lstatOrNull } from "./stat-or-null.ts";
 
 export type SkillAction = "install" | "discard";
 
@@ -99,28 +100,18 @@ function moveInstall(
 ): { ok: true; replaced: boolean } | { ok: false; reason: string } {
 	const proposed = join(deps.proposedDir, skill);
 	const target = join(deps.skillsDir, skill);
-	let proposedStats;
-	try {
-		proposedStats = lstatSync(proposed);
-	} catch (err) {
-		// Only absence is "gone" — permission or I/O failures are real
-		// filesystem state and must surface, not be reported as gone.
-		if (!isErrno(err) || err.code !== "ENOENT") throw err;
-		return { ok: false, reason: "gone" };
-	}
+	// Only absence is "gone" — permission or I/O failures are real
+	// filesystem state and must surface, not be reported as gone.
+	const proposedStats = lstatOrNull(proposed);
+	if (proposedStats === null) return { ok: false, reason: "gone" };
 	if (proposedStats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
 	proposalFingerprint(deps.proposedDir, skill);
-	let targetStats;
-	try {
-		targetStats = lstatSync(target);
-	} catch (err) {
-		// Live copy not there at all — plain move. Anything but ENOENT
-		// (an unreadable skills dir) is not "not there" — propagate.
-		if (!isErrno(err) || err.code !== "ENOENT") throw err;
-	}
+	// Live copy not there at all — plain move. Anything but ENOENT
+	// (an unreadable skills dir) is not "not there" — propagate.
+	const targetStats = lstatOrNull(target);
 	if (targetStats?.isSymbolicLink()) return { ok: false, reason: "live skill is a symlink" };
 	mkdirSync(deps.skillsDir, { recursive: true });
-	if (targetStats === undefined) {
+	if (targetStats === null) {
 		renameSync(proposed, target);
 		return { ok: true, replaced: false };
 	}
@@ -174,35 +165,20 @@ function moveDiscard(
 	skill: string,
 ): { ok: true; keptAs: string } | { ok: false; reason: string } {
 	const proposed = join(deps.proposedDir, skill);
-	let stats;
-	try {
-		stats = lstatSync(proposed);
-	} catch (err) {
-		if (!isErrno(err) || err.code !== "ENOENT") throw err;
-		return { ok: false, reason: "gone" };
-	}
+	const stats = lstatOrNull(proposed);
+	if (stats === null) return { ok: false, reason: "gone" };
 	if (stats.isSymbolicLink()) return { ok: false, reason: "proposal dir is a symlink" };
 	const root = discardedRoot(deps.workspaceDir);
-	let rootStats;
-	try {
-		rootStats = lstatSync(root);
-	} catch (err) {
-		if (!isErrno(err) || err.code !== "ENOENT") throw err;
-		mkdirSync(root, { recursive: true });
-	}
+	const rootStats = lstatOrNull(root);
+	if (rootStats === null) mkdirSync(root, { recursive: true });
 	if (rootStats?.isSymbolicLink()) return { ok: false, reason: "skills-discarded is a symlink" };
-	if (rootStats !== undefined && !rootStats.isDirectory()) {
+	if (rootStats !== null && !rootStats.isDirectory()) {
 		return { ok: false, reason: "skills-discarded is not a directory" };
 	}
 	const stamp = decisionTime(deps).toISOString().replace(/[:.]/g, "-");
 	const keptAs = `${skill}.${stamp}`;
 	const target = join(root, keptAs);
-	try {
-		lstatSync(target);
-		return { ok: false, reason: "discard target exists" };
-	} catch (err) {
-		if (!isErrno(err) || err.code !== "ENOENT") throw err;
-	}
+	if (lstatOrNull(target) !== null) return { ok: false, reason: "discard target exists" };
 	renameSync(proposed, target);
 	return { ok: true, keptAs };
 }
@@ -216,14 +192,8 @@ function moveDiscard(
  * in this module. */
 export function proposalFingerprint(proposedDir: string, skill: string): string | null {
 	const root = join(proposedDir, skill);
-	let stats;
-	try {
-		stats = lstatSync(root);
-	} catch (err) {
-		if (!isErrno(err) || err.code !== "ENOENT") throw err;
-		return null;
-	}
-	if (stats.isSymbolicLink() || !stats.isDirectory()) return null;
+	const stats = lstatOrNull(root);
+	if (stats === null || stats.isSymbolicLink() || !stats.isDirectory()) return null;
 	const hash = createHash("sha256");
 	const walk = (dir: string, rel: string): void => {
 		const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) =>

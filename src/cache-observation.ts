@@ -10,7 +10,6 @@ export interface CacheCompletedReceipt {
 	cacheRead: number | null;
 	inputTokens: number | null;
 	prefixRelation: CachePrefixRelation;
-	settingsHash: string;
 }
 
 export interface CacheCallInput {
@@ -109,7 +108,6 @@ const lastCompletedSchema = z.object({
 	cache_read: z.number().nullable(),
 	input_tokens: z.number().nullable(),
 	prefix_relation: z.enum(["first", "same", "append", "rewrite"]),
-	settings_hash: z.string(),
 });
 
 const hashesSchema = z.array(z.string());
@@ -209,14 +207,14 @@ export function openCacheObservation(
 		ORDER BY started_ms DESC, rowid DESC LIMIT 1`,
 	);
 	const qLastCompleted = db.query(
-		`SELECT finished_ms, idle_ms, cache_read, input_tokens, prefix_relation, settings_hash
+		`SELECT finished_ms, idle_ms, cache_read, input_tokens, prefix_relation
 		FROM model_cache_calls
 		WHERE conversation_id = ? AND route_key = ? AND settings_hash = ?
 			AND purpose IS NULL AND status = 'completed'
 		ORDER BY started_ms DESC, rowid DESC LIMIT 1`,
 	);
 	const qCompletedAll = db.query(
-		`SELECT finished_ms, idle_ms, cache_read, input_tokens, prefix_relation, settings_hash
+		`SELECT finished_ms, idle_ms, cache_read, input_tokens, prefix_relation
 		FROM model_cache_calls
 		WHERE conversation_id = ? AND route_key = ? AND settings_hash = ?
 			AND purpose IS NULL AND status = 'completed' AND started_ms > ?
@@ -251,7 +249,6 @@ export function openCacheObservation(
 				cacheRead: row.cache_read,
 				inputTokens: row.input_tokens,
 				prefixRelation: row.prefix_relation,
-				settingsHash: row.settings_hash,
 			};
 		},
 		completedReceipts(conversationId, routeKey, settingsHash, sinceMs) {
@@ -264,7 +261,6 @@ export function openCacheObservation(
 					cacheRead: row.cache_read,
 					inputTokens: row.input_tokens,
 					prefixRelation: row.prefix_relation,
-					settingsHash: row.settings_hash,
 				}));
 		},
 		suspendPruning(input) {

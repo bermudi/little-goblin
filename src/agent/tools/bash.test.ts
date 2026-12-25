@@ -463,6 +463,22 @@ describe("bash", () => {
 		expect(found).toBe(true);
 	});
 
+	test("a letter cut at the edge of one page is whole on the next page the footer names", async () => {
+		const t = bashTool("/tmp");
+		const first = (await t.execute!(
+			{ command: "head -c 11999 /dev/zero | tr '\\0' a; printf 'é'; head -c 11994 /dev/zero | tr '\\0' b; printf '🙂'; head -c 30000 /dev/zero | tr '\\0' c" },
+			opts,
+		)) as BashResult;
+		const footer = /(tail -c \+1 '[^']+' \| head -c \d+) \(then \+(\d+), \+(\d+), and so on/.exec(first.output!);
+		expect(footer).not.toBeNull();
+		const [, command, second, third] = footer!;
+		const pages = await Promise.all(
+			["1", second!, third!].map(async (from) => (await t.execute!({ command: command!.replace("+1 ", `+${from} `) }, opts)) as BashResult),
+		);
+		expect(pages.some((page) => page.output!.includes("aéb"))).toBe(true);
+		expect(pages.some((page) => page.output!.includes("b🙂c"))).toBe(true);
+	});
+
 	test("a command that leaves a server running is not reported as over the output cap", async () => {
 		const t = bashTool("/tmp");
 		const out = (await t.execute!({ command: "sleep 10 & echo $!" }, opts)) as BashResult;

@@ -19,6 +19,7 @@ import {
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
 import { NOTE_PART, noteFence, notePartDataSchema, noteSourceBytes } from "../notes.ts";
 import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
+import { ASK_DISMISSALS_PART, askDismissalsDataSchema } from "../ask-dismissals.ts";
 import {
 	SKILL_PART,
 	isTempSkillRef,
@@ -113,6 +114,13 @@ function admitModelInput(ctx: ViewContext, message: Message): void {
 				continue;
 			}
 			ctx.markUntrustedInput?.(["note-notice:unknown"]);
+			continue;
+		}
+		if (part.type === ASK_DISMISSALS_PART) {
+			const parsed = askDismissalsDataSchema.safeParse((part as { data?: unknown }).data);
+			if (!parsed.success || parsed.data.otherChat) {
+				ctx.markUntrustedInput?.(["ask-dismissal"]);
+			}
 			continue;
 		}
 		if (part.type === "data-skill") continue;
@@ -216,6 +224,23 @@ function notePartsAsText(ctx: ViewContext, m: Message): Message {
 				type: "text" as const,
 				text: quote(`Attached note "${title}" (id ${d.id}, rev ${d.rev} as of this message):\n${noteFence(d)}`),
 			};
+		}),
+	};
+}
+
+function askDismissalsAsText(ctx: ViewContext, m: Message): Message {
+	if (!m.parts.some((p) => p.type === ASK_DISMISSALS_PART)) return m;
+	const quote = ctx.quoteForeign ?? ((text: string) => text);
+	return {
+		...m,
+		parts: m.parts.map((p) => {
+			if (p.type !== ASK_DISMISSALS_PART) return p;
+			const parsed = askDismissalsDataSchema.safeParse((p as { data?: unknown }).data);
+			if (parsed.success) return { type: "text" as const, text: quote(parsed.data.text) };
+			if (typeof (p as { data?: unknown }).data === "string") {
+				return { type: "text" as const, text: quote((p as { data: string }).data) };
+			}
+			return { type: "text" as const, text: "[ask dismissal notice could not be rendered]" };
 		}),
 	};
 }
@@ -534,7 +559,11 @@ export async function buildModelView(
 			m.role === "system" ? systemEventAsUser(ctx, m) : m,
 			includeBody,
 		);
-		const rendered = quoteMachinery(ctx, m, contextPartAsText(ctx, notePartsAsText(ctx, skillMarked)));
+		const rendered = quoteMachinery(
+			ctx,
+			m,
+			contextPartAsText(ctx, notePartsAsText(ctx, askDismissalsAsText(ctx, skillMarked))),
+		);
 		rendered.parts = rendered.parts.filter(
 			(part) => part.type !== TOOLS_PART && part.type !== INSERTS_PART,
 		);

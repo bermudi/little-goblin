@@ -1166,7 +1166,10 @@ export class Runtime {
 					this.sources.accessOf(convId).kind !== "public"
 				) {
 					const anchor = entries.findLast((entry) => entry.seq === anchorSeq && entry.message.role === "user");
-					if (anchor !== undefined) anchor.message = store.chatNotePins.capture(convId, anchor.seq, anchor.message);
+					if (anchor !== undefined) {
+						anchor.message = store.chatNotePins.capture(convId, anchor.seq, anchor.message);
+						anchor.message = store.askDismissals.capture(convId, anchor.seq, anchor.message);
+					}
 				}
 			}
 		} catch (err) {

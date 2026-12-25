@@ -8,7 +8,7 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE } from "./frozen-tools.ts";
+import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
 import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
@@ -17,6 +17,7 @@ import { writeFileTool } from "./tools/write.ts";
 import { editFileTool } from "./tools/edit.ts";
 import type { VisionToolDeps } from "./tools/vision.ts";
 import { noteTool } from "./tools/note.ts";
+import { askTool } from "./tools/ask.ts";
 import type { Desktops } from "../desktops.ts";
 import type { T3, T3Thread } from "../t3.ts";
 import type { GitHub } from "../github.ts";
@@ -376,6 +377,25 @@ describe("hosted web_search remains unmounted", () => {
 		expect(current).not.toEqual(legacy);
 		expect(JSON.stringify(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE] }))).toBe(JSON.stringify(legacyTool(true)));
 		expect(declaration(nonAppendRoute, { ...existing, sources: [NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE] })).toEqual(current);
+		expect(declaration(codex, existing)).toEqual(current);
+	});
+
+	test("ask card context keeps the legacy declaration on frozen full-tool requests", () => {
+		const existing = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
+		const config = cfgFor("off");
+		const app = { ...conv("zai/glm-5.3"), id: "app/ask-card", persona: "personal", parentId: null } as unknown as Conversation;
+		const codex = { ...app, model: "codex/gpt-6.1-sol" };
+		const declaration = (conversation: Conversation, snapshot: typeof existing | null) =>
+			declarationsOf(rigTools(config, conversation, snapshot)(conversation))
+				.find((tool) => tool.name === "ask");
+		const legacy = declarationsOf({
+			ask: askTool({ asks: {} as never, conversationId: app.id, legacyDeclaration: true }),
+		})[0];
+		expect(JSON.stringify(declaration(app, existing))).toBe(JSON.stringify(legacy));
+		const current = declaration(app, null);
+		expect(current).toBeDefined();
+		expect(current).not.toEqual(legacy);
+		expect(declaration(app, { ...existing, sources: [ASK_CARD_SOURCE] })).toEqual(current);
 		expect(declaration(codex, existing)).toEqual(current);
 	});
 

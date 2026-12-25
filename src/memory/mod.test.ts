@@ -808,6 +808,29 @@ describe("attachment transcripts in retention text", () => {
 		expect(messageText(withTools)).toBe("The task is complete.");
 	});
 
+	test("an ask dismissal notice stays out of memory text", () => {
+		const base: Message = {
+			id: "u-notice",
+			role: "user",
+			parts: [{ type: "text", text: "typed words" }],
+		};
+		const withNotice: Message = {
+			...base,
+			parts: [
+				...base.parts,
+				{
+					type: "data-ask-dismissals",
+					data: {
+						text: '[The operator closed your question "marmalade?" with "No answer needed". It no longer waits for an answer.]',
+						askIds: [1],
+						otherChat: false,
+					},
+				},
+			],
+		} as unknown as Message;
+		expect(messageText(withNotice)).toBe("typed words");
+	});
+
 	test("transcript-less attachments stay out — no text, no speech", () => {
 		const photo: Message = {
 			id: "u10",

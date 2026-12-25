@@ -7,6 +7,7 @@ import type { Database } from "bun:sqlite";
 import { APPROVAL_PART } from "./approval-part.ts";
 import type { BotStore } from "./bots.ts";
 import type { ChatNotePins } from "./chat-note-pins.ts";
+import type { AskDismissals } from "./ask-dismissals.ts";
 import { parseEvent } from "./conversation-events.ts";
 import { isHandoverCard } from "./handover-message.ts";
 import type { Message } from "./message.ts";
@@ -74,6 +75,7 @@ export function makeConversationTranscript(
 		memoryQueue: MemoryQueue;
 		bots: Pick<BotStore, "membership">;
 		chatNotePins: Pick<ChatNotePins, "reanchorRetry">;
+		askDismissals: Pick<AskDismissals, "reanchorRetry">;
 		bump: (id: string, previousEpoch?: number) => number;
 		// The history view's message-id seam: resolve a durable event by
 		// its client message id before the rewind decides its fate.
@@ -94,7 +96,7 @@ export function makeConversationTranscript(
 		qDeleteWindows,
 		qDeleteClaudeSessions,
 	} = queries;
-	const { memoryQueue, bots, chatNotePins, bump, messageEvent } = deps;
+	const { memoryQueue, bots, chatNotePins, askDismissals, bump, messageEvent } = deps;
 
 	function editUserMessage(id: string, messageId: string, message: Message): MessageEdit | null {
 		let unarchived = false;
@@ -117,7 +119,10 @@ export function makeConversationTranscript(
 			qRaiseSeqHighwater.run(id);
 			const seq = (qNextSeq.get(id)?.n ?? 0) + 1;
 			const sameInput = original !== null && JSON.stringify(original) === JSON.stringify(message);
-			if (sameInput) chatNotePins.reanchorRetry(id, cut, seq);
+			if (sameInput) {
+				chatNotePins.reanchorRetry(id, cut, seq);
+				askDismissals.reanchorRetry(id, cut, seq);
+			}
 			// The projection sweep reads the events it matches — it runs
 			// before the event delete empties them.
 			const projections = Number(qRewindProjections.run(id, cut).changes);

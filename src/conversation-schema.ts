@@ -418,6 +418,7 @@ export function ensureConversationSchema(db: Database): void {
 				conversation_id TEXT NOT NULL,
 				question TEXT NOT NULL,
 				options TEXT NOT NULL,
+				context TEXT,
 				created_at TEXT NOT NULL,
 				operator_only INTEGER NOT NULL DEFAULT 0,
 				closed_at TEXT,
@@ -427,6 +428,15 @@ export function ensureConversationSchema(db: Database): void {
 	if (!askCols.some((column) => column.name === "operator_only")) {
 		db.run("ALTER TABLE asks ADD COLUMN operator_only INTEGER NOT NULL DEFAULT 0");
 	}
+	if (!askCols.some((column) => column.name === "context")) {
+		db.run("ALTER TABLE asks ADD COLUMN context TEXT");
+	}
+	db.run(`
+			CREATE TABLE IF NOT EXISTS ask_dismissals (
+				ask_id INTEGER PRIMARY KEY REFERENCES asks(id) ON DELETE CASCADE,
+				conversation_id TEXT,
+				seq INTEGER
+			)`);
 	db.run("CREATE INDEX IF NOT EXISTS asks_conversation_closed ON asks(conversation_id, closed_at)");
 	// Manual DM navigation is additive. The presence of the link column
 	// is the one-time migration marker: never rebuild links on later boots,

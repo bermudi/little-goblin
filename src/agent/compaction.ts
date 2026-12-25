@@ -3,6 +3,7 @@
 
 import type { Message } from "../message.ts";
 import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
+import { ASK_DISMISSALS_PART, askDismissalsDataSchema } from "../ask-dismissals.ts";
 import { NOTE_PART, notePartDataSchema } from "../notes.ts";
 import { isTempSkillRef, SKILL_PART, skillPartDataSchema } from "../skill-part.ts";
 import { log } from "../log.ts";
@@ -387,6 +388,9 @@ export function renderEventText(message: Message, resultChars = 8_000): string {
 			}
 		} else if (part.type === CHAT_NOTE_NOTICE_PART) {
 			const notice = chatNoteNoticeDataSchema.safeParse(part.data);
+			if (notice.success) parts.push(notice.data.text);
+		} else if (part.type === ASK_DISMISSALS_PART) {
+			const notice = askDismissalsDataSchema.safeParse(part.data);
 			if (notice.success) parts.push(notice.data.text);
 		} else if (part.type.startsWith("tool-")) {
 			// Bounded evidence of what the tool did — naming it alone

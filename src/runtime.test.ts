@@ -18,6 +18,8 @@ import type { AuthStore } from "./auth.ts";
 import { listCalls, newestTurnCall, openCacheObservation } from "./cache-observation.ts";
 import type { Config } from "./config-schema.ts";
 import { noteSourceBytes, openNotes } from "./notes.ts";
+import { makeAsks } from "./asks.ts";
+import { ASK_DISMISSALS_PART } from "./ask-dismissals.ts";
 import { noteTool } from "./agent/tools/note.ts";
 import { bashDeclarationWorkdir, conversationWorkdir } from "./conversation-workdir.ts";
 import { applyProjectRetirement, previewProjectRetirement } from "./project-retirement.ts";
@@ -374,6 +376,208 @@ test("binding a chat to a project loses a Little Goblin pin even if the note tur
 		notes.batch([{ id: note.id, stateRev: notes.get(note.id)!.stateRev }], { action: "move", owner: { botId: null } });
 		expect(await turn("After bind")).toContain(`Note "${note.id}" is no longer available.`);
 		expect(store.chatNotePins.view(conv.id, null).pins).toEqual([]);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a dismissed question reaches the model on the next turn once, and dismissing starts no turn", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 4; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("ask-dismiss") });
+	const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+	async function turn(text: string) {
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		return script.requests().at(-1)!;
+	}
+	try {
+		const first = await turn("Before asking");
+		await waitUntil(() => !runtime.busy(conv.id), "first turn settles");
+		const opened = asks.open({ conversationId: conv.id, question: "  Pick   a\n time?  " });
+		if ("error" in opened) throw new Error(opened.error);
+		expect(asks.close(opened.id, "dismiss")).toBe("closed");
+		await sleep(20);
+		expect(runtime.busy(conv.id)).toBe(false);
+		expect(script.calls()).toBe(1);
+		const notice = '[The operator closed your question "Pick a time?" with "No answer needed". It no longer waits for an answer.]';
+		const second = await turn("Carry on");
+		expect(second).toContain(JSON.stringify(notice));
+		expect(second.split("The operator closed your question")).toHaveLength(2);
+		expect(second.startsWith(first.slice(0, -1))).toBe(true);
+		expect(openSources(store.db).isMarked(conv.id)).toBe(false);
+		const third = await turn("Later");
+		expect(third.split("The operator closed your question")).toHaveLength(2);
+		expect(third.startsWith(second.slice(0, -1))).toBe(true);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("owed dismissals are told oldest first, one line each, with their ids", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 2; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("ask-many") });
+	let now = new Date("2026-11-22T08:00:00.000Z");
+	const asks = makeAsks(store.db, () => now);
+	try {
+		const first = asks.open({ conversationId: conv.id, question: "First?" });
+		if ("error" in first) throw new Error(first.error);
+		now = new Date("2026-11-22T08:01:00.000Z");
+		const second = asks.open({ conversationId: conv.id, question: "Second?" });
+		if ("error" in second) throw new Error(second.error);
+		expect(asks.close(second.id, "dismiss")).toBe("closed");
+		expect(asks.close(first.id, "dismiss")).toBe("closed");
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "Carry on" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		const request = script.requests().at(-1)!;
+		expect(request.split("The operator closed your question")).toHaveLength(3);
+		expect(request.indexOf("First?")).toBeGreaterThan(-1);
+		expect(request.indexOf("Second?")).toBeGreaterThan(request.indexOf("First?"));
+		const part = store.lastEntry(conv.id, "user")?.message.parts.find((p) => p.type === ASK_DISMISSALS_PART);
+		expect(part).toMatchObject({ data: { askIds: [first.id, second.id], otherChat: false } });
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("tap, goblin and operator-only closes produce no dismissal notice", async () => {
+	const script = sdkScript();
+	script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("ask-no-dismiss") });
+	const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+	try {
+		const tap = asks.open({ conversationId: conv.id, question: "Tap?" });
+		if ("error" in tap) throw new Error(tap.error);
+		expect(asks.close(tap.id, "tap")).toBe("closed");
+		const goblin = asks.open({ conversationId: conv.id, question: "Goblin?" });
+		if ("error" in goblin) throw new Error(goblin.error);
+		expect(asks.close(goblin.id, "goblin", conv.id)).toBe("closed");
+		const required = asks.openRequired({ conversationId: conv.id, question: "Only the operator?" });
+		expect(asks.close(required.id, "dismiss")).toBe("closed");
+		expect(store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM ask_dismissals").get()?.n).toBe(0);
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "Carry on" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(script.requests().at(-1)).not.toContain("The operator closed your question");
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a dismissal from an older roll is told in the newest roll, one from an unrelated chat is not", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 2; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, runtime } = rig({ script, addr: appAddress("ask-roll-anchor") });
+	const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+	const config = {
+		model: "zai/test-model",
+		thinking: "off",
+		providers: { zai: { kind: "zai" } },
+	} as unknown as Config;
+	const older = store.rollApp(config);
+	const newer = store.rollApp(config);
+	const unrelated = store.resolve(appAddress("ask-unrelated"), "/w", { model: "zai/test-model", thinking: "off" });
+	try {
+		const old = asks.open({ conversationId: older.id, question: "From the older roll?" });
+		if ("error" in old) throw new Error(old.error);
+		expect(asks.close(old.id, "dismiss")).toBe("closed");
+		const other = asks.open({ conversationId: unrelated.id, question: "From another chat?" });
+		if ("error" in other) throw new Error(other.error);
+		expect(asks.close(other.id, "dismiss")).toBe("closed");
+		const sink = new RecordingSink();
+		runtime.submit(newer, userMessage([{ type: "text", text: "Newest roll" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		const request = script.requests().at(-1)!;
+		expect(request).toContain("From the older roll?");
+		expect(request).not.toContain("From another chat?");
+		expect(openSources(store.db).originsOf(newer.id)).toContain("ask-dismissal");
+		const otherSink = new RecordingSink();
+		runtime.submit(unrelated, userMessage([{ type: "text", text: "Unrelated chat" }]), otherSink);
+		expect((await otherSink.done).kind).toBe("completed");
+		const otherRequest = script.requests().at(-1)!;
+		expect(otherRequest).toContain("From another chat?");
+		expect(otherRequest).not.toContain("From the older roll?");
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("editing the message that carried a dismissal tells it again, retrying the same message keeps one", async () => {
+	const script = sdkScript();
+	for (let i = 0; i < 5; i++) script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("ask-edit") });
+	const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+	const notice = '[The operator closed your question "Pick a time?" with "No answer needed". It no longer waits for an answer.]';
+	try {
+		const start = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "Start" }]), start);
+		expect((await start.done).kind).toBe("completed");
+		const opened = asks.open({ conversationId: conv.id, question: "Pick a time?" });
+		if ("error" in opened) throw new Error(opened.error);
+		expect(asks.close(opened.id, "dismiss")).toBe("closed");
+		const first = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "First" }]), first);
+		expect((await first.done).kind).toBe("completed");
+		expect(script.requests().at(-1)!.split("The operator closed your question")).toHaveLength(2);
+		const last = store.lastEntry(conv.id, "user")!;
+		expect(last.message.parts.some((part) => part.type === ASK_DISMISSALS_PART)).toBe(true);
+		expect(store.editUserMessage(conv.id, last.message.id, {
+			id: last.message.id,
+			role: "user",
+			parts: [{ type: "text", text: "Rewritten" }],
+		})).not.toBeNull();
+		const afterEdit = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "Next" }]), afterEdit);
+		expect((await afterEdit.done).kind).toBe("completed");
+		const afterEditRequest = script.requests().at(-1)!;
+		expect(afterEditRequest).toContain(JSON.stringify(notice));
+		expect(afterEditRequest.split("The operator closed your question")).toHaveLength(2);
+		const carried = store.lastEntry(conv.id, "user")!;
+		expect(carried.message.parts.some((part) => part.type === ASK_DISMISSALS_PART)).toBe(true);
+		const rewound = store.editUserMessage(conv.id, carried.message.id, carried.message);
+		if (rewound === null) throw new Error("expected the unchanged message to rewind");
+		const retry = new RecordingSink();
+		runtime.submitPersisted(conv, carried.message, retry, rewound.seq);
+		expect((await retry.done).kind).toBe("completed");
+		expect(script.requests().at(-1)!.split("The operator closed your question")).toHaveLength(2);
+		expect(store.db.query<{ seq: number | null }, [number]>(
+			"SELECT seq FROM ask_dismissals WHERE ask_id = ?",
+		).get(opened.id)?.seq).toBe(rewound.seq);
+		const afterRetry = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "After retry" }]), afterRetry);
+		expect((await afterRetry.done).kind).toBe("completed");
+		expect(script.requests().at(-1)!.split("The operator closed your question")).toHaveLength(2);
+	} finally {
+		await runtime.shutdown();
+		store.close();
+	}
+});
+
+test("a dismissal made before the upgrade is not announced", async () => {
+	const script = sdkScript();
+	script.script({ kind: "reply", parts: [{ type: "text", text: "ok" }] });
+	const { store, conv, runtime } = rig({ script, addr: appAddress("ask-legacy-dismiss") });
+	const asks = makeAsks(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+	try {
+		const opened = asks.open({ conversationId: conv.id, question: "Before upgrade?" });
+		if ("error" in opened) throw new Error(opened.error);
+		store.db.run("UPDATE asks SET closed_at = ?, closed_by = 'dismiss' WHERE id = ?", [
+			"2026-11-22T08:00:02.000Z",
+			opened.id,
+		]);
+		expect(store.db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM ask_dismissals").get()?.n).toBe(0);
+		const sink = new RecordingSink();
+		runtime.submit(conv, userMessage([{ type: "text", text: "Carry on" }]), sink);
+		expect((await sink.done).kind).toBe("completed");
+		expect(script.requests().at(-1)).not.toContain("The operator closed your question");
 	} finally {
 		await runtime.shutdown();
 		store.close();

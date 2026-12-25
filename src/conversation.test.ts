@@ -1634,6 +1634,29 @@ describe("chat search", () => {
 		store.close();
 	});
 
+	test("an ask dismissal notice stays out of search and previews", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("chat-dismissals"), "/w");
+		store.append(c.id, [{
+			id: "u1",
+			role: "user",
+			parts: [
+				{ type: "text", text: "typed words" },
+				{
+					type: "data-ask-dismissals",
+					data: {
+						text: '[The operator closed your question "marmalade?" with "No answer needed". It no longer waits for an answer.]',
+						askIds: [1],
+						otherChat: false,
+					},
+				},
+			],
+		}]);
+		expect(store.searchHistory("marmalade", 10)).toEqual([]);
+		expect(store.listAppConversations()[0]?.preview).toBe("typed words");
+		store.close();
+	});
+
 	const voice = (id: string, transcript: string): Message => ({
 		id,
 		role: "user",

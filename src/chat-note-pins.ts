@@ -167,6 +167,14 @@ function quoted(text: string): string {
 	return JSON.stringify(text.replace(/\s+/g, " ").trim());
 }
 
+export function appendEventPart(db: Database) {
+	return db.query<unknown, [string, string, number, string]>(`
+		UPDATE events SET data = json_insert(data, '$.message.parts[#]', json(?))
+		WHERE conversation_id = ? AND seq = ? AND role = 'user'
+			AND json_extract(data, '$.message.id') = ?
+	`);
+}
+
 export function openChatNotePins(db: Database) {
 	const rows = db.query<PinRow, [string]>(`
 		SELECT cp.note_id AS noteId, cp.pinned_rev AS pinnedRev, delivery.rev AS sentRev,
@@ -230,11 +238,7 @@ export function openChatNotePins(db: Database) {
 		VALUES (?, ?, ?, ?, ?)
 	`);
 	const reanchor = db.query("UPDATE chat_note_pin_deliveries SET seq = ? WHERE conversation_id = ? AND seq = ?");
-	const stamp = db.query(`
-		UPDATE events SET data = json_insert(data, '$.message.parts[#]', json(?))
-		WHERE conversation_id = ? AND seq = ? AND role = 'user'
-			AND json_extract(data, '$.message.id') = ?
-	`);
+	const stamp = appendEventPart(db);
 
 	const set = db.transaction((conversation: string, id: string, pinned: boolean): boolean => {
 		const n = note.get(id, conversation);

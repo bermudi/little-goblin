@@ -1025,12 +1025,13 @@ describe("section controls", () => {
 		const offered = [...search.querySelectorAll("option")].map((option) => option.value);
 		expect(offered).not.toContain("jina");
 		expect(offered).not.toContain("brave");
-		expect(container.textContent).toContain("No key needed");
+		const jina = [...container.querySelectorAll(".card")][0]!.querySelector(".keystat")?.textContent;
+		expect(jina).toBe("No key needed");
+		await pickService(search, "ddg");
 		await click(switchNamed("web search"));
+		await waitFor(() => savedBodies.at(-1)?.search === "", "search off");
 		await click(switchNamed("web search"));
-		await pickService(container.querySelector<HTMLSelectElement>('select[aria-label="add a service"]')!, "ddg");
-		await waitFor(() => Array.isArray(savedBodies.at(-1)?.search), "search save");
-		await waitFor(() => (savedBodies.at(-1)?.search as unknown[]).length === 3, "the restored chain");
+		await waitFor(() => Array.isArray(savedBodies.at(-1)?.search), "search back on");
 		expect(savedBodies.at(-1)?.search).toEqual([{ kind: "jina" }, { kind: "brave", auth: "brave" }, { kind: "ddg" }]);
 	});
 

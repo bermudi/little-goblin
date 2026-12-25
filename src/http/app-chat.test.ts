@@ -2622,6 +2622,17 @@ describe("app chat keeps what it was given", () => {
 		}
 	});
 
+	test("a reply too long to read aloud says so in plain words", async () => {
+		const { http, call } = setup({ token: APP_TOKEN_NAME, speak: async () => [new Uint8Array([1])] });
+		try {
+			const res = await call("/api/app/tts", json({ text: "a".repeat(40_001) }));
+			expect(res.status).toBe(422);
+			expect(await res.json()).toEqual({ error: "This reply is too long to read aloud." });
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a send with a note deleted elsewhere says so without the note's id", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

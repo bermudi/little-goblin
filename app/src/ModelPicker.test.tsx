@@ -319,4 +319,89 @@ describe("ModelPicker", () => {
 		// The untouched catalog row still shows.
 		expect(rowRefs()).toContain("prov/b");
 	});
+
+	const open = async (props: Partial<Parameters<typeof ModelPicker>[0]> = {}) => {
+		const picked: string[] = [];
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				<ModelPicker
+					title="Pick a model" current="prov/a" allowOff={false} favorites={[]} pickerModels={null}
+					catalog={CATALOG} provNames={["prov", "other"]} onPick={(ref) => picked.push(ref)}
+					onToggleFavorite={() => {}} onClose={() => {}} {...props}
+				/>,
+			);
+		});
+		return picked;
+	};
+	const search = () => container.querySelector<HTMLInputElement>('input[aria-label="Search models"]')!;
+	const searchFor = (value: string) =>
+		act(async () => {
+			search().focus();
+			Object.getOwnPropertyDescriptor(win.HTMLInputElement.prototype, "value")!.set!.call(search(), value);
+			search().dispatchEvent(new win.Event("input", { bubbles: true }) as unknown as Event);
+			search().dispatchEvent(new win.KeyboardEvent("keyup", { bubbles: true, key: "e" }) as unknown as Event);
+		});
+	const enter = () =>
+		act(async () => {
+			search().dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }) as unknown as Event);
+		});
+	const offers = () => [...container.querySelectorAll(".mname")].map((name) => name.textContent).filter((name) => name?.startsWith("Use "));
+
+	test("Enter picks nothing from an empty search, and the highlighted match once something is typed", async () => {
+		const picked = await open();
+		search().focus();
+		await enter();
+		expect(picked).toEqual([]);
+		await searchFor("zeta");
+		await enter();
+		expect(picked).toEqual(["other/z"]);
+	});
+
+	test("the Off row picks no model", async () => {
+		const picked = await open({ allowOff: true });
+		await click(container.querySelector(".off-label"));
+		expect(picked).toEqual([""]);
+	});
+
+	test("a name the provider does not list is offered under the one provider it can belong to", async () => {
+		await open();
+		await searchFor("new-model");
+		expect(offers()).toEqual([]);
+		await setScope("other");
+		expect(offers()).toEqual(["Use “other/new-model”"]);
+		await act(async () => root?.unmount());
+		const picked = await open({ provNames: ["prov"] });
+		await searchFor("new-model");
+		await click([...container.querySelectorAll("button.mrow")].find((row) => row.textContent?.startsWith("Use ")));
+		expect(picked).toEqual(["prov/new-model"]);
+	});
+
+	test("a full reference is offered beside other matches, but never for the model already in use", async () => {
+		await open({ current: "prov/custom" });
+		await searchFor("prov/custom");
+		expect(offers()).toEqual([]);
+		await searchFor("other/");
+		expect(offers()).toEqual(["Use “other/”"]);
+	});
+
+	test("a model listed twice shows once, and a favorite is starred whatever its letter case", async () => {
+		await open({ pickerModels: ["prov/b", "Prov/B"], favorites: [] });
+		expect(rowRefs()).toEqual(["prov/a", "prov/b"]);
+		await act(async () => root?.unmount());
+		await open({ favorites: ["PROV/B"], pickerModels: ["prov/b"] });
+		await setScope("prov");
+		expect(container.querySelector('.mstar.on')).not.toBeNull();
+		expect(container.querySelector('[aria-label="favorite prov/b"]')).toBeNull();
+	});
+
+	test("one tap on a star toggles once, however often the sheet has redrawn", async () => {
+		const toggled: string[] = [];
+		await open({ onToggleFavorite: (ref) => toggled.push(ref) });
+		await setScope("prov");
+		await setScope("");
+		await setScope("prov");
+		await click(container.querySelector('[aria-label="favorite prov/b"]'));
+		expect(toggled).toEqual(["prov/b"]);
+	});
 });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import type { Message } from "./message.ts";
+import { localTime } from "./local-time.ts";
 import { HANDOVER_PART } from "./handover-message.ts";
 import {
 	agentNoticeTag,
@@ -57,15 +58,29 @@ describe("agentNoticeTag", () => {
 
 test("a schedule fire's tag names its occurrence and a coalesced count over one", () => {
 	const at = new Date("2026-09-20T10:00:00.000Z");
+	const when = localTime(at.toISOString());
 	expect(programFireTag("morning brief", "schedule", { occurrence: at })).toBe(
-		"[program: morning brief · trigger: schedule · occurrence: 2026-09-20T10:00:00.000Z]",
+		`[program: morning brief · trigger: schedule · occurrence: ${when}]`,
 	);
 	expect(programFireTag("morning brief", "schedule", { occurrence: at, missed: 5 })).toBe(
-		"[program: morning brief · trigger: schedule · occurrence: 2026-09-20T10:00:00.000Z · coalesced: 5]",
+		`[program: morning brief · trigger: schedule · occurrence: ${when} · coalesced: 5]`,
 	);
 	expect(programFireTag("x", "schedule", { occurrence: at, missed: 1 })).toBe(
-		"[program: x · trigger: schedule · occurrence: 2026-09-20T10:00:00.000Z]",
+		`[program: x · trigger: schedule · occurrence: ${when}]`,
 	);
+});
+
+test("an evening fire on New Year's Eve is named by the operator's day, not the UTC day", () => {
+	const zone = process.env.TZ;
+	const effective = Intl.DateTimeFormat().resolvedOptions().timeZone;
+	process.env.TZ = "America/Mexico_City";
+	try {
+		expect(programFireTag("journal", "schedule", { occurrence: new Date("2027-01-01T03:00:00Z") })).toBe(
+			"[program: journal · trigger: schedule · occurrence: Thu 2026-12-31 21:00 -06:00]",
+		);
+	} finally {
+		process.env.TZ = zone ?? effective;
+	}
 });
 
 describe("isMachineryText", () => {

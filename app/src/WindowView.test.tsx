@@ -330,6 +330,18 @@ describe("WindowView", () => {
 		expect(text).not.toContain("No token count for this window");
 	});
 
+	test("a server crash on the context read is told with one full stop", async () => {
+		const view = mount({}, null);
+		await act(async () => {});
+		const answer = globalThis.fetch;
+		globalThis.fetch = ((input: RequestInfo | URL) =>
+			(typeof input === "string" ? input : input instanceof URL ? input.href : input.url).endsWith("/context")
+				? Promise.resolve(json({ error: "internal" }, 500))
+				: answer(input)) as typeof fetch;
+		await view.click([...container.querySelectorAll("button")].find((button) => button.textContent === "Refresh"));
+		expect(container.textContent).toContain("Couldn't read the token count: Goblin couldn't do that (error 500). Try again. Press Refresh to try again.");
+	});
+
 	test("a null segments row keeps the no-window and no-model states working", async () => {
 		const h = mount({
 			capturedModel: null,

@@ -289,7 +289,7 @@ function Breakdown({
 
 function nextTurnNote(ctx: AppContextView | null, stale: boolean, ctxErr: string | null): string | null {
 	if (stale) return "The model changed since this capture: the next turn rebuilds the window.";
-	if (ctxErr !== null) return `Couldn't read the token count: ${ctxErr}. Press Refresh to try again.`;
+	if (ctxErr !== null) return `Couldn't read the token count: ${ctxErr.replace(/\.$/, "")}. Press Refresh to try again.`;
 	if (ctx === null) return null;
 	if (ctx.input === null || ctx.limit === null || ctx.limit <= 0) {
 		return "No token count for this window: the provider reported no usage, so the fill and the room before compaction are unknown.";

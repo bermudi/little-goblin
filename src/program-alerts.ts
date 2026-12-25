@@ -160,7 +160,7 @@ function oneLine(text: string): string {
 	return text.replace(/[\s\p{Cc}\p{Co}\u202A-\u202E\u2066-\u2069]+/gu, " ").trim();
 }
 
-function plainName(text: string): string {
+export function plainName(text: string): string {
 	return oneLine(text)
 		.replace(/[[\]`*~<>]/g, "")
 		.replace(/(?<![\p{L}\p{N}_])_+|_+(?![\p{L}\p{N}_])/gu, "")

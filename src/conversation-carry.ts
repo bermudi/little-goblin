@@ -4,6 +4,7 @@ import { z } from "zod";
 import { approvalMessage } from "./approval-part.ts";
 import { appAddress, formatAddress } from "./conversation-address.ts";
 import type { Message } from "./message.ts";
+import { plainName } from "./program-alerts.ts";
 
 export type PostToChat = (conversationId: string, messages: Message[]) => void;
 
@@ -18,6 +19,7 @@ export interface Carried {
 }
 
 const idsSchema = z.array(z.object({ id: z.number() }));
+const programRowsSchema = z.array(z.object({ id: z.number(), name: z.string() }));
 const baseSchema = z.record(z.string(), z.unknown());
 const WATCH_TABLES = ["repeating_reminders", "watches", "mailbox_watches"] as const;
 
@@ -27,7 +29,10 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 	);
 	const ids = (table: string, sql: string): number[] =>
 		tables.has(table) ? idsSchema.parse(db.query(sql).all(from)).map(({ id }) => id) : [];
-	const programs = ids("programs", "SELECT id FROM programs WHERE target = ?");
+	const programRows = tables.has("programs")
+		? programRowsSchema.parse(db.query("SELECT id, name FROM programs WHERE target = ? ORDER BY id").all(from))
+		: [];
+	const programs = programRows.map(({ id }) => id);
 	const programProposals = ids("program_proposals", "SELECT id FROM program_proposals WHERE state = 'pending' AND target = ?");
 	const botProposals = ids("bot_proposals", "SELECT id FROM bot_proposals WHERE state = 'pending' AND conversation_id = ?");
 	const reminders = WATCH_TABLES.flatMap((table) =>
@@ -73,6 +78,7 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 	}
 	for (const id of programProposals) post(to, [approvalMessage("program", id)]);
 	for (const id of botProposals) post(to, [approvalMessage("bot", id)]);
+	if (programRows.length > 0) post(to, programRows.map((row) => movedProgramNotice(row, chatOnRecord(db, from))));
 	return {
 		to,
 		minted,
@@ -82,6 +88,40 @@ export function carryRollWork(db: Database, from: string, post: PostToChat): Car
 		firedWatches: firedWakes.length,
 		delegations: delegations.length,
 	};
+}
+
+function chatOnRecord(db: Database, conversationId: string): boolean {
+	const row = db
+		.query<{ excluded: number | null }, [string, string]>(
+			"SELECT MAX(memory_excluded) AS excluded FROM conversations WHERE id = ? OR id GLOB ? || ':*'",
+		)
+		.get(conversationId, conversationId);
+	return row?.excluded !== 1;
+}
+
+function movedProgramNotice(row: { id: number; name: string }, onRecord: boolean): Message {
+	const name = onRecord ? plainName(row.name) : "";
+	const label = name === "" ? `Program #${row.id}` : `Program ${name}`;
+	return {
+		id: randomUUID(),
+		role: "system",
+		parts: [{ type: "text", text: `${label} moved here because its chat was deleted.` }],
+	};
+}
+
+export function moveProgramsOffDeletedChat(db: Database, from: string, post: PostToChat): number {
+	const table = db
+		.query<{ name: string }, []>("SELECT 1 AS name FROM sqlite_master WHERE type = 'table' AND name = 'programs'")
+		.get();
+	if (table === null) return 0;
+	const rows = programRowsSchema.parse(
+		db.query("SELECT id, name FROM programs WHERE target = ? ORDER BY id").all(from),
+	);
+	if (rows.length === 0) return 0;
+	const { to } = todaysChat(db, from);
+	db.query("UPDATE programs SET target = ? WHERE target = ?").run(to, from);
+	post(to, rows.map((row) => movedProgramNotice(row, chatOnRecord(db, from))));
+	return rows.length;
 }
 
 function todaysChat(db: Database, from: string): { to: string; minted: boolean } {

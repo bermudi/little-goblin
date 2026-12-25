@@ -214,7 +214,10 @@ describe("program alert destination", () => {
 		r.freshRun(deletedProgram.id, { outcome: "done", message: "For the deleted chat" });
 		r.store.deleteConversation(deleted.id);
 		r.deliver();
-		expect(r.texts(roll.id)).toEqual([expect.stringContaining("For the deleted chat")]);
+		expect(r.texts(roll.id)).toEqual([
+			expect.stringContaining("Program gone moved here because its chat was deleted."),
+			expect.stringContaining("For the deleted chat"),
+		]);
 		expect(r.emitted).toEqual([roll.id]);
 
 		const archived = r.sideChat("archived-side");
@@ -223,7 +226,7 @@ describe("program alert destination", () => {
 		r.store.setMeta(archived.id, { archived: true });
 		r.emitted.length = 0;
 		r.deliver();
-		expect(r.texts(roll.id)).toHaveLength(2);
+		expect(r.texts(roll.id)).toHaveLength(3);
 		expect(r.texts(archived.id)).toEqual([]);
 		expect(r.emitted).toEqual([roll.id]);
 	});

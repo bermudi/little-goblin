@@ -882,7 +882,7 @@ describe("app note rewrite", () => {
 			const { error } = (await limited.json()) as { error: string };
 			expect(error).toContain("rate-limited");
 			expect(error).not.toContain("private");
-			failure = new ProviderError("<html>private</html>", { status: 500, body: "<html>private</html>" });
+			failure = new ProviderError("<html>private</html>", { status: 400, body: "<html>private</html>" });
 			const broken = await postRewrite(call, note.id, goodBody);
 			expect(broken.status).toBe(502);
 			expect(((await broken.json()) as { error: string }).error).not.toContain("private");

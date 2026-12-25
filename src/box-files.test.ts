@@ -374,3 +374,33 @@ describe("readWorkspaceFile", () => {
 		expect("error" in out && out.error).toContain("MiB cap");
 	});
 });
+
+describe("the workspace edge", () => {
+	test("a sibling folder with the same name prefix is outside", () => {
+		const { dir, workspace } = ws();
+		mkdirSync(join(dir, "ws-other"));
+		writeFileSync(join(dir, "ws-other", "secret.txt"), "s");
+		symlinkSync(join(dir, "ws-other", "secret.txt"), join(workspace, "link.txt"));
+		for (const from of ["../ws-other/secret.txt", "link.txt"]) {
+			expect(resolveImport(workspace, from), from).toMatchObject({ code: "refused" });
+		}
+		expect(resolveImport(workspace, "../no-such-file")).toMatchObject({ code: "refused" });
+		expect(resolveExport(workspace, "link.txt")).toMatchObject({ error: expect.stringContaining("outside the workspace") });
+	});
+
+	test("an export keeps only the file name of what it was asked to write", () => {
+		const { workspace } = ws();
+		const data = new TextEncoder().encode("x");
+		expect(exportNamedBytes(workspace, "out", "../up.txt", data)).toEqual({ rel: "out/up.txt" });
+		expect(exportBytes(workspace, "out", "deep/er/name.txt", data)).toEqual({ rel: "out/name.txt" });
+		expect(exportBytes(workspace, "out", ".env", data)).toEqual({ rel: "out/.env" });
+		expect(exportBytes(workspace, "out", ".env", data)).toEqual({ rel: "out/.env.1" });
+	});
+
+	test("a link named auth.jsonl is refused even when it points at another file", () => {
+		const { workspace } = ws();
+		writeFileSync(join(workspace, "plain.txt"), "x");
+		symlinkSync("plain.txt", join(workspace, "auth.jsonl"));
+		expect(readWorkspaceFile(workspace, "auth.jsonl")).toMatchObject({ code: "refused" });
+	});
+});

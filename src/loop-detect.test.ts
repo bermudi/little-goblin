@@ -112,3 +112,11 @@ describe("loop detector", () => {
 		expect(restored.record("probe", { x: 1 }, "same").action).toBe("cut");
 	});
 });
+
+test("different tools with the same input and answer are counted apart", () => {
+	const d = new LoopDetector();
+	for (let i = 0; i < LOOP_DETECT_WARN - 1; i++) {
+		expect(d.record("first", { x: 1 }, "same").action).toBe("none");
+		expect(d.record("second", { x: 1 }, "same").action).toBe("none");
+	}
+});

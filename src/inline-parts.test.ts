@@ -221,3 +221,10 @@ describe("inlineMentions", () => {
 test("a long chip name is cut between characters", () => {
 	expect(inlineChipLabel("note", `${"a".repeat(119)}😀 plan`).isWellFormed()).toBe(true);
 });
+
+test("a note mentioned twice is attached once", () => {
+	const mentioned = note(noteData({ inline: true }));
+	const out = inlineMentions(msg([text("see "), mentioned, text(" and "), mentioned]));
+	expect(out.parts.filter((part) => part.type === "data-note")).toHaveLength(1);
+	expect(out.parts[0]).toEqual(text("see [note: T (id n-1)] and [note: T (id n-1)]"));
+});

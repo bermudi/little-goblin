@@ -49,3 +49,8 @@ test("a very large replacement still returns, as remove-all then add-all", () =>
 	expect(out.filter((l) => l.op === "del").length).toBe(3000);
 	expect(out.filter((l) => l.op === "add").length).toBe(3000);
 });
+
+test("removing or adding a repeated line still shows", () => {
+	expect(diffLines("a\na", "a").filter((line) => line.op !== "ctx")).toEqual([{ op: "del", text: "a" }]);
+	expect(diffLines("a", "a\na").filter((line) => line.op !== "ctx")).toEqual([{ op: "add", text: "a" }]);
+});

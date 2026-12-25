@@ -105,3 +105,8 @@ describe("publicModelEntries", () => {
 		throwsPublicInput(() => publicModelEntries([briefEntry()], { kind: "private-analysis", origins: [] }));
 	});
 });
+
+test("the same text sent again is not the approved brief", () => {
+	const again = { ...briefEntry(), seq: 7 };
+	throwsPublicInput(() => checkPublicAdmission([again], access, 7, again.message.id));
+});

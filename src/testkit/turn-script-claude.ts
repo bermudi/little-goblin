@@ -47,6 +47,9 @@ function scriptCall(call: ScriptCall, bridgeRef: { current: ToolBridge | null })
 			}
 			steps.push({ kind: "reasoning", text: part.text, ...billed() });
 		} else {
+			if (part.rawInput !== undefined) {
+				throw new Error("claude-code cannot script raw tool arguments");
+			}
 			steps.push({
 				kind: "tool",
 				name: part.toolName,

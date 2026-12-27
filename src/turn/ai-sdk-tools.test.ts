@@ -7,7 +7,6 @@ import {
 	omitFunctionToolsFromRequest,
 	persistableToolSet,
 	restoreToolSet,
-	ToolExecuteError,
 	toolSetDeclarations,
 	toToolSet,
 } from "./ai-sdk-tools.ts";
@@ -137,16 +136,6 @@ describe("toToolSet", () => {
 			id: "openai.web_search",
 			args: { externalWebAccess: false },
 		});
-	});
-});
-
-describe("ToolExecuteError", () => {
-	test("keeps the tool message and original cause", () => {
-		const cause = new Error("fetch failed — parallel: timed out");
-		const error = new ToolExecuteError(cause.message, cause);
-
-		expect(error.message).toBe("fetch failed — parallel: timed out");
-		expect(error.cause).toBe(cause);
 	});
 });
 

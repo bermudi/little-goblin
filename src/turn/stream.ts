@@ -15,10 +15,10 @@ import type { TurnInsert } from "../agent/turn-inserts.ts";
 import {
 	mergeFrozenDeclarations,
 	omitFunctionToolsFromRequest,
+	plainToolErrors,
 	sdkToolDefsChars,
 	serializeSdkToolDefs,
 	toToolSet,
-	ToolExecuteError,
 } from "./ai-sdk-tools.ts";
 import { filterErrorStream, streamSurfaceErrors } from "../agent/filter-stream.ts";
 import {
@@ -510,7 +510,7 @@ export async function driveStream<M extends WireMember>(
 		stopWhen: [isLoopFinished(), () => state.isLandingIssued()],
 		abortSignal: deps.signal,
 		streamRetries: 0,
-		experimental_transform: markRetriedCalls(() => filterRetry),
+		experimental_transform: [markRetriedCalls(() => filterRetry), plainToolErrors],
 		onError: async ({ error }) => {
 			const failure = fromSdkError(error);
 			const filterRetryUsed = rules.filterRetryUsed();
@@ -587,8 +587,8 @@ export async function driveStream<M extends WireMember>(
 				promptChars: attempt.lastPromptChars,
 			});
 		},
+		redactToolErrors: false,
 		onError: (error) => {
-			if (error instanceof ToolExecuteError) return error.message;
 			const converted = fromSdkError(error);
 			if (isContentFilter(converted)) {
 				return (

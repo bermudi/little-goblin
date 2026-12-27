@@ -29,6 +29,8 @@ import {
 	PreemptCompactError,
 	preemptArm,
 } from "./overflow.ts";
+import { sdkScript } from "../testkit/turn-script-sdk.ts";
+import type { ModelStep } from "./ai-sdk-step.ts";
 import { TurnState } from "./state.ts";
 import { openStepRules, type StepRulesInit } from "./step-rules.ts";
 import {
@@ -609,6 +611,60 @@ describe("driveStream — tool and model errors keep their source", () => {
 		} finally {
 			warning.mockRestore();
 		}
+	});
+
+	test("a call id reused after a refused call carries its own error", async () => {
+		const probe = defineTool({
+			description: "test tool",
+			input: z.object({}),
+			execute: async () => {
+				throw new Error("file missing");
+			},
+		});
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "gone", input: {}, toolCallId: "c1" }] },
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "c1" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "handled" }] },
+		);
+		const r = rig([], { step: script.step() as ModelStep });
+		r.deps.tools = { probe };
+
+		expect((await driveStream(r.deps)).kind).toBe("ok");
+		const errors = r.live.chunks.flatMap((chunk) =>
+			chunk.type === "tool-input-error" || chunk.type === "tool-output-error" ? [chunk.errorText] : [],
+		);
+		expect(errors).toEqual([
+			"Model tried to call unavailable tool 'gone'. Available tools: probe.",
+			"file missing",
+		]);
+		const last = JSON.parse(script.requests()[2]!) as { role: string; content: { output?: unknown }[] }[];
+		expect(last.filter((m) => m.role === "tool").flatMap((m) => m.content.map((part) => part.output))).toEqual(
+			errors.map((value) => ({ type: "error-text", value })),
+		);
+	});
+
+	test("a tool that throws a value without text fails only that call", async () => {
+		const probe = defineTool({
+			description: "test tool",
+			input: z.object({}),
+			execute: async () => {
+				throw Object.create(null);
+			},
+		});
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {}, toolCallId: "c1" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "handled" }] },
+		);
+		const r = rig([], { step: script.step() as ModelStep });
+		r.deps.tools = { probe };
+
+		expect((await driveStream(r.deps)).kind).toBe("ok");
+		const last = JSON.parse(script.requests()[1]!) as { role: string; content: { output?: unknown }[] }[];
+		expect(last.filter((m) => m.role === "tool").flatMap((m) => m.content.map((part) => part.output))).toEqual([
+			{ type: "error-text", value: "unknown error" },
+		]);
 	});
 
 	test("model transport errors still use the plain-language message", async () => {

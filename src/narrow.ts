@@ -3,7 +3,12 @@ export function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export function errorMessage(err: unknown): string {
-	return err instanceof Error ? err.message : String(err);
+	if (err instanceof Error) return err.message;
+	try {
+		return String(err);
+	} catch {
+		return "unknown error";
+	}
 }
 
 export function typedKeys<T extends object>(value: T): (keyof T & string)[] {

@@ -5,7 +5,7 @@ import type { TurnStep } from "../runtime.ts";
 export type ScriptPart =
 	| { type: "text"; text: string }
 	| { type: "reasoning"; text: string }
-	| { type: "tool-call"; toolName: string; input: JSONObject; toolCallId?: string };
+	| { type: "tool-call"; toolName: string; input: JSONObject; toolCallId?: string; rawInput?: string };
 export interface ScriptUsage { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 /** A provider failure in engine-neutral terms; each adapter renders its engine's native form. */
 export interface ScriptError {

@@ -1,14 +1,14 @@
 import { openai } from "@ai-sdk/openai";
 import { createProviderDefinedToolFactory } from "@ai-sdk/provider-utils";
 import { asSchema, jsonSchema, tool } from 'ai';
-import type { ToolSet } from 'ai';
+import type { TextStreamPart, ToolSet } from 'ai';
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { ToolResultOutput } from "../prompt-message.ts";
 import { z } from "zod";
 import { isDeclared, isHosted } from '../tool.ts';
 import type { Tool, ToolOutput, Tools } from '../tool.ts';
 import type { ToolDeclaration } from "../agent/tool-declarations.ts";
-import { isObject } from "../narrow.ts";
+import { errorMessage, isObject } from "../narrow.ts";
 
 const storedToolSchema = z.object({
 	name: z.string().min(1),
@@ -181,11 +181,28 @@ export function sdkToolDefsChars(tools: ToolSet): number {
 	return total;
 }
 
-export class ToolExecuteError extends Error {
-	constructor(message: string, cause: unknown) {
-		super(message, { cause });
-		this.name = "ToolExecuteError";
-	}
+export function plainToolErrors(): TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>> {
+	const refused = new Map<string, { input: unknown; error: string }>();
+	return new TransformStream<TextStreamPart<ToolSet>, TextStreamPart<ToolSet>>({
+		transform(part, controller) {
+			if (part.type === "tool-call" && part.invalid === true && part.providerExecuted !== true) {
+				const call = {
+					input: isObject(part.input) ? part.input : {},
+					error: errorMessage(part.error),
+				};
+				refused.set(part.toolCallId, call);
+				controller.enqueue({ ...part, ...call });
+				return;
+			}
+			if (part.type === "tool-error" && part.providerExecuted !== true) {
+				const call = refused.get(part.toolCallId) ?? { error: errorMessage(part.error) };
+				refused.delete(part.toolCallId);
+				controller.enqueue({ ...part, ...call });
+				return;
+			}
+			controller.enqueue(part);
+		},
+	});
 }
 
 function toSdkToolOutput(output: ToolOutput): ToolResultOutput {
@@ -220,14 +237,10 @@ function toSdkTool(definition: Exclude<Tool, { hosted: string }>) {
 		description: definition.description,
 		inputSchema,
 		async execute(input, options) {
-			try {
-				return await definition.execute(input, {
-					toolCallId: options.toolCallId,
-					...(options.abortSignal !== undefined ? { abortSignal: options.abortSignal } : {}),
-				});
-			} catch (err) {
-				throw new ToolExecuteError(err instanceof Error ? err.message : String(err), err);
-			}
+			return await definition.execute(input, {
+				toolCallId: options.toolCallId,
+				...(options.abortSignal !== undefined ? { abortSignal: options.abortSignal } : {}),
+			});
 		},
 		...(definition.toModelOutput !== undefined
 			? {

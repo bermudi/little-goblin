@@ -1503,6 +1503,37 @@ describe("arrival stamp", () => {
 		expect(await convertSteeredMessage(ctx, m)).toEqual(view);
 	});
 
+	test("failed calls saved before #1281 keep their old bytes", async () => {
+		const dropped = "The model connection dropped (network). Check what finished before retrying.";
+		const saved = {
+			id: "a1",
+			role: "assistant",
+			parts: [
+				{ type: "step-start" },
+				{ type: "tool-probe", toolCallId: "c1", state: "output-error", input: { q: "x" }, errorText: "fetch failed: file missing" },
+				{ type: "step-start" },
+				{ type: "dynamic-tool", toolName: "probe", toolCallId: "c2", state: "output-error", input: { q: ["network"] }, errorText: dropped },
+				{ type: "step-start" },
+				{ type: "tool-probe", toolCallId: "c3", state: "output-error", input: '{"q":"network', errorText: dropped },
+				{ type: "step-start" },
+				{ type: "text", text: "done", state: "done" },
+			],
+		} as unknown as Message;
+		const exchange = (toolCallId: string, input: unknown, value: string) => [
+			{ role: "assistant", content: [{ type: "tool-call", toolCallId, toolName: "probe", input }] },
+			{ role: "tool", content: [{ type: "tool-result", toolCallId, toolName: "probe", output: { type: "error-text", value } }] },
+		];
+		const view = await build(entries([user("u1", "start"), saved]));
+		expect(JSON.stringify(view.slice(1))).toBe(
+			JSON.stringify([
+				...exchange("c1", { q: "x" }, "fetch failed: file missing"),
+				...exchange("c2", { q: ["network"] }, dropped),
+				...exchange("c3", '{"q":"network', dropped),
+				{ role: "assistant", content: [{ type: "text", text: "done" }] },
+			]),
+		);
+	});
+
 	test("an unstamped old row stays unstamped", async () => {
 		const view = await buildModelView(ctx, {
 			entries: entries([user("u1", "old")]),

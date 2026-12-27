@@ -29,11 +29,19 @@ function streamParts(parts: ScriptPart[], usage?: ScriptUsage, finish?: "length"
 				);
 			}
 		} else {
+			const toolCallId = part.toolCallId ?? `script-${id++}`;
+			if (part.rawInput !== undefined) {
+				out.push(
+					{ type: "tool-input-start", id: toolCallId, toolName: part.toolName },
+					{ type: "tool-input-delta", id: toolCallId, delta: part.rawInput },
+					{ type: "tool-input-end", id: toolCallId },
+				);
+			}
 			out.push({
 				type: "tool-call",
-				toolCallId: part.toolCallId ?? `script-${id++}`,
+				toolCallId,
 				toolName: part.toolName,
-				input: JSON.stringify(part.input),
+				input: part.rawInput ?? JSON.stringify(part.input),
 			});
 		}
 	}

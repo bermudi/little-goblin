@@ -7,6 +7,7 @@ import { makeReminders } from "../../reminders.ts";
 import { localTime } from "../../local-time.ts";
 import { watchTool } from "./watch.ts";
 import type { PrSnapshot } from "../../watches.ts";
+import type { T3ShowResult } from "../../t3.ts";
 
 const now = () => new Date("2026-12-21T17:00:00.000Z");
 
@@ -214,4 +215,43 @@ test("a watch keeps the handover it came from", async () => {
 	await (tool as unknown as { execute: (value: unknown) => Promise<unknown> }).execute({ action: "add", at: "2026-12-22T09:00:00Z", reason: "report back" });
 	expect(store.db.query("SELECT handover_roots_json AS roots FROM watches").get()).toEqual({ roots: '["watch:1"]' });
 	store.close();
+});
+
+test.each([
+	["thread", { thread: "thread-9" }],
+	["pull request", { pr: { repository: "o/r", number: 7 } }],
+] as const)("a %s watch is not stored when the turn is stopped during its read", async (_name, target) => {
+	const store = openStore(tmpDb("goblin-watch-stop-"));
+	try {
+		const app = store.resolve(appAddress("main"), "/tmp");
+		const watches = makeWatches(store.db, now);
+		const gate = Promise.withResolvers<void>();
+		const tool = watchTool({
+			watches,
+			reminders: makeReminders(store.db, watches, now),
+			conversationId: app.id,
+			showThread: async () => {
+				await gate.promise;
+				return { thread: { id: "thread-9", status: "running" }, messages: [] } as unknown as T3ShowResult;
+			},
+			readPr: async () => {
+				await gate.promise;
+				return { state: "OPEN", headSha: "abc", checks: [] };
+			},
+			now,
+		});
+		const add = (signal: AbortSignal): Promise<unknown> =>
+			(tool as unknown as { execute: (value: unknown, options: { abortSignal: AbortSignal }) => Promise<unknown> })
+				.execute({ action: "add", ...target, reason: "Tell me" }, { abortSignal: signal });
+		const stop = new AbortController();
+		const stopped = add(stop.signal);
+		stop.abort();
+		gate.resolve();
+		expect(await stopped).toEqual({ error: "the watch was cancelled because the turn was stopped" });
+		expect(watches.active()).toEqual([]);
+		expect(await add(new AbortController().signal)).toMatchObject({ id: expect.any(Number) });
+		expect(watches.active()).toHaveLength(1);
+	} finally {
+		store.close();
+	}
 });

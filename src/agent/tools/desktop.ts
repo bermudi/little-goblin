@@ -162,12 +162,13 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 			}
 			const input = parsed.data;
 			abortSignal?.throwIfAborted();
+			const opts = abortSignal === undefined ? undefined : { abortSignal };
 			try {
 				switch (input.action) {
 					case "new": {
 						const { row, note } = await deps.desktops.allocate(
 							input.name,
-							input.image === undefined ? {} : { image: input.image },
+							{ ...(input.image === undefined ? {} : { image: input.image }), ...opts },
 						);
 						return { desktop: view(row), ...(note !== undefined ? { note } : {}) };
 					}
@@ -187,29 +188,29 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 						};
 					}
 					case "claim": {
-						const row = await deps.desktops.claim(input.name, selfHolder());
+						const row = await deps.desktops.claim(input.name, selfHolder(), opts);
 						return {
 							desktop: view(row),
 							...(row.note !== undefined ? { note: row.note } : {}),
 						};
 					}
 					case "release": {
-						await deps.desktops.release(input.name, selfHolder());
+						await deps.desktops.release(input.name, selfHolder(), opts);
 						return { released: input.name };
 					}
 					case "handoff": {
-						await deps.desktops.handoff(input.name, selfHolder(), targetHolderOf(input.to_holder));
+						await deps.desktops.handoff(input.name, selfHolder(), targetHolderOf(input.to_holder), opts);
 						return { handed_off: input.name, to: input.to_holder };
 					}
 					case "reserve": {
-						await deps.desktops.reserve(input.name, input.reserved);
+						await deps.desktops.reserve(input.name, input.reserved, opts);
 						return { name: input.name, reserved: input.reserved };
 					}
 					case "network": {
 						await deps.desktops.setNetwork(
 							input.name,
 							input.enabled,
-							abortSignal === undefined ? undefined : { abortSignal },
+							opts,
 						);
 						return {
 							name: input.name,
@@ -235,7 +236,7 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 								input.name,
 								staged,
 								input.to,
-								abortSignal === undefined ? undefined : { abortSignal },
+								opts,
 							);
 							return {
 								imported: input.to,
@@ -257,11 +258,7 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 							return { error: "export refused: that is a desktop capture file. Use shot instead." };
 						}
 						const file = await gatedCapture({ ...deps, desktop: input.name }, () =>
-							deps.desktops.catFile(
-								input.name,
-								input.from,
-								abortSignal === undefined ? undefined : { abortSignal },
-							),
+							deps.desktops.catFile(input.name, input.from, opts),
 						);
 						if ("error" in file) return file;
 						const { data, note } = file;
@@ -278,7 +275,7 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 						await deps.desktops.destroy(
 							input.name,
 							selfHolder(),
-							abortSignal === undefined ? undefined : { abortSignal },
+							opts,
 						);
 						return { destroyed: input.name };
 					}

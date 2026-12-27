@@ -235,6 +235,31 @@ describe("computer tools", () => {
 		});
 	});
 
+	test.each([
+		["act", { observation_id: "obs-1", tool: "click", args: {} }],
+		["launch", { observation_id: "obs-1" }],
+	] as const)("%s hands the call's abort signal to the claim and the input, and a stop rejects the call", async (name, input) => {
+		const controller = new AbortController();
+		const seen: unknown[] = [];
+		const { desktops } = stubDesktops({
+			claim: async (_name, _holder, opts) => {
+				seen.push(opts?.abortSignal);
+				return {} as DesktopRow;
+			},
+			act: async (_name, _holder, _obs, _action, opts) => {
+				seen.push(opts?.abortSignal);
+				controller.abort();
+				opts?.abortSignal?.throwIfAborted();
+				return { result: {} };
+			},
+		});
+		const tool = computerTools(deps(desktops))[name];
+		if (tool === undefined || isHosted(tool)) throw new Error("tool not mounted");
+		const err = await Promise.resolve(tool.execute(input, { toolCallId: "t1", abortSignal: controller.signal })).catch((e: unknown) => e);
+		expect(seen).toEqual([controller.signal, controller.signal]);
+		expect(err).toBe(controller.signal.reason);
+	});
+
 	test("a refused claim reports the error and never reaches the desktop op", async () => {
 		const seen: string[] = [];
 		const { desktops, calls } = stubDesktops({

@@ -833,6 +833,32 @@ describe("BrowserChannel", () => {
 		channel.close();
 	});
 
+	test.each([
+		["before the page is created", undefined, []],
+		["while the page is created", "Target.createTarget", ["Target.createTarget"]],
+	] as const)("a held launch cancelled %s never navigates and leaves the guard active", async (_when, during, sent) => {
+		const controller = new AbortController();
+		const peer = fakeTransport((request) => request.method === "Target.createTarget" ? { targetId: "target-2" } : {}, (request) => {
+			if (request.method === during) controller.abort();
+		});
+		const channel = new BrowserChannel(peer);
+		const guard = armRequestBound(channel, { allowedOrigin: origin }, () => {}, [{
+			sessionId: "session-1",
+			targetType: "page",
+			topFrameId: "frame-1",
+			targetId: "target-1",
+		}]);
+		await guard.ready;
+		if (during === undefined) controller.abort();
+		const err = await launchBrowserTarget("container", `${origin}/launched`, () => channel, { channel, requestBound: guard }, { abortSignal: controller.signal })
+			.catch((error: unknown) => error);
+		expect(err).toBe(controller.signal.reason);
+		expect(peer.sent.map((r) => r.method).filter((m) => m === "Target.createTarget" || m === "Page.navigate")).toEqual([...sent]);
+		expect(guard.isActive()).toBe(true);
+		guard.close();
+		channel.close();
+	});
+
 	test("a held launch is not satisfied by another page's allowed request", async () => {
 		const url = `${origin}/launched`;
 		const peer = fakeTransport((request) => {

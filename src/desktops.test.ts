@@ -482,6 +482,7 @@ function rig(
 	config?: Partial<DesktopsConfig>,
 	driverTimeoutMs?: number,
 	liftLock?: (name: string) => Promise<void>,
+	browserChannel?: (container: string) => BrowserChannel,
 ) {
 	const root = mkdtempSync(join(tmpdir(), "goblin-desk-shots-"));
 	const store = openDesktops(tmpdb());
@@ -490,6 +491,7 @@ function rig(
 		store,
 		...(driverTimeoutMs === undefined ? {} : { driverTimeoutMs }),
 		...(liftLock === undefined ? {} : { liftLock }),
+		...(browserChannel === undefined ? {} : { browserChannel }),
 		config: () => ({
 			...desktopsConfigSchema.parse({}),
 			image: IMAGE,
@@ -983,6 +985,124 @@ describe("desktops pool", () => {
 			expect(engine.execCalls.some((a) => a.includes("mkdir") || a.includes("cp"))).toBe(false);
 		},
 	);
+
+	const LAUNCH = { kind: "launch", app: "chromium", url: "https://example.test/login" } as const;
+	const inputs = [["click", CLICK], ["launch", LAUNCH]] as const;
+	test.each(inputs.flatMap(([kind, action]) => (["call", "lane", "preflight"] as const).map((wait) => [kind, wait, action] as const)))(
+		"a %s cancelled at the %s sends no input and keeps its observation",
+		async (_kind, wait, action) => {
+			const engine = fakeEngine();
+			const peers: ReturnType<typeof browserTransport>[] = [];
+			const { desktops, store } = rig(engine, undefined, undefined, undefined, () => {
+				const peer = browserTransport(LAUNCH.url);
+				peers.push(peer);
+				return new BrowserChannel(peer);
+			});
+			const name = "d1";
+			await desktops.allocate(name);
+			await desktops.claim(name, RUN_A);
+			const shot = await desktops.screenshot(name);
+			const entered = Promise.withResolvers<void>();
+			const gate = Promise.withResolvers<void>();
+			const inspect = engine.podman.inspect.bind(engine.podman);
+			engine.podman.inspect = async (...args) => {
+				entered.resolve();
+				await gate.promise;
+				return inspect(...args);
+			};
+			const controller = new AbortController();
+			if (wait === "call") controller.abort();
+			const first = wait === "lane" ? desktops.claim(name, RUN_A) : undefined;
+			const pending = desktops.act(name, RUN_A, shot.id, action, { abortSignal: controller.signal }).catch((err: unknown) => err);
+			if (wait !== "call") await entered.promise;
+			controller.abort();
+			gate.resolve();
+			expect(await pending).toBe(controller.signal.reason);
+			await first;
+			expect(engine.cuaInputs).toHaveLength(0);
+			expect(peers).toHaveLength(0);
+			expect(store.get(name)).toMatchObject({ lastObsId: shot.id, lastObsUsed: false });
+			await desktops.act(name, RUN_A, shot.id, CLICK);
+			expect(engine.cuaInputs).toHaveLength(1);
+		},
+	);
+
+	test.each([
+		["Target.setAutoAttach", [], false],
+		["Target.createTarget", ["Target.createTarget"], true],
+	] as const)("a launch cancelled while the browser answers %s never opens the page", async (during, sent, used) => {
+		const engine = fakeEngine();
+		const controller = new AbortController();
+		const peer = browserTransport(LAUNCH.url);
+		const write = peer.write.bind(peer);
+		peer.write = (data) => {
+			const ok = write(data);
+			if (peer.sent.at(-1)?.method === during) controller.abort();
+			return ok;
+		};
+		const { desktops, store } = rig(engine, undefined, undefined, undefined, () => new BrowserChannel(peer));
+		await desktops.allocate("d1");
+		await desktops.claim("d1", RUN_A);
+		const shot = await desktops.screenshot("d1");
+		const err = await desktops.act("d1", RUN_A, shot.id, LAUNCH, { abortSignal: controller.signal }).catch((e: unknown) => e);
+		expect(controller.signal.aborted).toBe(true);
+		expect(err).toBe(controller.signal.reason);
+		expect(peer.sent.map((r) => r.method).filter((m) => m === "Target.createTarget" || m === "Page.navigate")).toEqual([...sent]);
+		expect(store.get("d1")).toMatchObject({ lastObsId: shot.id, lastObsUsed: used });
+	});
+
+	test("input already sent when cancellation lands still finishes and reports", async () => {
+		const gate = Promise.withResolvers<void>();
+		const engine = fakeEngine({ execGate: gate.promise });
+		const { desktops, store, name } = await fresh(engine);
+		await desktops.claim(name, RUN_A);
+		const shot = await desktops.screenshot(name);
+		const controller = new AbortController();
+		const acting = desktops.act(name, RUN_A, shot.id, CLICK, { abortSignal: controller.signal });
+		await waitFor("the click reached the driver", () => engine.cuaInputs.length === 1);
+		controller.abort();
+		gate.resolve();
+		expect((await acting).result).toMatchObject({ status: "done" });
+		expect(store.get(name)!.lastObsUsed).toBe(true);
+	});
+
+	const heldChanges: Array<[string, (d: Desktops, opts: { abortSignal: AbortSignal }) => Promise<unknown>]> = [
+		["claim", (d, opts) => d.claim("d1", RUN_B, opts)],
+		["release", (d, opts) => d.release("d1", RUN_A, opts)],
+		["handoff", (d, opts) => d.handoff("d1", RUN_A, RUN_B, opts)],
+		["reserve", (d, opts) => d.reserve("d1", true, opts)],
+		["allocate", (d, opts) => d.allocate("d2", opts)],
+	];
+	test.each(heldChanges)("a %s cancelled while it waits changes nothing", async (op, change) => {
+		const engine = fakeEngine();
+		const { desktops, store, name } = await fresh(engine);
+		if (op !== "claim") await desktops.claim(name, RUN_A);
+		const before = store.get(name)!;
+		const entered = Promise.withResolvers<void>();
+		const gate = Promise.withResolvers<void>();
+		const inspect = engine.podman.inspect.bind(engine.podman);
+		engine.podman.inspect = async (...args) => {
+			entered.resolve();
+			await gate.promise;
+			return inspect(...args);
+		};
+		const controller = new AbortController();
+		const first = op === "claim" || op === "allocate" ? undefined : desktops.screenshot(name);
+		const pending = change(desktops, { abortSignal: controller.signal }).catch((err: unknown) => err);
+		await entered.promise;
+		controller.abort();
+		gate.resolve();
+		expect(await pending).toBe(controller.signal.reason);
+		await first;
+		expect(store.get(name)).toMatchObject({
+			leaseKind: before.leaseKind,
+			leaseId: before.leaseId,
+			leaseExpiresAt: before.leaseExpiresAt,
+			reserved: before.reserved,
+		});
+		expect(store.get("d2")).toBeNull();
+		expect(engine.containers.has(containerNameForDesktop("d2"))).toBe(false);
+	});
 
 	test("an import cancelled after staging removes its stage without writing the destination", async () => {
 		const engine = fakeEngine();

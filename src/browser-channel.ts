@@ -787,9 +787,21 @@ async function navigateLaunchedPage(args: {
 	}
 }
 
+interface LaunchControl {
+	abortSignal?: AbortSignal | undefined;
+	onInput?: () => void;
+}
+
+async function openBlankPage(channel: BrowserChannel, control: LaunchControl): Promise<z.infer<typeof createdTarget>> {
+	control.abortSignal?.throwIfAborted();
+	control.onInput?.();
+	return createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+}
+
 async function launchOnHeldBrowser(
 	held: { channel: BrowserChannel; requestBound: RequestBound },
-	url?: string,
+	url: string | undefined,
+	control: LaunchControl,
 ): Promise<void> {
 	const { channel, requestBound: guard } = held;
 	if (url !== undefined) {
@@ -799,7 +811,7 @@ async function launchOnHeldBrowser(
 		}
 	}
 	if (url === undefined) {
-		createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+		await openBlankPage(channel, control);
 		return;
 	}
 	let stopDecision: () => void = () => {};
@@ -811,14 +823,16 @@ async function launchOnHeldBrowser(
 				else if (launchedSessionId !== undefined && outcome.sessionId === launchedSessionId) resolve(outcome);
 			});
 		});
-		const created = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+		const created = await openBlankPage(channel, control);
 		let sessionId: string | undefined;
 		for (let attempt = 0; attempt < 500 && sessionId === undefined; attempt += 1) {
+			control.abortSignal?.throwIfAborted();
 			sessionId = guard.sessionFor(created.targetId);
 			if (sessionId === undefined) await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
 		launchedSessionId = sessionId;
+		control.abortSignal?.throwIfAborted();
 		await navigateLaunchedPage({ channel, guard, completion, sessionId, url });
 	} finally {
 		stopDecision();
@@ -830,9 +844,10 @@ export async function launchBrowserTarget(
 	url?: string,
 	connect: (container: string) => BrowserChannel = (name) => BrowserChannel.connect(name),
 	held?: { channel: BrowserChannel; requestBound: RequestBound },
+	control: LaunchControl = {},
 ): Promise<void> {
 	if (held !== undefined) {
-		await launchOnHeldBrowser(held, url);
+		await launchOnHeldBrowser(held, url, control);
 		return;
 	}
 	const channel = connect(container);
@@ -858,17 +873,21 @@ export async function launchBrowserTarget(
 				else if (launchedSessionId !== undefined && outcome.sessionId === launchedSessionId) resolve(outcome);
 			});
 		});
-		if (!(await guard.ready)) throw new Error("browser launch could not be armed");
-		const created = createdTarget.parse(await channel.send("Target.createTarget", { url: "about:blank" }));
+		const ready = await guard.ready;
+		control.abortSignal?.throwIfAborted();
+		if (!ready) throw new Error("browser launch could not be armed");
+		const created = await openBlankPage(channel, control);
 		if (url === undefined) return;
 		let sessionId: string | undefined;
 		for (let attempt = 0; attempt < 500 && sessionId === undefined; attempt += 1) {
+			control.abortSignal?.throwIfAborted();
 			const attached = sessions.get(created.targetId);
 			if (attached !== undefined && guard.isTopLevelPage(attached)) sessionId = attached;
 			else await sleep(10);
 		}
 		if (sessionId === undefined) throw new Error("browser launch page could not be armed");
 		launchedSessionId = sessionId;
+		control.abortSignal?.throwIfAborted();
 		await navigateLaunchedPage({ channel, guard, completion, sessionId, url: destination });
 	} catch (error) {
 		failed = true;

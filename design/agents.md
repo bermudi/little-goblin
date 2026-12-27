@@ -419,7 +419,8 @@ The app shows a desktop live and lets the operator drive it.
   lease the operator still holds (`renewControl`); a renewal racing a
   hand back cannot claim the freed desktop.
 - **Stop** stops the child's conversation; the child settles `stopped`
-  and releases its lease.
+  and releases its lease. A call still waiting when Stop lands sends no
+  input and leaves its observation unused; input already sent stays.
 
 The image carries `x11vnc` and `socat` from tag `:2`. Building it and
 recreating desktops on the new image are operator acts.

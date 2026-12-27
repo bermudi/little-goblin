@@ -101,6 +101,22 @@ function rig(
 	return { tool: desktopTool(deps), calls, workspace };
 }
 
+describe("desktop tool stop", () => {
+	test.each([
+		["allocate", { action: "new", name: "d1" }],
+		["claim", { action: "claim", name: "d1" }],
+		["release", { action: "release", name: "d1" }],
+		["handoff", { action: "handoff", name: "d1", to_holder: "operator" }],
+		["reserve", { action: "reserve", name: "d1", reserved: true }],
+	] as const)("%s receives the call's abort signal", async (method, input) => {
+		const { tool, calls } = rig({});
+		const abortSignal = new AbortController().signal;
+		await tool.execute(input, { toolCallId: "t1", abortSignal });
+		expect(calls.map((c) => c.name)).toEqual([method]);
+		expect(calls[0]!.args.at(-1)).toEqual({ abortSignal });
+	});
+});
+
 describe("desktopInputSchema", () => {
 	test("accepts every action's valid shape", () => {
 		const valid = [

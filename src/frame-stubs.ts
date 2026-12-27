@@ -13,7 +13,7 @@
 // prepareStep stub (turn/stream.ts) covers the same ground per step.
 
 import { COMPUTER_AGENT_TYPE } from "./agent-types.ts";
-import { frameCaption, parseFrameDescriptor } from "./agent/tools/computer.ts";
+import { frameCaption, parseFrameDescriptor } from "./tool-results.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { projectionKey } from "./conversation-events.ts";
 import { log } from "./log.ts";

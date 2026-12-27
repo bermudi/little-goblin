@@ -10,6 +10,7 @@ import type { ConversationQueries, Row } from "./conversation-queries.ts";
 import type { ConversationMetaPatch, ModelSettings } from "./conversation-settings.ts";
 import { modelSettingsSchema } from "./conversation-settings.ts";
 import { retargetPruningMarker } from "./pruning-marker.ts";
+import { copyRawToolResults } from "./raw-tool-results.ts";
 import { ensureSourcesSchema } from "./sources.ts";
 
 // toConversation arrives as a dep, not an import: conversation-read sits
@@ -207,6 +208,7 @@ export function makeConversationFork<TConversation>(
 					p.created_at,
 				);
 			}
+			copyRawToolResults(db, fromId, id);
 			const created = qGet.get(id);
 			if (!created) throw new Error(`conversation ${id} insert failed`);
 			return toConversation(created);

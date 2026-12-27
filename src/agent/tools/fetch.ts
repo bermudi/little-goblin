@@ -6,8 +6,8 @@ import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { breakBlocks } from "../../linkedom.ts";
 import { defineTool } from "../../tool.ts";
-import type { ToolOutput } from "../../tool.ts";
-import type { JSONValue } from "../../message.ts";
+import { PDF_HINT_ALL, TOOL_RESULTS } from "../../tool-results.ts";
+import type { FetchOutput, PdfRef } from "../../tool-results.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config, FetchConfig } from "../../config-schema.ts";
 import { paths } from "../../home-layout.ts";
@@ -97,21 +97,6 @@ interface Extracted {
 	verbatim?: boolean;
 	meta: HttpMeta;
 }
-
-interface PdfRef {
-	path: string;
-	url: string;
-	size: number;
-}
-
-type FetchOutput = string | { error: string; kind: string } | { pdf: PdfRef; hint?: string };
-
-const pdfOutputSchema = z.object({
-	pdf: z.object({ path: z.string(), url: z.string(), size: z.number() }),
-	hint: z.string().optional(),
-});
-
-const PDF_HINT_ALL = "Read it with bash (e.g. pdftotext), or send_file to hand it to the operator.";
 
 function pdfHint(hasBash: boolean, hasSendFile: boolean): string {
 	if (hasBash && hasSendFile) return PDF_HINT_ALL;
@@ -509,21 +494,8 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 			url: z.string().regex(/^https?:\/\//, "url must be http(s)"),
 			maxChars: z.number().int().min(2000).max(50_000).optional(),
 		}),
-		toModelOutput: async ({ output }): Promise<ToolOutput> => {
-			if (typeof output === "string") return { type: "text", value: output };
-			const o = pdfOutputSchema.safeParse(output);
-			if (!o.success) {
-				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- execute returns plain JSON, and a stored output was read from JSON
-				return { type: "json", value: (output ?? null) as JSONValue };
-			}
-			// Never inline: a PDF file part would ride every later request.
-			const ref = o.data.pdf;
-			const hint = o.data.hint ?? PDF_HINT_ALL;
-			return {
-				type: "text",
-				value: `Source: ${ref.url}\nPDF (${ref.size} bytes) saved to: ${ref.path}${hint ? `\n${hint}` : ""}`,
-			};
-		},
+		// Never inline: a PDF file part would ride every later request.
+		toModelOutput: TOOL_RESULTS.fetch,
 		execute: async (input, options) => {
 			const entries = deps.configRef.current.fetch ?? [{ kind: "local" as const }];
 			const started = Date.now();

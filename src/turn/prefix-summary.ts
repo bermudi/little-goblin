@@ -135,6 +135,7 @@ function makePrefixRequest(
 		keepProviderExecuted: step.keepProviderExecuted,
 		toolsInInput: step.toolsInInput === true,
 		skillRef: resolveSkillRef,
+		rawToolResults: store.rawToolResults(conv.id),
 		onSource: (kind, key, bytes) => {
 			const source = input.sources.lookup(kind, key, bytes);
 			if (source.trust === "untrusted") {
@@ -268,6 +269,7 @@ function makePrefixRequest(
 				prior,
 				current: null,
 				partial,
+				...(cut === undefined ? {} : { partialSeq: cut.seq }),
 				...(partialInsertLimit === undefined ? {} : { partialInsertLimit }),
 				summarySeq: store.memoryEligibility(conv.id).summarySeq,
 				ownedSeqs: [],

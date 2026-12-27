@@ -2,7 +2,7 @@ import { readdirSync, rmSync, statSync } from "node:fs";
 import { basename, join } from "node:path";
 import { z } from "zod";
 import { defineTool, isHosted } from '../../tool.ts';
-import type { ToolCallContext, ToolOutput, Tools } from '../../tool.ts';
+import type { ToolCallContext, Tools } from '../../tool.ts';
 import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import type { CodemodeErrorKind, CodemodeResult, CodemodeTool } from '@earendil-works/pi-codemode';
 import { policyOf, toolLogArgument } from "../tool-policy.ts";
@@ -15,7 +15,7 @@ import { artifactOf } from './artifact-schema.ts';
 import type { ArtifactPresentation } from './artifact-schema.ts';
 import { fenceUntrusted } from "./web.ts";
 import { isErrno } from "../../errno.ts";
-import { isObject } from "../../narrow.ts";
+import { TOOL_RESULTS } from "../../tool-results.ts";
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const MAX_TIMEOUT_MS = 600_000;
@@ -154,11 +154,7 @@ const scriptTool = (tools: Tools, callable: string[], deps: ScriptDeps, ref: Dis
 			code: z.string(),
 			timeout_ms: z.number().int().positive().optional(),
 		}),
-		toModelOutput: ({ output }): ToolOutput => {
-			const text =
-				isObject(output) && typeof output.text === "string" ? output.text : undefined;
-			return { type: "text", value: text ?? JSON.stringify(output ?? null) };
-		},
+		toModelOutput: TOOL_RESULTS.script,
 		execute: async (input, parentOptions): Promise<ScriptOutput> => {
 			const parentId = parentOptions.toolCallId;
 			const started = Date.now();

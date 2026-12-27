@@ -14,6 +14,7 @@ import { ensureWakeSchema } from "./wake-store.ts";
 import { ensureWatchesSchema } from "./watches.ts";
 import { ensureWindowSchema } from "./window-capture.ts";
 import { ensureSourcesSchema } from "./sources.ts";
+import { ensureRawToolResultsSchema } from "./raw-tool-results.ts";
 
 export function ensureSourcesTrackedColumn(db: Database): void {
 	const exists = db
@@ -508,4 +509,5 @@ export function ensureConversationSchema(db: Database): void {
 		);
 		log.info("history payload envelopes migrated", { rows: bare });
 	}
+	ensureRawToolResultsSchema(db);
 }

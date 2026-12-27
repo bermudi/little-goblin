@@ -10,16 +10,16 @@ import { randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import { z } from "zod";
 import { defineTool } from '../../tool.ts';
-import type { ToolOutput } from '../../tool.ts';
 import { persistAttachment } from "../attachments.ts";
 import { readWorkspaceFile, WORKSPACE_READ_MAX_BYTES } from "../../box-files.ts";
 import { log } from "../../log.ts";
 import { BoundaryError } from "../../boundary-error.ts";
 import { SandboxError } from '../../sandboxes.ts';
 import type { Sandboxes } from '../../sandboxes.ts';
-import { artifactOf, fileSourceSchema } from './artifact-schema.ts';
+import { fileSourceSchema } from './artifact-schema.ts';
 import type { Artifact } from './artifact-schema.ts';
 import { artifactTarget } from "../../action-request-target.ts";
+import { TOOL_RESULTS } from "../../tool-results.ts";
 
 // The app byte budget, shared with the workspace reader — an artifact's
 // whole point is being opened in the app.
@@ -38,28 +38,11 @@ const inputSchema = z.object({
 	title: z.string().min(1).max(200).optional(),
 });
 
-const pendingOutputSchema = z.object({ pending: z.number().int().positive(), note: z.string() });
-
 export const artifactTool = (deps: ArtifactToolDeps) =>
 	defineTool({
 		description: `Publish a file as a durable artifact card in the goblin app — markdown, self-contained HTML, images, audio and video open in the app's reader; other file types become downloads. The card is an immutable snapshot: editing or deleting the source afterwards does not rewrite it, and the file's bytes never enter your context. Use it when the operator should read, play, or keep generated work — a document, a report, a demo — not for files that only matter to you. source.target "workspace" resolves the path inside this conversation's working directory; "sandbox" reads a regular file straight out of the container, like sandbox export without landing it in the workspace first.`,
 		input: inputSchema,
-		toModelOutput: ({ output }): ToolOutput => {
-			const a = artifactOf(output);
-			if (a !== null) {
-				return {
-					type: "text",
-					value: `published "${a.title ?? a.name}" — ${a.name}, ${a.mediaType}, ${a.size} bytes`,
-				};
-			}
-			const pending = pendingOutputSchema.safeParse(output);
-			if (pending.success) return { type: "json", value: pending.data };
-			const err =
-				typeof output === "object" && output !== null
-					? (output as { error?: unknown }).error
-					: undefined;
-			return { type: "text", value: typeof err === "string" ? err : "artifact failed" };
-		},
+		toModelOutput: TOOL_RESULTS.artifact,
 		approvalSnapshot: async (input) => {
 			const result = await readSource(deps, input);
 			if ("error" in result) throw new Error(result.error);

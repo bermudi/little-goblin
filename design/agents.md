@@ -240,8 +240,8 @@ cua-driver).
   openrouter and the claude-code MCP bridge carry image tool results,
   codex and openai-compatible do not. A provider that cannot carry it
   gets no screenshot tool. The tool's durable output is a small JSON
-  descriptor (observation id, PNG path, byte count); `toModelOutput`
-  re-reads the PNG at view time, so stored events, projections and
+  descriptor (observation id, PNG path, byte count); its renderer in
+  `src/tool-results.ts` re-reads the PNG at view time, so stored events, projections and
   window captures never hold image bytes. Old frames become text stubs:
   a between-turn sweep (`src/frame-stubs.ts`) commits a pruning-marker
   projection for every frame but the newest, and `prepareStep` stubs

@@ -1636,6 +1636,7 @@ export class Runtime {
 			...(isClaudeStep(step) ? { quoteForeign: quoteRoleMarkers } : {}),
 			toolsInInput: !isClaudeStep(step) && step.toolsInInput === true,
 			skillRef: resolveSkillRef,
+			rawToolResults: this.deps.store.rawToolResults(convId),
 			onSource: (kind, key, bytes) => {
 				const source = this.sources.lookup(kind, key, bytes);
 				if (source.trust === "untrusted") {

@@ -9,6 +9,8 @@ import { isDeclared, isHosted } from '../tool.ts';
 import type { Tool, ToolOutput, Tools } from '../tool.ts';
 import type { ToolDeclaration } from "../agent/tool-declarations.ts";
 import { errorMessage, isObject } from "../narrow.ts";
+import { TOOL_RESULTS } from "../tool-results.ts";
+import type { ResultRenderer } from "../tool-results.ts";
 
 const storedToolSchema = z.object({
 	name: z.string().min(1),
@@ -106,6 +108,7 @@ export function restoreToolSet(value: unknown): ToolSet {
 export function mergeFrozenDeclarations(frozenJson: string, live: ToolSet): ToolSet {
 	const records = storedToolsSchema.parse(JSON.parse(frozenJson) as unknown);
 	const frozen = restoreToolSet(records);
+	const unmounted = withStoredResults({}, {});
 	const out: ToolSet = {};
 	for (const stored of records) {
 		const definition = frozen[stored.name];
@@ -121,10 +124,9 @@ export function mergeFrozenDeclarations(frozenJson: string, live: ToolSet): Tool
 			liveFunction !== undefined ? asSchema(liveFunction.inputSchema).validate : undefined;
 		const liveExecute =
 			liveFunction !== undefined && "execute" in liveFunction ? liveFunction.execute : undefined;
-		const liveToModelOutput =
-			liveFunction !== undefined && "toModelOutput" in liveFunction
-				? liveFunction.toModelOutput
-				: undefined;
+		const renderer = liveTool === undefined ? unmounted[stored.name] : liveFunction;
+		const toModelOutput =
+			renderer !== undefined && "toModelOutput" in renderer ? renderer.toModelOutput : undefined;
 		out[stored.name] = tool({
 			...(definition.description !== undefined ? { description: definition.description } : {}),
 			inputSchema:
@@ -136,9 +138,11 @@ export function mergeFrozenDeclarations(frozenJson: string, live: ToolSet): Tool
 				: {}),
 			execute:
 				liveExecute ??
-				(async () =>
-					`${stored.name} is turned off. It stays listed until this chat is compacted or reset.`),
-			...(liveToModelOutput !== undefined ? { toModelOutput: liveToModelOutput } : {}),
+				(async () => {
+					const refusal = `${stored.name} is turned off. It stays listed until this chat is compacted or reset.`;
+					return Object.hasOwn(TOOL_RESULTS, stored.name) ? { error: refusal } : refusal;
+				}),
+			...(toModelOutput !== undefined ? { toModelOutput } : {}),
 		});
 	}
 	return out;
@@ -259,6 +263,21 @@ export function toToolSet(tools: Tools): ToolSet {
 		out[name] = isHosted(definition)
 			? openai.tools.webSearch({ externalWebAccess: definition.args.externalWebAccess })
 			: toSdkTool(definition);
+	}
+	return out;
+}
+
+export function storedResultTool(render: ResultRenderer): ToolSet[string] {
+	return tool({
+		inputSchema: jsonSchema<Record<string, unknown>>({ type: "object" }),
+		toModelOutput: async ({ output }: { output: unknown }) => toSdkToolOutput(await render({ output })),
+	});
+}
+
+export function withStoredResults(sdkTools: ToolSet, mounted: Tools): ToolSet {
+	const out: ToolSet = { ...sdkTools };
+	for (const [name, render] of Object.entries(TOOL_RESULTS)) {
+		if (mounted[name] === undefined) out[name] = storedResultTool(render);
 	}
 	return out;
 }

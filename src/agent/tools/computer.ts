@@ -7,7 +7,6 @@
 // settlement. ask_operator lives in ask-operator.ts — it is not
 // desktop-bound.
 
-import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import type { DesktopOpOpts, Desktops } from "../../desktops.ts";
 import type { LeaseHolder } from "../../desktops-store.ts";
@@ -17,10 +16,10 @@ import type { BrowserSignins } from "../../browser-signins.ts";
 import { BoundaryError } from "../../boundary-error.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
 import { discardFrame, gatedCapture } from "./desktop-capture.ts";
-import { log } from "../../log.ts";
 import { defineTool } from '../../tool.ts';
-import type { Tool, ToolOutput, Tools } from '../../tool.ts';
-import { isErrno } from "../../errno.ts";
+import type { Tool, Tools } from '../../tool.ts';
+import { TOOL_RESULTS } from "../../tool-results.ts";
+import type { FrameDescriptor } from "../../tool-results.ts";
 import { isObject } from "../../narrow.ts";
 import { headOf } from "../../text-head.ts";
 
@@ -52,28 +51,6 @@ const screenshotSchema = z.object({});
 // from the path at view time, so image bytes exist only in the
 // transient model-facing output, never in stored events. The pruning
 // sweep (cache-pruning.ts) swaps old descriptors for text stubs.
-const frameDescriptorSchema = z.object({
-	v: z.literal(1),
-	observation_id: z.string().min(1),
-	path: z.string().min(1),
-	bytes: z.number().int().nonnegative(),
-	note: z.string().optional(),
-});
-type FrameDescriptor = z.infer<typeof frameDescriptorSchema>;
-
-export function parseFrameDescriptor(output: string): FrameDescriptor | null {
-	const parsed = frameDescriptorSchema.safeParse(safeJson(output));
-	return parsed.success ? parsed.data : null;
-}
-
-export function frameCaption(frame: FrameDescriptor): string {
-	return (
-		`screenshot observation_id: ${frame.observation_id}\n` +
-		`png: ${frame.path} (${frame.bytes} bytes)\n` +
-		`Cite observation_id with act or launch.`
-	);
-}
-
 export interface ComputerToolDeps {
 	/** The child conversation id — the desktop lease holder. */
 	conversation: string;
@@ -232,77 +209,8 @@ function screenshotTool(deps: ComputerToolDeps): Tool {
 				...(out.note !== undefined ? { note: out.note } : {}),
 			} satisfies FrameDescriptor);
 		},
-		toModelOutput: async ({ output }): Promise<ToolOutput> => {
-			// output is the stored execute() result: the descriptor
-			// string, an {error} object, or — after the pruning sweep —
-			// the text stub marker. Anything that is not a descriptor
-			// passes through as text so the model still sees what
-			// happened (and never a stale frame).
-			const frame = typeof output === "string" ? parseFrameDescriptor(output) : null;
-			if (frame === null) {
-				return {
-					type: "text",
-					value: typeof output === "string" ? output : JSON.stringify(output),
-				};
-			}
-			// A frame that is gone or not a whole PNG becomes text, never an
-			// image part: the provider rejects a bad image before any tool
-			// runs, so the child could never take the frame that replaces it.
-			const unavailable = (why: string): ToolOutput => ({
-				type: "text",
-				value:
-					`screenshot frame unavailable — the PNG at ${frame.path} ${why}. ` +
-					`Call screenshot for a fresh frame. observation_id ${frame.observation_id} may be stale.`,
-			});
-			let data: Uint8Array;
-			try {
-				data = new Uint8Array(await readFile(frame.path));
-			} catch (err) {
-				if (!isErrno(err) || err.code !== "ENOENT") {
-					log.warn("screenshot frame unreadable", err, { path: frame.path });
-				}
-				return unavailable("could not be read");
-			}
-			if (data.byteLength !== frame.bytes || !isWholePng(data)) {
-				log.warn("screenshot frame corrupt", undefined, {
-					path: frame.path,
-					bytes: data.byteLength,
-					expected: frame.bytes,
-				});
-				return unavailable("is not a complete PNG");
-			}
-			return {
-				type: "content",
-				value: [
-					{
-						type: "text",
-						text: frameCaption(frame),
-					},
-					{ type: "image", mediaType: "image/png", data },
-				],
-			};
-		},
+		toModelOutput: TOOL_RESULTS.screenshot,
 	});
-}
-
-const PNG_SIGNATURE = [137, 80, 78, 71, 13, 10, 26, 10];
-// The IEND chunk: zero length, type "IEND", fixed CRC.
-const PNG_IEND = [0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130];
-
-function isWholePng(data: Uint8Array): boolean {
-	if (data.byteLength < PNG_SIGNATURE.length + PNG_IEND.length) return false;
-	const tail = data.byteLength - PNG_IEND.length;
-	return (
-		PNG_SIGNATURE.every((b, i) => data[i] === b) && PNG_IEND.every((b, i) => data[tail + i] === b)
-	);
-}
-
-function safeJson(text: string): unknown {
-	try {
-		return JSON.parse(text);
-	} catch {
-		return null;
-	}
 }
 
 /** The names a child conversation can carry that no parent turn ever

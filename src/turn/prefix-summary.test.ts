@@ -453,3 +453,69 @@ describe("the compaction memory flush", () => {
 		}
 	});
 });
+
+for (const { raw, shown, hidden } of [
+	{ raw: false, shown: "script answer", hidden: "nested-call" },
+	{ raw: true, shown: "nested-call", hidden: "never" },
+]) {
+	test(`a compaction request renders an unmounted tool's result as the chat sent it${raw ? ", raw" : ""}`, async () => {
+		useHome("goblin-prefix-unmounted-");
+		const store = openStore(tmpDb("goblin-prefix-unmounted-"));
+		const conv = store.resolve({ kind: "dm", chatId: 75 }, "/w");
+		const prompts: string[] = [];
+		const { model } = generateModel((options) => {
+			prompts.push(JSON.stringify(options.prompt));
+			return textResult("checkpoint");
+		});
+		try {
+			store.append(conv.id, [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "run it" }] },
+				{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "step-start" },
+						{
+							type: "tool-script",
+							toolCallId: "call-1",
+							state: "output-available",
+							input: { code: "1" },
+							output: { text: "script answer", calls: ["nested-call"] },
+						},
+						{ type: "step-start" },
+						{ type: "text", text: "later step" },
+					],
+				},
+			]);
+			if (raw) {
+				store.db.run("INSERT INTO raw_tool_results VALUES (?, 'script', 2)", [conv.id]);
+			}
+			const prefix = makePrefixSummarizer({
+				conv,
+				step: {
+					modelRef: "fake/fake-1",
+					model,
+					system: "Frozen system.",
+					inputModalities: undefined,
+					carries: () => false,
+					keepProviderExecuted: false,
+				},
+				store,
+				tools: {},
+				sources: openSources(store.db),
+				foldCeiling: () => null,
+				assertAuthority: () => {},
+			});
+			const turns = [{ role: "user" as const, text: "summarize" }];
+			await prefix.call(turns, new AbortController().signal);
+			await prefix.call(turns, new AbortController().signal, { seq: 2, part: 2 });
+			expect(prompts).toHaveLength(2);
+			for (const prompt of prompts) {
+				expect(prompt).toContain(shown);
+				expect(prompt).not.toContain(hidden);
+			}
+		} finally {
+			store.close();
+		}
+	});
+}

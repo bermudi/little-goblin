@@ -248,7 +248,20 @@ export async function memoryRoute(r: OperatorRequest): Promise<Response | null> 
 		const { conversation } = parsed;
 		const started = Date.now();
 		try {
-			const ids = (await conversationExchanges(gate.client, conversation)).map((d) => d.id);
+			const { queue } = gate.source;
+			const atTap = queue.conversationDocuments(conversation);
+			const knownAtTap = new Set(atTap.map((row) => row.id));
+			const listed = (await conversationExchanges(gate.client, conversation)).map((d) => d.id);
+			const madeSince = new Set(
+				queue
+					.conversationDocuments(conversation)
+					.map((row) => row.id)
+					.filter((id) => !knownAtTap.has(id)),
+			);
+			const unsaved = atTap
+				.filter((row) => row.state !== "completed" && row.state !== "dismissed")
+				.map((row) => row.id);
+			const ids = [...new Set([...listed.filter((id) => !madeSince.has(id)), ...unsaved])];
 			// Per document the SAME heavyweight forget the single-doc
 			// DELETE runs (suppress, park, remote delete, redact); one
 			// failure never stops the rest of the thread.
@@ -278,6 +291,9 @@ export async function memoryRoute(r: OperatorRequest): Promise<Response | null> 
 			log.info(`memory thread forget via ${actor.via}`, {
 				...who,
 				conversation,
+				listed: listed.length,
+				unsaved: unsaved.length,
+				keptSince: madeSince.size,
 				forgotten,
 				failed: failed.length,
 				ms: Date.now() - started,

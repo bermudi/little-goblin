@@ -912,6 +912,7 @@ describe("app operator surface", () => {
 			deleteByDocument: () => 1,
 		} as unknown as MemoryContexts;
 		const queue = {
+			conversationDocuments: () => [],
 			documentDestinations: () => [],
 			markDocumentDeleting: () => 0,
 			confirmDeleted: () => 1,

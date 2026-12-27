@@ -6,6 +6,7 @@ import type {
 	HindsightClient} from "./hindsight.ts";
 import { HindsightError, memoryDocumentSchema, targetHashSchema } from './hindsight.ts';
 import type { MemoryDocument } from './hindsight.ts';
+import { conversationOfDocId } from "./saves.ts";
 import { screenMemoryText } from "./screen.ts";
 import { isObject } from "../narrow.ts";
 
@@ -315,6 +316,17 @@ export class MemoryQueue {
 			}
 		}
 		return [...byTarget.values()];
+	}
+
+	conversationDocuments(conversationId: string): { id: string; state: MemoryQueueItem["state"] }[] {
+		const prefix = `exchange/${conversationId}/`;
+		return this.db
+			.query<{ id: string; state: string }, [string, string]>(
+				"SELECT document_id AS id, state FROM memory_outbox WHERE substr(document_id, 1, length(?)) = ? ORDER BY rowid",
+			)
+			.all(prefix, prefix)
+			.filter((row) => conversationOfDocId(row.id) === conversationId)
+			.map((row) => ({ id: row.id, state: rowSchema.shape.state.parse(row.state) }));
 	}
 
 	markDocumentDeleting(documentId: string): number {

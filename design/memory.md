@@ -142,7 +142,9 @@ floors are enforced server-side and re-checked client-side.
    included; the issuing-conversation fence stays in the command, and
    the browser inherits its tolerated cross-conversation recall-in-
    flight window (suppression persists, so re-running forget is the
-   recovery). All routes share the status gate — boot-time destination
+   recovery). Forgetting a whole chat runs that protocol for every exchange
+   the bank lists and every one still in the outbox when the operator taps;
+   an exchange made after the tap is kept. All routes share the status gate — boot-time destination
    or an operator-facing reason, never a read or delete against a stale
    bank. Conversation filtering must scan, filter, then paginate (the
    bank offers only SQL `ILIKE`); the document-id scheme stays server

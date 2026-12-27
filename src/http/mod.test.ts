@@ -1384,6 +1384,7 @@ describe("thread forget tails", () => {
 			deleteByDocument: () => 1,
 		} as unknown as MemoryContexts;
 		const queue = {
+			conversationDocuments: () => [],
 			documentDestinations: () => [],
 			markDocumentDeleting: () => 0,
 			confirmDeleted: () => 1,

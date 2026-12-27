@@ -19,7 +19,7 @@ import { loadConfig, parseConfig } from "../config.ts";
 import { openStore } from "../conversation.ts";
 import { HindsightClient, HindsightError, type MemoryDocSummary } from "../memory/hindsight.ts";
 import type { MemoryContexts } from "../memory/mod.ts";
-import type { MemoryQueue } from "../memory/queue.ts";
+import { type MemoryQueue, MemoryQueueWorker } from "../memory/queue.ts";
 import { resolveSkillProposal, type SkillDecision } from "../skill-decisions.ts";
 import { shownFingerprint } from "../skill-fingerprint.ts";
 import { listProposedSkills } from "../stateview.ts";
@@ -1821,6 +1821,7 @@ describe("memory/forget-thread route", () => {
 			deleteByDocument: () => 1,
 		} as unknown as MemoryContexts;
 		const queue = {
+			conversationDocuments: () => [],
 			documentDestinations: () => [],
 			markDocumentDeleting: () => 0,
 			confirmDeleted: () => 1,
@@ -1942,6 +1943,7 @@ describe("memory/forget-thread route", () => {
 	test("a document held by an unreachable earlier bank is refused and left alone", async () => {
 		const { d, store, deleted } = forgetThreadDeps([summary("exchange/app/1/1/a")]);
 		d.memory!.queue = {
+			conversationDocuments: () => [],
 			documentDestinations: () => [{ target: "old-bank", inflight: [] }],
 			markDocumentDeleting: () => 0,
 			confirmDeleted: () => 1,
@@ -1982,6 +1984,156 @@ describe("memory/forget-thread route", () => {
 		} finally {
 			store.close();
 		}
+	});
+
+	describe("exchanges still in the outbox", () => {
+		const TARGET = "a".repeat(64);
+		const OLD_TARGET = "b".repeat(64);
+
+		function outboxRig() {
+			const { d, store } = forgetThreadDeps([]);
+			const remote = new Map<string, MemoryDocSummary>();
+			const sent: string[] = [];
+			const hooks: { onList?: (() => void) | undefined; failDelete?: Error | undefined } = {};
+			let clock = Date.now();
+			const client = {
+				target: TARGET,
+				listDocuments: (o: { limit: number; offset: number }) => {
+					hooks.onList?.();
+					const items = [...remote.values()];
+					return Promise.resolve({ items: items.slice(o.offset, o.offset + o.limit), total: items.length, ...o });
+				},
+				submit: (doc: { id: string }) => {
+					sent.push(doc.id);
+					return Promise.resolve();
+				},
+				operation: (id: string) => {
+					const row = store.memoryQueue.get(id);
+					if (row?.state === "submitted") remote.set(row.document_id, summary(row.document_id));
+					return Promise.resolve(row?.state === "submitted" ? { operation_id: id, status: "completed" } : null);
+				},
+				deleteDocument: (id: string) => {
+					if (hooks.failDelete !== undefined) return Promise.reject(hooks.failDelete);
+					remote.delete(id);
+					return Promise.resolve();
+				},
+			} as unknown as HindsightClient;
+			d.memory!.client = client;
+			d.memory!.queue = store.memoryQueue;
+			d.memory!.contexts = store.memoryContexts;
+			const worker = new MemoryQueueWorker(store.memoryQueue, client, () => (clock += 3_600_000));
+			const enqueue = (id: string, conversationId = "app/1", target = TARGET) =>
+				store.memoryQueue.enqueue(target, {
+					id,
+					conversationId,
+					sourceIds: ["u", "a"],
+					timestamp: "2026-10-01T00:00:00Z",
+					content: "Operator: hi\nGoblin: hello",
+				});
+			const forget = async () => {
+				const res = await postForgetThread({ conversation: "app/1" }, d);
+				expect(res?.status).toBe(200);
+				return (await res?.json()) as MemoryForgetThreadResponse;
+			};
+			const drain = async () => {
+				for (let i = 0; i < 20 && (await worker.tick()); i++);
+			};
+			return { store, remote, sent, hooks, worker, enqueue, forget, drain };
+		}
+
+		test("a pending exchange is never sent, and other chats keep theirs", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a");
+				r.enqueue("exchange/app/12/1/b", "app/12");
+				r.enqueue("exchange/app/1/child/1/c", "app/1/child");
+				expect(await r.forget()).toEqual({ ok: true, forgotten: 1, failed: [], remaining: 0 });
+				await r.drain();
+				expect(r.sent).toEqual(["exchange/app/12/1/b", "exchange/app/1/child/1/c"]);
+				expect(r.store.memoryContexts.isSuppressed("exchange/app/1/1/a")).toBe(true);
+			} finally {
+				r.store.close();
+			}
+		});
+
+		test("a submitted exchange the service does not list yet is settled and deleted", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a");
+				await r.worker.tick();
+				expect(r.sent).toEqual(["exchange/app/1/1/a"]);
+				expect((await r.forget()).forgotten).toBe(1);
+				await r.drain();
+				expect([...r.remote.keys()]).toEqual([]);
+				expect(r.store.memoryContexts.isSuppressed("exchange/app/1/1/a")).toBe(true);
+			} finally {
+				r.store.close();
+			}
+		});
+
+		test("a refused exchange cannot come back through Retry", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a");
+				r.store.memoryQueue.update(r.store.memoryQueue.next(TARGET, Date.now())!, "blocked", 0, "refused");
+				expect((await r.forget()).forgotten).toBe(1);
+				expect(r.store.memoryQueue.retryBlocked(TARGET)).toBe(0);
+			} finally {
+				r.store.close();
+			}
+		});
+
+		test("an exchange made after the tap is kept, even when the service already lists it", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a");
+				r.hooks.onList = () => {
+					r.hooks.onList = undefined;
+					r.enqueue("exchange/app/1/3/b");
+					r.enqueue("exchange/app/1/5/c");
+					r.remote.set("exchange/app/1/3/b", summary("exchange/app/1/3/b"));
+				};
+				expect((await r.forget()).forgotten).toBe(1);
+				await r.drain();
+				expect(r.sent).toEqual(["exchange/app/1/3/b", "exchange/app/1/5/c"]);
+				expect([...r.remote.keys()].sort()).toEqual(["exchange/app/1/3/b", "exchange/app/1/5/c"]);
+			} finally {
+				r.store.close();
+			}
+		});
+
+		test("a queued exchange that cannot be deleted is reported until a later forget deletes it", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a");
+				r.hooks.failDelete = new HindsightError("http", 500);
+				const failed = {
+					ok: true as const,
+					forgotten: 0,
+					failed: [{ id: "exchange/app/1/1/a", error: "memory unavailable — try again later" }],
+					remaining: 1,
+				};
+				expect(await r.forget()).toEqual(failed);
+				expect(await r.forget()).toEqual(failed);
+				r.hooks.failDelete = undefined;
+				expect(await r.forget()).toEqual({ ok: true, forgotten: 1, failed: [], remaining: 0 });
+				expect(r.store.memoryQueue.deletingCount()).toBe(0);
+			} finally {
+				r.store.close();
+			}
+		});
+
+		test("an exchange queued for an unreachable earlier bank is reported, not dropped", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a", "app/1", OLD_TARGET);
+				const body = await r.forget();
+				expect(body.failed.map((f) => f.id)).toEqual(["exchange/app/1/1/a"]);
+				expect(r.store.memoryQueue.counts(OLD_TARGET).pending).toBe(1);
+			} finally {
+				r.store.close();
+			}
+		});
 	});
 
 	test("a listing that runs short of its own total fails instead of looping or half-forgetting", async () => {

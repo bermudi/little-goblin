@@ -9,6 +9,7 @@ const TIMING: LiveTiming = {
 	firstEventMs: 60,
 	byteMs: 60,
 	retryMs: 40,
+	readMs: 5_000,
 };
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -52,7 +53,7 @@ function rig() {
 	const requests: { url: string; method: string }[] = [];
 	const feeds: Feed[] = [];
 	const getCounts = new Map<string, number>();
-	const answers = new Map<string, (n: number) => Promise<Response>>();
+	const answers = new Map<string, (n: number, signal: AbortSignal | null) => Promise<Response>>();
 	const liveQueue: (() => Response | Promise<Response>)[] = [];
 	let refuseAll = false;
 	const enc = new TextEncoder();
@@ -99,7 +100,7 @@ function rig() {
 		const n = (getCounts.get(url) ?? 0) + 1;
 		getCounts.set(url, n);
 		const answer = answers.get(url);
-		if (answer !== undefined) return answer(n);
+		if (answer !== undefined) return answer(n, init?.signal ?? null);
 		return Promise.resolve(Response.json({}));
 	}) as typeof fetch;
 
@@ -109,7 +110,7 @@ function rig() {
 		feeds,
 		getCount: (path: string) => getCounts.get(path) ?? 0,
 		liveCount: () => requests.filter((r) => r.url === "/api/app/live").length,
-		answer: (path: string, fn: (n: number) => Promise<Response>) => answers.set(path, fn),
+		answer: (path: string, fn: (n: number, signal: AbortSignal | null) => Promise<Response>) => answers.set(path, fn),
 		failNextLive: (fn: () => Response) => liveQueue.push(fn),
 		hangNextLive: () => liveQueue.push(() => new Promise<Response>(() => {})),
 		refuseLive: (on: boolean) => {
@@ -590,6 +591,55 @@ describe("LiveStore", () => {
 		fake.feeds[1]!.push(versions({ notes: "v1" }));
 		await until(() => store.topic("notes").error === null);
 		release();
+	});
+
+	test("S19a: a read that hangs gives up, says so, and is read again on a live feed", async () => {
+		restart({ readMs: 50 });
+		fake.answer("/api/app/conversations", (n, signal) =>
+			n === 2
+				? new Promise((_, reject) => signal?.addEventListener("abort", () => reject(signal.reason)))
+				: Promise.resolve(json(list(`v${n}`), n === 1 ? "v1" : "v2")),
+		);
+		store.retain("conversations");
+		await until(() => store.topic("conversations").data !== null);
+		const feed = await attach({ conversations: "v1" });
+		const errors: (string | null)[] = [];
+		store.subscribe(() => void errors.push(store.topic("conversations").error?.message ?? null));
+		feed.push(versions({ conversations: "v2" }));
+		await until(() => fake.getCount("/api/app/conversations") === 2);
+		const keepalive = setInterval(() => feed.raw(": keepalive\n\n"), 10);
+		try {
+			await until(() => store.topic("conversations").error !== null);
+			expect(store.topic("conversations").data).toEqual(list("v1"));
+			await until(() => store.topic("conversations").data?.conversations[0]?.title === "v3");
+		} finally {
+			clearInterval(keepalive);
+		}
+		expect(errors).toContain("Goblin took too long to answer");
+		expect(store.topic("conversations").error).toBeNull();
+		expect(fake.liveCount()).toBe(1);
+	});
+
+	test("S19b: a read whose body stops half way gives up too", async () => {
+		restart({ readMs: 50 });
+		fake.answer("/api/app/conversations", (n, signal) =>
+			Promise.resolve(
+				n > 1
+					? json(list("whole"), "v1")
+					: new Response(
+							new ReadableStream({
+								start: (c) => {
+									c.enqueue(new TextEncoder().encode("{"));
+									signal?.addEventListener("abort", () => c.error(signal.reason));
+								},
+							}),
+						),
+			),
+		);
+		store.retain("conversations");
+		await until(() => store.topic("conversations").error !== null);
+		expect(store.topic("conversations").error?.message).toBe("Goblin took too long to answer");
+		await until(() => store.topic("conversations").data !== null);
 	});
 
 	test("S20: an old read that fails late leaves no error behind", async () => {

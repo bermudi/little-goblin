@@ -622,20 +622,22 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		expect(r.store.history(child.conversationId)).toEqual([]);
 	});
 
-	test("a child whose row vanishes during its desktop claim fails by name", async () => {
+	test("a child whose row vanishes during its desktop claim is reported as stopped", async () => {
 		const fake = fakeDesktops();
 		const r = rig({ desktops: fake.desktops });
 		fake.desktops.claim = async () => {
 			r.store.db.run("DELETE FROM agent_children");
 			throw new BoundaryError("podman", "transient", "daemon unavailable");
 		};
-		await expect(r.engine.spawn({
+		const { child, queued } = await r.engine.spawn({
 			parent: r.parent,
 			type: COMPUTER_AGENT_TYPE,
 			task: "inspect the desktop",
 			tools: ["inspect", "act"],
 			desktop: "desk",
-		})).rejects.toThrow("no longer exists");
+		});
+		expect(child.status).toBe("stopped");
+		expect(queued).toBe(false);
 	});
 
 	test("a transient desktop claim keeps the computer run alive", async () => {

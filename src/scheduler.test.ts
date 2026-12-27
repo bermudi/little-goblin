@@ -1259,6 +1259,38 @@ describe("post-submit accounting (trigger-owned)", () => {
 		expect(after.nextRun).toBe(program.nextRun);
 	});
 
+	test("a Telegram mail fire while the channel is off is held unscored, then fires once Telegram is back", async () => {
+		const h = harness();
+		const program = h.deps.programs.create({
+			name: "bank watch",
+			mailFilter: "from:bank",
+			charter: "c",
+			address: { chatId: 1, threadId: null },
+		});
+		h.deps.programs.setMailHistory(program.id, "100", program.mailRevision);
+		let checks = 0;
+		h.deps.checkMail = {
+			decide: async () => {
+				checks++;
+				return { answers: { injection: 0, severity: 0 }, inputTokens: null, cost: null };
+			},
+		};
+		const attached = h.deps.delivery!;
+		delete h.deps.delivery;
+		const poll = () => fireMail(h.deps, h.deps.programs.get(program.id)!, [hit("m1")], "120", new Date());
+		await poll();
+		await poll();
+		expect(checks).toBe(0);
+		expect(h.submitted).toHaveLength(0);
+		expect(h.deps.programs.get(program.id)).toMatchObject({ mailHistoryId: "100", lastRun: null });
+		h.deps.delivery = attached;
+		await poll();
+		expect(checks).toBe(1);
+		expect(h.submitted).toHaveLength(1);
+		expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("120");
+		await closeSinks(h);
+	});
+
 	test("a failed mail fire holds the checkpoint and marks nothing ran", async () => {
 		const h = harness();
 		h.deps.runtime = deadRuntime();

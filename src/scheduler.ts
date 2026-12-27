@@ -369,6 +369,14 @@ export async function fireMail(
 		});
 		return;
 	}
+	if (telegramAddressOf(program.target) !== null && deps.delivery === undefined) {
+		log.info("mail fire held — telegram channel unavailable, nothing scored", {
+			program: program.id,
+			name: program.name,
+			matches: hits.length,
+		});
+		return;
+	}
 	// The whole event is what the model sees — one call scores it all.
 	// Fail-open: a gate outage annotates unavailable, never holds fire.
 	const event = await scoredMailEvent(deps.checkMail, formatMailEvent(hits));

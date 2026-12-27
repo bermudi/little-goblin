@@ -14,10 +14,6 @@
 // - No forced toolChoice cuts and no step budget. The loop
 //   detector still journals its state (context landings, completed
 //   calls) for resume parity, but this engine cannot cut.
-// - Rate-limit and auth failures fail loud with distinct text; overflow
-//   rides the existing recovery (compaction + fresh turn, no
-//   partial-resume — deps.partial is an API-lane continuation seam and
-//   is ignored here).
 //
 // Unverified until the live drift check (live.test.ts): real event
 // stream shapes, usage splits, rate-limit/overflow surface. Output usage
@@ -815,6 +811,14 @@ export async function driveClaude<M extends WireMember>(
 
 	const sessionPlan = deps.claudeSession;
 	const resumeSession = sessionPlan?.resume ?? null;
+	const joinedOnResume = deps.partial === null ? null : await claimSteerBatch(deps, sdkTools);
+	const withJoined = (messages: PromptMessage[]): PromptMessage[] =>
+		joinedOnResume === null ? messages : [...messages, ...joinedOnResume.messages];
+	if (joinedOnResume !== null && joinedOnResume.members.length > 0) {
+		admitSteers(deps, steers, recorder.stepCount, joinedOnResume);
+		engineState.sentMessages = withJoined(deps.messages);
+		engineState.hashes = hashesFor(engineState.sentMessages);
+	}
 
 	// The retry only runs at zero effect, so every content accumulator is
 	// already empty — this is belt-and-braces for the bookkeeping fields
@@ -1064,7 +1068,7 @@ export async function driveClaude<M extends WireMember>(
 				error: engineState.streamError,
 			});
 			sessionPlan.onDrop?.();
-			engineState.sentMessages = await sessionPlan.fullPrompt();
+			engineState.sentMessages = withJoined(await sessionPlan.fullPrompt());
 			engineState.hashes = hashesFor(engineState.sentMessages);
 			resetForRetry();
 			continue;

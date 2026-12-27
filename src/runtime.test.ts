@@ -4887,89 +4887,6 @@ describe("steering", () => {
 		r.store.close();
 	});
 
-	test("toolsInInput steer replay keeps the old request prefix across a tool-description edit", async () => {
-		const gate = deferred<void>();
-		const script = sdkScript();
-		script.script(
-			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
-			{ kind: "reply", parts: [{ type: "text", text: "adjusted" }] },
-			{ kind: "reply", parts: [{ type: "text", text: "continued" }] },
-		);
-		let description = "probe v1";
-		const r = rig({
-			script,
-			step: { toolsInInput: true },
-			makeTools: () => ({
-				probe: defineTool({
-					description,
-					input: z.object({}),
-					execute: async () => {
-						await gate.promise;
-						return "ok";
-					},
-				}),
-			}),
-		});
-		try {
-			const first = submit(r, "start");
-			await first.firstToolCall;
-			const steer = submit(r, "pivot");
-			gate.resolve();
-			expect(await first.done).toEqual({ kind: "completed" });
-			expect(await steer.done).toEqual({ kind: "completed" });
-			description = "probe v2";
-			const next = submit(r, "continue");
-			expect(await next.done).toEqual({ kind: "completed" });
-			await drain(r);
-			const prompts = script.callOptions().map(
-				(options) => (JSON.parse(options) as { prompt: unknown[] }).prompt,
-			);
-			expect(JSON.stringify(prompts[2]!.slice(0, prompts[1]!.length))).toBe(
-				JSON.stringify(prompts[1]),
-			);
-		} finally {
-			gate.resolve();
-			await r.runtime.shutdown();
-			r.store.close();
-		}
-	});
-
-	test("a context note keeps the previous turn's last request as the next prefix", async () => {
-		const script = sdkScript();
-		script.script(
-			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
-			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
-			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
-		);
-		const r = rig({
-			script,
-			step: { contextWindow: 256_000 },
-			tools: {
-				probe: defineTool({
-					description: "probe",
-					input: z.object({}),
-					execute: async () => "ok",
-				}),
-			},
-		});
-		try {
-			const first = submit(r, "start");
-			expect(await first.done).toEqual({ kind: "completed" });
-			await drain(r);
-			const next = submit(r, "continue");
-			expect(await next.done).toEqual({ kind: "completed" });
-			await drain(r);
-			const requests = script.callOptions().map(
-				(options) => JSON.parse(options) as { prompt: unknown[] },
-			);
-			const last = requests[1]!.prompt;
-			expect(JSON.stringify(requests[2]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
-		} finally {
-			await r.runtime.shutdown();
-			r.store.close();
-		}
-	});
-
 	const failedCalls = {
 		"a tool that throws": {
 			call: { type: "tool-call", toolName: "probe", input: { q: "x" } },
@@ -5188,6 +5105,53 @@ describe("steering", () => {
 				}
 			});
 
+			test(`${route}: a message sent while a turn resumes joins after the work already done`, async () => {
+				const script = sdkScript();
+				script.script(
+					probeCall(),
+					probeCall({ usage: { input: 5_000, output: 1 } }),
+					answer("done"),
+					answer("next"),
+				);
+				let calls = 0;
+				let joined: RecordingSink | undefined;
+				const r = rig({
+					script,
+					step: { toolsInInput, contextWindow: 8_000 },
+					deps: {
+						compaction: {
+							...failedFold.compaction,
+							summarize: async () => {
+								if (joined === undefined) {
+									r.store.append(r.conv.id, [noticeMessage("Reminder: water the plants")]);
+									joined = submit(r, "sent while it resumes");
+								}
+								throw new Error("summarizer down");
+							},
+						},
+					},
+					tools: probeTool(() => (++calls === 1 ? "ok" : "y".repeat(30_000))),
+				});
+				try {
+					seedBigExchanges(r.store, r.conv.id, 6, 4_000);
+					expect(await submit(r, "start").done).toEqual({ kind: "completed" });
+					expect(await joined!.done).toEqual({ kind: "completed" });
+					await drain(r);
+					expect(await submit(r, "continue").done).toEqual({ kind: "completed" });
+					const prompts = promptsOf(script);
+					expect(prompts).toHaveLength(4);
+					const resumed = JSON.stringify(prompts[2]);
+					expect(resumed.indexOf("sent while it resumes")).toBeGreaterThan(resumed.lastIndexOf("tool-result"));
+					expect(resumed).not.toContain("water the plants");
+					expectExtends(prompts);
+					expect(JSON.stringify(prompts[3]).split("sent while it resumes")).toHaveLength(2);
+					expect(JSON.stringify(prompts[3]).split("water the plants")).toHaveLength(2);
+				} finally {
+					await r.runtime.shutdown();
+					r.store.close();
+				}
+			});
+
 			test(`${route}: a captioned file sent to an app chat`, async () => {
 				const home = useHome("goblin-rt-media-");
 				const file = join(home, "cat.png");
@@ -5261,6 +5225,89 @@ describe("steering", () => {
 				r.store.close();
 			}
 		});
+	});
+
+	test("toolsInInput steer replay keeps the old request prefix across a tool-description edit", async () => {
+		const gate = deferred<void>();
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "adjusted" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "continued" }] },
+		);
+		let description = "probe v1";
+		const r = rig({
+			script,
+			step: { toolsInInput: true },
+			makeTools: () => ({
+				probe: defineTool({
+					description,
+					input: z.object({}),
+					execute: async () => {
+						await gate.promise;
+						return "ok";
+					},
+				}),
+			}),
+		});
+		try {
+			const first = submit(r, "start");
+			await first.firstToolCall;
+			const steer = submit(r, "pivot");
+			gate.resolve();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await steer.done).toEqual({ kind: "completed" });
+			description = "probe v2";
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const prompts = script.callOptions().map(
+				(options) => (JSON.parse(options) as { prompt: unknown[] }).prompt,
+			);
+			expect(JSON.stringify(prompts[2]!.slice(0, prompts[1]!.length))).toBe(
+				JSON.stringify(prompts[1]),
+			);
+		} finally {
+			gate.resolve();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a context note keeps the previous turn's last request as the next prefix", async () => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 256_000 },
+			tools: {
+				probe: defineTool({
+					description: "probe",
+					input: z.object({}),
+					execute: async () => "ok",
+				}),
+			},
+		});
+		try {
+			const first = submit(r, "start");
+			expect(await first.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const next = submit(r, "continue");
+			expect(await next.done).toEqual({ kind: "completed" });
+			await drain(r);
+			const requests = script.callOptions().map(
+				(options) => JSON.parse(options) as { prompt: unknown[] },
+			);
+			const last = requests[1]!.prompt;
+			expect(JSON.stringify(requests[2]!.prompt.slice(0, last.length))).toBe(JSON.stringify(last));
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
 	});
 
 	test("a loop warning keeps the previous turn's last request as the next prefix", async () => {

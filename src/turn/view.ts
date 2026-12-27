@@ -2,13 +2,13 @@ import { convertToModelMessages } from "ai";
 import type { ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { storedResultTool, toToolSet, withStoredResults } from "./ai-sdk-tools.ts";
-import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import { textScreenshotResult } from "../tool-results.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
 import { INLINE_ITEM_MAX_BYTES, materializeAttachments } from "../agent/attachments.ts";
 import type { MediaPosition } from "../agent/attachments.ts";
 import { log } from "../log.ts";
+import { inPromptOrder, isDisplayOnly } from "./prompt-order.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
 import { messageText, MISSING_MEMORY_SOURCE_ID, withMemoryBlocks } from "../memory/mod.ts";
 import type { RecallContext } from "../memory/mod.ts";
@@ -343,9 +343,9 @@ export async function buildModelView(
 		current: RecallContext | null;
 		partial: Message | null;
 		partialSeq?: number;
-		partialResumes?: boolean;
 		partialInsertLimit?: number;
 		summarySeq: number | null;
+		partialResumes?: boolean;
 		ownedSeqs?: readonly number[] | ReadonlySet<number>;
 		assertAuthority(): void;
 	},

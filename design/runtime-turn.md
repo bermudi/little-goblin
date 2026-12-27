@@ -87,6 +87,12 @@ message from owning a reply or acknowledging scheduled work. See the
 [journal](../src/turn-journal.ts), [crash tests](../src/turn-journal.crash.test.ts)
 and [scheduled delivery tests](../src/wake-dispatcher.crash.test.ts).
 
+A reply records which rows its last prompt held or missed
+([`prompt-order.ts`](../src/turn/prompt-order.ts)). In later prompts a row it
+did not see comes after it, and a row it saw stays before it. When a turn
+resumes, a pending Codex tool change stays in front of the work already done
+(#1322), and a message sent meanwhile follows that work (#1324).
+
 Nothing resumes a turn that a crash interrupted, so its wake ends at the next
 start: settled when the reply had landed, failed when it had not.
 

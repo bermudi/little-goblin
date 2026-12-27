@@ -1201,7 +1201,13 @@ export class Runtime {
 					live,
 					getConversation: () => store.get(convId),
 					captureConversation: this.deps.captureConversation,
-					claimQueued: (wire) => this.claimQueuedMembers(convId, sink, wire, turns),
+					claimQueued: (wire) => {
+						if ((recovery?.partial ?? null) === null) {
+							return this.claimQueuedMembers(convId, sink, wire, turns);
+						}
+						void Promise.all(this.dropWithdrawn(convId));
+						return [];
+					},
 					pendingSeqs: () => this.lanes.pendingSeqs(convId),
 					ownedInputSeqs: () => new Set(turns.map(queuedSeq)),
 					modelEntries: () => store.modelEntries(convId),

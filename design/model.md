@@ -553,8 +553,8 @@ decisions and their why:
   auth failures fail loud with distinct text, no auto-retry (the
   subscription window resets on its own; switching the conversation to
   an API model is the operator's move). Overflow rides the existing
-  recovery (compaction + fresh turn) minus partial-resume — the partial
-  continuation seam is an API-lane SDK feature. Compaction summarizes
+  recovery (compaction + fresh turn): the work already done goes in as
+  history, and a message sent meanwhile follows it (#1324). Compaction summarizes
   through the same engine (text-only, tools off) AND compacts the
   native session alongside the fold (#418): after a landed goblin
   compaction, a `/compact` query resumes the recorded session at its

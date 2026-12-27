@@ -1,6 +1,7 @@
 import type { DesktopsConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
 import type { ContainerInspect, Podman } from "./podman.ts";
+import { NO_OBSERVATION, clearObservation } from "./desktops-session.ts";
 import type { DesktopRow, DesktopStore, LeaseHolder } from "./desktops-store.ts";
 
 // Container reconciliation moved from makeDesktops (#461). Parent-owned
@@ -68,11 +69,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 			leaseKind: null,
 			leaseId: null,
 			leaseExpiresAt: null,
-			lastObsId: null,
-			lastObsUsed: false,
-			lastObsHash: null,
-			lastActSig: null,
-			lastActFrameHash: null,
+			...NO_OBSERVATION,
 			bootGen: ins.startedAt ?? null,
 			shotSeq: 0,
 			createdAt: now,
@@ -89,11 +86,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 			const row = store.get(name);
 			if (row !== null) {
 				row.network = false;
-				row.lastObsId = null;
-				row.lastObsUsed = false;
-				row.lastObsHash = null;
-				row.lastActSig = null;
-				row.lastActFrameHash = null;
+				clearObservation(row);
 				row.leaseKind = null;
 				row.leaseId = null;
 				row.leaseExpiresAt = null;
@@ -275,11 +268,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 				// failed start must not leave a dead obs id live.
 				// Network re-applies from the row's intent, not inspect.
 				if (row.lastObsId !== null) {
-					row.lastObsId = null;
-					row.lastObsUsed = false;
-					row.lastObsHash = null;
-					row.lastActSig = null;
-					row.lastActFrameHash = null;
+					clearObservation(row);
 					store.put(row);
 					log.info("desktop observation invalidated — restart pending", {
 						desktop: name,
@@ -309,11 +298,7 @@ export function makeReconciler(ctx: ReconcilerCtx): {
 			// previous boot; invalidate before any input binds.
 			if (row.bootGen !== ins.startedAt) {
 				if (row.lastObsId !== null) {
-					row.lastObsId = null;
-					row.lastObsUsed = false;
-					row.lastObsHash = null;
-					row.lastActSig = null;
-					row.lastActFrameHash = null;
+					clearObservation(row);
 					log.info("desktop observation invalidated — container rebooted out of band", {
 						desktop: name,
 						container,

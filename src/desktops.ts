@@ -8,15 +8,14 @@ import { paths, ensureDir } from "./home-layout.ts";
 import { durableWriteBytes } from "./durable.ts";
 import { log } from "./log.ts";
 import { localTime } from "./local-time.ts";
-import { after } from "./timing.ts";
 import type { Podman, PodmanStream } from "./podman.ts";
 import { LEASE_TTL_MS, holderId, holderLabel, leaseHeldBy, leaseLive, rowHolderLabel } from './desktops-store.ts';
 import type { DesktopRow, DesktopStore, LeaseHolder } from './desktops-store.ts';
-import { CUA_TOOLS, DESKTOP_USER, EXEC_OPTS, FOREGROUND_TOOLS, SESSION_ENV, SESSION_SOCKET, launchUrlOk, listWindowsSchema, liveViewArgv } from './desktops-cua.ts';
+import { CUA_TOOLS, DESKTOP_USER, EXEC_OPTS, FOREGROUND_TOOLS, SESSION_ENV, launchUrlOk, listWindowsSchema, liveViewArgv } from './desktops-cua.ts';
 import type { DesktopAction, LiveViewMode } from './desktops-cua.ts';
 import { makeReaper } from "./desktops-reap.ts";
 import { makeReconciler } from "./desktops-reconcile.ts";
-import { isObject } from "./narrow.ts";
+import { makeGuestSession, retireObservation } from "./desktops-session.ts";
 import { launchBrowserTarget } from "./browser-channel.ts";
 import type { BrowserChannel, RequestBound } from "./browser-channel.ts";
 
@@ -65,24 +64,6 @@ function refuse(
 		...(holder === undefined ? {} : { holder: holderLabel(holder) }),
 	});
 	return new DesktopLeaseError(reason, cause === undefined ? undefined : { cause });
-}
-
-// Key-order-canonical — the identical-action check ignores caller
-// key order.
-function stableJson(v: unknown): string {
-	if (Array.isArray(v)) return `[${v.map(stableJson).join(",")}]`;
-	if (isObject(v)) {
-		const o = v;
-		return `{${Object.keys(o)
-			.sort()
-			.map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
-			.join(",")}}`;
-	}
-	return JSON.stringify(v);
-}
-
-function sha256Hex(data: Uint8Array | string): string {
-	return new Bun.CryptoHasher("sha256").update(data).digest("hex");
 }
 
 export interface DesktopsDeps {
@@ -200,71 +181,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		namePattern: NAME_RE,
 	});
 
-	// cua-driver tokens are session-scoped — every call carries the
-	// desktop name as its session.
-	async function cuaCall(
-		container: string,
-		tool: string,
-		args: Record<string, unknown>,
-		name: string,
-	): Promise<unknown> {
-		const payload = { ...args, session: name };
-		const stream = podman.execStream(
-			container,
-			["cua-driver", "call", tool, "--socket", SESSION_SOCKET],
-			{ ...EXEC_OPTS, user: DESKTOP_USER, env: SESSION_ENV, workdir: "/run/desk" },
-		);
-		if (!stream.write(new TextEncoder().encode(JSON.stringify(payload)))) {
-			stream.kill();
-			throw new DesktopError(`cua-driver ${tool} stdin closed on desktop ${name}`);
-		}
-		stream.endInput();
-		const chunks: Uint8Array[] = [];
-		const timeout = after(deps.driverTimeoutMs ?? EXEC_OPTS.timeoutMs, "desktop driver stdin exec", () => stream.kill());
-		try {
-			for await (const chunk of stream.stdout) chunks.push(chunk);
-			const exit = await stream.exited;
-			if (exit.exitCode === null) {
-				throw new DesktopError(
-					`cua-driver ${tool} timed out on desktop ${name}`,
-					undefined,
-					"transient",
-				);
-			}
-			const output = new TextDecoder().decode(Buffer.concat(chunks));
-			if (exit.exitCode !== 0) {
-				const diag = (exit.stderr.trim() || output.trim()).slice(0, 300);
-				throw new DesktopError(
-					`cua-driver ${tool} failed on desktop ${name} (exit ${exit.exitCode}): ${diag}`,
-					undefined,
-					"fatal",
-				);
-			}
-			try {
-				return JSON.parse(output);
-			} catch {
-				throw new DesktopError(
-					`cua-driver ${tool} returned unparseable output on desktop ${name}: ${output.slice(0, 300)}`,
-				);
-			}
-		} finally {
-			timeout.cancel();
-		}
-	}
-
-	// The uuid keeps an obs id unique across a same-ms
-	// destroy/re-allocate (createdAt and shotSeq both reset). bootGen
-	// was reconciled earlier in this lane call — never mint a frame
-	// onto an unrecorded generation.
-	function mintObservation(row: DesktopRow, hash: string, uuid: string): string {
-		row.shotSeq += 1;
-		row.lastObsId = `${row.name}:${row.shotSeq}:${uuid}`;
-		row.lastObsUsed = false;
-		row.lastObsHash = hash;
-		row.lastUsedAt = Date.now();
-		store.put(row);
-		return row.lastObsId;
-	}
+	const session = makeGuestSession({ podman, store, driverTimeoutMs: deps.driverTimeoutMs, DesktopError });
 
 	return {
 		close: () => store.close(),
@@ -363,7 +280,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						: leaseHeldBy(row, holder, now)
 							? "renew"
 							: "expired-claim";
-				if (row.leaseKind === "operator" && holder.kind !== "operator") row.lastObsUsed = true;
+				if (row.leaseKind === "operator" && holder.kind !== "operator") retireObservation(row);
 				row.leaseKind = holder.kind;
 				row.leaseId = holderId(holder);
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
@@ -399,7 +316,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 				}
-				if (holder.kind === "operator") row.lastObsUsed = true;
+				if (holder.kind === "operator") retireObservation(row);
 				row.leaseKind = null;
 				row.leaseId = null;
 				row.leaseExpiresAt = null;
@@ -454,7 +371,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				row.leaseKind = "operator";
 				row.leaseId = holderId(OPERATOR);
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
-				row.lastObsUsed = true;
+				retireObservation(row);
 				row.lastUsedAt = now;
 				store.put(row);
 				log.info("desktop lease", {
@@ -635,7 +552,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				const uuid = randomUUID();
 				const path = join(dir, `${ready.row.createdAt}-${ready.row.shotSeq + 1}-${uuid}.png`);
 				durableWriteBytes(path, bytes);
-				const obsId = mintObservation(ready.row, sha256Hex(bytes), uuid);
+				const obsId = session.mintFrame(ready.row, bytes, uuid);
 				log.info("desktop screenshot", { desktop: name, observation: obsId, path });
 				return {
 					id: obsId,
@@ -653,7 +570,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				let pid = opts?.pid;
 				if (pid === undefined) {
 					const parsed = listWindowsSchema.safeParse(
-						await cuaCall(ready.container, "list_windows", {}, name),
+						await session.cuaCall(ready.container, "list_windows", {}, name),
 					);
 					if (!parsed.success) {
 						throw refuse(
@@ -677,18 +594,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					}
 					pid = win.pid;
 				}
-				const state = await cuaCall(
+				const state = await session.cuaCall(
 					ready.container,
 					"get_window_state",
 					{ pid, ...(opts?.windowId !== undefined ? { window_id: opts.windowId } : {}) },
 					name,
 				);
-				const shot =
-					typeof state === "object" && state !== null && "screenshot" in state
-						? (state as { screenshot?: unknown }).screenshot
-						: undefined;
-				const hash = typeof shot === "string" ? sha256Hex(shot) : sha256Hex(stableJson(state));
-				const obsId = mintObservation(ready.row, hash, randomUUID());
+				const obsId = session.mintState(ready.row, state);
 				log.info("desktop inspect", { desktop: name, observation: obsId, pid });
 				return {
 					id: obsId,
@@ -716,23 +628,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						holder,
 					);
 				}
-				if (obsId !== row.lastObsId || row.lastObsUsed) {
-					throw refuse(
-						name,
-						"act",
-						`observation ${obsId} is stale on desktop ${name} — take a fresh screenshot first`,
-						holder,
-					);
-				}
-				const sig = stableJson(action);
-				if (sig === row.lastActSig && row.lastObsHash === row.lastActFrameHash) {
-					throw refuse(
-						name,
-						"act",
-						`identical action against an unchanged screen on ${name} — it already ran here and the screen did not change; try a different action`,
-						holder,
-					);
-				}
+				const problem = session.bindProblem(row, obsId, action);
+				if (problem !== null) throw refuse(name, "act", problem, holder);
 				if (action.kind === "launch" && action.url !== undefined && !launchUrlOk(action.url)) {
 					throw refuse(
 						name,
@@ -755,11 +652,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				// dispatch — a failed or timed-out call still burns
 				// the frame it was bound to.
 				row.leaseExpiresAt = now + LEASE_TTL_MS;
-				row.lastObsUsed = true;
-				row.lastActSig = sig;
-				row.lastActFrameHash = row.lastObsHash;
-				row.lastUsedAt = now;
-				store.put(row);
+				session.consume(row, action, now);
 				let result: unknown;
 				try {
 					if (action.kind === "launch") {
@@ -772,7 +665,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						if (FOREGROUND_TOOLS.has(action.tool) && args.delivery_mode === undefined) {
 							args.delivery_mode = "foreground";
 						}
-						result = await cuaCall(ready.container, action.tool, args, name);
+						result = await session.cuaCall(ready.container, action.tool, args, name);
 					}
 				} catch (err) {
 					log.warn("desktop act failed", err, {
@@ -782,8 +675,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						action: action.kind === "cua" ? `cua:${action.tool}` : `launch:${action.app}`,
 						ms: Date.now() - t0,
 					});
-					const current = store.get(name);
-					if (current !== null) store.put({ ...current, lastActSig: null, lastActFrameHash: null });
+					session.forgetAction(name);
 					throw new DesktopError(
 						`${err instanceof Error ? err.message : String(err)} — the action may have partially run on ${name}; take a fresh screenshot before retrying`,
 						{ cause: err },

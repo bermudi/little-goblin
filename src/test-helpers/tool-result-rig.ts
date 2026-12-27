@@ -94,9 +94,13 @@ export function resultChat(
 	store: ConversationStore,
 	route: Route,
 	dir: string,
-	opts: { step?: () => Partial<ModelStep> } = {},
+	opts: { step?: () => Partial<ModelStep>; conversation?: string } = {},
 ) {
-	const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+	const conv =
+		opts.conversation === undefined
+			? store.resolve({ kind: "dm", chatId: 1 }, "/w")
+			: store.get(opts.conversation);
+	if (conv === null) throw new Error("no such conversation");
 	const script = sdkScript();
 	let mounted: Tools = {};
 	let frozen: string | null = null;

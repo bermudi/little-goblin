@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { openStore } from "./conversation.ts";
+import type { ConversationStore } from "./conversation.ts";
 import {
 	callsTo,
 	RESULT_TOOLS,
@@ -14,6 +15,7 @@ import {
 } from "./test-helpers/tool-result-rig.ts";
 import { tmpDb, tmpDir } from "./testkit.ts";
 import { TOOL_RESULTS } from "./tool-results.ts";
+import { openWindowCapture } from "./window-capture.ts";
 
 function expectExtends(next: unknown[], previous: unknown[]): void {
 	expect(JSON.stringify(next.slice(0, previous.length), null, 1)).toBe(JSON.stringify(previous, null, 1));
@@ -116,6 +118,37 @@ function openSaved(which: keyof z.infer<typeof savedSchema>) {
 	return { store: openStore(path), conv, dir, prompt: JSON.parse(saved.prompt) as unknown[] };
 }
 
+const branchesSchema = z.object({
+	tables: z.record(z.string(), z.array(z.record(z.string(), z.union([z.string(), z.number(), z.null()])))),
+	prompts: z.record(z.string(), z.string()),
+});
+
+function savedBranches(change: (old: ConversationStore) => void) {
+	const dir = tmpDir("goblin-tool-results-branches-");
+	writeFrame(dir);
+	const text = readFileSync(new URL("fixtures/tool-results-legacy-branches.json", import.meta.url), "utf8");
+	const { tables, prompts } = branchesSchema.parse(JSON.parse(text.replaceAll("@@DIR@@", dir)));
+	const path = tmpDb("goblin-tool-results-branches-");
+	const old = openStore(path);
+	for (const table of ["conversations", "events", "last_turn_tools"]) {
+		for (const row of tables[table] ?? []) {
+			const columns = Object.keys(row);
+			old.db.run(
+				`INSERT INTO ${table} (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`,
+				Object.values(row),
+			);
+		}
+	}
+	change(old);
+	old.db.run("DROP TABLE raw_tool_results");
+	old.close();
+	return { path, dir, prompts };
+}
+
+const emptySegments = () => ({
+	identity: 0, environment: 0, project: 0, agentsMd: 0, userMd: 0, skills: 0, toolDefs: 0, history: 0, toolResults: 0,
+});
+
 describe("history saved by an earlier release", () => {
 	for (const which of ["mounted", "unmounted"] as const) {
 		for (const next of [RESULT_TOOLS, []]) {
@@ -136,6 +169,84 @@ describe("history saved by an earlier release", () => {
 			});
 		}
 	}
+
+	for (const branch of ["app/tools-on", "app/tools-off", "app/branch-of-branch", "app/two-on"]) {
+		for (const parent of ["kept", "deleted"]) {
+			test(`${branch}, its parent ${parent}, keeps what the parent last sent at the branch point`, async () => {
+				for (const next of [RESULT_TOOLS, []]) {
+					const { path, dir, prompts } = savedBranches((old) => {
+						if (parent === "deleted") old.deleteConversation("dm:1");
+					});
+					const store = openStore(path);
+					const chat = resultChat(store, "plain", dir, { conversation: branch });
+					try {
+						const turn = await chat.turn("next", next, says("ok"));
+						expectExtends(turn.first, JSON.parse(prompts[branch]!) as unknown[]);
+					} finally {
+						await chat.shutdown();
+						store.close();
+					}
+				}
+			});
+		}
+	}
+
+	for (const [known, sent, next] of [
+		["its last captured window", "app/tools-off", RESULT_TOOLS],
+		["its last captured window", "app/tools-off", []],
+		["its last captured window", "app/tools-on", []],
+		["nothing, so its tools count as on", "app/tools-on", []],
+		["nothing, so its tools count as on", "app/tools-on", RESULT_TOOLS],
+	] as const) {
+		test(`a chat older than both tool records is read from ${known} (${sent}, next ${next.length})`, async () => {
+			const { path, dir, prompts } = savedBranches((old) => {
+				old.db.run("DELETE FROM last_turn_tools");
+				old.db.run(`UPDATE events SET data = json_remove(data, '$.message.parts[0]')
+					WHERE json_extract(data, '$.message.parts[0].type') = 'data-tools'`);
+				if (known === "its last captured window") {
+					openWindowCapture(old.db).record(sent, {
+						model: "fake/fake-1",
+						step: 0,
+						recallVersion: 0,
+						capture: {
+							v: 1,
+							system: "test",
+							tools: (sent === "app/tools-on" ? RESULT_TOOLS : []).map((name) => ({
+								name,
+								description: name,
+								parameters: {},
+							})),
+							messages: [],
+							segments: emptySegments(),
+						},
+					});
+				}
+			});
+			const store = openStore(path);
+			const chat = resultChat(store, "plain", dir, { conversation: sent });
+			try {
+				const turn = await chat.turn("next", next, says("ok"));
+				expectExtends(turn.first, JSON.parse(prompts[sent]!) as unknown[]);
+			} finally {
+				await chat.shutdown();
+				store.close();
+			}
+		});
+	}
+
+	test("one unreadable tool record does not stop the database from opening", () => {
+		const { path } = savedBranches((old) => {
+			old.db.run(`UPDATE events SET data = replace(data, '"removed":', '"lost":') WHERE conversation_id = 'app/tools-off'`);
+			old.db.run("INSERT INTO context_windows VALUES ('app/tools-off', 1, 'm', 0, x'00')");
+		});
+		const store = openStore(path);
+		try {
+			expect(store.rawToolResults("app/tools-off").size).toBe(0);
+			expect(store.rawToolResults("app/branch-of-branch").size).toBe(4);
+		} finally {
+			store.close();
+		}
+	});
 
 	test("a branch keeps the old rendering for copied results only", () => {
 		const { store, conv } = openSaved("unmounted");

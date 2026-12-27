@@ -156,12 +156,19 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 		destination ??= makeAppRollDestination(db);
 		return destination(left) === destination(right);
 	}
-	const activeRows = db.query<unknown, []>("SELECT * FROM repeating_reminders WHERE state = 'active' ORDER BY id");
+	const activeRows = db.query<{ id: number }, []>("SELECT * FROM repeating_reminders WHERE state = 'active' ORDER BY id");
 	const byId = db.query<unknown, [number]>("SELECT * FROM repeating_reminders WHERE id = ?");
-	const dueRows = db.query<unknown, [string]>(
+	const dueRows = db.query<{ id: number }, [string]>(
 		"SELECT * FROM repeating_reminders WHERE state = 'active' AND next_fire <= ? ORDER BY next_fire, id",
 	);
-	const active = () => activeRows.all().map(parseRow);
+	const active = () => activeRows.all().flatMap((row) => {
+		try {
+			return [parseRow(row)];
+		} catch (err) {
+			log.error("unreadable repeating reminder skipped", err, { reminder: row.id });
+			return [];
+		}
+	});
 	const inChat = (conversationId: string) => active().filter((r) => sameChat(r.conversationId, conversationId));
 
 	function add(input: Parameters<Reminders["add"]>[0]): Reminder {
@@ -266,12 +273,11 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 			const at = now();
 			const fired: FiredReminder[] = [];
 			for (const row of dueRows.all(at.toISOString())) {
-				const reminder = parseRow(row);
 				try {
-					const result = deliverOne(reminder, delivery, at);
+					const result = deliverOne(parseRow(row), delivery, at);
 					if (result !== null) fired.push(result);
 				} catch (err) {
-					log.error("repeating reminder pending until next scan", err, { reminder: reminder.id });
+					log.error("repeating reminder pending until next scan", err, { reminder: row.id });
 				}
 			}
 			return fired;

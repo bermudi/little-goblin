@@ -75,6 +75,26 @@ describe("repeating reminders", () => {
 		});
 	});
 
+	test("one unreadable reminder does not hold back the others, and the log names it", () => {
+		const r = rig("2026-12-21T09:00:00Z");
+		const errors = spyOn(log, "error").mockImplementation(() => {});
+		try {
+			const add = (text: string) => r.reminders.add({ conversationId: r.conv.id, cron: "0 8 * * *", text, until: null });
+			const bad = add("broken");
+			const good = add("water");
+			r.store.db.run("UPDATE repeating_reminders SET text = x'00' WHERE id = ?", [bad.id]);
+			r.clock.at = new Date("2026-12-23T09:00:00Z");
+			expect(r.reminders.deliverDue(r.delivery).map(({ id }) => id)).toEqual([good.id]);
+			expect(errors.mock.calls.map((call) => call[2])).toEqual([{ reminder: bad.id }]);
+			expect(r.reminders.active().map(({ id }) => id)).toEqual([good.id]);
+			expect(r.reminders.forConversation(r.conv.id).map(({ id }) => id)).toEqual([good.id]);
+			expect(errors.mock.calls.every((call) => (call[2] as { reminder?: number }).reminder === bad.id)).toBe(true);
+		} finally {
+			errors.mockRestore();
+			r.store.close();
+		}
+	});
+
 	test("a weekday reminder posts its text each weekday and ends itself after until", () => {
 		inZone("Europe/Berlin", () => {
 			const r = rig("2026-12-21T09:00:00Z");

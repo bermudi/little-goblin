@@ -94,6 +94,17 @@ function parseWatch(row: unknown): Watch {
 	}
 }
 
+function readableWatches(rows: readonly Row[]): Watch[] {
+	return rows.flatMap((row) => {
+		try {
+			return [parseWatch(row)];
+		} catch (err) {
+			log.error("unreadable watch skipped", err, { watch: row.id });
+			return [];
+		}
+	});
+}
+
 const watchFields = `id, conversation_id, target_json, reason, baseline_json, state,
 	created_at, fired_at, cancelled_at, handover_roots_json`;
 
@@ -184,10 +195,10 @@ export function makeWatches(db: Database, now: () => Date): Watches {
 		add,
 		get(id) { const row = select.get(id); return row === null ? null : parseWatch(row); },
 		active() {
-			return activeRows.all().map(parseWatch);
+			return readableWatches(activeRows.all());
 		},
 		forConversation(id) {
-			return db.transaction(() => scopedRows(id).map(parseWatch))();
+			return db.transaction(() => readableWatches(scopedRows(id)))();
 		},
 		cancel(id, conversationId) {
 			const at = now().toISOString();

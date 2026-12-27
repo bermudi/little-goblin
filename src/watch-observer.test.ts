@@ -1,7 +1,8 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
+import { log } from "./log.ts";
 import { makeWatches } from "./watches.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { makeWatchObserver } from "./watch-observer.ts";
@@ -55,6 +56,37 @@ describe("watch observer", () => {
 			expect(event).toContain(localTime(at));
 			expect(event).not.toContain(at);
 		} finally {
+			f.store.close();
+		}
+	});
+
+	test("one unreadable watch does not stop the others, and the log names it", async () => {
+		const f = setup();
+		const errors = spyOn(log, "error").mockImplementation(() => {});
+		try {
+			const at = "2027-01-01T03:00:00.000Z";
+			const add = (reason: string) =>
+				f.watches.add({ conversationId: f.conv.id, target: { kind: "time", at }, reason, baseline: { at } });
+			const badTarget = add("broken target");
+			const badBaseline = add("broken baseline");
+			const good = add("call");
+			f.store.db.run("UPDATE watches SET target_json = '{' WHERE id = ?", [badTarget.id]);
+			f.store.db.run("UPDATE watches SET baseline_json = '[]' WHERE id = ?", [badBaseline.id]);
+			await makeWatchObserver({
+				chatFor: (id) => id,
+				watches: f.watches,
+				wakes: f.wakes,
+				pump: () => {},
+				showThread: async () => null,
+				readPr: async () => { throw new Error("unused"); },
+				now: () => new Date("2027-01-01T03:00:01.000Z"),
+			}).observe();
+			expect(f.watches.get(good.id)?.state).toBe("fired");
+			expect(errors.mock.calls.map((call) => call[2])).toEqual([{ watch: badTarget.id }, { watch: badBaseline.id }]);
+			const later = add("later");
+			expect(f.watches.forConversation(f.conv.id).map(({ id }) => id)).toEqual([later.id]);
+		} finally {
+			errors.mockRestore();
 			f.store.close();
 		}
 	});

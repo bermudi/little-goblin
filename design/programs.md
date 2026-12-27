@@ -292,7 +292,10 @@ an hour late it says when it was due. The chat notice reaches the model
 as a `[system event: Reminder: …]` line, and the prompt says it is a
 reminder the model set, not a message from the operator. A repeating
 reminder set in a [marked chat](../GLOSSARY.md) marks the chat it posts into,
-from that notice on (#1299); one set in a clean chat marks nothing. A deleted ordinary
+from that notice on (#1299); one set in a clean chat marks nothing. Reminders
+stored before this rule have no record of that, so the upgrade marks one when
+its chat may have been marked first: a store that cannot tell takes the safe
+side. A deleted ordinary
 chat takes its reminders with it; a deleted roll of the Rolling chat hands
 them on (see the rule above). A reminder never posts where the
 operator does not look (operator, 2026-12-23, #1235). When its chat is

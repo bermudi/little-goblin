@@ -371,7 +371,7 @@ describe("repeating reminders", () => {
 		});
 	});
 
-	test("a reminder stored by an older release is marked only if its chat was marked before it was set", () => {
+	test("a reminder stored by an older release is marked when its chat may have been marked before it was set", () => {
 		inZone("Europe/Berlin", () => {
 			const r = rig(new Date(Date.now() + 60_000).toISOString());
 			const marked = r.store.resolve(appAddress("marked"), "/tmp");
@@ -383,6 +383,10 @@ describe("repeating reminders", () => {
 			r.store.db.run("UPDATE repeating_reminders SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?", [before.id]);
 			r.store.append(later.id, [noticeMessage("hello")]);
 			r.sources.markConversation(later.id, ["web:example.com"]);
+			const sameTurn = r.store.resolve(appAddress("same-turn"), "/tmp");
+			r.store.append(sameTurn.id, [noticeMessage("hello")]);
+			const unknown = r.reminders.add({ conversationId: sameTurn.id, cron: "0 8 * * *", text: "Unknown", until: null });
+			r.sources.markConversation(sameTurn.id, ["web:example.com"]);
 			r.store.db.run("ALTER TABLE repeating_reminders DROP COLUMN outside_origins");
 			r.store.close();
 
@@ -390,6 +394,7 @@ describe("repeating reminders", () => {
 			const reminders = makeReminders(again.db, makeWatches(again.db, () => r.clock.at), () => r.clock.at);
 			expect(reminders.get(after.id)!.outsideOrigins).toEqual(["web:example.com"]);
 			expect(reminders.get(before.id)!.outsideOrigins).toBeNull();
+			expect(reminders.get(unknown.id)!.outsideOrigins).toEqual(["web:example.com"]);
 			again.close();
 		});
 	});

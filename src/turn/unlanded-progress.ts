@@ -4,11 +4,14 @@ import { readUIMessageStream } from "ai";
 import type { Message, MessageChunk } from "../message.ts";
 import { z } from "zod";
 import type { AppPush } from "../app-push.ts";
+import { channelOf } from "../conversation-address.ts";
+import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import type { UnlandedTurnMetadata } from "../http/app-wire.ts";
 import { log } from "../log.ts";
-import { isScheduleFire } from "../tags.ts";
-import type { TurnJournal, TurnRun, TurnToolCall } from "../turn-journal.ts";
+import { isMachineryMessage, isScheduleFire } from "../tags.ts";
+import type { BootRing, PendingRing, TurnJournal, TurnRun, TurnToolCall } from "../turn-journal.ts";
+import { completedRing } from "./reply-ring.ts";
 
 const TEXT_TAIL_CHARS = 2000;
 const ARGS_PREVIEW_CHARS = 160;
@@ -217,6 +220,17 @@ export async function replyFromWire(chunks: readonly MessageChunk[]): Promise<Me
 	}
 }
 
+function hasOutcome(store: ConversationStore, convId: string, anchorSeq: number): boolean {
+	return store.historyDetail(convId).some(
+		(entry) =>
+			(entry.anchorSeq === null ? entry.seq > anchorSeq : entry.anchorSeq >= anchorSeq) &&
+			(entry.message.role === "assistant" ||
+				(typeof entry.message.metadata === "object" &&
+					entry.message.metadata !== null &&
+					"unlanded" in entry.message.metadata)),
+	);
+}
+
 export function appendUnrecordedFailure(
 	store: ConversationStore,
 	convId: string,
@@ -224,15 +238,7 @@ export function appendUnrecordedFailure(
 	failure: string,
 ): void {
 	try {
-		const answered = store.historyDetail(convId).some(
-			(entry) =>
-				(entry.anchorSeq === null ? entry.seq > anchorSeq : entry.anchorSeq >= anchorSeq) &&
-				(entry.message.role === "assistant" ||
-					(typeof entry.message.metadata === "object" &&
-						entry.message.metadata !== null &&
-						"unlanded" in entry.message.metadata)),
-		);
-		if (answered) return;
+		if (hasOutcome(store, convId, anchorSeq)) return;
 		const event = unlandedProgressEvent(
 			`The previous turn did not finish: ${failure}\nNothing else was recorded. Check current state before repeating any action with side effects.`,
 			{ kind: "failed", failure, runId: "", reply: null },
@@ -259,24 +265,49 @@ function wordsSoFar(partial: unknown): Message | null {
 
 const recordedRunSchema = z.object({ unlanded: z.object({ runId: z.string() }) });
 
-function keepsItsOwnNotice(store: ConversationStore, run: TurnRun): boolean {
-	const conv = store.get(run.conversationId);
+const INTERRUPTED_PUSH_TEXT = "Your reply was interrupted";
+
+function cutRing(id: string, seq: number | undefined): BootRing {
+	return { key: `interrupted:${id}`, body: INTERRUPTED_PUSH_TEXT, seq: seq ?? null };
+}
+
+function inputMessages(store: ConversationStore, convId: string, seqs: readonly (number | null)[]): Message[] {
+	const inputs = new Set(seqs);
+	return store.historyDetail(convId).flatMap((entry) => (inputs.has(entry.seq) ? [entry.message] : []));
+}
+
+function keepsItsOwnNotice(
+	store: ConversationStore,
+	conv: Conversation | null,
+	inputSeqs: readonly (number | null)[],
+): boolean {
 	if (conv === null || conv.agentType !== null || conv.persona === "guest") return true;
-	const inputs = new Set(run.ownedInputSeqs ?? [run.anchorSeq]);
-	return store.historyDetail(conv.id).some((entry) => inputs.has(entry.seq) && isScheduleFire(entry.message));
+	return conv.programRunId !== null && inputMessages(store, conv.id, inputSeqs).some(isScheduleFire);
+}
+
+function landedRing(store: ConversationStore, run: TurnRun): BootRing | null {
+	const conv = store.get(run.conversationId);
+	const inputSeqs = run.ownedInputSeqs ?? [run.anchorSeq];
+	if (run.stopped || conv === null || channelOf(conv.id) !== "app" || keepsItsOwnNotice(store, conv, inputSeqs)) {
+		return null;
+	}
+	const asked = inputMessages(store, conv.id, inputSeqs).some((message) => !isMachineryMessage(message));
+	return completedRing(store, conv.id, asked ? "foreground" : "background");
 }
 
 export function appendInterruptedProgress(
 	store: ConversationStore,
 	run: TurnRun,
 	calls: readonly TurnToolCall[],
-): boolean {
+): BootRing | null {
 	if (run.replyLanded) {
+		const ring = landedRing(store, run);
 		log.info("interrupted run's reply already landed — no progress event", {
 			conversation: run.conversationId,
 			run: run.runId,
+			ring: ring !== null,
 		});
-		return false;
+		return ring;
 	}
 	const recorded = store
 		.historyDetail(run.conversationId)
@@ -286,7 +317,7 @@ export function appendInterruptedProgress(
 			conversation: run.conversationId,
 			run: run.runId,
 		});
-		return false;
+		return null;
 	}
 	const outcome: UnlandedOutcome = run.stopped
 		? { kind: "aborted", cause: STOPPED_CAUSE }
@@ -309,8 +340,10 @@ export function appendInterruptedProgress(
 		runId: run.runId,
 		reply,
 	});
-	const ring = !run.stopped && !keepsItsOwnNotice(store, run);
-	store.append(run.conversationId, [event], { anchorSeq: anchor });
+	const ring =
+		!run.stopped &&
+		!keepsItsOwnNotice(store, store.get(run.conversationId), run.ownedInputSeqs ?? [run.anchorSeq]);
+	const [recordSeq] = store.append(run.conversationId, [event], { anchorSeq: anchor });
 	log.info("unlanded-turn progress recorded", {
 		outcome: outcome.kind,
 		anchorSeq: anchor,
@@ -323,33 +356,58 @@ export function appendInterruptedProgress(
 		eventId: event.id,
 		ring,
 	});
-	return ring;
+	return ring ? cutRing(run.runId, recordSeq) : null;
+}
+
+export function appendUnstartedInterruption(
+	store: ConversationStore,
+	conversationId: string,
+	inputSeqs: readonly number[],
+): BootRing | null {
+	const conv = store.get(conversationId);
+	if (conv === null || channelOf(conv.id) !== "app" || conv.agentType !== null) return null;
+	const anchorSeq = Math.max(...inputSeqs);
+	if (hasOutcome(store, conv.id, anchorSeq)) return null;
+	const event = unlandedProgressEvent(null, { kind: "interrupted", runId: "", reply: null });
+	const [recordSeq] = store.append(conv.id, [event], { anchorSeq });
+	const ring = !keepsItsOwnNotice(store, conv, inputSeqs);
+	log.info("message cut before its turn began — recorded as interrupted", {
+		conversation: conv.id,
+		anchorSeq,
+		inputs: inputSeqs.length,
+		eventId: event.id,
+		ring,
+	});
+	return ring ? cutRing(`${conv.id}:${anchorSeq}`, recordSeq) : null;
 }
 
 export function isBareInterruption(message: Message): boolean {
 	return message.role === "system" && message.parts.length === 0 && recordedRunSchema.safeParse(message.metadata).success;
 }
 
-const INTERRUPTED_PUSH_TEXT = "Your reply was interrupted";
-
 export async function ringCutChats(
 	journal: Pick<TurnJournal, "pendingRings" | "markRung">,
 	push: Pick<AppPush, "notifyNotice">,
 ): Promise<void> {
-	const chats = new Map<string, string[]>();
-	for (const { conversationId, runId } of journal.pendingRings()) {
-		chats.set(conversationId, [...(chats.get(conversationId) ?? []), runId]);
+	const chats = new Map<string, PendingRing[]>();
+	for (const ring of journal.pendingRings()) {
+		chats.set(ring.conversationId, [...(chats.get(ring.conversationId) ?? []), ring]);
 	}
 	await Promise.all(
-		[...chats].map(async ([conversationId, runIds]) => {
+		[...chats].map(async ([conversationId, rings]) => {
+			const unread = rings.findLast((ring) => !ring.read);
 			try {
-				await push.notifyNotice(conversationId, {
-					key: `interrupted:${runIds.at(-1)}`,
-					body: INTERRUPTED_PUSH_TEXT,
-				});
-				journal.markRung(runIds);
+				if (unread === undefined) {
+					log.info("push after restart skipped — chat already read", { conversation: conversationId });
+				} else {
+					await push.notifyNotice(conversationId, {
+						key: unread.key ?? `interrupted:${unread.runId}`,
+						body: unread.body ?? INTERRUPTED_PUSH_TEXT,
+					});
+				}
+				journal.markRung(rings.map((ring) => ring.runId));
 			} catch (err) {
-				log.warn("interrupted reply push failed — stays owed", err, { conversation: conversationId });
+				log.warn("push after restart failed — stays owed", err, { conversation: conversationId });
 			}
 		}),
 	);

@@ -107,7 +107,7 @@ import {
 } from "./tg/notify.ts";
 import { postProgramApproval } from "./tg/program-approval.ts";
 import { aiSdkEngine } from "./turn/ai-sdk-engine.ts";
-import { appendInterruptedProgress, ringCutChats } from "./turn/unlanded-progress.ts";
+import { appendInterruptedProgress, appendUnstartedInterruption, ringCutChats } from "./turn/unlanded-progress.ts";
 import { openTurnJournal } from "./turn-journal.ts";
 import { openWakeStore } from "./wake-store.ts";
 import { openWindowCapture } from "./window-capture.ts";
@@ -219,6 +219,7 @@ async function boot() {
 	// transcript even though the process never got to say so.
 	const turnJournal = openTurnJournal(store.db, {
 		onInterrupted: (run, calls) => appendInterruptedProgress(store, run, calls),
+		onUnstarted: (conversationId, inputSeqs) => appendUnstartedInterruption(store, conversationId, inputSeqs),
 		modelCallId: (conversationId) => newestTurnCall(store.db, conversationId),
 	});
 	const wakeStore = openWakeStore(store.db);

@@ -124,7 +124,8 @@ reclassifies the interrupted run, so an append failure leaves it recoverable.
 A run gets one record: boot adds none when the run already left one. A stop
 marks the run in the journal at once, because the process can die before the
 stopped turn writes its record; boot then records it as stopped, not
-interrupted (#1244).
+interrupted (#1244). An app message whose turn had no run yet gets its record
+in the same transaction that closes the boot's stranded-input window.
 See [`unlanded-progress.test.ts`](../src/turn/unlanded-progress.test.ts) and
 [`turn-journal.test.ts`](../src/turn-journal.test.ts).
 

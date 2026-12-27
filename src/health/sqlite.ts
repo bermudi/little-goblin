@@ -53,6 +53,7 @@ export function expectedTables(config: Config | undefined): string[] {
 		"asks",
 		"boot_notices",
 		"boot_rings",
+		"input_stops",
 		"bot_chats",
 		"bot_proposals",
 		"bots",

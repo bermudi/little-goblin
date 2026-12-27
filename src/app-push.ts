@@ -15,7 +15,7 @@ import type { AppAndroidPushRegistration, AppAndroidPushStatus } from "./http/ap
 import { log } from "./log.ts";
 import { after } from "./timing.ts";
 import type { Timer } from "./timing.ts";
-import { EMPTY_ANSWER_TEXT, isEmptyAnswerNotice } from "./turn/empty-answer.ts";
+import { completedRing } from "./turn/reply-ring.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 
 export const APP_PUSH_VAPID = "app-push-vapid";
@@ -261,13 +261,6 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		return vapidSchema.parse(parsed);
 	}
 
-	function unansweredNotice(conversationId: string): { seq: number } | null {
-		const notice = deps.store.lastEntry(conversationId, "system");
-		if (notice === null || !isEmptyAnswerNotice(notice.message)) return null;
-		const reply = deps.store.lastEntry(conversationId, "assistant");
-		return notice.seq > (reply?.seq ?? 0) ? notice : null;
-	}
-
 	function notificationKey(conv: Conversation, done: TurnDone): string | null {
 		const prior = doneKeys.get(done);
 		if (prior !== undefined) return prior;
@@ -277,8 +270,7 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		} else if (done.kind === "error") {
 			key = `error:${conv.id}:${deps.store.lastSeq(conv.id) ?? 0}:${randomUUID()}`;
 		} else {
-			const assistant = unansweredNotice(conv.id) ?? deps.store.lastEntry(conv.id, "assistant");
-			key = `completed:${conv.id}:${assistant?.seq ?? deps.store.lastSeq(conv.id) ?? 0}`;
+			key = completedRing(deps.store, conv.id, "background").key;
 		}
 		doneKeys.set(done, key);
 		return key;
@@ -298,14 +290,10 @@ export function openAppPush(db: Database, deps: AppPushDeps): AppPush {
 		const key = notificationKey(conv, done);
 		if (key === null) return;
 		const body =
-			done.kind === "completed" && unansweredNotice(conv.id) !== null
-				? EMPTY_ANSWER_TEXT
+			done.kind === "completed"
+				? completedRing(deps.store, conv.id, origin).body
 				: origin === "foreground"
-				? done.kind === "completed"
-					? "Your reply is ready"
-					: "Your reply failed"
-				: done.kind === "completed"
-					? "A background turn finished"
+					? "Your reply failed"
 					: "A background turn failed";
 		await ring(
 			{ title: "goblin", body, url: `/app/c/${appId}`, tag: key },

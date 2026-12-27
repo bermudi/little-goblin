@@ -219,8 +219,9 @@ entry. Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
 run's news arrives with the app closed. A chat run rings only when it never
 started (failed to submit, skipped as late): a turn that ended, even a forced
-or cut-off one, rang or was stopped on purpose, so its alert does not ring
-again. Retrying a notice cannot rerun the task.
+one, rang or was stopped on purpose, and one cut by a restart rings as an
+[interrupted turn](app.md#interrupted-turns-ruling-2026-11-16-594), so its
+alert does not ring again. Retrying a notice cannot rerun the task.
 The notice names the program (its name when the notice is delivered, plus
 its id), gives the scheduled time in the server zone, and links the run's
 chat when `publicUrl` is set. A program deleted before delivery is called

@@ -22,6 +22,7 @@ import {
 	decideSkillProposal,
 	discardedRoot,
 	resolveSkillProposal,
+	restoreCutInstalls,
 	skillResolutionText,
 } from "./skill-decisions.ts";
 import { proposalFingerprint } from "./skill-fingerprint.ts";
@@ -530,6 +531,49 @@ describe("decideSkillProposal leaves operator state and working skills alone", (
 		};
 		expect(() => decideSkillProposal({ ...dirs, now }, "smoke-test", "install")).toThrow("ENOENT");
 		expect(readFileSync(skillMd(dirs, "skillsDir"), "utf8")).toBe(draftMd("# live"));
+	});
+
+	describe("an install cut between its two moves", () => {
+		function cut(): ReturnType<typeof fixture> & { parked: string } {
+			const dirs = fixture();
+			const parked = join(dirs.workspaceDir, ".reviewer-staging", ".replaced-approve-1790000000000-smoke-test");
+			mkdirSync(parked, { recursive: true });
+			mkdirSync(dirs.skillsDir, { recursive: true });
+			writeFileSync(join(parked, "SKILL.md"), draftMd("# live"));
+			return { ...dirs, parked };
+		}
+
+		test("gets its live skill back at boot, and the proposal can still be installed", () => {
+			const dirs = cut();
+
+			restoreCutInstalls(dirs);
+
+			expect(readFileSync(skillMd(dirs, "skillsDir"), "utf8")).toBe(draftMd("# live"));
+			expect(readFileSync(skillMd(dirs, "proposedDir"), "utf8")).toBe(draftMd("# smoke"));
+			expect(existsSync(dirs.parked)).toBe(false);
+			expect(decideSkillProposal(dirs, "smoke-test", "install")).toMatchObject({ ok: true, replaced: true });
+			expect(readFileSync(skillMd(dirs, "skillsDir"), "utf8")).toBe(draftMd("# smoke"));
+		});
+
+		test("an old copy never replaces a live skill", () => {
+			const dirs = cut();
+			mkdirSync(join(dirs.skillsDir, "smoke-test"));
+			writeFileSync(skillMd(dirs, "skillsDir"), draftMd("# newer"));
+
+			restoreCutInstalls(dirs);
+
+			expect(readFileSync(skillMd(dirs, "skillsDir"), "utf8")).toBe(draftMd("# newer"));
+			expect(existsSync(dirs.parked)).toBe(true);
+		});
+
+		test("a copy left by a finished install does not bring a removed skill back", () => {
+			const dirs = cut();
+			rmSync(join(dirs.proposedDir, "smoke-test"), { recursive: true });
+
+			restoreCutInstalls(dirs);
+
+			expect(existsSync(join(dirs.skillsDir, "smoke-test"))).toBe(false);
+		});
 	});
 
 	test("a fault that is not about permissions is not dressed up as one", () => {

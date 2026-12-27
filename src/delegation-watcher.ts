@@ -81,6 +81,7 @@ export function startDelegationLifecycle(
 		const work = (async () => {
 			if (firstScan) {
 				firstScan = false;
+				recoverSends(deps);
 				for (const d of deps.delegations.starting()) {
 					try {
 						await recoverStart(deps, d);
@@ -203,6 +204,14 @@ async function recoverStart(deps: DelegationLifecycleDeps, d: Delegation): Promi
 	}
 }
 
+function recoverSends(deps: DelegationLifecycleDeps): void {
+	for (const { id, name, at } of deps.delegations.sending()) {
+		const resumed = deps.delegations.markRunning(id, null, new Date(at)) !== null;
+		deps.delegations.clearSending(id);
+		log.info("delegation prompt cut by a restart", { delegation: id, name, resumed });
+	}
+}
+
 // Deliver an owed prompt after the dialog advances seq. A rejected prompt
 // re-baselines for retry rather than spamming every tick. A stop after
 // delivery can win the state CAS but cannot retract the sent prompt.
@@ -213,9 +222,11 @@ async function deliverPendingPrompt(
 	now: number,
 ): Promise<void> {
 	const promptedAt = new Date(now);
+	deps.delegations.markSending(d.id, promptedAt);
 	try {
 		await deps.hc.prompt(d.agentName, d.task + reportNote(deps, d));
 	} catch (err) {
+		deps.delegations.clearSending(d.id);
 		log.warn("delegation pending prompt rejected", err, {
 			delegation: d.id,
 			name: d.name,

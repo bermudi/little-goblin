@@ -236,6 +236,8 @@ export async function send(
 	// may complete the new run, while the old result remains inspectable. Its mtime
 	// may fall inside the freshness allowance.
 	let archivedPath: string | null = null;
+	const promptedAt = new Date();
+	deps.delegations.markSending(d.id, promptedAt);
 	{
 		const reportPath = reportPathFor(deps, d);
 		try {
@@ -264,16 +266,17 @@ export async function send(
 			});
 		} catch (err) {
 			if (!(err instanceof NoPreviousReport)) {
+				deps.delegations.clearSending(d.id);
 				log.error("delegation report archive failed", err, { delegation: d.id, reportPath });
 				return { kind: "prompt failed", error: `report archive failed: ${String(err)}` };
 			}
 		}
 	}
-	const promptedAt = new Date();
 	try {
 		// Include the report instruction on every prompt so notices have a result channel.
 		await deps.hc.prompt(d.agentName, text + reportNote(deps, d));
 	} catch (err) {
+		deps.delegations.clearSending(d.id);
 		let error = err instanceof Error ? err.message : String(err);
 		// A blocked prompt must direct callers to the answer action.
 		if (err instanceof HcError && err.code === "agent_blocked") {

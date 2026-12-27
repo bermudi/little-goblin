@@ -80,6 +80,7 @@ import { deliverProgramAlerts } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
+import { restoreCutInstalls } from "./skill-decisions.ts";
 import { wireReviewer } from "./reviewer-wiring.ts";
 import { Runtime } from "./runtime.ts";
 import { makeSandboxes, openSandboxes, warnIfStranded } from "./sandboxes.ts";
@@ -143,6 +144,11 @@ try {
 log.info("home lock acquired", { pid: process.pid, home });
 
 async function boot() {
+	restoreCutInstalls({
+		workspaceDir: paths.workspace(),
+		skillsDir: paths.skills(),
+		proposedDir: paths.skillsProposed(),
+	});
 	ensureHomeLayout();
 	// /api/*/status reports from this — uptime and the boot timestamp.
 	const startedAt = new Date().toISOString();

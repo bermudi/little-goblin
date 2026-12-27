@@ -157,12 +157,14 @@ Rulings:
   `terminal.run`, wait up to 30 seconds for the first status. Then send
   the task and require a new `working` state to prove delivery.
 - **State is rows.** Delegation rows survive Goblin restarts while the
-  private hc core keeps its terminals alive. Three postures carry rulings: a
+  private hc core keeps its terminals alive. Four postures carry rulings: a
   failed post-prompt baseline read leaves the row baseline-pending —
   the watcher captures the seq on a later scan, never standing a
   pre-prompt value in (#95, 2026-10-08); a
   `starting` row at watcher boot means Goblin died mid-start — kill its
-  terminal, notify, `failed`; a startup-blocked launch parks `needs_input`
+  terminal, notify, `failed`; a prompt cut by a restart before its row said
+  `running` may have been taken, so the row is watched as `running` and
+  baseline-pending, never prompted again; a startup-blocked launch parks `needs_input`
   with the task owed and the watcher delivers it after status advances
   past the blocked baseline.
 - **Watcher writes are compare-and-set; the notice lands first.** A

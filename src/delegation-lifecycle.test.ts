@@ -1642,6 +1642,145 @@ describe("delegation watcher", () => {
 
 });
 
+describe("a prompt cut by a restart before its row says running", () => {
+	const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+	async function cutAfterPrompt(h: Harness, start: (w: ReturnType<typeof startDelegationLifecycle>) => Promise<unknown>) {
+		const reached = Promise.withResolvers<void>();
+		const sent: string[] = [];
+		const w = startDelegationLifecycle(
+			{
+				...h.deps,
+				hc: {
+					...h.deps.hc,
+					get: (name) => {
+						if (sent.length === 0) return h.deps.hc.get(name);
+						reached.resolve();
+						return never();
+					},
+					prompt: (_name, text) => {
+						sent.push(text);
+						return Promise.resolve();
+					},
+				},
+			},
+			3_600_000,
+		);
+		void start(w);
+		await reached.promise;
+		expect(sent).toHaveLength(1);
+	}
+
+	async function restarted(h: Harness, scans: Array<() => void>) {
+		const store = openDelegations(h.dbPath);
+		const prompts: string[] = [];
+		const w = startDelegationLifecycle(
+			{
+				...h.deps,
+				delegations: store,
+				hc: {
+					...h.deps.hc,
+					prompt: (_name, text) => {
+						prompts.push(text);
+						return Promise.resolve();
+					},
+				},
+			},
+			3_600_000,
+		);
+		await w.tick();
+		for (const step of scans) {
+			step();
+			await w.tick();
+		}
+		await w.stopTicker();
+		return { store, prompts };
+	}
+
+	function doneRow(h: Harness): Delegation {
+		const d = runningRow(h, "follow up", 5, 60_000);
+		h.store.setStatus(d.id, "done");
+		mkdirSync(join(h.delegationsDir, String(d.id)), { recursive: true });
+		writeFileSync(join(h.delegationsDir, String(d.id), "report.md"), "# first answer");
+		h.agents.set(d.agentName, agent(d.agentName, "idle", 5));
+		return d;
+	}
+
+	test("a follow-up that finished while goblin was down is reported once", async () => {
+		const h = harness();
+		const d = doneRow(h);
+		await cutAfterPrompt(h, (w) => w.send(d.id, "and now the rest"));
+		writeFileSync(join(h.delegationsDir, String(d.id), "report.md"), "# second answer");
+		h.agents.set(d.agentName, { ...agent(d.agentName, "idle", 9), completion_seq: 9 });
+
+		const { store } = await restarted(h, [() => {}]);
+		await restarted(h, []);
+
+		expect(h.wakes).toHaveLength(1);
+		expect(h.wakes[0]).toContain("· done]");
+		expect(h.wakes[0]).toContain("# second answer");
+		expect(store.get(d.id)!.status).toBe("done");
+	});
+
+	test("a follow-up still at work after the restart is reported when it finishes", async () => {
+		const h = harness();
+		const d = doneRow(h);
+		await cutAfterPrompt(h, (w) => w.send(d.id, "and now the rest"));
+		h.agents.set(d.agentName, agent(d.agentName, "working", 6));
+
+		await restarted(h, [
+			() => {
+				expect(h.wakes).toHaveLength(0);
+				h.agents.set(d.agentName, agent(d.agentName, "idle", 7));
+			},
+		]);
+
+		expect(h.wakes).toHaveLength(1);
+		expect(h.wakes[0]).toContain("· done]");
+	});
+
+	test("a follow-up the agent refused leaves nothing to report after a restart", async () => {
+		const h = harness();
+		const d = doneRow(h);
+		h.deps.hc = { ...h.deps.hc, prompt: () => Promise.reject(new Error("terminal busy")) };
+		const w = startDelegationLifecycle(h.deps, 3_600_000);
+		expect((await w.send(d.id, "more")).kind).toBe("prompt failed");
+		await w.stopTicker();
+
+		const { store } = await restarted(h, []);
+
+		expect(h.wakes).toHaveLength(0);
+		expect(store.get(d.id)!.status).toBe("done");
+	});
+
+	test("a stop that lands during the cut follow-up holds after the restart", async () => {
+		const h = harness();
+		const d = doneRow(h);
+		await cutAfterPrompt(h, (w) => w.send(d.id, "more"));
+		h.store.setStatus(d.id, "stopped");
+
+		const { store } = await restarted(h, []);
+
+		expect(h.wakes).toHaveLength(0);
+		expect(store.get(d.id)!.status).toBe("stopped");
+	});
+
+	test("a task sent after its startup dialog is not sent again", async () => {
+		const h = harness();
+		const d = runningRow(h, "parked", 1);
+		h.store.markParked(d.id, 1);
+		h.agents.set(d.agentName, agent(d.agentName, "idle", 2));
+		await cutAfterPrompt(h, () => Promise.resolve());
+		h.agents.set(d.agentName, agent(d.agentName, "working", 3));
+
+		const { store, prompts } = await restarted(h, [() => {}]);
+
+		expect(prompts).toEqual([]);
+		expect(store.get(d.id)!.status).toBe("running");
+		expect(store.get(d.id)!.promptPending).toBe(false);
+	});
+});
+
 test("delegation ticker owns its store until shutdown joins, and stopped handles stay stopped", async () => {
 	const h = harness();
 	const d = runningRow(h, "ownership", 1);

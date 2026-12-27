@@ -69,6 +69,9 @@ export interface DelegationsStore {
 	// that point. Null = the park-time read failed; the next scan
 	// captures before delivering anything.
 	markParked(id: number, baselineSeq: number | null): void;
+	markSending(id: number, at: Date): void;
+	clearSending(id: number): void;
+	sending(): { id: number; name: string; at: string }[];
 	// Record the seq the scan finally observes, under the same CAS as
 	// every watcher write — a send/stop that landed mid-get wins and its
 	// own baseline stands. False means superseded.
@@ -170,7 +173,8 @@ const DELEGATIONS_COLUMNS = `
 		created_at TEXT NOT NULL,
 		finished_at TEXT,
 		app_conversation TEXT,
-		prompt_pending INTEGER NOT NULL DEFAULT 0`;
+		prompt_pending INTEGER NOT NULL DEFAULT 0,
+		sending_at TEXT`;
 
 export function openDelegations(dbPath: string, settledAt = new Date()): DelegationsStore {
 	const db = new Database(dbPath);
@@ -192,6 +196,9 @@ export function openDelegations(dbPath: string, settledAt = new Date()): Delegat
 	// when a first-run dialog blocked the send. 0 = delivered.
 	if (!cols.has("prompt_pending")) {
 		db.exec("ALTER TABLE delegations ADD COLUMN prompt_pending INTEGER NOT NULL DEFAULT 0");
+	}
+	if (!cols.has("sending_at")) {
+		db.exec("ALTER TABLE delegations ADD COLUMN sending_at TEXT");
 	}
 	// Predates the baseline-pending posture: baseline_seq was NOT NULL, so
 	// a failed post-prompt read had to record some pre-prompt number — a
@@ -264,11 +271,13 @@ export function openDelegations(dbPath: string, settledAt = new Date()): Delegat
 		"UPDATE delegations SET agent_name = ?, workspace_id = ?, pane_id = ? WHERE id = ?",
 	);
 	const qRunning = db.query(
-		"UPDATE delegations SET baseline_seq = ?, prompted_at = ?, status = 'running', finished_at = NULL, prompt_pending = 0 WHERE id = ? AND status != 'stopped'",
+		"UPDATE delegations SET baseline_seq = ?, prompted_at = ?, status = 'running', finished_at = NULL, prompt_pending = 0, sending_at = NULL WHERE id = ? AND status != 'stopped'",
 	);
 	const qParked = db.query(
 		"UPDATE delegations SET status = 'needs_input', prompt_pending = 1, baseline_seq = ? WHERE id = ? AND status != 'stopped'",
 	);
+	const qSending = db.query("UPDATE delegations SET sending_at = ? WHERE id = ?");
+	const qSendingRows = db.query("SELECT id, name, sending_at AS at FROM delegations WHERE sending_at IS NOT NULL ORDER BY id");
 	// Same CAS shape as qTransition, baseline only — plus the pending
 	// guard (baseline_seq IS NULL), so a send that landed mid-get in the
 	// same millisecond still keeps its own baseline.
@@ -322,6 +331,15 @@ export function openDelegations(dbPath: string, settledAt = new Date()): Delegat
 		},
 		markParked(id, baselineSeq) {
 			qParked.run(baselineSeq, id);
+		},
+		markSending(id, at) {
+			qSending.run(at.toISOString(), id);
+		},
+		clearSending(id) {
+			qSending.run(null, id);
+		},
+		sending() {
+			return z.array(z.object({ id: z.number(), name: z.string(), at: z.string() })).parse(qSendingRows.all());
 		},
 		captureBaseline(id, expect, seq) {
 			const res = qCaptureBaseline.run(seq, id, expect.status, expect.promptedAt);

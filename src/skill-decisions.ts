@@ -154,6 +154,29 @@ function moveInstall(
 	return { ok: true, replaced: true };
 }
 
+export function restoreCutInstalls(
+	deps: Pick<SkillDecisionDeps, "skillsDir" | "proposedDir" | "workspaceDir">,
+): void {
+	const staging = stagingRoot(deps.workspaceDir);
+	if (lstatOrNull(staging) === null) return;
+	const parked = readdirSync(staging)
+		.flatMap((name) => {
+			const match = /^\.replaced-approve-(\d+)-(.+)$/.exec(name);
+			return match === null ? [] : [{ path: join(staging, name), at: Number(match[1]), skill: match[2] ?? "" }];
+		})
+		.sort((a, b) => b.at - a.at);
+	for (const { path, skill } of parked) {
+		const target = join(deps.skillsDir, skill);
+		try {
+			if (lstatOrNull(target) !== null || lstatOrNull(join(deps.proposedDir, skill)) === null) continue;
+			renameSync(path, target);
+			log.warn("skill install was cut — live skill put back", { skill });
+		} catch (err) {
+			log.error("skill install was cut — live skill could not be put back", err, { skill, path });
+		}
+	}
+}
+
 function draftRefusal(proposed: string, skill: string): string | null {
 	let head: string;
 	try {

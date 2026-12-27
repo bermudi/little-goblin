@@ -26,7 +26,7 @@ claim input, append history or check authority, not the mutable queue itself.
 A streaming client becomes a recipient **when** its input is claimed, not
 after admission: a failure in that gap used to leave a claimed client hanging
 with no way to settle it (#114). See [`runtime-lanes.ts`](../src/runtime-lanes.ts)
-and [`stream.ts`](../src/turn/stream.ts).
+and [`live-wire.ts`](../src/turn/live-wire.ts).
 
 Keep lane operations synchronous: late stream attachment must not race idle
 lane removal. `/stop` captures the current turn's completion, so its caller

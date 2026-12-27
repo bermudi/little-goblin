@@ -9,7 +9,7 @@ import type { RecallContext } from "../memory/mod.ts";
 import type { ToolCallDigest } from "../reviewer-evidence.ts";
 import type { LoopTurnState } from "./state.ts";
 import type { StreamOutcome } from "./attempt-recorder.ts";
-import type { LiveChunks } from "./stream.ts";
+import type { LiveChunks } from "./live-wire.ts";
 import { compactTriggerTokens } from "./compact-trigger.ts";
 
 export interface TurnRecovery {

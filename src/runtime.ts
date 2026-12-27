@@ -89,7 +89,7 @@ import {
 	type LiveSubscriber,
 	liveElapsed,
 	openLive,
-} from "./turn/stream.ts";
+} from "./turn/live-wire.ts";
 import type { StreamOutcome } from "./turn/attempt-recorder.ts";
 import {
 	openToolAuthority,

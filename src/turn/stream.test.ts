@@ -33,17 +33,19 @@ import { TurnState } from "./state.ts";
 import { openStepRules, type StepRulesInit } from "./step-rules.ts";
 import {
 	claimMembers,
-	claimSteerBatch,
-	driveStream,
 	emitChunk,
 	endLive,
 	joinMember,
 	type MemberSettlement,
 	openLive,
+	type WireMember,
+} from "./live-wire.ts";
+import {
+	claimSteerBatch,
+	driveStream,
 	returnSteers,
 	stubSupersededFrames,
 	type StreamDeps,
-	type WireMember,
 } from "./stream.ts";
 
 const fifoDirs: string[] = [];

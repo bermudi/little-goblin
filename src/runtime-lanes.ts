@@ -3,8 +3,8 @@ import type { CompactionOutcome } from "./agent/compaction.ts";
 import type { Conversation } from "./conversation-read.ts";
 import { log } from "./log.ts";
 import type { TurnSink } from "./turn/sink.ts";
-import { endLive } from './turn/stream.ts';
-import type { LiveChunks } from './turn/stream.ts';
+import { endLive } from './turn/live-wire.ts';
+import type { LiveChunks } from './turn/live-wire.ts';
 
 export interface QueuedTurn {
 	seq: number | null;

@@ -25,12 +25,8 @@ import { TurnState } from "../../turn/state.ts";
 import { isTransientTurnFailure } from "../provider-errors.ts";
 import { openStepRules } from "../../turn/step-rules.ts";
 import { replyFromWire } from "../../turn/unlanded-progress.ts";
-import {
-	type MemberSettlement,
-	openLive,
-	type StreamDeps,
-	type WireMember,
-} from "../../turn/stream.ts";
+import { type MemberSettlement, openLive, type WireMember } from "../../turn/live-wire.ts";
+import type { StreamDeps } from "../../turn/stream.ts";
 import type { TurnJournal } from "../../turn-journal.ts";
 import { type ClaudeEngineConfig, driveClaude } from "./engine.ts";
 import type {

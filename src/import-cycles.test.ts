@@ -138,7 +138,6 @@ const ALLOWED_CYCLES: readonly string[][] = [
 	["src/agent/tools/delegate.ts", "src/delegation-lifecycle.ts"],
 	["src/agent/tools/vision.ts", "src/agent/vision.ts"],
 	["src/mail-gws.ts", "src/mail.ts"],
-	["src/turn/overflow.ts", "src/turn/stream.ts"],
 	["src/sandbox-lifecycle.ts", "src/sandboxes.ts"],
 ];
 

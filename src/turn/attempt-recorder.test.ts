@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { MessageChunk } from "../message.ts";
 import { TurnState } from "./state.ts";
-import { emitChunk, openLive, type WireMember } from "./stream.ts";
+import { emitChunk, openLive, type WireMember } from "./live-wire.ts";
 import { openAttemptRecorder } from "./attempt-recorder.ts";
 import type { StepRules } from "./step-rules.ts";
 import type { TurnJournal } from "../turn-journal.ts";

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { liveElapsed, openLive } from "./stream.ts";
+import { liveElapsed, openLive } from "./live-wire.ts";
 
 test("each live turn captures its own start once", () => {
 	const first = openLive(1000);

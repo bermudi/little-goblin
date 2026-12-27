@@ -1,5 +1,6 @@
 
-import type { StreamDeps, WireMember } from "./stream.ts";
+import type { WireMember } from "./live-wire.ts";
+import type { StreamDeps } from "./stream.ts";
 import type { StreamOutcome } from "./attempt-recorder.ts";
 
 export interface EngineRules {

@@ -20,7 +20,7 @@ import { scriptedModel, textResult } from "../testkit/fake-model.ts";
 import { waitUntil } from "../testkit.ts";
 import { type LandDeps, landAttempt, retentionOpt, submitTurnReview } from "./finish.ts";
 import type { SourceStore } from "../sources.ts";
-import { endLive, type LiveChunks, openLive, type WireEnd, type WireMember } from "./stream.ts";
+import { endLive, type LiveChunks, openLive, type WireEnd, type WireMember } from "./live-wire.ts";
 
 let dirs: string[] = [];
 function tmpdirPath(): string {

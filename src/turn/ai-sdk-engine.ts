@@ -3,7 +3,7 @@ import type { ModelStep } from "./ai-sdk-step.ts";
 import type { EngineInput, TurnEngine } from './engine.ts';
 import type { StreamOutcome } from './attempt-recorder.ts';
 import { driveStream } from './stream.ts';
-import type { WireMember } from './stream.ts';
+import type { WireMember } from './live-wire.ts';
 
 export const aiSdkEngine: TurnEngine<ModelStep> = {
 	id: "ai-sdk",

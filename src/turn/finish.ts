@@ -23,7 +23,7 @@ import type {
 import { Reviewer } from "../reviewer.ts";
 import type { ForcedKind } from "./state.ts";
 import type { DisplaySink } from "./attempt-recorder.ts";
-import { emitChunk, type LiveChunks, type WireMember } from "./stream.ts";
+import { emitChunk, type LiveChunks, type WireMember } from "./live-wire.ts";
 import type { SourceStore } from "../sources.ts";
 
 const DEFIANCE_NOTE: Record<ForcedKind, string> = {

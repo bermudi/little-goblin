@@ -16,7 +16,7 @@ import { splitModelRef } from "../../config-schema.ts";
 import type { ClaudeSessionStore } from "../../claude-sessions.ts";
 import type { Tools } from "../../tool.ts";
 import type { StreamOutcome } from "../../turn/attempt-recorder.ts";
-import type { WireMember } from "../../turn/stream.ts";
+import type { WireMember } from "../../turn/live-wire.ts";
 import type { MediaPosition } from "../attachments.ts";
 import type { ClaudeCodeThinking } from "../thinking.ts";
 import { claudeChildEnv } from "./auth.ts";

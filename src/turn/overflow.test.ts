@@ -16,7 +16,7 @@ import {
 	transportFailureText,
 } from "./overflow.ts";
 import type { LoopTurnState } from "./state.ts";
-import { openLive, type LiveChunks } from "./stream.ts";
+import { openLive, type LiveChunks } from "./live-wire.ts";
 
 const conv = (epoch: number, id = "dm:1"): Conversation => ({
 	id,

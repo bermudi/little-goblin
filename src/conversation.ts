@@ -24,11 +24,12 @@ import type { ConversationAddress } from './conversation-address.ts';
 import { ensureDir, paths } from "./home-layout.ts";
 import { log } from "./log.ts";
 import { parseEvent } from './conversation-events.ts';
-import { flatLine } from './flat-line.ts';
-import { previewText } from './conversation-preview.ts';
 import type { CompactionWrite } from './conversation-events.ts';
 import { makeConversationHistory } from './conversation-history.ts';
 import type { HistoryContextRow, HistoryHit } from './conversation-history.ts';
+import { makeConversationAppList } from "./conversation-app-list.ts";
+import { makeConversationDeliveries } from "./conversation-deliveries.ts";
+import { makeConversationPrompt } from "./conversation-prompt.ts";
 import { makeConversationCompaction } from "./conversation-compaction.ts";
 import { makeConversationDelete } from "./conversation-delete.ts";
 import { makeConversationFork } from "./conversation-fork.ts";
@@ -57,13 +58,6 @@ export function captureConversationSettings(
 			? store.initializeAppSettings(conv.id, cfg)
 			: { model: cfg.telegram.model ?? cfg.model, thinking: cfg.telegram.thinking ?? cfg.thinking };
 	return { ...conv, ...settings };
-}
-
-function storedSettings(row: { model: string | null; thinking: string | null }): { model?: string; thinking?: string } {
-	return {
-		...(row.model === null ? {} : { model: row.model }),
-		...(row.thinking === null ? {} : { thinking: row.thinking }),
-	};
 }
 
 function configLanded(next: Config): boolean {
@@ -298,30 +292,10 @@ export function openStore(dbPath: string): ConversationStore {
 		qInsertAgentConv,
 		qDmRoll,
 		qLastActivity,
-		qHistory,
-		qToolHistory,
-		qHistoryCausal,
-		qEventBySeq,
-		qHistorySlim,
-		qHistoryData,
-		qMessageIds,
-		qLastByRole,
 		qLastEventSeq,
 		qLastReplyAnchor,
 		qEligibleSeqs,
-		qProjections,
-		qInsertProjection,
 		qEpoch,
-		qSearch,
-		qSearchWords,
-		qSearchCount,
-		qMatching,
-		qSearchable,
-		qSaidBetween,
-		qContext,
-		qListApp,
-		qLastAppEvent,
-		qNewReply,
 	} = queries;
 
 	const rolling = makeConversationRolling(db, queries, toConversation);
@@ -338,29 +312,7 @@ export function openStore(dbPath: string): ConversationStore {
 
 	const fork = makeConversationFork(db, queries, applyPatch, toConversation, bots);
 
-	const historyView = makeConversationHistory(
-		db,
-		{
-			qHistory,
-			qToolHistory,
-			qHistoryCausal,
-			qEventBySeq,
-			qHistorySlim,
-			qHistoryData,
-			qMessageIds,
-			qLastByRole,
-			qProjections,
-			qInsertProjection,
-			qSearch,
-			qSearchWords,
-			qSearchCount,
-			qMatching,
-			qSearchable,
-			qSaidBetween,
-			qContext,
-		},
-		compaction.getCompaction,
-	);
+	const historyView = makeConversationHistory(db, queries, compaction.getCompaction);
 
 	const transcript = makeConversationTranscript(db, queries, {
 		memoryQueue,
@@ -403,25 +355,7 @@ export function openStore(dbPath: string): ConversationStore {
 		})();
 	}
 
-	function summarizeAppConversation(id: string): AppConversationSummary | null {
-		const row = qGet.get(id);
-		if (row === null) return null;
-		const last = qLastAppEvent.get(id);
-		const message = last === null ? null : parseEvent(id, last.seq, last.role, last.data);
-		return {
-			id,
-			...storedSettings(row),
-			title: row.title === null ? null : flatLine(row.title) || null,
-			createdAt: row.created_at,
-			updatedAt: last?.created_at ?? row.created_at,
-			preview: message === null ? "" : previewText(message),
-			archivedAt: row.archived_at,
-			pinnedAt: row.pinned_at,
-			projectId: row.project_id,
-			parentId: row.parent_conversation_id,
-			newReply: qNewReply.get(id)?.new_reply ?? null,
-		};
-	}
+	const appList = makeConversationAppList(queries);
 
 	const appRolling = makeConversationAppRolling<Conversation, AppConversationSummary, Config>(
 		db,
@@ -441,14 +375,9 @@ export function openStore(dbPath: string): ConversationStore {
 				thinking: carried.thinking,
 			});
 		},
-		summarizeAppConversation,
+		appList.summarizeAppConversation,
 	);
 	const appRollDestination = makeAppRollDestination(db);
-
-	const lastAppEventCache = new Map<
-		string,
-		{ eventId: number; createdAt: string; preview: string }
-	>();
 
 	return {
 		db,
@@ -572,111 +501,13 @@ export function openStore(dbPath: string): ConversationStore {
 			return bumpIfPresent(id);
 		},
 
-		promptSnapshot(id) {
-			const row = db
-				.query<{ text: string; sources: string; tools_json: string | null }, [string]>(
-					"SELECT text, sources, tools_json FROM prompt_snapshots WHERE conversation_id = ?",
-				)
-				.get(id);
-			if (!row) return null;
-			let sources: unknown;
-			try {
-				sources = JSON.parse(row.sources);
-			} catch (err) {
-				throw new Error(`corrupt prompt snapshot sources: ${id}: ${String(err)}`);
-			}
-			if (!Array.isArray(sources)) {
-				throw new Error(`corrupt prompt snapshot: ${id}`);
-			}
-			const texts = sources.filter((s): s is string => typeof s === "string");
-			if (texts.length !== sources.length) {
-				throw new Error(`corrupt prompt snapshot: ${id}`);
-			}
-			return { text: row.text, sources: texts, toolsJson: row.tools_json ?? null };
-		},
-
-		savePromptSnapshot(id, text, sources, toolsJson) {
-			db.run(
-				"INSERT INTO prompt_snapshots (conversation_id, text, sources, built_at, tools_json) VALUES (?, ?, ?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET text = excluded.text, sources = excluded.sources, built_at = excluded.built_at, tools_json = excluded.tools_json",
-				[id, text, JSON.stringify(sources), new Date().toISOString(), toolsJson ?? null],
-			);
-		},
-
-		setPromptSnapshotTools(id, toolsJson) {
-			db.run("UPDATE prompt_snapshots SET tools_json = ? WHERE conversation_id = ?", [
-				toolsJson,
-				id,
-			]);
-		},
-
-		saveLastTurnTools(id, epoch, toolsJson) {
-			if (toolsJson === null) {
-				db.run("DELETE FROM last_turn_tools WHERE conversation_id = ?", [id]);
-				return;
-			}
-			db.run(
-				"INSERT INTO last_turn_tools (conversation_id, epoch, tools_json) VALUES (?, ?, ?) ON CONFLICT(conversation_id) DO UPDATE SET epoch = excluded.epoch, tools_json = excluded.tools_json",
-				[id, epoch, toolsJson],
-			);
-		},
-
-		lastTurnTools(id) {
-			const row = db
-				.query<{ epoch: number; tools_json: string }, [string]>(
-					"SELECT epoch, tools_json FROM last_turn_tools WHERE conversation_id = ?",
-				)
-				.get(id);
-			if (row === null) return null;
-			const parsedRow = z.object({ epoch: z.number().int().nonnegative(), tools_json: z.string() }).parse(row);
-			let toolsValue: unknown;
-			try {
-				toolsValue = JSON.parse(parsedRow.tools_json) as unknown;
-			} catch (err) {
-				throw new Error(`corrupt last-turn tools JSON for ${id}: ${String(err)}`);
-			}
-			return {
-				epoch: parsedRow.epoch,
-				tools: z.array(z.record(z.string(), z.unknown())).parse(toolsValue),
-				json: parsedRow.tools_json,
-			};
-		},
-
-		clearPromptSnapshot(id) {
-			db.run("DELETE FROM prompt_snapshots WHERE conversation_id = ?", [id]);
-		},
+		...makeConversationPrompt(db),
 
 		lastReplyAnchor(id) {
 			return qLastReplyAnchor.get(id)?.anchor_seq ?? null;
 		},
 
-		recordDelivery(id, messageId, seq) {
-			db.run(
-				"INSERT OR REPLACE INTO telegram_deliveries (conversation_id, message_id, seq, created_at) VALUES (?, ?, ?, ?)",
-				[id, messageId, seq, new Date().toISOString()],
-			);
-		},
-
-		deliveredReplyText(chatId, messageId) {
-			const row = db
-				.query<
-					{ conversation_id: string; seq: number; role: string; data: string },
-					[number, number]
-				>(
-					`SELECT td.conversation_id, td.seq, e.role, e.data
-					 FROM telegram_deliveries td
-					 JOIN conversations c ON c.id = td.conversation_id
-					 JOIN events e ON e.conversation_id = td.conversation_id AND e.seq = td.seq
-					 WHERE c.chat_id = ? AND td.message_id = ?`,
-				)
-				.get(chatId, messageId);
-			if (!row) return null;
-			const message = parseEvent(row.conversation_id, row.seq, row.role, row.data);
-			if (message === null) return null;
-			// A textless reply is a miss too — "" would read as "nothing
-			// speakable" instead of falling back to the tapped bubble.
-			const text = messageText(message);
-			return text === "" ? null : text;
-		},
+		...makeConversationDeliveries(db, messageText),
 
 		memoryEligibility(id) {
 			const compaction = this.getCompaction(id);
@@ -692,63 +523,7 @@ export function openStore(dbPath: string): ConversationStore {
 			};
 		},
 
-		listAppConversations() {
-			const out: (AppConversationSummary & { activity: number })[] = [];
-			const seen = new Set<string>();
-			for (const r of qListApp.all()) {
-				seen.add(r.id);
-				const lastId = r.last_event_id;
-				let entry = lastAppEventCache.get(r.id);
-				if (lastId === null) {
-					lastAppEventCache.delete(r.id);
-					entry = undefined;
-				} else if (entry === undefined || entry.eventId !== lastId) {
-					const last = qLastAppEvent.get(r.id);
-					const message =
-						last === null ? null : parseEvent(r.id, last.seq, last.role, last.data);
-					entry = {
-						eventId: lastId,
-						createdAt: last?.created_at ?? r.created_at,
-						preview: message === null ? "" : previewText(message),
-					};
-					lastAppEventCache.set(r.id, entry);
-				}
-				out.push({
-					id: r.id,
-					...storedSettings(r),
-					// Titles flatten too; reduced to nothing, they fall through
-					// to the preview.
-					title: r.title === null ? null : flatLine(r.title) || null,
-					createdAt: r.created_at,
-					updatedAt: entry?.createdAt ?? r.created_at,
-					preview: entry?.preview ?? "",
-					archivedAt: r.archived_at,
-					pinnedAt: r.pinned_at,
-					projectId: r.project_id,
-					parentId: r.parent_conversation_id,
-					newReply: r.new_reply,
-					activity: lastId ?? 0,
-				});
-			}
-			for (const cached of lastAppEventCache.keys()) {
-				if (!seen.has(cached)) lastAppEventCache.delete(cached);
-			}
-			// Timestamp first: an eventless conversation (just created, no
-			// message yet) has activity 0 and would sink to the bottom of the
-			// rail until its first event, then jump to the top. Event id
-			// breaks same-instant ties.
-			out.sort(
-				(a, b) =>
-					Date.parse(b.updatedAt) - Date.parse(a.updatedAt) || b.activity - a.activity,
-			);
-			// Pins float above the activity stream; within each group the
-			// activity order stands. applyPatch clears the pin on archive,
-			// so a pinned row is always on the active rail.
-			const pinned = out.filter((r) => r.pinnedAt !== null);
-			return [...pinned, ...out.filter((r) => r.pinnedAt === null)].map(
-				({ activity: _activity, ...summary }) => summary,
-			);
-		},
+		listAppConversations: appList.listAppConversations,
 
 		markRead(id, seq) {
 			return (

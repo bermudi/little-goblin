@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
-import { HindsightClient, HindsightError, type RecallMinScores } from "../../memory/hindsight.ts";
+import { HindsightError } from "../../memory/hindsight.ts";
+import type { HindsightClient, RecallMinScores } from "../../memory/hindsight.ts";
 import { capGoblinFoundFacts, renderRecallEvidence } from "../../memory/mod.ts";
 import { BUDGET_ORDER, MEMORY_DEFAULTS } from "../../memory/policy.ts";
 import type { SourceStore } from "../../sources.ts";

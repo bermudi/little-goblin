@@ -8,22 +8,21 @@ import { localIso } from "../local-time.ts";
 import type { MemoryDocument } from "../memory/hindsight.ts";
 import {
 	buildRetentionDocument,
-	type MemoryEligibility,
 	MemoryRetentionTooLargeError,
-	type MemoryTurnDeps,
 	messageText,
-	type RetentionSource,
 	retentionSourceFrom,
 } from "../memory/mod.ts";
+import type { MemoryEligibility, MemoryTurnDeps, RetentionSource } from "../memory/mod.ts";
 import type {
 	CompletedTurn,
 	PriorTurnContext,
 	ToolCallDigest,
 } from "../reviewer-evidence.ts";
-import { Reviewer } from "../reviewer.ts";
+import type { Reviewer } from "../reviewer.ts";
 import type { ForcedKind } from "./state.ts";
 import type { DisplaySink } from "./attempt-recorder.ts";
-import { emitChunk, type LiveChunks, type WireMember } from "./live-wire.ts";
+import { emitChunk } from "./live-wire.ts";
+import type { LiveChunks, WireMember } from "./live-wire.ts";
 import type { SourceStore } from "../sources.ts";
 
 const DEFIANCE_NOTE: Record<ForcedKind, string> = {
@@ -299,10 +298,9 @@ export function submitTurnReview(deps: ReviewDeps): void {
 		toolInventory: (() => {
 			const tools = deps.tools;
 			if (tools === undefined) return [];
-			return Object.keys(tools)
-				.sort()
-				.map((name) => {
-					const tool = tools[name]!;
+			return Object.entries(tools)
+				.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+				.map(([name, tool]) => {
 					const d = "hosted" in tool ? undefined : tool.description;
 					return { name, description: (typeof d === "string" ? d : "").slice(0, 200) };
 				});

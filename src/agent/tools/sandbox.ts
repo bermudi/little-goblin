@@ -6,8 +6,11 @@ import { defineTool } from "../../tool.ts";
 import { readImport, resolveExport, writeExportBytes } from "../../box-files.ts";
 import { imageRefSchema } from "../../config-schema.ts";
 import { BoundaryError } from "../../boundary-error.ts";
-import { SandboxError, type Sandboxes } from "../../sandboxes.ts";
+import { SandboxError } from "../../sandboxes.ts";
+import type { Sandboxes } from "../../sandboxes.ts";
 import { truncateTail } from "./truncate.ts";
+import { isErrno } from "../../errno.ts";
+import { errorMessage } from "../../narrow.ts";
 
 const MAX_OUTPUT = 100 * 1024;
 const DEFAULT_TIMEOUT_MS = 60_000;
@@ -172,9 +175,9 @@ export const sandboxTool = (deps: SandboxToolDeps) =>
 				if (err instanceof SandboxError) {
 					return { error: err.message };
 				}
-				const code = (err as NodeJS.ErrnoException).code;
+				const code = isErrno(err) ? err.code : undefined;
 				if (code === "EEXIST" || code === "ENOTDIR" || code === "EISDIR" || code === "ENOTEMPTY") {
-					return { error: (err as Error).message };
+					return { error: errorMessage(err) };
 				}
 				throw err;
 			}

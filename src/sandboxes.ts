@@ -10,7 +10,8 @@ import { Database } from "bun:sqlite";
 import { z } from "zod";
 import { log } from "./log.ts";
 import { SQLITE_BUSY_TIMEOUT_MS } from "./sqlite.ts";
-import { sandboxConfigSchema, type SandboxConfig } from "./config-schema.ts";
+import { sandboxConfigSchema } from "./config-schema.ts";
+import type { SandboxConfig } from "./config-schema.ts";
 import type { ContainerInspect, Podman } from "./podman.ts";
 import type { BoundedProc, BoundedProcBytes } from "./proc.ts";
 import { makeContainerLifecycle } from "./sandbox-lifecycle.ts";
@@ -155,7 +156,7 @@ export interface SandboxesDeps {
 	/** Test seams — prod leaves both at their defaults. */
 	containerPrefix?: string;
 	networkName?: string;
-	now?(): number;
+	now?: () => number;
 }
 
 export interface SandboxExecOutcome {
@@ -181,11 +182,11 @@ export interface Sandboxes {
 		command: string,
 		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
 	): Promise<SandboxExecOutcome>;
-	execNetworkOff?(
+	execNetworkOff?: (
 		conversationId: string,
 		command: string,
 		opts: { timeoutMs: number; maxOutput: number; abortSignal?: AbortSignal },
-	): Promise<SandboxExecOutcome>;
+	) => Promise<SandboxExecOutcome>;
 	/** exec without the /bin/sh -c wrapper — same
 	 *  ensure/reconcile/restart path. */
 	execArgv(

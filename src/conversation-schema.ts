@@ -1,7 +1,8 @@
 import type { Database } from "bun:sqlite";
 import { ensureBotsSchema } from "./bots.ts";
 import { isPrivateChatId, rollingDmOrdinal } from "./conversation-address.ts";
-import { CAUSAL_KEY_SQL, type Row } from "./conversation-queries.ts";
+import { CAUSAL_KEY_SQL } from "./conversation-queries.ts";
+import type { Row } from "./conversation-queries.ts";
 import { ensureAppPushSchema } from "./app-push-schema.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
 import { log } from "./log.ts";

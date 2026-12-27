@@ -9,7 +9,8 @@ import type { SinkDelivery } from "./delivery.ts";
 import { buildRetryGuard } from "./retry-guard.ts";
 import type { RunOwnershipHooks } from "./run-ownership.ts";
 import { fenceTools } from "./tool-fence.ts";
-import { publicLookupRefusalHint, type PublicLookupHintState } from "../agent/tools/public-lookup.ts";
+import { publicLookupRefusalHint } from "../agent/tools/public-lookup.ts";
+import type { PublicLookupHintState } from "../agent/tools/public-lookup.ts";
 import type { ToolPolicy } from "../agent/tool-policy.ts";
 import type { SourceStore } from "../sources.ts";
 
@@ -20,12 +21,12 @@ export type TurnToolMaker = (
 	deliverFile?: (file: OutgoingFile, toolCallId: string) => Promise<void>,
 	context?: {
 		runId: string;
-		ownsScheduledRun?(id: number): boolean;
-		sourceMessageId(): string;
-		sourceInputSeq(): number | null;
+		ownsScheduledRun?: (id: number) => boolean;
+		sourceMessageId: () => string;
+		sourceInputSeq: () => number | null;
 		inputSeqs(): ReadonlySet<number>;
-		contextFill(): { used: number; limit: number } | null;
-		noteSkillWrite?(skill: string): void;
+		contextFill: () => { used: number; limit: number } | null;
+		noteSkillWrite?: (skill: string) => void;
 	},
 ) => Tools;
 
@@ -36,7 +37,7 @@ export interface ToolAuthorityRecord {
 	ownedInputSeqs: Set<number>;
 	admissionExchangeExcluded: boolean;
 	memberSeqs: number[];
-	sourceInputSeq(): number | null;
+	sourceInputSeq: () => number | null;
 	predecessorRun?: string | undefined;
 	fallbackConfigured: string | null;
 }
@@ -47,18 +48,18 @@ export interface ToolAuthorityDeps {
 	epoch: number;
 	makeTools: TurnToolMaker;
 	delivery: SinkDelivery;
-	ownsScheduledRun?(id: number): boolean;
-	sourceMessageId(): string;
+	ownsScheduledRun?: (id: number) => boolean;
+	sourceMessageId: () => string;
 	record: ToolAuthorityRecord;
 	journal: TurnJournal | undefined;
-	journaled<T>(op: () => T): T;
-	journalFault: { current: unknown };
-	onJournalFault(): void;
+	journaled: <T>(op: () => T) => T;
+	journalFault: { current: Error | undefined };
+	onJournalFault: () => void;
 	runOwnership?: RunOwnershipHooks | undefined;
-	checkAuthority(): void;
+	checkAuthority: () => void;
 	steerWaiting?: (() => boolean) | undefined;
-	contextFill?(): { used: number; limit: number } | null;
-	noteSkillWrite?(skill: string): void;
+	contextFill?: () => { used: number; limit: number } | null;
+	noteSkillWrite?: (skill: string) => void;
 	sources: SourceStore;
 	policyOf?: (name: string) => ToolPolicy;
 	fileActionRequest?: NonNullable<Parameters<typeof fenceTools>[0]["fileActionRequest"]>;
@@ -72,7 +73,7 @@ export interface ToolAuthority {
 	tools: Tools;
 	runId: string;
 	ownershipBegun: boolean;
-	saveStep(patch: TurnCheckpointPatch): void;
+	saveStep: (patch: TurnCheckpointPatch) => void;
 }
 
 export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {

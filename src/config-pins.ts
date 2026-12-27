@@ -70,7 +70,7 @@ export interface ConfigWriteDeps {
 
 export interface ConfigWrite {
 	onConfigWritten(): void;
-	restartHints(): string[];
+	restartHints: () => string[];
 }
 
 export function wireConfigWrite(deps: ConfigWriteDeps): ConfigWrite {

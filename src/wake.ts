@@ -7,10 +7,13 @@ import type { ConversationStore } from "./conversation.ts";
 import { channelOf } from "./conversation-address.ts";
 import type { ConversationAddress } from "./conversation-address.ts";
 import { paths } from "./home-layout.ts";
-import { userMessage, type Runtime } from "./runtime.ts";
+import { userMessage } from "./runtime.ts";
+import type { Runtime } from "./runtime.ts";
 import type { TurnSink } from "./turn/sink.ts";
-import { isRollingChat, routeDm, type RollDeps } from "./rolling.ts";
-import { appConversationOf, telegramAddressOf, type ConversationTarget } from "./targets.ts";
+import { isRollingChat, routeDm } from "./rolling.ts";
+import type { RollDeps } from "./rolling.ts";
+import { appConversationOf, telegramAddressOf } from "./targets.ts";
+import type { ConversationTarget } from "./targets.ts";
 import { log } from "./log.ts";
 import { HANDOVER_WORK_PART } from "./handover-message.ts";
 import { appMediaSink } from "./app-media.ts";
@@ -20,7 +23,7 @@ export interface WakeDeps {
 	runtime: Runtime;
 	// Telegram delivery exists only while that channel is enabled. Its
 	// absence is a refused wake, never a turn without an output door.
-	delivery?(conv: Conversation): TurnSink;
+	delivery?: (conv: Conversation) => TurnSink;
 	markRoll?(chatId: number, conversationId: string): Promise<void>;
 	// Wakes use synchronous routeDm: it honors the live gap but skips intake's follow-up check.
 	roll: RollDeps;

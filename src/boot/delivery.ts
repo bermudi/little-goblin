@@ -47,7 +47,7 @@ export interface Delivery {
 	 *  same delivery surface at call time. Never spread it — a spread
 	 *  snapshots delivery/bell before the telegram attach ever lands. */
 	wakeDeps: WakeDeps;
-	rewireWake(api: WakeApi): void;
+	rewireWake: (api: WakeApi) => void;
 	dispatcher: WakeDispatcher;
 	/** The scheduler's firing deps — laid onto wakeDeps by
 	 *  Object.assign, riding the same identity. */

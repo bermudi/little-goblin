@@ -34,7 +34,7 @@ export interface HeadlessSink extends SinkCore {
 
 export interface StreamingSink extends SinkCore {
 	readonly delivery: "stream";
-	onStreamChunk(chunk: MessageChunk): void;
+	onStreamChunk: (chunk: MessageChunk) => void;
 }
 
 export type TurnSink = HeadlessSink | StreamingSink;

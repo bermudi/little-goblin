@@ -7,9 +7,11 @@
 
 import { z } from "zod";
 import type { AgentChild, AgentChildren, Settlement } from "../../agent-children.ts";
-import { COMPUTER_AGENT_TYPE, type AgentType } from "../../agent-types.ts";
+import { COMPUTER_AGENT_TYPE } from "../../agent-types.ts";
+import type { AgentType } from "../../agent-types.ts";
 import type { Conversation } from "../../conversation-read.ts";
-import { defineTool, type Tool, type Tools } from "../../tool.ts";
+import { defineTool } from "../../tool.ts";
+import type { Tool, Tools } from "../../tool.ts";
 import { headOf } from "../../text-head.ts";
 
 // What a child never gets, whatever its type file says or the parent

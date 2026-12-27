@@ -120,7 +120,7 @@ function addAdditionalProperties(schema: JSONObject): JSONObject {
 	if (isJSONObject(items)) {
 		schema.items = addAdditionalProperties(items);
 	} else if (Array.isArray(items)) {
-		schema.items = items.map((item) =>
+		schema.items = items.map((item: JSONValue) =>
 			isJSONObject(item)
 				? addAdditionalProperties(item)
 				: item,
@@ -129,7 +129,7 @@ function addAdditionalProperties(schema: JSONObject): JSONObject {
 	for (const key of ["anyOf", "allOf", "oneOf", "definitions"] as const) {
 		const group = schema[key];
 		if (Array.isArray(group)) {
-			schema[key] = group.map((item) =>
+			schema[key] = group.map((item: JSONValue) =>
 				isJSONObject(item)
 					? addAdditionalProperties(item)
 					: item,

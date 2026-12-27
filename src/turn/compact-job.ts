@@ -1,5 +1,5 @@
-import { type CompactionOutcome, type Flush, runCompaction } from "../agent/compaction.ts";
-import type { PrefixSummarizer } from "../agent/compaction.ts";
+import { runCompaction } from "../agent/compaction.ts";
+import type { CompactionOutcome, Flush, PrefixSummarizer } from "../agent/compaction.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import { log } from "../log.ts";
@@ -27,7 +27,7 @@ export interface CompactionSeam {
 			sources: SourceStore;
 			hydratedModelOutputTools?: readonly string[];
 			foldCeiling(): number | null;
-			assertAuthority(): void;
+			assertAuthority: () => void;
 		},
 	): PrefixSummarizer["flush"] | null;
 	prefixStep?(conv: Conversation, modelRef: string): Promise<PrefixStep | null>;
@@ -103,6 +103,7 @@ export async function runCompactJob(
 				...(deps.makePrefix !== undefined
 					? {
 							prefix: (foldedThroughSeq: number) =>
+								// oxlint-disable-next-line typescript/no-non-null-assertion -- this property is only added when deps.makePrefix is set
 								deps.makePrefix!(conv, modelRef, controller.signal, foldedThroughSeq),
 						}
 					: {}),

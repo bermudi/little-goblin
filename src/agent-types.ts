@@ -14,6 +14,8 @@ import { readFileAt } from "./prompt-file.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { SourceStore } from "./sources.ts";
+import { isErrno } from "./errno.ts";
+import { errorMessage } from "./narrow.ts";
 
 // Same name rule as desktops/skills: lowercase slug, hyphen-separated.
 export const AGENT_TYPE_NAME_RE = /^[a-z0-9][a-z0-9-]{0,30}$/;
@@ -141,7 +143,7 @@ function parseTypeFile(path: string, raw: string): { fm: z.infer<typeof frontmat
 	try {
 		parsed = Bun.YAML.parse(rest.slice(0, close));
 	} catch (err) {
-		badFile(path, `invalid YAML frontmatter: ${(err as Error).message}`);
+		badFile(path, `invalid YAML frontmatter: ${errorMessage(err)}`);
 	}
 	const fm = frontmatterSchema.safeParse(parsed);
 	if (!fm.success) {
@@ -172,7 +174,7 @@ export function loadAgentTypes(dir: string): Map<string, AgentType> {
 	try {
 		dirents = readdirSync(dir, { withFileTypes: true });
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return types;
+		if (isErrno(err) && err.code === "ENOENT") return types;
 		throw err;
 	}
 	for (const dirent of dirents) {
@@ -214,7 +216,7 @@ export function loadAgentTypesForReview(dir: string): {
 	try {
 		dirents = readdirSync(dir, { withFileTypes: true });
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return { types: [], unreadable: [] };
+		if (isErrno(err) && err.code === "ENOENT") return { types: [], unreadable: [] };
 		throw err;
 	}
 	const types: AgentType[] = [];

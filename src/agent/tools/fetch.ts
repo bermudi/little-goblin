@@ -5,7 +5,8 @@ import { z } from "zod";
 import { Readability } from "@mozilla/readability";
 import { parseHTML } from "linkedom";
 import { breakBlocks } from "../../linkedom.ts";
-import { defineTool, type ToolOutput } from "../../tool.ts";
+import { defineTool } from "../../tool.ts";
+import type { ToolOutput } from "../../tool.ts";
 import type { JSONValue } from "../../message.ts";
 import type { AuthStore } from "../../auth.ts";
 import type { Config, FetchConfig } from "../../config-schema.ts";
@@ -21,16 +22,16 @@ import {
 	fenceUntrusted,
 	looksBinary,
 	postJson,
+	ProviderError,
 	readCapped,
 	readJson,
 	resMeta,
 	str,
 	TEXTUAL,
 	VENDOR_ERROR_LOGGED,
-	type HttpMeta,
-	type WebControl,
-	type WebToolDeps,
 } from "./web.ts";
+import type { HttpMeta, WebControl, WebToolDeps } from "./web.ts";
+import { errorMessage, isObject } from "../../narrow.ts";
 
 const TIMEOUT_MS = 30_000;
 const LOCAL_TIMEOUT_MS = 20_000;
@@ -105,6 +106,11 @@ interface PdfRef {
 
 type FetchOutput = string | { error: string; kind: string } | { pdf: PdfRef; hint?: string };
 
+const pdfOutputSchema = z.object({
+	pdf: z.object({ path: z.string(), url: z.string(), size: z.number() }),
+	hint: z.string().optional(),
+});
+
 const PDF_HINT_ALL = "Read it with bash (e.g. pdftotext), or send_file to hand it to the operator.";
 
 function pdfHint(hasBash: boolean, hasSendFile: boolean): string {
@@ -121,6 +127,32 @@ interface Rejected {
 }
 
 // ---------- providers ----------
+
+const looseRecord = z
+	.unknown()
+	.transform((value) => (isObject(value) ? value : undefined))
+	.optional();
+const firstRecord = z
+	.array(z.unknown())
+	.nullish()
+	.transform((rows) => (isObject(rows?.[0]) ? rows[0] : undefined))
+	.optional();
+const parallelSchema = z.object({
+	results: firstRecord,
+	errors: firstRecord.catch(undefined).optional(),
+	warnings: z.unknown().optional(),
+});
+const tavilySchema = z.object({ results: firstRecord, failed_results: firstRecord.catch(undefined).optional() });
+const firecrawlSchema = z.object({ success: z.unknown().optional(), error: z.unknown().optional(), data: looseRecord });
+const jinaSchema = z.object({ data: looseRecord });
+
+function parseExtract<T>(provider: string, schema: z.ZodType<T>, data: unknown): T {
+	const parsed = schema.safeParse(data);
+	if (!parsed.success) {
+		throw new ProviderError(provider, `invalid extract response (${z.prettifyError(parsed.error)})`);
+	}
+	return parsed.data;
+}
 
 const extractors: Record<
 	Exclude<FetchKind, "local">,
@@ -139,13 +171,13 @@ const extractors: Record<
 			TIMEOUT_MS,
 			control,
 		);
-		const body = data as { results?: unknown[]; errors?: unknown[]; warnings?: unknown };
+		const body = parseExtract("parallel", parallelSchema, data);
 		if (Array.isArray(body.warnings) && body.warnings.length > 0) {
 			log.info("parallel extract warnings", { url, warnings: body.warnings });
 		}
-		const row = (body.results ?? [])[0] as Record<string, unknown> | undefined;
+		const row = body.results;
 		if (!row) {
-			const err = (body.errors ?? [])[0] as Record<string, unknown> | undefined;
+			const err = body.errors;
 			const status = typeof err?.http_status_code === "number" ? ` ${err.http_status_code}` : "";
 			logRefusal("parallel", url, err?.content);
 			const code = str(err?.error_type);
@@ -170,11 +202,10 @@ const extractors: Record<
 			TIMEOUT_MS,
 			control,
 		);
-		const body = data as { results?: unknown[]; failed_results?: unknown[] };
-		const row = (body.results ?? [])[0] as Record<string, unknown> | undefined;
+		const body = parseExtract("tavily", tavilySchema, data);
+		const row = body.results;
 		if (!row) {
-			const fail = (body.failed_results ?? [])[0] as Record<string, unknown> | undefined;
-			logRefusal("tavily", url, fail?.error);
+			logRefusal("tavily", url, body.failed_results?.error);
 			throw new Error("tavily: extraction failed — no result");
 		}
 		return { title: str(row.title), text: str(row.raw_content) || str(row.content), meta };
@@ -191,13 +222,13 @@ const extractors: Record<
 			TIMEOUT_MS,
 			control,
 		);
-		const body = data as { success?: boolean; error?: string; data?: Record<string, unknown> };
+		const body = parseExtract("firecrawl", firecrawlSchema, data);
 		if (body.success === false || !body.data) {
 			logRefusal("firecrawl", url, body.error);
 			throw new Error("firecrawl: scrape failed");
 		}
-		const metadata = body.data.metadata as Record<string, unknown> | undefined;
-		return { title: str(metadata?.title), text: str(body.data.markdown), meta };
+		const { metadata } = body.data;
+		return { title: str(isObject(metadata) ? metadata.title : undefined), text: str(body.data.markdown), meta };
 	},
 	jina: async (url, key, baseUrl, control) => {
 		const res = await fetchOk(
@@ -210,7 +241,7 @@ const extractors: Record<
 			control,
 		);
 		const { data, bytes } = await readJson("jina", res, { logBody: true });
-		const row = (data as { data?: Record<string, unknown> }).data;
+		const row = parseExtract("jina", jinaSchema, data).data;
 		return { title: str(row?.title), text: str(row?.content), meta: resMeta(res, bytes) };
 	},
 };
@@ -319,7 +350,9 @@ export function extractReadable(
 	type ParsedArticle = ReturnType<Readability["parse"]>;
 	let article: ParsedArticle = null;
 	try {
+		// oxlint-disable-next-line typescript/no-unsafe-assignment -- linkedom's types need a DOM lib the server program does not load; Readability rejects a value that is not a document
 		const dom = parseHTML(breakBlocks(html));
+		// oxlint-disable-next-line typescript/no-unsafe-member-access -- linkedom's types need a DOM lib the server program does not load; Readability rejects a value that is not a document
 		article = new Readability(dom.document).parse();
 	} catch (err) {
 		log.warn("readability parse failed", err, {
@@ -429,7 +462,7 @@ export async function runFetchChain(
 			return { extracted, servedBy: kind, failures };
 		} catch (err) {
 			if (control?.signal?.aborted === true) throw abortedError("fetch");
-			const raw = (err as Error).message;
+			const raw = errorMessage(err);
 			const error = raw.startsWith(`${kind}:`) ? raw : `${kind}: ${raw}`;
 			failures.push({ kind, error });
 			log.warn("web fetch failed", err, {
@@ -477,14 +510,15 @@ export const fetchTool = (deps: WebToolDeps, legacyFileTools = false) =>
 			maxChars: z.number().int().min(2000).max(50_000).optional(),
 		}),
 		toModelOutput: async ({ output }): Promise<ToolOutput> => {
-			const o = output as FetchOutput | undefined | null;
-			if (typeof o === "string") return { type: "text", value: o };
-			if (o === undefined || o === null || !("pdf" in o) || o.pdf === undefined) {
-				return { type: "json", value: (o ?? null) as JSONValue };
+			if (typeof output === "string") return { type: "text", value: output };
+			const o = pdfOutputSchema.safeParse(output);
+			if (!o.success) {
+				// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- execute returns plain JSON, and a stored output was read from JSON
+				return { type: "json", value: (output ?? null) as JSONValue };
 			}
 			// Never inline: a PDF file part would ride every later request.
-			const ref = o.pdf;
-			const hint = o.hint ?? PDF_HINT_ALL;
+			const ref = o.data.pdf;
+			const hint = o.data.hint ?? PDF_HINT_ALL;
 			return {
 				type: "text",
 				value: `Source: ${ref.url}\nPDF (${ref.size} bytes) saved to: ${ref.path}${hint ? `\n${hint}` : ""}`,

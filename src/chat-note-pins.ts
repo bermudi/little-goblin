@@ -243,6 +243,7 @@ export function openChatNotePins(db: Database) {
 	const set = db.transaction((conversation: string, id: string, pinned: boolean): boolean => {
 		const n = note.get(id, conversation);
 		if (pinned && n === null) return false;
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- pinned with a missing note returned false just above
 		const result = pinned ? add.run(conversation, id, n!.rev) : unpin.run(n?.rev ?? null, conversation, id);
 		if (result.changes > 0) log.info("chat note pin changed", { conversation, note: id, pinned });
 		return true;

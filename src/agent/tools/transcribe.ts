@@ -7,6 +7,7 @@ import { log } from "../../log.ts";
 import type { SpeechFile } from "../transcribe.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { truncatedFooter, trySpill, windowText } from "./truncate.ts";
+import { isErrno } from "../../errno.ts";
 
 // Same budget as bash and fetch: a multi-hour file is hundreds of
 // thousands of chars, and all of it used to land in context (#668).
@@ -22,6 +23,7 @@ export function wrapTranscript(text: string): string {
 			while (remaining.length > TRANSCRIPT_LINE_CHARS) {
 				let breakAt = -1;
 				for (let i = TRANSCRIPT_LINE_CHARS - 1; i >= 0; i--) {
+					// oxlint-disable-next-line typescript/no-non-null-assertion -- i < TRANSCRIPT_LINE_CHARS < remaining.length bounds the index
 					if (/\s/u.test(remaining[i]!)) {
 						breakAt = i;
 						break;
@@ -62,7 +64,7 @@ export function transcribeTool(
 			try {
 				st = statSync(target);
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				if (isErrno(err) && err.code === "ENOENT") {
 					return { error: `file not found: ${path}` };
 				}
 				throw err;

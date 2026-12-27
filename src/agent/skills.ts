@@ -9,6 +9,8 @@ import { z } from "zod";
 import { log } from "../log.ts";
 import { readFileAt } from "../prompt-file.ts";
 import type { PromptFileSnapshot } from "../prompt-file.ts";
+import { isErrno } from "../errno.ts";
+import { errorMessage } from "../narrow.ts";
 
 // Frontmatter lives at the top of the file; a --- that doesn't close
 // inside the head is malformed, not large.
@@ -115,7 +117,7 @@ export function parseSkill(head: string): { fm: Frontmatter } | { err: string } 
 	try {
 		raw = Bun.YAML.parse(rest.slice(0, close));
 	} catch (err) {
-		return { err: `invalid YAML frontmatter: ${(err as Error).message}` };
+		return { err: `invalid YAML frontmatter: ${errorMessage(err)}` };
 	}
 	const parsed = frontmatterSchema.safeParse(raw);
 	if (!parsed.success) {
@@ -153,7 +155,7 @@ export function loadCatalog(
 		dirents = readdirSync(root, { withFileTypes: true });
 	} catch (err) {
 		// No catalog dir is an empty catalog, not an error.
-		if ((err as NodeJS.ErrnoException).code === "ENOENT")
+		if (isErrno(err) && err.code === "ENOENT")
 			return { entries: [], skipped: [], root: leaf };
 		throw err;
 	}
@@ -177,7 +179,7 @@ export function loadCatalog(
 			// target; a broken link throws and is skipped below.
 			stats = statSync(dir);
 		} catch (err) {
-			skip(dirent.name, dir, `cannot stat: ${(err as Error).message}`);
+			skip(dirent.name, dir, `cannot stat: ${errorMessage(err)}`);
 			continue;
 		}
 		// Loose files in the root are not skills — ignored silently.
@@ -199,9 +201,9 @@ export function loadCatalog(
 			skip(
 				dirent.name,
 				dir,
-				(err as NodeJS.ErrnoException).code === "ENOENT"
+				isErrno(err) && err.code === "ENOENT"
 					? "no SKILL.md"
-					: `cannot read SKILL.md: ${(err as Error).message}`,
+					: `cannot read SKILL.md: ${errorMessage(err)}`,
 				source,
 			);
 			continue;
@@ -349,7 +351,7 @@ export function readSkillBody(root: string, name: string): { body: string; bytes
 	try {
 		body = readFileSync(join(root, name, "SKILL.md"), "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 	return { body, bytes: Buffer.byteLength(body) };

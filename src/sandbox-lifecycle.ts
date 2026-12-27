@@ -19,18 +19,18 @@ export interface ContainerLifecycleDeps {
 }
 
 export interface ContainerLifecycle {
-	requireOurs(name: string, ins: ContainerInspect): void;
-	applyNetwork(name: string, want: boolean, conv: string, signal?: AbortSignal): Promise<void>;
-	prepareContainer(image: string, conv: string, signal?: AbortSignal): Promise<SandboxConfig>;
-	requireImage(image: string, conv: string): Promise<void>;
-	createContainer(
+	requireOurs: (name: string, ins: ContainerInspect) => void;
+	applyNetwork: (name: string, want: boolean, conv: string, signal?: AbortSignal) => Promise<void>;
+	prepareContainer: (image: string, conv: string, signal?: AbortSignal) => Promise<SandboxConfig>;
+	requireImage: (image: string, conv: string) => Promise<void>;
+	createContainer: (
 		name: string,
 		image: string,
 		wantNetwork: boolean,
 		conv: string,
 		prepared?: SandboxConfig,
 		signal?: AbortSignal,
-	): Promise<void>;
+	) => Promise<void>;
 }
 
 export function makeContainerLifecycle(deps: ContainerLifecycleDeps): ContainerLifecycle {

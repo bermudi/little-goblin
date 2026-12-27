@@ -4,7 +4,8 @@
 import type { RuntimeDeps } from "../runtime.ts";
 
 import type { ConfigRef } from "../config.ts";
-import { splitModelRef, type ThinkingLevel } from "../config-schema.ts";
+import { splitModelRef } from "../config-schema.ts";
+import type { ThinkingLevel } from "../config-schema.ts";
 import type { AuthStore } from "../auth.ts";
 import type { CacheObservation } from "../cache-observation.ts";
 import type { Conversation } from "../conversation-read.ts";
@@ -30,7 +31,8 @@ import type { ClaudeEngine } from "./claude-code/mod.ts";
 import type { MediaPosition } from "./attachments.ts";
 import type { PrefixStep } from "../turn/prefix-summary.ts";
 import { makePrefixFlush } from "../turn/prefix-summary.ts";
-import { generate, type ModelCall } from "./generate.ts";
+import { generate } from "./generate.ts";
+import type { ModelCall } from "./generate.ts";
 
 // A flush reads notes before it edits them: list, read, then a few writes.
 const FLUSH_MAX_STEPS = 8;
@@ -55,6 +57,16 @@ export interface StepBuilderDeps {
 	claudeEngine?: ClaudeEngine | undefined;
 }
 
+function capturedModel(conv: Conversation): string {
+	// oxlint-disable-next-line typescript/no-non-null-assertion -- captureConversationSettings fills the model before a turn or a compaction reaches the step builder
+	return conv.model!;
+}
+
+function capturedThinking(conv: Conversation): ThinkingLevel {
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- captureConversationSettings fills it from the parsed config or modelSettingsSchema
+	return conv.thinking as ThinkingLevel;
+}
+
 export function makeStepBuilder(
 	deps: StepBuilderDeps,
 ): Pick<RuntimeDeps, "buildStep" | "compaction"> {
@@ -64,6 +76,7 @@ export function makeStepBuilder(
 		editHistory: boolean,
 		checkAuthority: () => void,
 	) =>
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- fenceTools returns a tool for every name it is given
 		fenceTools({
 			tools: {
 				note: noteTool({
@@ -91,7 +104,7 @@ export function makeStepBuilder(
 			resolveModel(cfg, auth, modelRef, { conversationId: conv.id }),
 			inputModalities(provider, modelId),
 		]);
-		const providerOptions = thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel);
+		const providerOptions = thinkingOptions(cfg, modelRef, capturedThinking(conv));
 		const maxRetries = modelCallMaxRetries(cfg, modelRef);
 		return {
 			model,
@@ -119,7 +132,7 @@ export function makeStepBuilder(
 			}),
 			{ conversation: conv.id, purpose, observation, route: cacheRouteFor(cfg, modelRef) },
 		);
-		const providerOptions = thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel);
+		const providerOptions = thinkingOptions(cfg, modelRef, capturedThinking(conv));
 		// Same provider rule as the turn step — 1min sends no SDK retries.
 		const maxRetries = modelCallMaxRetries(cfg, modelRef);
 		return {
@@ -178,7 +191,7 @@ export function makeStepBuilder(
 					),
 			};
 			const cfg = configRef.current;
-			const modelRef = conv.model!;
+			const modelRef = capturedModel(conv);
 			const { provider, modelId } = splitModelRef(modelRef);
 			const p = cfg.providers[provider];
 			const kind = p?.kind ?? "";
@@ -207,7 +220,7 @@ export function makeStepBuilder(
 			const pipeBase = p !== undefined && "baseUrl" in p ? p.baseUrl : undefined;
 			const carries = (mediaType: string, position: MediaPosition): boolean =>
 				carriesMedia(kind, mediaType, position, pipeBase);
-			const level = conv.thinking as ThinkingLevel;
+			const level = capturedThinking(conv);
 			const membership = store.bots.membership(conv.id);
 			const bot = membership === null ? null : store.bots.get(membership.botId);
 			// A native-subagent child's prompt is its agent type's body,
@@ -289,7 +302,7 @@ export function makeStepBuilder(
 			};
 		},
 		compaction: {
-			modelRef: (conv) => conv.model!,
+			modelRef: capturedModel,
 			prefixStep: async (conv, modelRef) => {
 				const cfg = configRef.current;
 				const { provider } = splitModelRef(modelRef);
@@ -329,7 +342,7 @@ export function makeStepBuilder(
 					modelId,
 					auth: p.auth ?? "claude-code",
 					system: snapshot.text,
-					thinking: thinkingOptions(cfg, modelRef, conv.thinking as ThinkingLevel)?.["claude-code"] ?? {},
+					thinking: thinkingOptions(cfg, modelRef, capturedThinking(conv))?.["claude-code"] ?? {},
 				};
 			},
 			prefixFlush: (input) => {
@@ -353,7 +366,7 @@ export function makeStepBuilder(
 			// account catalog first, same precedence as buildStep.
 			contextWindow: async (conv) => {
 				const cfg = configRef.current;
-				const { provider, modelId } = splitModelRef(conv.model!);
+				const { provider, modelId } = splitModelRef(capturedModel(conv));
 				const p = cfg.providers[provider];
 				if (p?.kind === "codex") {
 					const codex = codexContextWindow(modelId, p.authFile);

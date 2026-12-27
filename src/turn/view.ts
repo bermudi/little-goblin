@@ -1,31 +1,21 @@
-import { convertToModelMessages, type ToolSet } from "ai";
+import { convertToModelMessages } from "ai";
+import type { ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { toToolSet } from "./ai-sdk-tools.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
-import {
-	INLINE_ITEM_MAX_BYTES,
-	type MediaPosition,
-	materializeAttachments,
-} from "../agent/attachments.ts";
+import { INLINE_ITEM_MAX_BYTES, materializeAttachments } from "../agent/attachments.ts";
+import type { MediaPosition } from "../agent/attachments.ts";
 import { log } from "../log.ts";
 import { inlineMentions, skillMarkerText, tempSkillMarkerText } from "../inline-parts.ts";
-import {
-	messageText,
-	MISSING_MEMORY_SOURCE_ID,
-	type RecallContext,
-	withMemoryBlocks,
-} from "../memory/mod.ts";
+import { messageText, MISSING_MEMORY_SOURCE_ID, withMemoryBlocks } from "../memory/mod.ts";
+import type { RecallContext } from "../memory/mod.ts";
 import { CONTEXT_PART, contextPartDataSchema, contextText } from "../message-context.ts";
 import { NOTE_PART, noteFence, notePartDataSchema, noteSourceBytes } from "../notes.ts";
 import { CHAT_NOTE_NOTICE_PART, chatNoteNoticeDataSchema } from "../chat-note-pins.ts";
 import { ASK_DISMISSALS_PART, askDismissalsDataSchema } from "../ask-dismissals.ts";
-import {
-	SKILL_PART,
-	isTempSkillRef,
-	skillPartDataSchema,
-	type SkillRef,
-} from "../skill-part.ts";
+import { SKILL_PART, isTempSkillRef, skillPartDataSchema } from "../skill-part.ts";
+import type { SkillRef } from "../skill-part.ts";
 import {
 	ADDITIONAL_TOOLS_PREFIX,
 	INCREMENTAL_TOOLS_NOTICE,
@@ -33,15 +23,10 @@ import {
 	foldDeclarations,
 	storedToolChanges,
 	toolRemovalNotice,
-	type ToolChange,
-	type ToolDeclaration,
 } from "../agent/tool-declarations.ts";
-import {
-	INSERTS_PART,
-	storedTurnInserts,
-	type TurnInsert,
-	type TurnInsertItem,
-} from "../agent/turn-inserts.ts";
+import type { ToolChange, ToolDeclaration } from "../agent/tool-declarations.ts";
+import { INSERTS_PART, storedTurnInserts } from "../agent/turn-inserts.ts";
+import type { TurnInsert, TurnInsertItem } from "../agent/turn-inserts.ts";
 import { compactionSummaryId, isMachineryMessage } from "../tags.ts";
 import {
 	HANDOVER_PART,
@@ -52,6 +37,7 @@ import {
 import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import { isBareInterruption } from "./unlanded-progress.ts";
 import type { SourceKind } from "../sources.ts";
+import { isObject } from "../narrow.ts";
 
 export interface ViewContext {
 	convId: string;
@@ -236,10 +222,11 @@ function askDismissalsAsText(ctx: ViewContext, m: Message): Message {
 		...m,
 		parts: m.parts.map((p) => {
 			if (p.type !== ASK_DISMISSALS_PART) return p;
-			const parsed = askDismissalsDataSchema.safeParse((p as { data?: unknown }).data);
+			const data: unknown = "data" in p ? p.data : undefined;
+			const parsed = askDismissalsDataSchema.safeParse(data);
 			if (parsed.success) return { type: "text" as const, text: quote(parsed.data.text) };
-			if (typeof (p as { data?: unknown }).data === "string") {
-				return { type: "text" as const, text: quote((p as { data: string }).data) };
+			if (typeof data === "string") {
+				return { type: "text" as const, text: quote(data) };
 			}
 			return { type: "text" as const, text: "[ask dismissal notice could not be rendered]" };
 		}),
@@ -289,8 +276,8 @@ function dropForeignReasoning(
 	isPartial: boolean,
 ): { message: Message; dropped: number } {
 	if (isPartial || m.role !== "assistant") return { message: m, dropped: 0 };
-	const metadata = m.metadata as { model?: unknown } | undefined;
-	if (metadata?.model === ctx.modelRef) return { message: m, dropped: 0 };
+	const model = isObject(m.metadata) ? m.metadata.model : undefined;
+	if (model === ctx.modelRef) return { message: m, dropped: 0 };
 	const parts = m.parts.filter((p) => !REASONING_PART_TYPES.has(p.type));
 	const dropped = m.parts.length - parts.length;
 	if (dropped === 0) return { message: m, dropped: 0 };
@@ -311,7 +298,7 @@ export function incompleteToolCallIds(m: Message): string[] {
 	const ids: string[] = [];
 	for (const p of m.parts) {
 		if (!p.type.startsWith("tool-")) continue;
-		const tool = p as { toolCallId?: unknown; state?: unknown; preliminary?: unknown };
+		const tool: Record<string, unknown> = p;
 		const kept =
 			tool.state === "approval-responded" ||
 			tool.state === "output-denied" ||
@@ -427,11 +414,11 @@ export async function buildModelView(
 			message.role === "user"
 		)
 			continue;
-		if (message.role !== "assistant" || !insertsByMessage.has(message.id)) {
+		const inserts = message.role === "assistant" ? insertsByMessage.get(message.id) : undefined;
+		if (inserts === undefined) {
 			slots.push({ message, seq, replayed: false, partial: isPartial });
 			continue;
 		}
-		const inserts = insertsByMessage.get(message.id)!;
 		const byPosition = new Map<number, TurnInsertItem[]>();
 		for (const insert of inserts) {
 			byPosition.set(insert.step, [...(byPosition.get(insert.step) ?? []), ...insert.items]);
@@ -538,8 +525,9 @@ export async function buildModelView(
 	let foreignReasoningParts = 0;
 	for (const [i, m] of prepared.entries()) {
 		const renderedStart = messages.length;
-		if (slots[i]?.directText !== undefined) {
-			const direct: PromptMessage = { role: "user", content: slots[i]!.directText! };
+		const directText = slots[i]?.directText;
+		if (directText !== undefined) {
+			const direct: PromptMessage = { role: "user", content: directText };
 			messages.push(direct);
 			unmergeable.add(direct);
 			continue;

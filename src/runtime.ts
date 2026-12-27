@@ -5,14 +5,18 @@ import { conversationWorkdir } from "./conversation-workdir.ts";
 import { fileActionTarget, sameActionTarget } from "./action-request-target.ts";
 import { hiddenTextRefusal } from "./hidden-text.ts";
 import { isHandoverCard } from "./handover-message.ts";
-import { isHosted, type Tool, type Tools } from "./tool.ts";
+import { isHosted } from "./tool.ts";
+import type { Tool, Tools } from "./tool.ts";
 import type { Message, MessageChunk } from "./message.ts";
-import { isClaudeStep, quoteRoleMarkers, type ClaudeEngine, type ClaudeStep } from "./agent/claude-code/mod.ts";
+import { isClaudeStep, quoteRoleMarkers } from "./agent/claude-code/mod.ts";
+import type { ClaudeEngine, ClaudeStep } from "./agent/claude-code/mod.ts";
 import type { ClaudeSessionRecord, ClaudeSessionStore } from "./claude-sessions.ts";
-import { type CompactionOutcome, chooseBoundary, type PrefixSummarizer } from "./agent/compaction.ts";
+import { chooseBoundary } from "./agent/compaction.ts";
+import type { CompactionOutcome, PrefixSummarizer } from "./agent/compaction.ts";
 import type { FallbackNote } from "./agent/model-fallback.ts";
 import { resolveSkillRef } from "./agent/skill-inject.ts";
-import { landedBy, lastInputTokensOf, type Conversation } from "./conversation-read.ts";
+import { landedBy, lastInputTokensOf } from "./conversation-read.ts";
+import type { Conversation } from "./conversation-read.ts";
 import type { ConversationStore } from "./conversation.ts";
 import type { OutgoingFile } from "./agent/tools/send.ts";
 import {
@@ -21,53 +25,47 @@ import {
 	diffDeclarations,
 	foldDeclarations,
 	storedToolChanges,
-	type ToolChange,
 } from "./agent/tool-declarations.ts";
+import type { ToolChange } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
 import { compactionSummaryId } from "./tags.ts";
-import { PendingInputs, type PendingInput, type PendingInputMode } from "./pending-input.ts";
-import { type Bump, runFence } from "./fence.ts";
+import { PendingInputs } from "./pending-input.ts";
+import type { PendingInput, PendingInputMode } from "./pending-input.ts";
+import { runFence } from "./fence.ts";
+import type { Bump } from "./fence.ts";
 import { log } from "./log.ts";
 import {
 	activeExchangeExcluded,
-	type MemoryTurnDeps,
 	memoryBoundEntries,
 	messageText,
-	type RecallContext,
 	recallMemory,
 } from "./memory/mod.ts";
+import type { MemoryTurnDeps, RecallContext } from "./memory/mod.ts";
 import type { PriorTurnContext } from "./reviewer-evidence.ts";
-import { Reviewer } from "./reviewer.ts";
-import {
-	LaneRegistry,
-	type ClaimedTurn,
-	type ConversationEvent,
-	type QueuedTurn,
-} from "./runtime-lanes.ts";
-import {
-	type AttemptOutcome,
-	type AttemptProgress,
-	type AttemptScope,
-	errorRail,
-	fencedRail,
-	journalFaultRail,
-	overflowRail,
-} from "./runtime-rails.ts";
+import type { Reviewer } from "./reviewer.ts";
+import { LaneRegistry } from "./runtime-lanes.ts";
+import type { ClaimedTurn, ConversationEvent, QueuedTurn } from "./runtime-lanes.ts";
+import { errorRail, fencedRail, journalFaultRail, overflowRail } from "./runtime-rails.ts";
+import type { AttemptOutcome, AttemptProgress, AttemptScope } from "./runtime-rails.ts";
 import type { System1Client } from "./system1.ts";
-import { admitTurn, type LiveWire } from "./turn/admission.ts";
-import { type CompactionSeam, runCompactJob } from "./turn/compact-job.ts";
+import { admitTurn } from "./turn/admission.ts";
+import type { LiveWire } from "./turn/admission.ts";
+import { runCompactJob } from "./turn/compact-job.ts";
+import type { CompactionSeam } from "./turn/compact-job.ts";
 import { makePrefixSummarizer } from "./turn/prefix-summary.ts";
 import {
 	persistableToolSet,
 	restoreToolSet,
 	storedModelOutputTools,
 	toToolSet,
-	type SDKToolSet,
 } from "./turn/ai-sdk-tools.ts";
+import type { SDKToolSet } from "./turn/ai-sdk-tools.ts";
 import { sinkDelivery } from "./turn/delivery.ts";
-import { pickEngine, type TurnEngine } from "./turn/engine.ts";
+import { pickEngine } from "./turn/engine.ts";
+import type { TurnEngine } from "./turn/engine.ts";
 import type { ModelStep } from "./turn/ai-sdk-step.ts";
-import { type LandedAttempt, landAttempt, submitTurnReview } from "./turn/finish.ts";
+import { landAttempt, submitTurnReview } from "./turn/finish.ts";
+import type { LandedAttempt } from "./turn/finish.ts";
 import { stepModelRef } from "./turn/model-ref.ts";
 import { compactTriggerTokens } from "./turn/compact-trigger.ts";
 import {
@@ -75,28 +73,21 @@ import {
 	failureFromStream,
 	overflowHoldable,
 	preemptArm,
-	type TurnRecovery,
 } from "./turn/overflow.ts";
+import type { TurnRecovery } from "./turn/overflow.ts";
 import type { RunOwnershipHooks } from "./turn/run-ownership.ts";
 import { openRunRecord } from "./turn/run-record.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { TurnState } from "./turn/state.ts";
-import { openStepRules, type PreemptArm, type StepRules } from "./turn/step-rules.ts";
-import {
-	claimMembers,
-	endLive,
-	type LiveChunks,
-	type LiveSubscriber,
-	liveElapsed,
-	openLive,
-} from "./turn/live-wire.ts";
+import { openStepRules } from "./turn/step-rules.ts";
+import type { PreemptArm, StepRules } from "./turn/step-rules.ts";
+import { claimMembers, endLive, liveElapsed, openLive } from "./turn/live-wire.ts";
+import type { LiveChunks, LiveSubscriber } from "./turn/live-wire.ts";
 import type { StreamOutcome } from "./turn/attempt-recorder.ts";
-import {
-	openToolAuthority,
-	type ToolAuthority,
-	type TurnToolMaker,
-} from "./turn/tool-authority.ts";
-import { buildModelView, type ViewContext } from "./turn/view.ts";
+import { openToolAuthority } from "./turn/tool-authority.ts";
+import type { ToolAuthority, TurnToolMaker } from "./turn/tool-authority.ts";
+import { buildModelView } from "./turn/view.ts";
+import type { ViewContext } from "./turn/view.ts";
 import type { TurnJournal } from "./turn-journal.ts";
 import type { WindowCapture } from "./window-capture.ts";
 import { openSources } from "./sources.ts";
@@ -151,8 +142,8 @@ export interface RuntimeDeps {
 		persistedTools?: { json: string | null; priorJson: string | null },
 	): TurnStep | Promise<TurnStep>;
 	engines: readonly TurnEngine[];
-	captureConversation?(conv: Conversation): Conversation;
-	modelFallbacks?(): readonly string[];
+	captureConversation?: (conv: Conversation) => Conversation;
+	modelFallbacks?: () => readonly string[];
 	memory?: MemoryTurnDeps;
 	compaction?: CompactionSeam;
 	pruneBetweenTurns?: (convId: string) => void;
@@ -190,7 +181,7 @@ interface Attempt extends AttemptScope {
 	sink: TurnSink;
 	activeFloor: number;
 	priorInputTokens: number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }
 
 interface AttemptSeams {
@@ -417,6 +408,7 @@ export class Runtime {
 			throw new Error(`public conversation ${conv.id} accepts only its approved brief`);
 		}
 		const seqs = this.deps.store.append(conv.id, [message]);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 		return this.admit(conv, message, sink, seqs[0]!);
 	}
 
@@ -651,8 +643,7 @@ export class Runtime {
 		if (!this.closed) this.noteStopped(convId);
 		const dropped = this.lanes.dropAll(convId);
 		const notSent = dropped.turns
-			.filter((turn) => turn.pending !== undefined)
-			.map((turn) => ({ id: turn.pending!.id, message: turn.message }));
+			.flatMap(({ pending, message }) => (pending === undefined ? [] : [{ id: pending.id, message }]));
 		for (const item of notSent) {
 			log.info("app pending input not sent", {
 				conversation: convId,
@@ -690,11 +681,13 @@ export class Runtime {
 		if (pending.length === 0) return;
 		const claimed = this.deps.store.db.transaction(() =>
 			pending.map((turn) => {
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- pending was filtered to turns that have it
 				const meta = turn.pending!;
 				const row = this.pendingInputs.take(convId, meta.id);
 				if (row === null) {
 					throw new Error(`pending input ${meta.id} missing from ${convId} during claim`);
 				}
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- append returns one seq per message, and one was passed
 				const seq = this.deps.store.append(convId, [row.message])[0]!;
 				return { turn, id: meta.id, seq };
 			}),
@@ -769,7 +762,7 @@ export class Runtime {
 				}
 				if (lastTurn.epoch !== target.epoch) return null;
 				const claudeStep = seam.claudePrefixStep?.(target, modelRef) ?? null;
-				const engine = this.deps.engines.find((candidate): candidate is ClaudeEngine =>
+				const engine = this.deps.engines.find((candidate): candidate is ClaudeEngine & Required<Pick<ClaudeEngine, "forkSummarize">> =>
 					candidate.id === "claude-code" &&
 					"forkSummarize" in candidate &&
 					typeof candidate.forkSummarize === "function",
@@ -826,7 +819,7 @@ export class Runtime {
 										: turn.text,
 								),
 							].join("\n\n");
-							return engine.forkSummarize!({
+							return engine.forkSummarize({
 								conversationId: target.id,
 								modelRef,
 								step: claudeStep,
@@ -934,7 +927,7 @@ export class Runtime {
 				),
 			live,
 			members,
-		) as ClaimedTurn[];
+		);
 	}
 
 	private async recallMemory(
@@ -1046,7 +1039,7 @@ export class Runtime {
 		if (stranded.length === 0) throw err;
 		log.error("queued input could not be written — left unsent", err, {
 			conversation: convId,
-			pendingIds: stranded.map((turn) => turn.pending!.id),
+			pendingIds: stranded.flatMap((turn) => turn.pending?.id ?? []),
 		});
 		this.lanes.emitConversation(convId, { type: "pending" });
 		const message = `that message was not sent: ${err instanceof Error ? err.message : String(err)}`;
@@ -1120,10 +1113,12 @@ export class Runtime {
 			{
 				convId,
 				watchdog: this.loopWatchdog,
+				// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 				request: messageText(turns[0]!.message),
 			},
 			recovery?.loop,
 		);
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 		const sink = turns[0]!.sink;
 		let admittedEpoch: number | undefined;
 		const notifyAll = async (done: TurnDone) => {
@@ -1343,12 +1338,14 @@ export class Runtime {
 		const delivery = sinkDelivery(sink, a.checkAuthority);
 		const steerGate = { armed: false };
 		let stepRules: StepRules | null = null;
+		const actionRequests = this.deps.actionRequests;
 		const auth = openToolAuthority({
 			conv,
 			convId,
 			epoch,
 			makeTools: this.getMount().makeTools,
 			delivery,
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- an attempt always holds at least one claimed turn
 			sourceMessageId: () => turns[turns.length - 1]!.message.id,
 			ownsScheduledRun: (id) => {
 				a.checkAuthority();
@@ -1377,7 +1374,7 @@ export class Runtime {
 			noteSkillWrite: (skill) => a.progress.skillsWritten.add(skill),
 			sources: this.sources,
 			onActionRequested: () => a.state.noteActionRequested(),
-			...(this.deps.actionRequests === undefined
+			...(actionRequests === undefined
 				? {}
 				: {
 						fileActionRequest: async (call: {
@@ -1390,7 +1387,7 @@ export class Runtime {
 							if (channelOf(convId) !== "app" || conv.agentType !== null) {
 								return { refused: "This action needs approval; start an app chat to request it." };
 							}
-							const store = this.deps.actionRequests!;
+							const store = actionRequests;
 							const previous = store.getForCall(convId, call.runId, call.toolCallId);
 							if (previous !== null) return { id: previous.id };
 							if (store.pendingCount(convId) >= 5) {
@@ -1399,7 +1396,7 @@ export class Runtime {
 							if (call.input === null || typeof call.input !== "object" || Array.isArray(call.input)) {
 								return { refused: "this action can't be filed for approval" };
 							}
-							let proto: object | null;
+							let proto: unknown;
 							try {
 								proto = Object.getPrototypeOf(call.input);
 							} catch {

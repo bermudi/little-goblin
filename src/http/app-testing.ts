@@ -1,9 +1,11 @@
+import { z } from "zod";
+import { isObject } from "../narrow.ts";
 import { join } from "node:path";
 import type { AuthStore } from "../auth.ts";
 import { newestTurnCall, openCacheObservation } from "../cache-observation.ts";
 import type { ConfigRef } from "../config.ts";
-import type { Config } from "../config-schema.ts";
-import { openStore, type ConversationStore } from "../conversation.ts";
+import { openStore } from "../conversation.ts";
+import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import { openNotes } from "../notes.ts";
 import { makePosts } from "../posts.ts";
@@ -29,7 +31,8 @@ import { openWindowCapture } from "../window-capture.ts";
 import { sleep } from "../timing.ts";
 import type { ScriptedModel } from "../testkit/turn-script.ts";
 import type { LanguageModel } from "ai";
-import { type AppChannelDeps, handleAppApi, resolveAppAuth } from "./app-channel.ts";
+import { handleAppApi, resolveAppAuth } from "./app-channel.ts";
+import type { AppChannelDeps } from "./app-channel.ts";
 import { openAppLive } from "./app-live.ts";
 import { startHttp } from "./mod.ts";
 import { makeReminders } from "../reminders.ts";
@@ -140,7 +143,7 @@ export function setup(
 			http: { port: 0 },
 			logLevel: "info",
 			...(opts.token !== undefined ? { appToken: opts.token } : {}),
-		} as Config,
+		},
 		ttsDown: false,
 	};
 	const watches = makeWatches(store.db, (opts.reminders === false ? undefined : opts.reminders)?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")));
@@ -200,6 +203,7 @@ export function setup(
 		...(opts.agents !== undefined ? { agents: opts.agents } : {}),
 		...(opts.reminders === false ? {} : { reminders: { watches, repeating: reminders } }),
 	};
+	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- live, the one missing member, is set on the next line
 	const appDeps = appDepsBase as AppChannelDeps;
 	appDeps.live = openAppLive(appDepsBase, {
 		tickMs: opts.liveTickMs ?? 20,
@@ -244,6 +248,8 @@ export function setup(
 	};
 }
 
+const historySchema = z.object({ messages: z.array(z.object({ role: z.string() })).optional() });
+
 export async function createAndChat(
 	call: (path: string, init?: RequestInit) => Promise<Response>,
 	text = "hi",
@@ -262,14 +268,14 @@ export async function createAndChat(
 			message: { id: "m1", role: "user", parts: [{ type: "text", text }] },
 		}),
 	});
-	const accepted = (await res.json()) as { submitted: boolean };
-	if (res.status !== 202 || accepted.submitted !== true) {
+	const accepted: unknown = await res.json();
+	if (res.status !== 202 || !isObject(accepted) || accepted.submitted !== true) {
 		throw new Error(`chat submit refused: ${res.status}`);
 	}
-	let history: { messages?: Array<{ role: string }> } = {};
+	let history: z.infer<typeof historySchema> = {};
 	for (let attempt = 0; attempt < 200; attempt++) {
 		const response = await call(`/api/app/conversations/${id}/messages`);
-		history = (await response.json()) as { messages?: Array<{ role: string }> };
+		history = historySchema.parse(await response.json());
 		if (history.messages?.some((message) => message.role === "assistant" || message.role === "system")) break;
 		await sleep(10);
 	}

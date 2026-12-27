@@ -1,14 +1,17 @@
-import { generateText, isStepCount, type LanguageModel, type ToolSet } from "ai";
+import { generateText, isStepCount } from "ai";
+import type { LanguageModel, ToolSet } from "ai";
 import type { ProviderOptions } from "@ai-sdk/provider-utils";
 import type { MediaPosition } from "../agent/attachments.ts";
-import { keptTailInstruction, type PrefixSummarizer } from "../agent/compaction.ts";
+import { keptTailInstruction } from "../agent/compaction.ts";
+import type { PrefixSummarizer } from "../agent/compaction.ts";
 import type { Conversation } from "../conversation-read.ts";
 import type { ConversationStore } from "../conversation.ts";
 import type { Message } from "../message.ts";
 import type { PromptMessage } from "../prompt-message.ts";
 import { mergeFrozenDeclarations, omitFunctionToolsFromRequest, toolSetDeclarations } from "./ai-sdk-tools.ts";
 import { diffDeclarations, foldDeclarations, storedToolChanges } from "../agent/tool-declarations.ts";
-import { buildModelView, type ViewContext } from "./view.ts";
+import { buildModelView } from "./view.ts";
+import type { ViewContext } from "./view.ts";
 import { resolveSkillRef } from "../agent/skill-inject.ts";
 import { fromSdkError } from "../agent/sdk-errors.ts";
 import type { SourceStore } from "../sources.ts";
@@ -31,7 +34,7 @@ export interface PrefixStep {
 	providerOptions?: ProviderOptions;
 	maxRetries?: number;
 	inputModalities: Set<string> | undefined;
-	carries(mediaType: string, position: MediaPosition): boolean;
+	carries: (mediaType: string, position: MediaPosition) => boolean;
 	keepProviderExecuted: boolean;
 	toolsInInput?: boolean;
 	frozenToolsJson?: string;
@@ -45,7 +48,7 @@ export function makePrefixSummarizer(input: {
 	sources: SourceStore;
 	hydratedModelOutputTools?: readonly string[];
 	foldCeiling(): number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }): PrefixSummarizer {
 	return makePrefixRequest(input, input.tools);
 }
@@ -59,7 +62,7 @@ export function makePrefixFlush(input: {
 	noteExecutor: NonNullable<ToolSet[string]["execute"]>;
 	hydratedModelOutputTools?: readonly string[];
 	foldCeiling(): number | null;
-	assertAuthority(): void;
+	assertAuthority: () => void;
 }): ((keptExcerpt: string | null, hasPreviousSummary: boolean, signal: AbortSignal) => Promise<number>) | null {
 	const noteDefinition = input.tools.note;
 	if (
@@ -106,7 +109,7 @@ function makePrefixRequest(
 		sources: SourceStore;
 		hydratedModelOutputTools?: readonly string[];
 		foldCeiling(): number | null;
-		assertAuthority(): void;
+		assertAuthority: () => void;
 	},
 	sdkTools: ToolSet,
 	maxSteps?: number,

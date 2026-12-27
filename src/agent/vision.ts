@@ -10,15 +10,18 @@
 // Mechanism ported from pi's vision extension
 // (agent-extensions/pi-packages/bermudis-pi-goodies/vision-core.ts).
 
-import { type LanguageModel, streamText } from "ai";
+import { streamText } from "ai";
+import type { LanguageModel } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import type { AuthStore } from "../auth.ts";
 import type { CacheObservation } from "../cache-observation.ts";
 import type { ConfigRef } from "../config.ts";
-import { type Config, splitModelRef } from "../config-schema.ts";
+import { splitModelRef } from "../config-schema.ts";
+import type { Config } from "../config-schema.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
-import { after, type Timer } from "../timing.ts";
+import { after } from "../timing.ts";
+import type { Timer } from "../timing.ts";
 import { inputModalitiesCached } from "./models-dev.ts";
 import { modelCallMaxRetries } from "./onemin.ts";
 import { cacheRouteFor, carriesMedia, observedModel, resolveModel } from "./providers.ts";
@@ -84,7 +87,9 @@ export function createVisionThreads(): VisionThreads {
 			threads.delete(key);
 			threads.set(key, turns.slice(-MAX_TURNS));
 			while (threads.size > MAX_THREADS) {
-				threads.delete(threads.keys().next().value as string);
+				const oldest = threads.keys().next();
+				if (oldest.done) break;
+				threads.delete(oldest.value);
 			}
 		},
 		clear() {
@@ -330,6 +335,7 @@ export async function askVision(query: VisionQuery, deps: VisionCallDeps): Promi
 					// The signal's own reason rides through onAbort — it can
 					// legally be any value, so throw it as captured rather
 					// than narrowing it to Error.
+					// oxlint-disable-next-line typescript/only-throw-error -- an abort reason may be any value, and callers get the one the signal carried
 					if (abortReason !== undefined) throw abortReason;
 					throw new Error(`vision call aborted (${part.reason ?? "no reason"})`);
 				}
@@ -459,6 +465,7 @@ export function makeVisionDepsFor(deps: {
 		const cfg = configRef.current;
 		if (!cfg.vision) return undefined;
 		if (cfg.vision.mode !== "always") {
+			// oxlint-disable-next-line typescript/no-non-null-assertion -- a turn or a compaction captures the model first, and an app chat stores it, so an approved action has it too
 			const { provider, modelId } = splitModelRef(conv.model!);
 			const mods = inputModalitiesCached(provider, modelId);
 			const p = cfg.providers[provider];

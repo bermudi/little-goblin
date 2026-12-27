@@ -241,7 +241,7 @@ export interface MemoryTurnDeps {
 	client: HindsightClient;
 	config: MemoryConfig;
 	contexts: MemoryContexts;
-	noteRecall(ok: boolean): void;
+	noteRecall: (ok: boolean) => void;
 }
 
 export async function recallMemory(options: {
@@ -904,7 +904,7 @@ export interface MemorySurfaces {
 export interface MemoryWiring {
 	client: HindsightClient | null;
 	config: MemoryConfig | undefined;
-	noteRecall(ok: boolean): void;
+	noteRecall: (ok: boolean) => void;
 	turnDeps: MemoryTurnDeps | undefined;
 	surfaces: MemorySurfaces | null;
 	worker: MemoryWorker | null;

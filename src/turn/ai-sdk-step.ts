@@ -9,7 +9,7 @@ export interface ModelStep {
 	providerOptions?: ProviderOptions;
 	label?: string;
 	inputModalities?: Set<string>;
-	carries?(mediaType: string, position: MediaPosition): boolean;
+	carries?: (mediaType: string, position: MediaPosition) => boolean;
 	keepProviderExecuted?: boolean;
 	toolsInInput?: boolean;
 	frozenToolsJson?: string;

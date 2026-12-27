@@ -1,10 +1,14 @@
 
-import { isHosted, type ToolCallContext, type Tools } from "../tool.ts";
-import { bindScriptDispatch, type ToolDispatch } from "../agent/tools/script.ts";
+import { isHosted } from "../tool.ts";
+import type { ToolCallContext, Tools } from "../tool.ts";
+import { bindScriptDispatch } from "../agent/tools/script.ts";
+import type { ToolDispatch } from "../agent/tools/script.ts";
 import { bindCommandDispatch } from "../agent/tools/goblin-channel.ts";
 import { log } from "../log.ts";
-import { classifyRetry, type RetryGuard } from "./retry-guard.ts";
-import { replayKey, type TurnJournal } from "../turn-journal.ts";
+import { classifyRetry } from "./retry-guard.ts";
+import type { RetryGuard } from "./retry-guard.ts";
+import { replayKey } from "../turn-journal.ts";
+import type { TurnJournal } from "../turn-journal.ts";
 import { policyOf as defaultPolicyOf, PUBLIC_TOOL_NAMES } from "../agent/tool-policy.ts";
 import type { ToolPolicy, ToolRule } from "../agent/tool-policy.ts";
 import type { SourceStore } from "../sources.ts";
@@ -19,7 +23,7 @@ export function fenceTools(opts: {
 	checkAuthority: () => void;
 	runId?: string;
 	guard?: RetryGuard | undefined;
-	journalFault?: { current: unknown };
+	journalFault?: { current: Error | undefined };
 	onJournalFault?: () => void;
 	steerWaiting?: (() => boolean) | undefined;
 	sources: SourceStore;
@@ -38,7 +42,7 @@ export function fenceTools(opts: {
 			write();
 		} catch (err) {
 			if (journalFault !== undefined && journalFault.current === undefined) {
-				journalFault.current = err;
+				journalFault.current = err instanceof Error ? err : new Error(String(err), { cause: err });
 			}
 			onJournalFault?.();
 			throw err;
@@ -302,7 +306,7 @@ export function fenceTools(opts: {
 		};
 		let result: ReturnType<typeof execute>;
 		try {
-			result = execute(input as never, callOptions);
+			result = execute(input, callOptions);
 		} catch (err) {
 			release();
 			if (journal !== undefined && runId !== undefined) {
@@ -336,7 +340,7 @@ export function fenceTools(opts: {
 			result !== null &&
 			typeof result === "object" &&
 			"then" in result &&
-			typeof (result as { then: unknown }).then === "function"
+			typeof result.then === "function"
 		) {
 			return Promise.resolve(result).then(
 				(value) => finish(value),

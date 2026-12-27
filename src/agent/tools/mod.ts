@@ -1,55 +1,75 @@
 import { join } from "node:path";
-import { isDeclared, type Tools } from "../../tool.ts";
+import { isDeclared } from "../../tool.ts";
+import type { Tools } from "../../tool.ts";
 import { MEMORY_DEFAULTS } from "../../memory/policy.ts";
 import { log } from "../../log.ts";
 import { skillUnderPath } from "../../turn/skill-attribution.ts";
 import type { SpeechFile } from "../transcribe.ts";
-import { type ArtifactToolDeps, artifactTool } from "./artifact.ts";
-import { type AskToolDeps, askTool } from "./ask.ts";
-import { type AskOperatorToolDeps, askOperatorTool } from "./ask-operator.ts";
-import { type BotToolDeps, botTool } from "./bot.ts";
-import { bashTool, type SkillWrites } from "./bash.ts";
-import { type ComputerToolDeps, computerTools } from "./computer.ts";
-import { type DelegateToolDeps, delegateTool } from "./delegate.ts";
-import { type DesktopToolDeps, desktopTool } from "./desktop.ts";
+import { artifactTool } from "./artifact.ts";
+import type { ArtifactToolDeps } from "./artifact.ts";
+import { askTool } from "./ask.ts";
+import type { AskToolDeps } from "./ask.ts";
+import { askOperatorTool } from "./ask-operator.ts";
+import type { AskOperatorToolDeps } from "./ask-operator.ts";
+import { botTool } from "./bot.ts";
+import type { BotToolDeps } from "./bot.ts";
+import { bashTool } from "./bash.ts";
+import type { SkillWrites } from "./bash.ts";
+import { computerTools } from "./computer.ts";
+import type { ComputerToolDeps } from "./computer.ts";
+import { delegateTool } from "./delegate.ts";
+import type { DelegateToolDeps } from "./delegate.ts";
+import { desktopTool } from "./desktop.ts";
+import type { DesktopToolDeps } from "./desktop.ts";
 import { editFileTool } from "./edit.ts";
 import { fetchTool } from "./fetch.ts";
-import { type HistorySearchDeps, historySearchTool } from "./history.ts";
-import { type ImageToolDeps, imageTool } from "./image.ts";
+import { historySearchTool } from "./history.ts";
+import type { HistorySearchDeps } from "./history.ts";
+import { imageTool } from "./image.ts";
+import type { ImageToolDeps } from "./image.ts";
 import type { MailToolDeps } from "./mail.ts";
 import { mailTool } from "./mail.ts";
-import { mailboxTool, type MailboxToolDeps } from "./mailbox.ts";
+import { mailboxTool } from "./mailbox.ts";
+import type { MailboxToolDeps } from "./mailbox.ts";
 import type { MemorySearchDeps } from "./memory.ts";
 import { memorySearchTool } from "./memory.ts";
 import { memoryReflectTool } from "./memory-reflect.ts";
-import { type NoteToolDeps, noteTool } from "./note.ts";
-import { type ProgramToolDeps, programTool } from "./program.ts";
-import { type WatchToolDeps, watchTool } from "./watch.ts";
-import { type PostToolDeps, postTool } from "./post.ts";
-import { type ContextFill, readFileTool } from "./read.ts";
-import { type SandboxToolDeps, sandboxTool } from "./sandbox.ts";
+import { noteTool } from "./note.ts";
+import type { NoteToolDeps } from "./note.ts";
+import { programTool } from "./program.ts";
+import type { ProgramToolDeps } from "./program.ts";
+import { watchTool } from "./watch.ts";
+import type { WatchToolDeps } from "./watch.ts";
+import { postTool } from "./post.ts";
+import type { PostToolDeps } from "./post.ts";
+import { readFileTool } from "./read.ts";
+import type { ContextFill } from "./read.ts";
+import { sandboxTool } from "./sandbox.ts";
+import type { SandboxToolDeps } from "./sandbox.ts";
 import { searchTool } from "./search.ts";
-import { type OutgoingFile, sendFileTool } from "./send.ts";
+import { sendFileTool } from "./send.ts";
+import type { OutgoingFile } from "./send.ts";
 import { speakTool } from "./speak.ts";
 import { transcribeTool } from "./transcribe.ts";
 import { uiTool } from "./ui.ts";
-import { type VisionToolDeps, visionTool } from "./vision.ts";
+import { visionTool } from "./vision.ts";
+import type { VisionToolDeps } from "./vision.ts";
 import type { WebToolDeps } from "./web.ts";
 import { writeFileTool } from "./write.ts";
 import type { SourceStore } from "../../sources.ts";
 import { realpathSync } from "node:fs";
 
 export interface VoiceToolDeps {
-	synthesize(text: string, voice?: string): Promise<Uint8Array[]>;
-	deliver(audio: Uint8Array, toolCallId: string, title: string): Promise<string | undefined>;
-	recording?(): () => void;
+	synthesize: (text: string, voice?: string) => Promise<Uint8Array[]>;
+	deliver: (audio: Uint8Array, toolCallId: string, title: string) => Promise<string | undefined>;
+	recording?: () => () => void;
 	voices?: readonly string[];
 }
 
 export type { ProgramToolDeps };
 
 export interface FileToolDeps {
-	deliver(file: OutgoingFile, toolCallId: string): Promise<void>;
+	deliver: (file: OutgoingFile, toolCallId: string) => Promise<void>;
 }
 
 export interface MemoryToolDeps extends MemorySearchDeps {
@@ -61,7 +81,7 @@ export interface MemoryToolDeps extends MemorySearchDeps {
 }
 
 export interface TranscribeToolDeps {
-	transcribe(file: SpeechFile): Promise<string | null>;
+	transcribe: (file: SpeechFile) => Promise<string | null>;
 	isLocal?: () => boolean;
 	canPage?: () => boolean;
 	canPageWithReadFile?: () => boolean;
@@ -83,11 +103,11 @@ export type {
 };
 
 export function toolNames(tools: Tools): string[] {
-	return Object.keys(tools).filter((name) => isDeclared(tools[name]!));
+	return Object.entries(tools).filter(([, tool]) => isDeclared(tool)).map(([name]) => name);
 }
 
 export function commandToolNames(tools: Tools): string[] {
-	return Object.keys(tools).filter((name) => !isDeclared(tools[name]!));
+	return Object.entries(tools).filter(([, tool]) => !isDeclared(tool)).map(([name]) => name);
 }
 
 export interface MakeToolsOptions {

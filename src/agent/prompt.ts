@@ -20,6 +20,7 @@ import { formatSkillsSection, loadCatalog } from "./skills.ts";
 import type { SourceStore } from "../sources.ts";
 import { fdTarget, readFileAt } from "../prompt-file.ts";
 import type { PromptFileSnapshot } from "../prompt-file.ts";
+import { isErrno } from "../errno.ts";
 
 // "prompt source changed" separates an operator's edit (a sanctioned
 // cache boundary) from a bug moving the head hash. Sources are global,
@@ -84,7 +85,7 @@ function readOptional(path: string, cap: number, opener?: typeof openBotMemory):
 	try {
 		fd = opener === undefined ? openSync(path, constants.O_RDONLY | constants.O_NONBLOCK) : opener(path);
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	}
 	if (fd === "refused") {

@@ -29,17 +29,14 @@ import { newestTurnCall, openCacheObservation } from "./cache-observation.ts";
 import { createIdleCompactor } from "./idle-compaction.ts";
 import { openCachePruning } from "./cache-pruning.ts";
 import { sweepScreenshotFrames } from "./frame-stubs.ts";
-import {
-	type ConfigRef,
-	loadConfig,
-	missingAuthNames,
-	warnOnExampleOperator,
-} from "./config.ts";
+import { loadConfig, missingAuthNames, warnOnExampleOperator } from "./config.ts";
+import type { ConfigRef } from "./config.ts";
 import type { Config } from "./config-schema.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { ensureDir, ensureHomeLayout, paths } from "./home-layout.ts";
 import { acquireHomeLock } from "./home-lock.ts";
-import { type BootPins, sandboxConfigured, wireConfigWrite } from "./config-pins.ts";
+import { sandboxConfigured, wireConfigWrite } from "./config-pins.ts";
+import type { BootPins } from "./config-pins.ts";
 import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
@@ -58,7 +55,8 @@ import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
 import { makeDesktops } from "./desktops.ts";
 import { openDesktops } from "./desktops-store.ts";
-import { type AppChannelDeps, handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
+import { handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
+import type { AppChannelDeps } from "./http/app-channel.ts";
 import { openAppLive } from "./http/app-live.ts";
 import { startHttp } from "./http/mod.ts";
 import { makeDesktopStreams } from "./http/desktop-streams.ts";
@@ -68,7 +66,8 @@ import { wireMailAuthority } from "./mail-authority.ts";
 import { startMailApproval, unavailableMailLane } from "./mail-approval.ts";
 import { openOutbox } from "./mail-outbox.ts";
 import { makeMailNoticeRouter, startMailWatcher } from "./mail-watcher.ts";
-import { inboxIdentity, senderIdentity, type MailboxReader, type MailboxSender } from "./mailbox.ts";
+import { inboxIdentity, senderIdentity } from "./mailbox.ts";
+import type { MailboxReader, MailboxSender } from "./mailbox.ts";
 import { makeImapMailbox } from "./mailbox-imap.ts";
 import { makeSmtpMailbox } from "./mailbox-smtp.ts";
 import { startMailboxWatcher } from "./mailbox-watcher.ts";
@@ -94,7 +93,8 @@ import {
 	writeSkillUsage,
 } from "./skill-usage.ts";
 import { skillUnderPath } from "./turn/skill-attribution.ts";
-import { launchPin, type SpinOffDeps } from "./spinoff.ts";
+import { launchPin } from "./spinoff.ts";
+import type { SpinOffDeps } from "./spinoff.ts";
 import { telegramAddressOf } from "./targets.ts";
 import { filterGuestTools } from "./tg/guest.ts";
 import { sendMailNotice } from "./tg/mail-approval.ts";
@@ -460,7 +460,7 @@ async function boot() {
 		reader: mailPoller,
 		smtpSender,
 		lanes: mailLanes,
-		appRollDestination: store.appRollDestination,
+		appRollDestination: (conversationId) => store.appRollDestination(conversationId),
 	});
 
 	// The shared program grant owner — the durable decision path is one
@@ -789,7 +789,7 @@ async function boot() {
 		// Temp-skill previews score through the same gate as the mail
 		// injection check — absent = the endpoint answers 503.
 		...(system1Gate
-			? { skillFetch: { gate: system1Gate as Pick<typeof system1Gate, "decide"> } }
+			? { skillFetch: { gate: system1Gate } }
 			: {}),
 		auth,
 		paths,

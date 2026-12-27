@@ -11,15 +11,11 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
-import {
-	catalogSkillBodyText,
-	isTempSkillRef,
-	tempSkillBodyText,
-	type CachedSkillDescriptor,
-	type SkillRef,
-} from "../skill-part.ts";
+import { catalogSkillBodyText, isTempSkillRef, tempSkillBodyText } from "../skill-part.ts";
+import type { CachedSkillDescriptor, SkillRef } from "../skill-part.ts";
 import { readSkillBody } from "./skills.ts";
 import { readDescriptor } from "./skill-fetch.ts";
+import { isErrno } from "../errno.ts";
 
 export function resolveSkillRef(
 	ref: SkillRef,
@@ -100,7 +96,7 @@ export function resolveSkillRef(
 	try {
 		body = readFileSync(skillPath, "utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+		if (isErrno(err) && err.code === "ENOENT") {
 			log.warn("temp skill body unavailable — cached copy gone", {
 				name: descriptor.name,
 				path: ref.path,

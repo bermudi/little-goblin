@@ -3,12 +3,10 @@
 // (notice bodies + delivery), delegation-actions.ts (the six verbs),
 // delegation-watcher.ts (the scan lifecycle).
 
-import {
-	type Delegation,
-	type DelegationsStore,
-	openDelegations,
-} from "./delegations.ts";
-import { makeHcDelegation, type HcDelegation } from "./hc-delegation.ts";
+import { openDelegations } from "./delegations.ts";
+import type { Delegation, DelegationsStore } from "./delegations.ts";
+import { makeHcDelegation } from "./hc-delegation.ts";
+import type { HcDelegation } from "./hc-delegation.ts";
 import { makeHc, hcSessionForHome } from "./hc.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { paths } from "./home-layout.ts";
@@ -16,7 +14,8 @@ import type { ConfigRef } from "./config.ts";
 import type { DelegationConfig } from "./config-schema.ts";
 import type { Conversation } from "./conversation-read.ts";
 import type { DelegateToolDeps, DelegationPin } from "./agent/tools/delegate.ts";
-import { wake, wakeApp, type WakeDeps } from "./wake.ts";
+import { wake, wakeApp } from "./wake.ts";
+import type { WakeDeps } from "./wake.ts";
 
 export interface DelegationLifecycleDeps {
 	delegations: DelegationsStore;

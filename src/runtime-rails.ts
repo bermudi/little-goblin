@@ -49,7 +49,7 @@ export interface AttemptScope {
 	record: RunRecord;
 	journal: TurnJournal | undefined;
 	progress: AttemptProgress;
-	sourceInputSeq(): number | null;
+	sourceInputSeq: () => number | null;
 	notifyAll(done: TurnDone): Promise<void>;
 	announcePreRunFailure(err: unknown): void;
 	shuttingDown(): boolean;

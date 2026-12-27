@@ -7,6 +7,7 @@ import type { Delegation, DelegationVerdict } from "./delegations.ts";
 import { delegationNoticeTag } from "./tags.ts";
 import type { DelegationLifecycleDeps } from "./delegation-lifecycle.ts";
 import { reportPathFor } from "./delegation-paths.ts";
+import { isErrno } from "./errno.ts";
 
 const REPORT_CAP = 16 * 1024;
 const TAIL_LINES = 80;
@@ -78,7 +79,7 @@ function readReport(path: string, id: number): string | null {
 		}
 		return buf.toString("utf8");
 	} catch (err) {
-		if ((err as NodeJS.ErrnoException).code === "ENOENT") return null;
+		if (isErrno(err) && err.code === "ENOENT") return null;
 		throw err;
 	} finally {
 		if (fd !== null) closeSync(fd);

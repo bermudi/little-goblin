@@ -6,12 +6,11 @@ import {
 	NOTE_BODY_MAX,
 	NoteConflictError,
 	NoteInputError,
-	type Note,
 	NoteRangeError,
 	noteFence,
 	noteSourceBytes,
-	type NoteStore,
 } from "../../notes.ts";
+import type { Note, NoteStore } from "../../notes.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from "../../note-owner.ts";
 import type { SourceStore } from "../../sources.ts";
 import { wholeBoundary } from "../../text-head.ts";

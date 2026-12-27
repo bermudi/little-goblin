@@ -1,7 +1,8 @@
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
-import { HindsightClient, HindsightError, type MemoryReflection } from "../../memory/hindsight.ts";
+import { HindsightError } from "../../memory/hindsight.ts";
+import type { HindsightClient, MemoryReflection } from "../../memory/hindsight.ts";
 import { BUDGET_ORDER } from "../../memory/policy.ts";
 import { screenMemoryText } from "../../memory/screen.ts";
 import type { SourceStore } from "../../sources.ts";

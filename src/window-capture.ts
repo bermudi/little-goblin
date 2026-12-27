@@ -163,12 +163,12 @@ export function openWindowCapture(
 	db: Database,
 	options?: { now?: () => number },
 ): {
-	record(
+	record: (
 		conversationId: string,
 		input: { model: string; step: number; capture: WindowCapture; recallVersion: number },
-	): void;
+	) => void;
 	read(conversationId: string): StoredWindow | null;
-	version(): number;
+	version: () => number;
 } {
 	const now = options?.now ?? Date.now;
 	ensureWindowSchema(db);

@@ -363,6 +363,7 @@ export async function transcribeChain(
 ): Promise<string | null> {
 	if (engines.length === 0) return null;
 	if (engines.length === 1) {
+		// oxlint-disable-next-line typescript/no-non-null-assertion -- engines.length === 1 was checked just above
 		return transcribeAudio(engines[0]!, file, opts);
 	}
 	const errors: string[] = [];

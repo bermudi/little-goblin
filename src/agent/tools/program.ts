@@ -3,13 +3,12 @@ import { defineTool } from "../../tool.ts";
 import { log } from "../../log.ts";
 import type { ProgramProposal } from "../../program-proposals.ts";
 import { PROPOSAL_CHARTER_MAX } from "../../program-proposals.ts";
-import {
-	requiresApproval,
-	startProgramOps,
-	type EditableProgramPatch,
-	type ProgramOpResult,
-	type ProgramOps,
-	type ProgramStaged,
+import { requiresApproval, startProgramOps } from "../../program-ops.ts";
+import type {
+	EditableProgramPatch,
+	ProgramOpResult,
+	ProgramOps,
+	ProgramStaged,
 } from "../../program-ops.ts";
 import { appConversationOf } from "../../targets.ts";
 import type { ProgramRun } from "../../program-runs.ts";
@@ -58,16 +57,16 @@ function proposalView(proposal: ProgramProposal): Record<string, unknown> {
 
 export type ProgramToolDeps = {
 	programs: ProgramsStore;
-	ownsScheduledRun?(id: number): boolean;
+	ownsScheduledRun?: (id: number) => boolean;
 	target?: string;
 	programRunId?: number | null;
 	chatId?: number;
 	threadId?: number | null;
-	publicUrl(): string | undefined;
+	publicUrl: () => string | undefined;
 	/** Absent when Telegram is disabled: hook grants still stage through
 	 * the shared approval owner, but rotating an existing credential cannot
 	 * mutate state before finding out the private lane is gone. */
-	sendPrivate?(text: string): Promise<void>;
+	sendPrivate?: (text: string) => Promise<void>;
 	/** Posts a staged proposal for the operator's decision — throws when the
 	 *  approval could not be delivered. The staging turn's abort signal
 	 *  fences the posting chunk by chunk; the proposal stays pending either

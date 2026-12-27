@@ -3,21 +3,24 @@ import { statSync } from "node:fs";
 import { z } from "zod";
 import { defineTool } from "../../tool.ts";
 import type { AuthStore } from "../../auth.ts";
+import type { CacheObservation } from "../../cache-observation.ts";
 import type { ConfigRef } from "../../config.ts";
 import { log } from "../../log.ts";
 import { INLINE_ITEM_MAX_BYTES } from "../attachments.ts";
 import { askVision, visionDestinationIsLocal } from "../vision.ts";
+import type { VisionCallDeps } from "../vision.ts";
 import { resolvePath, unicodeTwin } from "./paths.ts";
 import { sniffImage } from "./read.ts";
 import { fenceUntrusted } from "./web.ts";
 import { shellQuote } from "./truncate.ts";
+import { isErrno } from "../../errno.ts";
 
 export interface VisionToolDeps {
 	configRef: ConfigRef;
 	auth: AuthStore;
 	conversation: string;
-	observation?: import("../../cache-observation.ts").CacheObservation | undefined;
-	resolve?: import("../vision.ts").VisionCallDeps["resolve"];
+	observation?: CacheObservation | undefined;
+	resolve?: VisionCallDeps["resolve"];
 }
 
 export const visionInputSchema = z.object({
@@ -61,7 +64,7 @@ export function visionTool(cwd: string, deps: VisionToolDeps, legacyFileTools = 
 			try {
 				st = statSync(target);
 			} catch (err) {
-				if ((err as NodeJS.ErrnoException).code === "ENOENT") {
+				if (isErrno(err) && err.code === "ENOENT") {
 					return { error: `file not found: ${path}` };
 				}
 				throw err;

@@ -201,7 +201,8 @@ the first worker to control a page does not cause that reload. While the
 page is open, it asks the browser to check for that replacement every five
 seconds. This keeps an online SPA from running an old client against the
 new backend. That reload waits until no recording and no upload is running
-(ruling 2026-12-24).
+(ruling 2026-12-24). A page asks to reload once for each release, so a
+cancelled reload prompt does not stop the next one.
 
 **App-native Web Push (ruling 2026-10-22, operator ask: closed-app app
 turns must ring without Telegram).** Enablement is explicit per browser on

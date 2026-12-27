@@ -8,14 +8,15 @@ export function registerAppServiceWorker(
   updateIntervalMs = UPDATE_INTERVAL_MS,
 ): () => void {
   let controlled = serviceWorker.controller !== null;
-  let reloading = false;
+  let reloadedFor: ServiceWorker | null = null;
   serviceWorker.addEventListener("controllerchange", () => {
     if (!controlled) {
       controlled = true;
       return;
     }
-    if (reloading) return;
-    reloading = true;
+    const replacement = serviceWorker.controller;
+    if (replacement !== null && replacement === reloadedFor) return;
+    reloadedFor = replacement;
     whenNothingHeld(reload);
   });
   const registration = serviceWorker

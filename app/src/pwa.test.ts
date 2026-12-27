@@ -23,6 +23,10 @@ function serviceWorkerDouble(
   return {
     serviceWorker,
     registrations,
+    replace() {
+      Reflect.set(serviceWorker, "controller", {});
+      this.fire("controllerchange");
+    },
     fire(type: string) {
       for (const listener of listeners.get(type) ?? []) listener();
     },
@@ -42,6 +46,38 @@ describe("app service worker registration", () => {
     await Promise.resolve();
     worker.fire("controllerchange");
     worker.fire("controllerchange");
+    expect(reloads).toBe(1);
+    stop();
+  });
+
+  test("a release after a cancelled reload asks again, once per release", async () => {
+    const worker = serviceWorkerDouble({});
+    let asked = 0;
+    const stop = registerAppServiceWorker(worker.serviceWorker, () => {
+      asked += 1;
+    });
+    await Promise.resolve();
+    worker.replace();
+    worker.fire("controllerchange");
+    expect(asked).toBe(1);
+    worker.replace();
+    worker.fire("controllerchange");
+    expect(asked).toBe(2);
+    stop();
+  });
+
+  test("releases that land while something is held share one reload", async () => {
+    const worker = serviceWorkerDouble({});
+    let reloads = 0;
+    const release = holdReload();
+    const stop = registerAppServiceWorker(worker.serviceWorker, () => {
+      reloads += 1;
+    });
+    await Promise.resolve();
+    worker.replace();
+    worker.replace();
+    release();
+    await new Promise((resolve) => setTimeout(resolve, 700));
     expect(reloads).toBe(1);
     stop();
   });

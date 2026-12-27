@@ -55,7 +55,7 @@ export function filterErrorStream(model: LanguageModel, conversation: string): L
 					stream: new ReadableStream<LanguageModelV4StreamPart>({
 						async pull(controller) {
 							const flush = () => {
-								for (const part of buffered) controller.enqueue(part);
+								for (const part of wholeCallsInStartOrder(buffered)) controller.enqueue(part);
 								buffered.length = 0;
 							};
 							try {
@@ -161,6 +161,36 @@ export function filterErrorStream(model: LanguageModel, conversation: string): L
 			},
 		},
 	});
+}
+
+function callIdOf(part: LanguageModelV4StreamPart): string | null {
+	switch (part.type) {
+		case "tool-input-start":
+		case "tool-input-delta":
+		case "tool-input-end":
+			return part.id;
+		case "tool-call":
+			return part.toolCallId;
+		default:
+			return null;
+	}
+}
+
+function wholeCallsInStartOrder(parts: readonly LanguageModelV4StreamPart[]): LanguageModelV4StreamPart[] {
+	const slots: LanguageModelV4StreamPart[][] = [];
+	const calls = new Map<string, LanguageModelV4StreamPart[]>();
+	for (const part of parts) {
+		const id = callIdOf(part);
+		const open = id === null ? undefined : calls.get(id);
+		if (open !== undefined) {
+			open.push(part);
+			continue;
+		}
+		const slot = [part];
+		slots.push(slot);
+		if (id !== null) calls.set(id, slot);
+	}
+	return slots.flat();
 }
 
 function isToolPart(part: LanguageModelV4StreamPart): boolean {

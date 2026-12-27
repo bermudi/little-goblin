@@ -97,6 +97,23 @@ describe("provider filter stream", () => {
 		expect(output).toEqual([{ type: "stream-start", warnings: [] }, ...toolParts, end]);
 	}, 1_000);
 
+	test("each buffered call is sent whole, in the order the calls started", async () => {
+		const start = (id: string): LanguageModelV4StreamPart => ({ type: "tool-input-start", id, toolName: "probe" });
+		const end = (id: string): LanguageModelV4StreamPart => ({ type: "tool-input-end", id });
+		const call = (id: string): LanguageModelV4StreamPart => ({
+			type: "tool-call",
+			toolCallId: id,
+			toolName: "probe",
+			input: "{}",
+		});
+		const text: LanguageModelV4StreamPart = { type: "text-start", id: "t" };
+		const done = finish("tool-calls");
+		const output = await collect([start("a"), start("b"), end("b"), call("b"), text, end("a"), call("a"), call("c"), done]);
+		expect(output.slice(1)).toEqual([
+			start("a"), end("a"), call("a"), start("b"), end("b"), call("b"), text, call("c"), done,
+		]);
+	});
+
 	for (const [name, failure] of [
 		["error chunk", { type: "error", error: new ProviderContentFilterError() }],
 		["filter finish", finish("content-filter")],

@@ -4307,7 +4307,7 @@ describe("app notes and chat navigation", () => {
 		);
 	});
 
-	test("an equal-state own save acknowledgement clears the focus-refresh conflict", async () => {
+	test("a focus refresh that shows our own unanswered save raises no conflict", async () => {
 		notes = [noteRow("Shopping")];
 		noteBodies = { "n-shopping": "milk" };
 		await notePage("/app/n/n-shopping");
@@ -4323,7 +4323,7 @@ describe("app notes and chat navigation", () => {
 			win.dispatchEvent(new win.Event("focus"));
 		});
 		await settle();
-		expect(container.querySelector(".note-conflict")).not.toBeNull();
+		expect(container.querySelector(".note-conflict")).toBeNull();
 		gate.resolve();
 		await settle();
 		expect(container.querySelector(".note-conflict")).toBeNull();

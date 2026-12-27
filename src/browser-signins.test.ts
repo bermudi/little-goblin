@@ -476,7 +476,7 @@ test("a hold left by a destroyed desktop does not block the new desktop of the s
 	app.db.close();
 });
 
-test("stops credential insertion when sign-in authority is lost while filling", async () => {
+test("saves the sign-in hold before typing, and stops when authority is lost while filling", async () => {
 	for (const mode of ["abort", "lease"] as const) {
 		let leaseExpiresAt = 1_900_000_000_000;
 		let insertStartedResolve: (() => void) | undefined;
@@ -507,6 +507,10 @@ test("stops credential insertion when sign-in authority is lost while filling", 
 			controller.signal,
 		);
 		await insertStarted;
+		expect(app.db.query("SELECT state FROM browser_signin_requests WHERE id = ?").get(card.id), mode)
+			.toEqual({ state: "filling" });
+		expect(app.db.query("SELECT desktop, child_conversation_id FROM browser_signin_holds").all(), mode)
+			.toEqual([{ desktop: "desk-1017", child_conversation_id: childId }]);
 		if (mode === "abort") controller.abort();
 		else leaseExpiresAt = 0;
 		releaseInsert?.();

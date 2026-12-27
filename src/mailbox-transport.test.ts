@@ -63,6 +63,19 @@ test("SMTP submits over implicit TLS and authenticates only after mandatory STAR
 	]);
 }));
 
+test("SMTP sends nothing when the draft cannot be claimed after login", () => withMailbox(async (_fixture, home) => {
+	await runWithFixtureCa(home, `
+		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";
+		const draft = { to: ["recipient@example.test"], subject: "Replaced fixture", body: "Fixture message" };
+		await assert.rejects(
+			makeSmtpMailbox(config, password).send(draft, () => { throw new Error("draft was replaced"); }),
+			{ message: "draft was replaced" },
+		);
+	`);
+	expect(readFileSync(join(home, "mailbox-wire.log"), "utf8")).toBe("SMTP AUTH over TLS\n");
+	expect(existsSync(join(home, "mailbox-delivery.jsonl"))).toBe(false);
+}));
+
 test("a refused SMTP recipient says which step failed and with which code", () => withMailbox(async (_fixture, home) => {
 	await runWithFixtureCa(home, `
 		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";

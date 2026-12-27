@@ -390,6 +390,101 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(model().title).toBe("prov/mine");
 	});
 
+	describe("the memory switch and another device", () => {
+		const mountMemory = async (excluded: boolean) => {
+			const base = globalThis.fetch;
+			const server = {
+				excluded,
+				read: async () => jsonResponse({ memoryExcluded: server.excluded }),
+				save: async (next: boolean) => {
+					server.excluded = next;
+					return jsonResponse({ memoryExcluded: next, cancelled: 0 });
+				},
+			};
+			globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+				const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+				if (url !== "/api/app/conversations/c1/memory") return base(input, init);
+				if (init?.method !== "PATCH") return server.read();
+				return server.save((JSON.parse(String(init.body)) as { memoryExcluded: boolean }).memoryExcluded);
+			}) as typeof fetch;
+			const live = new LiveStore(null);
+			const listed = (memoryExcluded: boolean, where: "conversations" | "rolling" = "conversations") => live.update("conversations", () => {
+				const row = { id: "app/c1", title: null, createdAt: "", updatedAt: "", preview: "", archivedAt: null, pinnedAt: null, projectId: null, parentId: null, newReply: null, busy: false, memoryExcluded };
+				return {
+					conversations: where === "conversations" ? [row] : [],
+					rolling: { chain: where === "rolling" ? [row] : [] },
+					bots: [],
+				};
+			});
+			listed(excluded);
+			root = createRoot(container);
+			await act(async () => {
+				root?.render(withLive(<Composer token={null} conversationId="app/c1" draftScope="app/c1" busy={false} onSend={() => true} />, live));
+			});
+			const memory = () => [...container.querySelectorAll<HTMLButtonElement>("button")].find((b) => b.textContent?.startsWith("memory "))!;
+			return { server, listed, memory };
+		};
+
+		test("follows a change made elsewhere, in a listed chat and in the rolling chat", async () => {
+			const { server, listed, memory } = await mountMemory(true);
+			expect(memory().textContent).toBe("memory off");
+			server.excluded = false;
+			await act(async () => listed(false));
+			expect(memory().textContent).toBe("memory on");
+			server.excluded = true;
+			await act(async () => listed(true, "rolling"));
+			expect(memory().textContent).toBe("memory off");
+		});
+
+		test("waits while the operator's own change is saving, then shows what is stored", async () => {
+			const { server, listed, memory } = await mountMemory(false);
+			const answer = Promise.withResolvers<Response>();
+			server.save = () => answer.promise;
+			await act(async () => memory().click());
+			await act(async () => listed(true));
+			expect(memory().textContent).toBe("memory on");
+			server.excluded = false;
+			await act(async () => {
+				answer.resolve(jsonResponse({ memoryExcluded: true, cancelled: 0 }));
+				await answer.promise;
+			});
+			await act(async () => listed(false));
+			expect(memory().textContent).toBe("memory on");
+		});
+
+		test("a list older than the operator's own change does not undo it", async () => {
+			const { memory } = await mountMemory(false);
+			await act(async () => memory().click());
+			expect(memory().textContent).toBe("memory off");
+		});
+
+		test("does not say memory off when the change cannot be read or the answer is lost", async () => {
+			const { server, listed, memory } = await mountMemory(true);
+			const read = server.read;
+			server.read = async () => { throw new TypeError("network"); };
+			await act(async () => listed(false));
+			expect(memory().textContent).toBe("memory on");
+			expect(container.textContent).toContain("couldn't be read");
+			server.read = read;
+			await act(async () => listed(true));
+			expect(memory().textContent).toBe("memory off");
+			expect(container.textContent).not.toContain("couldn't be read");
+
+			server.save = async () => { throw new TypeError("network"); };
+			await act(async () => memory().click());
+			expect(memory().textContent).toBe("memory off");
+			expect(container.textContent).toContain("Memory setting failed");
+
+			server.save = async (next) => {
+				server.excluded = next;
+				throw new TypeError("network");
+			};
+			await act(async () => memory().click());
+			expect(memory().textContent).toBe("memory on");
+			expect(container.textContent).toContain("Memory setting failed");
+		});
+	});
+
 	test("saving a knob leaves it focusable, so a keyboard user keeps their place", async () => {
 		const base = globalThis.fetch;
 		let release = () => {};

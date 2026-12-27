@@ -20,6 +20,7 @@ function summaryOf(
 	return {
 		id: row.id,
 		...storedSettings(row),
+		memoryExcluded: row.memory_excluded !== 0,
 		title: row.title === null ? null : flatLine(row.title) || null,
 		createdAt: row.created_at,
 		updatedAt: last?.createdAt ?? row.created_at,

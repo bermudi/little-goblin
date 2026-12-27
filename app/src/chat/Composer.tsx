@@ -3,6 +3,7 @@ import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Camera } from "lucide-react";
 import {
+	ApiError,
 	getBotConfig,
 	getConfig,
 	getConversationConfig,
@@ -205,13 +206,15 @@ export function Composer({
 	const modelKnobRef = useRef<HTMLSpanElement | null>(null);
 	const modelBtnRef = useRef<HTMLButtonElement | null>(null);
 	const liveStore = useLiveStoreOrNull();
-	const listedSettings = useSyncExternalStore(liveStore?.subscribe ?? noSubscribe, () => {
-		const list = liveStore?.topic("conversations").data;
-		const listed = [...(list?.conversations ?? []), ...(list?.rolling.chain ?? [])].find(
-			(c) => c.id === conversationId,
-		);
-		return listed === undefined ? null : `${listed.model ?? ""} ${listed.thinking ?? ""}`;
-	});
+	const list = useSyncExternalStore(
+		liveStore?.subscribe ?? noSubscribe,
+		() => liveStore?.topic("conversations").data ?? null,
+	);
+	const listed = useMemo(
+		() => [...(list?.conversations ?? []), ...(list?.rolling.chain ?? [])].find((c) => c.id === conversationId),
+		[list, conversationId],
+	);
+	const listedSettings = listed === undefined ? null : `${listed.model ?? ""} ${listed.thinking ?? ""}`;
 	const settingsShown = useRef(listedSettings);
 	const [modelStale, setModelStale] = useState(false);
 	useEffect(() => {
@@ -363,9 +366,11 @@ export function Composer({
 	const [memory, setMemory] = useState<AppConversationMemoryView | null>(null);
 	const [memorySaving, setMemorySaving] = useState(false);
 	const [memoryError, setMemoryError] = useState<string | null>(null);
+	const [memoryStale, setMemoryStale] = useState(false);
 	useEffect(() => {
 		let live = true;
 		setMemory(null);
+		setMemoryStale(false);
 		setMemoryError(null);
 		if (conversationId === undefined) return;
 		void getConversationMemory(token, conversationId).then(
@@ -376,14 +381,44 @@ export function Composer({
 			live = false;
 		};
 	}, [token, conversationId]);
+	const memoryShown = memory?.memoryExcluded;
+	useEffect(() => {
+		if (conversationId === undefined || memorySaving || memoryShown === undefined) return;
+		if (listed?.memoryExcluded === undefined || listed.memoryExcluded === memoryShown) return;
+		let live = true;
+		void getConversationMemory(token, conversationId).then(
+			(view) => {
+				if (!live) return;
+				setMemory(view);
+				setMemoryStale(false);
+			},
+			(err: unknown) => {
+				console.warn("Couldn't re-read the chat's memory setting", err);
+				if (!live) return;
+				setMemory({ memoryExcluded: false });
+				setMemoryStale(true);
+			},
+		);
+		return () => {
+			live = false;
+		};
+	}, [token, conversationId, listed, memorySaving, memoryShown]);
 	const toggleMemory = () => {
 		if (memorySaving || conversationId === undefined || memory === null) return;
+		const exclude = !memory.memoryExcluded;
 		setMemorySaving(true);
 		setMemoryError(null);
-		void patchConversationMemory(token, conversationId, !memory.memoryExcluded)
+		void patchConversationMemory(token, conversationId, exclude)
 			.then(
-				(view) => setMemory(view),
-				(err: unknown) => setMemoryError(describe(err)),
+				(view) => {
+					setMemory(view);
+					setMemoryStale(false);
+				},
+				(err: unknown) => {
+					const refused = err instanceof ApiError && err.status >= 400 && err.status < 500;
+					if (!exclude && !refused) setMemory({ memoryExcluded: false });
+					setMemoryError(describe(err));
+				},
 			)
 			.finally(() => setMemorySaving(false));
 	};
@@ -593,6 +628,11 @@ export function Composer({
 			{configNote !== null && (
 				<div className="composer-note" role="status">
 					{configNote}
+				</div>
+			)}
+			{memoryStale && (
+				<div className="error" role="alert">
+					This chat's memory setting changed and couldn't be read. It may be on.
 				</div>
 			)}
 			{memoryError !== null && (

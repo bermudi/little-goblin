@@ -279,6 +279,18 @@ describe("app live feed", () => {
 				"/api/app/conversations",
 			);
 			await step(
+				"turn chat memory off",
+				"conversations",
+				() => patchJson("/api/app/conversations/live-t2/memory", { memoryExcluded: true }),
+				"/api/app/conversations",
+			);
+			await step(
+				"turn chat memory on",
+				"conversations",
+				() => patchJson("/api/app/conversations/live-t2/memory", { memoryExcluded: false }),
+				"/api/app/conversations",
+			);
+			await step(
 				"pin chat",
 				"conversations",
 				() => patchJson("/api/app/conversations/live-t2", { pinned: true }),

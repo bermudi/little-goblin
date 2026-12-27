@@ -114,6 +114,7 @@ export interface AppConversationSummary {
 	newReply: number | null;
 	model?: string;
 	thinking?: string;
+	memoryExcluded?: boolean;
 }
 
 export interface ConversationReads {

@@ -350,6 +350,53 @@ test("a settled action marker reloads its artifact card", async () => {
 	expect(container.textContent).toContain("Weekly report");
 });
 
+test("an approved action's card moves from running to its result when the action ends", async () => {
+	const artifact = {
+		path: "/attachments/abc123",
+		name: "report.pdf",
+		title: "Weekly report",
+		mediaType: "application/pdf",
+		size: 12,
+		source: { target: "workspace", path: "report.pdf" },
+	};
+	const request = { ...ACTION, tool: "artifact" };
+	let state: "pending" | "running" | "done" = "pending";
+	const post = Promise.withResolvers<Response>();
+	globalThis.fetch = Object.assign(
+		async (input: string | URL | Request, init?: RequestInit) => {
+			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
+			if (url.pathname === "/api/app/approvals") {
+				return Response.json({
+					programs: [], bots: [], mail: [], serverTimeZone: "UTC",
+					actions: state === "pending" ? [request] : [],
+					workingActions: state === "running" ? [12] : [],
+				});
+			}
+			if (url.pathname === "/api/app/approvals/action/12") {
+				if (init?.method === "POST") return post.promise;
+				return Response.json({ ...request, state, ...(state === "done" ? { outcome: { artifact } } : {}) });
+			}
+			throw new Error(`unexpected request: ${url.pathname}`);
+		},
+		{ preconnect: realFetch.preconnect },
+	);
+	const store = new LiveStore(null);
+	root = createRoot(container);
+	await act(async () => root?.render(withLive(<ApprovalCard token={null} kind="action" id={12} />, store)));
+	await act(async () => cardButton("Approve")?.click());
+	state = "running";
+	await act(async () => store.refresh("approvals"));
+	expect(container.querySelector("h3")?.textContent).toContain("running");
+	state = "done";
+	await act(async () => {
+		post.resolve(Response.json({ status: "done", outcome: { artifact } }));
+		await store.refresh("approvals");
+	});
+	expect(container.querySelector("h3")?.textContent).toContain("done");
+	expect(container.querySelector("h3")?.textContent).not.toContain("running");
+	expect(container.querySelector(".doccard")?.getAttribute("title")).toBe("report.pdf");
+});
+
 test("a settled action that cannot be read says why, and only a missing one is gone", async () => {
 	let status = 500;
 	globalThis.fetch = Object.assign(

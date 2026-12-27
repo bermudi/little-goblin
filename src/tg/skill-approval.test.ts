@@ -37,6 +37,7 @@ interface Harness {
 	strips: number[];
 	answers: Array<string | undefined>;
 	appends: Array<{ conversationId: string; text: string }>;
+	announced: string[];
 	cleanup(): void;
 }
 
@@ -64,6 +65,7 @@ function harness(
 	const strips: number[] = [];
 	const answers: Array<string | undefined> = [];
 	const appends: Harness["appends"] = [];
+	const announced: string[] = [];
 	const api = fakeApi({
 		handlers: {
 			answerCallbackQuery: async (_id: string, other?: { text?: string }) => {
@@ -95,6 +97,7 @@ function harness(
 				});
 			},
 		},
+		changed: (conversationId) => void announced.push(`${conversationId}:${appends.length}`),
 		workspaceDir,
 		skillsDir,
 		proposedDir,
@@ -125,6 +128,7 @@ function harness(
 		strips,
 		answers,
 		appends,
+		announced,
 		cleanup: () => rmSync(root, { recursive: true, force: true }),
 	};
 }
@@ -189,6 +193,7 @@ describe("skill approval taps", () => {
 			expect(h.appends).toEqual([
 				{ conversationId: "dm:42", text: "skill proposal resolved: smoke-test — installed" },
 			]);
+			expect(h.announced).toEqual([`${h.appends[0]?.conversationId}:1`]);
 		} finally {
 			h.cleanup();
 			done();

@@ -562,6 +562,18 @@ describe("review run — staging and publication", () => {
 		h.store.close();
 	});
 
+	test("a proposal announces its chat once the note is stored", async () => {
+		const h = harness();
+		const announced: { conversationId: string; notes: number }[] = [];
+		const deps = {
+			...h.depsFor({ nouls: { correction: 0.9, procedure: 0.1 }, script: writes(writeSkill("announced")) }),
+			changed: (conversationId: string) => void announced.push({ conversationId, notes: h.store.history(conversationId).length }),
+		};
+		await new Reviewer(deps).considerTurn(turn());
+		expect(announced).toEqual([{ conversationId: h.convId, notes: 1 }]);
+		h.store.close();
+	});
+
 	test("a proposal records provenance — conversation, review id, proposed skills", async () => {
 		const h = harness();
 		const recorded: { conversationId: string; reviewId: string; skills: string[] }[] = [];

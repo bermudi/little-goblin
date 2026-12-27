@@ -533,6 +533,7 @@ describe("the seams the server wires into the operator routes", () => {
 		const file = join(home, "auth.jsonl");
 		const seams = makeOperatorSeams({
 			store,
+			historyChanged: () => {},
 			memory: {
 				config: undefined,
 				surfaces: { client: { target: "bank" } },

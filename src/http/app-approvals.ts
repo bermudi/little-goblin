@@ -123,6 +123,7 @@ export function approvalsBody(
 			state: request.state,
 			createdAt: request.createdAt,
 		})) ?? [],
+		workingActions: deps.approvals.action?.workingIds() ?? [],
 		serverTimeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
 	};
 }
@@ -285,6 +286,9 @@ export async function handleApprovalsRoute(
 			log.info("app bot proposal decision refused", { proposal: id, action: body.action, reason: "name-taken" });
 			return Response.json({ error: BOT_NAME_TAKEN }, { status: 409, headers: NO_STORE });
 		}
+		if (outcome.kind === "approved" || outcome.kind === "declined") {
+			deps.runtime.emitConversationHistory(outcome.proposal.conversationId);
+		}
 		log.info("app bot proposal decision", { proposal: id, action: body.action, outcome: outcome.kind });
 		const response: AppApprovalDecisionResponse =
 			outcome.kind === "approved"
@@ -374,6 +378,7 @@ export async function handleApprovalsRoute(
 			}
 			try {
 				deps.store.append(request.conversationId, [noticeMessage(`Declined: action ${id} (${request.tool}) did not run.`)]);
+				deps.runtime.emitConversationHistory(request.conversationId);
 			} catch (err) {
 				log.warn("action request notice failed", err, { request: id, conversation: request.conversationId, tool: request.tool });
 			}

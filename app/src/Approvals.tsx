@@ -55,7 +55,10 @@ export function ApprovalCard({
 	if (approvals.data === null) return <div className="approval-card error">{approvals.err}</div>;
 	if (kind === "action") {
 		const item = approvals.data?.actions.find((a) => a.id === id);
-		if (item === undefined) return <SettledActionApprovalCard token={token} id={id} />;
+		if (item === undefined) {
+			const working = approvals.data.workingActions?.includes(id) ?? false;
+			return <SettledActionApprovalCard token={token} id={id} working={working} />;
+		}
 		return <ActionApprovalCard token={token} request={item} onDone={approvals.refresh} />;
 	}
 	if (kind === "bot") {
@@ -199,7 +202,7 @@ function SettledApprovalCard({
 	);
 }
 
-function SettledActionApprovalCard({ token, id }: { token: string | null; id: number }) {
+function SettledActionApprovalCard({ token, id, working }: { token: string | null; id: number; working: boolean }) {
 	const [request, setRequest] = useState<AppActionRequest | null | undefined>(undefined);
 	const [failure, setFailure] = useState<string | null>(null);
 	const [attempt, setAttempt] = useState(0);
@@ -214,7 +217,7 @@ function SettledActionApprovalCard({ token, id }: { token: string | null; id: nu
 				else setFailure(describe(err));
 			});
 		return () => { live = false; };
-	}, [id, token, attempt]);
+	}, [id, token, attempt, working]);
 	if (failure !== null)
 		return (
 			<div className="approval-card error">
@@ -226,7 +229,7 @@ function SettledActionApprovalCard({ token, id }: { token: string | null; id: nu
 		);
 	if (request === undefined) return <div className="approval-card empty">Loading action result…</div>;
 	if (request === null) return <div className="approval-card settled">Approval #{id} is no longer available.</div>;
-	return <ActionApprovalCard token={token} request={request} />;
+	return <ActionApprovalCard key={request.state} token={token} request={request} />;
 }
 
 export function ActionApprovalCard({ token, request, onDone, onSettled }: {

@@ -22,6 +22,7 @@ import { statusRoute } from "./operator-status.ts";
 
 export interface OperatorSeamsDeps {
 	store: ConversationStore;
+	historyChanged: (conversationId: string) => void;
 	memory: MemoryWiring;
 	/** The worker's tracker — read-only here; the outage row is the
 	 *  state the Telegram outage notice fires from. */
@@ -118,6 +119,7 @@ export function makeOperatorSeams(
 						proposedDir: paths.skillsProposed(),
 						forSkill: (s: string) => skillSources.forSkill(s),
 						store,
+						changed: deps.historyChanged,
 					},
 					skill,
 					action,

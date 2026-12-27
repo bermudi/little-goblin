@@ -33,6 +33,7 @@ function wiredThresholds(reviewer: string): unknown {
 				skills: () => join(home, "ws", "skills"),
 				skillsProposed: () => join(home, "ws", "skills-proposed"),
 			},
+			changed: () => {},
 			notify: async () => {},
 			recordSources: () => {},
 		});

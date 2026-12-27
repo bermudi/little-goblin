@@ -355,6 +355,25 @@ describe("runtime action requests", () => {
 		}
 	});
 
+	test("an open chat hears about an approved action's result after the note is stored", async () => {
+		const r = rig();
+		const path = join(tmpDir("goblin-approved-announce-"), "approved.txt");
+		try {
+			await submitTool(r, { path, content: "approved bytes" });
+			const request = pending(r)[0]!;
+			const seen: boolean[] = [];
+			r.runtime.subscribeConversation(r.conv.id, (event) => {
+				if (event.type !== "history") return;
+				seen.push(JSON.stringify(r.store.history(r.conv.id)).includes(`Approved action ${request.id} (write_file) ran.`));
+			});
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("done");
+			expect(seen).toEqual([true]);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("approval runs the raw write once, keeps the mark and records an untrusted source", async () => {
 		const r = rig();
 		const path = join(tmpDir("goblin-approved-write-"), "approved.txt");

@@ -970,7 +970,9 @@ state in plain words — Approved, Declined, Sent, Cancelled,
 Expired, Uncertain, or Changed for a superseded proposal. A row a chat
 delete rejected says Declined, never Approved; a missing row keeps
 `Approval #N is no longer available.` A failed read keeps the same error and
-Try again as an action.
+Try again as an action. An approved action leaves the pending list before it
+has run: the approvals response lists it in `workingActions` until it ends, and
+its card reads the stored result again when it leaves that list.
 
 **Telegram rings.** Every completed background turn that is not an agent
 child pings the *current* DM — `<title>: <head of the reply>` plus a
@@ -1388,7 +1390,9 @@ feed and one copy of each list. It starts after the auth gate passes.
 - **Not on the feed.** An open note re-checks on window focus: its own saves
   move the notes version, and a re-check at each save could race a newer one.
   An open chat has its own event stream, dropped after the same silence as
-  the feed; the chat then connects again and re-reads its history. Memory, Status, Files, Log and
+  the feed; the chat then connects again and re-reads its history. A note
+  stored outside a turn sends `history` on that stream after the commit.
+  Memory, Status, Files, Log and
   Settings load as before. The Attention page still polls memory status
   while it watches a retry.
 

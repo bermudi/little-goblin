@@ -149,6 +149,7 @@ export async function createBot(
 	const skillApproval = startSkillApproval({
 		api: bot.api,
 		store: deps.store,
+		changed: (conversationId) => deps.runtime.emitConversationHistory(conversationId),
 		workspaceDir: paths.workspace(),
 		skillsDir: paths.skills(),
 		proposedDir: paths.skillsProposed(),

@@ -402,6 +402,7 @@ export class Runtime {
 		try {
 			if (this.deps.store.get(conversationId) !== null) {
 				this.deps.store.append(conversationId, [noticeMessage(text)]);
+				this.emitConversationHistory(conversationId);
 			}
 		} catch (err) {
 			log.warn("action request notice failed", err, { request: id, conversation: conversationId, tool });

@@ -71,6 +71,7 @@ export interface ReviewerDeps {
 	// live catalog in skillsDir is read-only to the reviewer.
 	proposedDir: string;
 	workspaceDir: string;
+	changed?: (conversationId: string) => void;
 	// Posts the proposal note after history and provenance are durable.
 	// Delivery failures propagate without undoing those writes.
 	notify(conversationId: string, skills: string[]): Promise<void>;
@@ -775,6 +776,7 @@ async function runStagedReview(
 				],
 			},
 		]);
+		deps.changed?.(conv);
 		// Backfill uses this timestamp as write evidence, not delivery time.
 		log.info(
 			proposeError === null ? "reviewer review done" : "reviewer review partially proposed",

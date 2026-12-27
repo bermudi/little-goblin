@@ -25,6 +25,7 @@ export interface ReviewerWiringDeps {
 	store: ConversationStore;
 	observation: CacheObservation;
 	paths: { workspace(): string; skills(): string; skillsProposed(): string };
+	changed: (conversationId: string) => void;
 	notify: (conversationId: string, skills: string[]) => Promise<void>;
 	recordSources: (conversationId: string, reviewId: string, skills: string[]) => void;
 }
@@ -36,7 +37,7 @@ export interface ReviewerWiring {
 }
 
 export function wireReviewer(deps: ReviewerWiringDeps): ReviewerWiring {
-	const { configRef, auth, store, observation, paths, notify, recordSources } = deps;
+	const { configRef, auth, store, observation, paths, changed, notify, recordSources } = deps;
 	const reviewerBlock = configRef.current.reviewer;
 	// The shared client exists whenever a `system1` block is set, and
 	// `reviewer` still implies it — a system1-only config gains the
@@ -111,6 +112,7 @@ export function wireReviewer(deps: ReviewerWiringDeps): ReviewerWiring {
 			skillsDir: paths.skills(),
 			proposedDir: paths.skillsProposed(),
 			workspaceDir: paths.workspace(),
+			changed,
 			notify,
 			recordSources,
 		}),

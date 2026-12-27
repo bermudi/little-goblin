@@ -434,6 +434,17 @@ describe("resolveSkillProposal", () => {
 		]);
 	});
 
+	test("the learning conversation is announced after its note, and only when one was stored", () => {
+		const dirs = fixture();
+		const store = recordedStore();
+		const announced: string[] = [];
+		const changed = (id: string) => void announced.push(`${id}:${store.appended.length}`);
+		resolveSkillProposal({ ...dirs, forSkill: () => [row()], store, changed }, "vanished", "install");
+		expect(announced).toEqual([]);
+		resolveSkillProposal({ ...dirs, forSkill: () => [row()], store, changed }, "smoke-test", "discard");
+		expect(announced).toEqual(["app/abc:1"]);
+	});
+
 	test("a discard records the resolution in history", () => {
 		const dirs = fixture();
 		const store = recordedStore();

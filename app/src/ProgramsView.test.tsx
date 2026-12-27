@@ -240,7 +240,7 @@ test("opening a program moves the keyboard to the back link, and back returns it
 		mail: [],
 		bots: [],
 		actions: [],
-		serverTimeZone: "UTC",
+		workingActions: [], serverTimeZone: "UTC",
 	});
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
@@ -256,7 +256,7 @@ test("a paused program promises no next run, in the list or its detail", async (
 		mail: [],
 		bots: [],
 		actions: [],
-		serverTimeZone: "UTC",
+		workingActions: [], serverTimeZone: "UTC",
 	});
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
@@ -306,7 +306,7 @@ test("the list is a table; opening a row replaces it with the detail and a back 
 					sentId: null,
 				},
 			],
-			serverTimeZone: "UTC",
+			workingActions: [], serverTimeZone: "UTC",
 		},
 	);
 	root = createRoot(container);
@@ -343,7 +343,7 @@ test("schedule and run times share the server's zone (#187)", async () => {
 	// A cron at 07:00 server time with the server on UTC: the words, the zone
 	// label and the run columns must all say the same clock — before the fix
 	// the runs rendered in the browser's zone and disagreed by hours.
-	fakeServer([program({})], { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	fakeServer([program({})], { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" }, "UTC");
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />)));
 
@@ -378,7 +378,7 @@ test("the list highlights problem runs and keeps reported results distinct from 
 			}),
 			program({ id: 5, name: "No runs", recentRuns: [] }),
 		],
-		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		{ programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" },
 		"UTC",
 	);
 	root = createRoot(container);
@@ -460,7 +460,7 @@ test("the detail shows the latest five executions with reported results, failure
 				],
 			}),
 		],
-		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		{ programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" },
 		"UTC",
 	);
 	root = createRoot(container);
@@ -507,7 +507,7 @@ test("a skipped occurrence shows its stamp in the detail view", async () => {
 				lastSkipReason: "beyond lateness grace",
 			}),
 		],
-		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		{ programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" },
 		"UTC",
 	);
 	root = createRoot(container);
@@ -531,7 +531,7 @@ test("the detail shows the run mode and links each run to its chat", async () =>
 			}),
 			program({ id: 2, name: "Reminder", runMode: "chat", recentRuns: [run({ id: 32 })] }),
 		],
-		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		{ programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" },
 		"UTC",
 	);
 	root = createRoot(container);
@@ -575,7 +575,7 @@ test("the editor switches an app program's run mode and hides the choice for Tel
 			program({ id: 1, name: "Fresh check", target: "app/chat-01", runMode: "fresh" }),
 			program({ id: 2, name: "DM reminder", target: "dm:1", runMode: "chat" }),
 		],
-		{ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" },
+		{ programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" },
 		"UTC",
 		patches,
 	);
@@ -641,7 +641,7 @@ test("a program and its proposal name the chat instead of showing its ID", async
 				},
 				createdAt: "2026-11-07T10:00:00Z", decidedAt: null, decidedBy: null, activatedId: null,
 			}],
-			bots: [], mail: [], actions: [], serverTimeZone: "UTC",
+			bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC",
 		},
 		"UTC",
 	);
@@ -665,7 +665,7 @@ test("a program and its proposal name the chat instead of showing its ID", async
 });
 
 test("a failed load offers Try again, and a failed refresh keeps the table", async () => {
-	fakeServer([program({ id: 1 })], { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	fakeServer([program({ id: 1 })], { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" }, "UTC");
 	const served = globalThis.fetch;
 	let down = true;
 	globalThis.fetch = Object.assign(
@@ -702,7 +702,7 @@ test("disabling a hook or deleting its program retires the URL still on offer, a
 		program({ id: 1, name: "Hooked", hasHook: true }),
 		program({ id: 2, name: "Kept", hasHook: true }),
 	];
-	fakeServer(programs, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	fakeServer(programs, { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" }, "UTC");
 	const base = globalThis.fetch;
 	globalThis.fetch = Object.assign(
 		async (input: string | URL | Request, init?: RequestInit) => {
@@ -757,7 +757,7 @@ test("disabling a hook or deleting its program retires the URL still on offer, a
 test("saving an edit sends only what you changed, over the program as it is now", async () => {
 	const patches: Array<{ id: number; body: Record<string, unknown> }> = [];
 	const items = [program({ id: 1, name: "Sweep", charter: "first instructions", target: "app/chat-01" })];
-	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC", patches);
+	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" }, "UTC", patches);
 	const store = new LiveStore(null);
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, store)));
@@ -784,7 +784,7 @@ test("saving an edit sends only what you changed, over the program as it is now"
 
 test("a refused save does not leave the last save's success beside its error", async () => {
 	const items = [program({ id: 1, name: "Sweep", target: "app/chat-01" })];
-	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" }, "UTC");
+	fakeServer(items, { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" }, "UTC");
 	root = createRoot(container);
 	await act(async () => root?.render(withLive(<ProgramsView token={null} now={NOW} />, new LiveStore(null))));
 	await act(async () => (container.querySelector(".dtable .dt-row") as HTMLElement).click());
@@ -807,7 +807,7 @@ test("a refused save does not leave the last save's success beside its error", a
 	expect(container.querySelector(".approval-result")).toBeNull();
 });
 
-const none: AppApprovalsResponse = { programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" };
+const none: AppApprovalsResponse = { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" };
 const buttonNamed = (label: string) =>
 	[...container.querySelectorAll("button")].find((b) => b.textContent === label) as HTMLButtonElement;
 const editorField = (label: string) =>
@@ -944,9 +944,9 @@ test("a second save after a change that waits for approval asks for it again", a
 	globalThis.fetch = Object.assign(
 		async (input: string | URL | Request, init?: RequestInit) => {
 			const url = new URL(input instanceof Request ? input.url : String(input), "http://localhost");
-			if (url.pathname === "/api/app/programs") return Response.json({ programs: items, serverTimeZone: "UTC" });
+			if (url.pathname === "/api/app/programs") return Response.json({ programs: items, workingActions: [], serverTimeZone: "UTC" });
 			if (url.pathname === "/api/app/approvals")
-				return Response.json({ programs: [], bots: [], mail: [], actions: [], serverTimeZone: "UTC" });
+				return Response.json({ programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" });
 			if (init?.method === "PATCH") {
 				patches.push(JSON.parse(String(init.body)) as Record<string, unknown>);
 				return Response.json({ status: "proposal", message: "proposal #4 is pending approval", proposalId: 4 });

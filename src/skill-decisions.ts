@@ -33,6 +33,7 @@ export interface SkillDecisionDeps {
 	// decision still lands when there's no thread to correct.
 	forSkill?(skill: string): SkillSourceRow[];
 	store?: { append(id: string, messages: Message[]): void };
+	changed?: (conversationId: string) => void;
 }
 
 function permissionRefusal<T>(
@@ -298,14 +299,15 @@ export function skillResolutionText(
 // Append failures never un-decide — the log line already carries the
 // decision.
 export function appendSkillResolution(
-	store: { append(id: string, messages: Message[]): void },
+	deps: Required<Pick<SkillDecisionDeps, "store">> & Pick<SkillDecisionDeps, "changed">,
 	conversationId: string,
 	text: string,
 ): void {
 	try {
-		store.append(conversationId, [
+		deps.store.append(conversationId, [
 			{ id: randomUUID(), role: "system", parts: [{ type: "text", text }] },
 		]);
+		deps.changed?.(conversationId);
 	} catch (err) {
 		log.warn("skill resolution history append failed", err, {
 			conversation: conversationId,
@@ -327,8 +329,9 @@ export function resolveSkillProposal(
 		action,
 		conversationId === null ? {} : { conversation: conversationId },
 	);
-	if (decision.ok && conversationId !== null && deps.store !== undefined) {
-		appendSkillResolution(deps.store, conversationId, skillResolutionText(decision, skill));
+	const { store, changed } = deps;
+	if (decision.ok && conversationId !== null && store !== undefined) {
+		appendSkillResolution({ store, ...(changed === undefined ? {} : { changed }) }, conversationId, skillResolutionText(decision, skill));
 	}
 	return decision;
 }

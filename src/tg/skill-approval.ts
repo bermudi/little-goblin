@@ -68,6 +68,7 @@ export interface SkillApprovalQuery {
 export interface SkillApprovalDeps {
 	api: Api;
 	store: { append(id: string, messages: Message[]): void };
+	changed: (conversationId: string) => void;
 	workspaceDir: string;
 	skillsDir: string;
 	proposedDir: string;
@@ -195,7 +196,7 @@ export function startSkillApproval(deps: SkillApprovalDeps): SkillApproval {
 					: `✅ skill ${skill} installed.`
 				: `🚫 skill ${skill} discarded.`,
 		);
-		appendSkillResolution(deps.store, conversationId, skillResolutionText(outcome, skill));
+		appendSkillResolution(deps, conversationId, skillResolutionText(outcome, skill));
 	};
 
 	return { handleTap };

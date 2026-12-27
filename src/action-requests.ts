@@ -138,6 +138,7 @@ export function openActionRequests(db: Database, now: () => Date) {
 	const qGet = db.query("SELECT * FROM action_requests WHERE id = ?");
 	const qKey = db.query("SELECT * FROM action_requests WHERE conversation_id = ? AND run_id = ? AND tool_call_id = ?");
 	const qPending = db.query("SELECT * FROM action_requests WHERE state = 'pending' ORDER BY created_at, id");
+	const qWorking = db.query<{ id: number }, []>("SELECT id FROM action_requests WHERE state IN ('approved', 'running') ORDER BY id");
 	const qCount = db.query<{ n: number }, [string]>("SELECT count(*) AS n FROM action_requests WHERE conversation_id = ? AND state = 'pending'");
 	const qFile = db.query(`INSERT INTO action_requests
 		(conversation_id, run_id, tool_call_id, epoch, proposer, tool, args_json, target_json, origins_json, key, state, created_at)
@@ -169,6 +170,7 @@ export function openActionRequests(db: Database, now: () => Date) {
 			return row === null ? null : mapRow(row);
 		},
 		pending: () => qPending.all().map(mapRow),
+		workingIds: () => qWorking.all().map(({ id }) => id),
 		pendingCount: (conversationId: string) => qCount.get(conversationId)?.n ?? 0,
 		claim(id: number, actor: string, key?: string): ActionRequest | null {
 			const claimed = key === undefined

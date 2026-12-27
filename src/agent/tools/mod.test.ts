@@ -250,6 +250,7 @@ describe("toolNames ↔ makeTools", () => {
 				conversation: "dm:1",
 				workspace: "/tmp",
 				desktops: {} as never,
+				browserSignins: undefined,
 			},
 			image: {} as unknown as ImageToolDeps,
 			// The policy guard below is only as good as the fixture —
@@ -326,6 +327,7 @@ describe("toolNames ↔ makeTools", () => {
 					conversation: "dm:1",
 					workspace: "/tmp",
 					desktops: {} as never,
+					browserSignins: undefined,
 				},
 				ui: true,
 			}),

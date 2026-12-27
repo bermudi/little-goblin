@@ -1449,8 +1449,13 @@ describe("computer child mount", () => {
 	} as unknown as Conversation;
 	const desktopsStub = {} as unknown as Desktops;
 
-	const rigTools = (engine: AgentChildren | null, desktops: Desktops | null) =>
+	const rigTools = (
+		engine: AgentChildren | null,
+		desktops: Desktops | null,
+		browserSignins?: TurnToolsDeps["browserSignins"],
+	) =>
 		makeTurnTools({
+			...(browserSignins === undefined ? {} : { browserSignins }),
 			// providers:{} — the model's provider is unconfigured, so the
 			// screenshot capability gate fails closed (issue #606).
 			configRef: { current: { providers: {} } as Config, ttsDown: false },
@@ -1506,6 +1511,21 @@ describe("computer child mount", () => {
 		for (const banned of ["agent", "delegate", "desktop", "subagent", "speak", "ui"]) {
 			expect(names).not.toContain(banned);
 		}
+	});
+
+	test("a parent's desktop shot asks the sign-in capture gate", async () => {
+		const reason = "captures are off until the page is clear: another task's sign-in session is on this desktop. Ask the operator to take over.";
+		const asked: string[][] = [];
+		const { desktop } = rigTools(computerEngine("desk"), desktopsStub, {
+			request: async () => { throw new Error("unused"); },
+			captureGate: async (conversation, name) => {
+				asked.push([conversation, name]);
+				return { ok: false, reason };
+			},
+		})(parentConv);
+		if (desktop === undefined || isHosted(desktop)) throw new Error("desktop tool not mounted");
+		expect(await desktop.execute({ action: "shot", name: "desk" }, { toolCallId: "t1" })).toEqual({ error: reason });
+		expect(asked).toEqual([[parentConv.id, "desk"]]);
 	});
 
 	test("a parent turn never mounts the computer tools", () => {

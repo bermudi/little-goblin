@@ -701,7 +701,7 @@ describe("runtime action requests", () => {
 					},
 				}),
 				sandbox: sandboxTool({ conversation: conversationId, workspace, sandboxes }),
-				desktop: desktopTool({ conversation: conversationId, workspace, desktops }),
+				desktop: desktopTool({ conversation: conversationId, workspace, desktops, browserSignins: undefined }),
 				delegate: delegateTool({
 					lifecycle,
 					config: { harnesses: { fake: { kind: "codex", args: [] } } },

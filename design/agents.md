@@ -283,7 +283,10 @@ release.**
   action renews the lease; an expired lease is claimable, so a dead
   holder can't pin a desktop.
 - **Share** — anyone may observe (screenshots, and the app's live view
-  below); only the lease holder sends input.
+  below); only the lease holder sends input. One exception: while a
+  [sign-in card](../GLOSSARY.md)'s session is on the desktop, no other
+  chat may take a `shot` or `export` a file from it
+  ([sign-in step 5](decisions/rule-of-two.md#sign-in-card)).
 - **Reserve** — pinned against idle reaping (a desktop already logged
   into something).
 - **Release / hand off** — e.g. child → operator for a CAPTCHA → child.

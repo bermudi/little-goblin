@@ -409,7 +409,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			// tool doesn't, whatever a mid-run save says.
 			desktop:
 				desktops !== null
-					? { conversation: conv.id, workspace: workdir, desktops }
+					? { conversation: conv.id, workspace: workdir, desktops, browserSignins: deps.browserSignins }
 					: undefined,
 			// Agent-type children only (design/agents.md → Computer use):
 			// the desktop tools and ask_operator mount into the pool a

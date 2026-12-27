@@ -10,12 +10,17 @@ import type { DesktopRow, LeaseHolder } from '../../desktops-store.ts';
 import { BoundaryError } from "../../boundary-error.ts";
 import { localTime } from "../../local-time.ts";
 import { DesktopLeaseError } from "../../desktops.ts";
+import type { BrowserSignins } from "../../browser-signins.ts";
+import { discardFrame, gatedCapture } from "./desktop-capture.ts";
 
 export interface DesktopToolDeps {
 	conversation: string;
 	workspace: string;
 	desktops: Desktops;
+	browserSignins: Pick<BrowserSignins, "captureGate"> | undefined;
 }
+
+const POOL_CAPTURE_FILE = /^\.shot-\d+\.png$/;
 
 const nameSchema = z
 	.string()
@@ -169,7 +174,12 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 					case "list":
 						return { desktops: deps.desktops.list().map(view) };
 					case "shot": {
-						const shot = await deps.desktops.screenshot(input.name);
+						const shot = await gatedCapture(
+							{ ...deps, desktop: input.name },
+							() => deps.desktops.screenshot(input.name),
+							discardFrame,
+						);
+						if ("error" in shot) return shot;
 						return {
 							observation_id: shot.id,
 							path: shot.path,
@@ -243,11 +253,18 @@ export const desktopTool = (deps: DesktopToolDeps) => {
 								error: `export destination must be workspace-relative, got absolute: ${rel}`,
 							};
 						}
-						const { data, note } = await deps.desktops.catFile(
-							input.name,
-							input.from,
-							abortSignal === undefined ? undefined : { abortSignal },
+						if (POOL_CAPTURE_FILE.test(basename(input.from))) {
+							return { error: "export refused: that is a desktop capture file. Use shot instead." };
+						}
+						const file = await gatedCapture({ ...deps, desktop: input.name }, () =>
+							deps.desktops.catFile(
+								input.name,
+								input.from,
+								abortSignal === undefined ? undefined : { abortSignal },
+							),
 						);
+						if ("error" in file) return file;
+						const { data, note } = file;
 						abortSignal?.throwIfAborted();
 						const out = exportBytes(deps.workspace, dirname(rel), basename(rel), data);
 						if ("error" in out) return { error: `export ${out.error}` };

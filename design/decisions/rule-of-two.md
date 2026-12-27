@@ -711,7 +711,9 @@ chat that owns the Browser card and ends the child's turn.
    the channel on stdin. They never enter model input, chat rows,
    screenshots sent to a model, logs or command arguments.
 5. **Captures stay off until code clears the page.** No inspect or
-   screenshot reaches the child between the fill and a clean check. Code
+   screenshot reaches the child between the fill and a clean check. The
+   parent's `desktop` `shot` and `export` pass the same check, before and
+   after the read, and a refused frame is deleted. Code
    checks that no input on the page holds a value it filled and that no
    page text contains the secret or the code. Enter alone is not
    enough: a failed sign-in, a visible code or a changed field can still

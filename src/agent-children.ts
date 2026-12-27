@@ -589,7 +589,7 @@ export function startAgentChildren(deps: AgentChildrenDeps): AgentChildren {
 			const row = qNextQueued.get();
 			if (row == null) return;
 			if (qStart.run(nowIso(), row.conversation_id).changes !== 1) continue;
-			const child = get(row.conversation_id)!;
+			const child = mustGet(row.conversation_id);
 			log.info("agent child started", {
 				child: child.conversationId,
 				parent: child.parentConversationId,

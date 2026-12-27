@@ -1995,7 +1995,9 @@ describe("memory/forget-thread route", () => {
 			const { d, store } = forgetThreadDeps([]);
 			const remote = new Map<string, MemoryDocSummary>();
 			const sent: string[] = [];
-			const hooks: { onList?: (() => void) | undefined; failDelete?: Error | undefined } = {};
+			const hooks: { onList?: (() => void) | undefined; failDelete?: Error | undefined; failOperation?: Error | undefined } = {};
+			const accepted = new Set<string>();
+			const settled: string[] = [];
 			let clock = Date.now();
 			const client = {
 				target: TARGET,
@@ -2004,14 +2006,18 @@ describe("memory/forget-thread route", () => {
 					const items = [...remote.values()];
 					return Promise.resolve({ items: items.slice(o.offset, o.offset + o.limit), total: items.length, ...o });
 				},
-				submit: (doc: { id: string }) => {
+				submit: (doc: { id: string }, operationId: string) => {
 					sent.push(doc.id);
+					accepted.add(operationId);
 					return Promise.resolve();
 				},
 				operation: (id: string) => {
+					if (hooks.failOperation !== undefined) return Promise.reject(hooks.failOperation);
 					const row = store.memoryQueue.get(id);
-					if (row?.state === "submitted") remote.set(row.document_id, summary(row.document_id));
-					return Promise.resolve(row?.state === "submitted" ? { operation_id: id, status: "completed" } : null);
+					if (row === null || !accepted.has(id)) return Promise.resolve(null);
+					settled.push(id);
+					remote.set(row.document_id, summary(row.document_id));
+					return Promise.resolve({ operation_id: id, status: "completed" });
 				},
 				deleteDocument: (id: string) => {
 					if (hooks.failDelete !== undefined) return Promise.reject(hooks.failDelete);
@@ -2039,7 +2045,7 @@ describe("memory/forget-thread route", () => {
 			const drain = async () => {
 				for (let i = 0; i < 20 && (await worker.tick()); i++);
 			};
-			return { store, remote, sent, hooks, worker, enqueue, forget, drain };
+			return { store, remote, sent, settled, hooks, worker, enqueue, forget, drain };
 		}
 
 		test("a pending exchange is never sent, and other chats keep theirs", async () => {
@@ -2079,6 +2085,25 @@ describe("memory/forget-thread route", () => {
 				r.store.memoryQueue.update(r.store.memoryQueue.next(TARGET, Date.now())!, "blocked", 0, "refused");
 				expect((await r.forget()).forgotten).toBe(1);
 				expect(r.store.memoryQueue.retryBlocked(TARGET)).toBe(0);
+			} finally {
+				r.store.close();
+			}
+		});
+
+		test("an accepted exchange whose status check was refused is settled before it is deleted", async () => {
+			const r = outboxRig();
+			try {
+				r.enqueue("exchange/app/1/1/a");
+				await r.worker.tick();
+				r.hooks.failOperation = new HindsightError("http", 401);
+				await r.worker.tick();
+				expect(r.store.memoryQueue.counts(TARGET).blocked).toBe(1);
+				expect((await r.forget()).failed.map((f) => f.id)).toEqual(["exchange/app/1/1/a"]);
+				expect(r.store.memoryQueue.counts(TARGET).blocked).toBe(1);
+				r.hooks.failOperation = undefined;
+				expect(await r.forget()).toEqual({ ok: true, forgotten: 1, failed: [], remaining: 0 });
+				expect(r.settled).toHaveLength(1);
+				expect([...r.remote.keys()]).toEqual([]);
 			} finally {
 				r.store.close();
 			}

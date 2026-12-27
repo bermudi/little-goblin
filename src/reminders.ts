@@ -5,6 +5,7 @@ import { log } from "./log.ts";
 import { checkNewCron } from "./programs.ts";
 import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import type { Rhythm } from "./reminder-rhythm.ts";
+import { openSources } from "./sources.ts";
 import { reserveSiblingRowId } from "./sqlite.ts";
 import type { Watches } from "./watches.ts";
 
@@ -29,6 +30,7 @@ export interface Reminder {
 	state: ReminderState;
 	createdAt: string;
 	lastFiredAt: string | null;
+	outsideOrigins: string[] | null;
 }
 
 const rowSchema = z.object({
@@ -44,7 +46,9 @@ const rowSchema = z.object({
 	state: z.enum(["active", "ended", "cancelled"]),
 	created_at: z.string(),
 	last_fired_at: z.string().nullable(),
+	outside_origins: z.string().nullable(),
 });
+const originsSchema = z.array(z.string());
 
 function parseRow(row: unknown): Reminder {
 	const r = rowSchema.parse(row);
@@ -61,6 +65,7 @@ function parseRow(row: unknown): Reminder {
 		state: r.state,
 		createdAt: r.created_at,
 		lastFiredAt: r.last_fired_at,
+		outsideOrigins: r.outside_origins === null ? null : originsSchema.parse(JSON.parse(r.outside_origins)),
 	};
 }
 
@@ -68,7 +73,7 @@ export class ReminderRefusal extends Error {}
 
 export interface ReminderDelivery {
 	chatFor(conversationId: string): string | null;
-	append(conversationId: string, text: string): void;
+	append(conversationId: string, text: string, outsideOrigins: readonly string[] | null): void;
 }
 
 export interface FiredReminder {
@@ -80,6 +85,7 @@ export interface FiredReminder {
 export interface Reminders {
 	add(input: {
 		conversationId: string;
+		writtenIn?: string;
 		cron: string;
 		text: string;
 		from?: string | null;
@@ -150,6 +156,7 @@ export function checkSchedule(cron: string, until: string | null, now: Date, fro
 }
 
 export function makeReminders(db: Database, watches: Pick<Watches, "forConversation">, now: () => Date): Reminders {
+	const sources = openSources(db);
 	let destination: ReturnType<typeof makeAppRollDestination> | undefined;
 	function sameChat(left: string, right: string): boolean {
 		if (left === right) return true;
@@ -185,12 +192,14 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 				throw new ReminderRefusal(`This chat already has ${MAX_ACTIVE_PER_CHAT} reminders and watches. Cancel one first.`);
 			}
 			const id = reserveSiblingRowId(db, "watches");
-			const row = db.query<unknown, [number, string, string, string, string | null, number | null, number | null, string, string, string]>(
-				`INSERT INTO repeating_reminders (id, conversation_id, cron, text, until, every_days, every_weeks, anchor, next_fire, state, created_at)
-				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?) RETURNING *`,
-			).get(id, input.conversationId, input.cron, input.text, input.until, rhythm.everyDays, rhythm.everyWeeks, rhythm.anchor, rhythm.anchor, at.toISOString());
+			const writer = input.writtenIn ?? input.conversationId;
+			const outside = sources.isMarked(writer) ? JSON.stringify(sources.originsOf(writer)) : null;
+			const row = db.query<unknown, [number, string, string, string, string | null, number | null, number | null, string, string, string, string | null]>(
+				`INSERT INTO repeating_reminders (id, conversation_id, cron, text, until, every_days, every_weeks, anchor, next_fire, state, created_at, outside_origins)
+				 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?) RETURNING *`,
+			).get(id, input.conversationId, input.cron, input.text, input.until, rhythm.everyDays, rhythm.everyWeeks, rhythm.anchor, rhythm.anchor, at.toISOString(), outside);
 			const reminder = parseRow(row);
-			log.info("repeating reminder added", { reminder: id, conversation: input.conversationId, nextFire: reminder.nextFire });
+			log.info("repeating reminder added", { reminder: id, conversation: input.conversationId, nextFire: reminder.nextFire, outside: outside !== null });
 			return reminder;
 		}).immediate();
 	}
@@ -241,7 +250,7 @@ export function makeReminders(db: Database, watches: Pick<Watches, "forConversat
 				log.warn("repeating reminder cancelled — its chat is gone", { reminder: current.id, conversation: current.conversationId });
 				return null;
 			}
-			delivery.append(target, reminderNotice(current.text, scheduled, at));
+			delivery.append(target, reminderNotice(current.text, scheduled, at), current.outsideOrigins);
 			if (finished) {
 				db.query("UPDATE repeating_reminders SET state='ended', ended_at=?, last_fired_at=? WHERE id=?")
 					.run(at.toISOString(), at.toISOString(), current.id);

@@ -43,6 +43,7 @@ export interface WatchToolDeps {
 	watches: Watches;
 	reminders: Reminders;
 	conversationId: string;
+	writtenIn?: string;
 	showThread(thread: string, messages: number): Promise<T3ShowResult | null>;
 	readPr(repository: string, number: number): Promise<PrSnapshot>;
 	now(): Date;
@@ -108,7 +109,7 @@ export function watchTool(deps: WatchToolDeps) {
 				}
 				try {
 					// oxlint-disable-next-line typescript/no-non-null-assertion -- the schema superRefine rejects an add without a reason at parse time above
-					const reminder = deps.reminders.add({ conversationId: deps.conversationId, cron: parsed.cron, text: parsed.reason!, from: parsed.from ?? null, until: parsed.until ?? null, everyDays: parsed.everyDays ?? null, everyWeeks: parsed.everyWeeks ?? null });
+					const reminder = deps.reminders.add({ conversationId: deps.conversationId, writtenIn: deps.writtenIn ?? deps.conversationId, cron: parsed.cron, text: parsed.reason!, from: parsed.from ?? null, until: parsed.until ?? null, everyDays: parsed.everyDays ?? null, everyWeeks: parsed.everyWeeks ?? null });
 					made.add(reminder.id);
 					return { id: reminder.id, target: cronTarget(reminder), nextFire: localTime(reminder.nextFire) };
 				} catch (err) {

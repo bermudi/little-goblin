@@ -1,14 +1,15 @@
 import { Database } from "bun:sqlite";
 import { describe, expect, spyOn, test } from "bun:test";
-import { noticeMessage } from "./app-approvals.ts";
 import type { Config } from "./config-schema.ts";
 import { appAddress } from "./conversation-address.ts";
 import { openStore } from "./conversation.ts";
+import { noticeMessage } from "./app-approvals.ts";
 import { log } from "./log.ts";
 import { nextFire, openPrograms } from "./programs.ts";
-import { reminderChat } from "./reminder-chat.ts";
+import { reminderDelivery } from "./reminder-chat.ts";
 import { latestInRhythm, nextInRhythm } from "./reminder-rhythm.ts";
 import { makeReminders, type ReminderDelivery } from "./reminders.ts";
+import { openSources } from "./sources.ts";
 import { tmpDb } from "./testkit.ts";
 import { makeWatches } from "./watches.ts";
 
@@ -45,16 +46,14 @@ function rig(start: string) {
 	const watches = makeWatches(store.db, now);
 	const reminders = makeReminders(store.db, watches, now);
 	const conv = store.resolve(appAddress("main"), "/tmp");
-	const delivery: ReminderDelivery = {
-		chatFor: (id) => reminderChat({ store, config: () => appConfig }, id),
-		append: (id, text) => void store.append(id, [noticeMessage(text)]),
-	};
+	const sources = openSources(store.db);
+	const delivery = reminderDelivery({ store, sources, config: () => appConfig });
 	const texts = (id: string): string[] =>
 		store.db
 			.query<{ data: string }, [string]>("SELECT data FROM events WHERE conversation_id = ? ORDER BY seq")
 			.all(id)
 			.map((row) => (JSON.parse(row.data) as { message: { parts: { text: string }[] } }).message.parts[0]!.text);
-	return { path, store, clock, watches, reminders, conv, delivery, texts };
+	return { path, store, sources, clock, watches, reminders, conv, delivery, texts };
 }
 
 describe("repeating reminders", () => {
@@ -240,8 +239,8 @@ describe("repeating reminders", () => {
 			r.clock.at = new Date("2026-12-22T07:00:05Z");
 			const crashing: ReminderDelivery = {
 				chatFor: r.delivery.chatFor,
-				append: (id, text) => {
-					r.delivery.append(id, text);
+				append: (id, text, outside) => {
+					r.delivery.append(id, text, outside);
 					throw new Error("process died after the post");
 				},
 			};
@@ -321,6 +320,77 @@ describe("repeating reminders", () => {
 			expect(r.texts(first.id)).toEqual([]);
 			expect(r.reminders.forConversation(second.id)).toHaveLength(1);
 			r.store.close();
+		});
+	});
+
+	test("a reminder set in a marked chat marks the chat it posts into, from that post on", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const first = r.store.rollApp(appConfig);
+			r.sources.markConversation(first.id, ["web:example.com"]);
+			r.reminders.add({ conversationId: first.id, cron: "0 8 * * *", text: "Words from a page", until: null });
+			const second = r.store.rollApp(appConfig);
+			const [before] = r.store.append(second.id, [noticeMessage("Earlier line")]);
+			expect(r.sources.isMarked(second.id)).toBe(false);
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toMatchObject([{ conversationId: second.id }]);
+			expect(r.sources.isMarked(second.id)).toBe(true);
+			expect(r.sources.originsOf(second.id)).toEqual(["reminder", "web:example.com"]);
+			expect(r.sources.historyTrusted(second.id, before!)).toBe(true);
+			expect(r.sources.historyTrusted(second.id, before! + 1)).toBe(false);
+			r.store.close();
+		});
+	});
+
+	test("the mark follows the reminder's text after the chat that set it is deleted", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const first = r.store.rollApp(appConfig);
+			r.sources.markConversation(first.id, ["web:example.com"]);
+			r.reminders.add({ conversationId: first.id, cron: "0 8 * * *", text: "Words from a page", until: null });
+			const second = r.store.rollApp(appConfig);
+			r.store.deleteConversationTree(first.id);
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toMatchObject([{ conversationId: second.id }]);
+			expect(r.sources.isMarked(second.id)).toBe(true);
+			r.store.close();
+		});
+	});
+
+	test("a reminder set before its chat was marked leaves the next chat clean", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig("2026-12-21T09:00:00Z");
+			const first = r.store.rollApp(appConfig);
+			r.reminders.add({ conversationId: first.id, cron: "0 8 * * *", text: "Pills", until: null });
+			r.sources.markConversation(first.id, ["web:example.com"]);
+			const second = r.store.rollApp(appConfig);
+			r.clock.at = new Date("2026-12-22T07:00:05Z");
+			expect(r.reminders.deliverDue(r.delivery)).toMatchObject([{ conversationId: second.id }]);
+			expect(r.sources.isMarked(second.id)).toBe(false);
+			r.store.close();
+		});
+	});
+
+	test("a reminder stored by an older release is marked only if its chat was marked before it was set", () => {
+		inZone("Europe/Berlin", () => {
+			const r = rig(new Date(Date.now() + 60_000).toISOString());
+			const marked = r.store.resolve(appAddress("marked"), "/tmp");
+			r.store.append(marked.id, [noticeMessage("hello")]);
+			r.sources.markConversation(marked.id, ["web:example.com"]);
+			const after = r.reminders.add({ conversationId: marked.id, cron: "0 8 * * *", text: "After", until: null });
+			const later = r.store.resolve(appAddress("later"), "/tmp");
+			const before = r.reminders.add({ conversationId: later.id, cron: "0 8 * * *", text: "Before", until: null });
+			r.store.db.run("UPDATE repeating_reminders SET created_at = '2026-01-01T00:00:00.000Z' WHERE id = ?", [before.id]);
+			r.store.append(later.id, [noticeMessage("hello")]);
+			r.sources.markConversation(later.id, ["web:example.com"]);
+			r.store.db.run("ALTER TABLE repeating_reminders DROP COLUMN outside_origins");
+			r.store.close();
+
+			const again = openStore(r.path);
+			const reminders = makeReminders(again.db, makeWatches(again.db, () => r.clock.at), () => r.clock.at);
+			expect(reminders.get(after.id)!.outsideOrigins).toEqual(["web:example.com"]);
+			expect(reminders.get(before.id)!.outsideOrigins).toBeNull();
+			again.close();
 		});
 	});
 

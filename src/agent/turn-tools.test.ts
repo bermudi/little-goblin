@@ -757,6 +757,28 @@ describe("hosted web_search remains unmounted", () => {
 		store.close();
 	});
 
+	test("a reminder made in a marked program run keeps the run's mark, not its chat's", async () => {
+		useHome("goblin-run-reminder-mark-");
+		const { store, dbPath } = openTestStore("goblin-run-reminder-mark-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const programChat = store.resolve(appAddress("program-chat"), "/tmp");
+		const program = programs.create({ name: "Prices", charter: "look", cron: "0 9 * * *", address: { target: programChat.id } }, clock());
+		const run = programs.runs.start(program.id, clock(), clock());
+		const hidden = store.resolve(appAddress("hidden-run"), "/tmp");
+		programs.runs.attachConversation(run, hidden.id);
+		openSources(store.db).markConversation(hidden.id, ["web:example.com"]);
+		const fresh = { ...store.get(hidden.id)!, model: "zai/glm-5" };
+		const watch = rigTools(cfgFor("off"), fresh, null, undefined, { store, scheduled: { programs, watches, reminders } })(fresh).watch;
+		if (watch === undefined || isHosted(watch)) throw new Error("watch tool missing");
+		await watch.execute({ action: "add", cron: "0 8 * * *", reason: "Check the price" }, { toolCallId: "repeating" });
+		expect(reminders.active()).toMatchObject([{ conversationId: programChat.id, outsideOrigins: ["web:example.com"] }]);
+		programs.close();
+		store.close();
+	});
+
 	test("a bot's fresh program run does not see or cancel Little Goblin's reminders", async () => {
 		useHome("goblin-bot-run-reminders-");
 		const { store, dbPath } = openTestStore("goblin-bot-run-reminders-");

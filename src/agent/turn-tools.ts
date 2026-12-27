@@ -213,6 +213,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				get conversationId() {
 					return reminderOwner();
 				},
+				writtenIn: conv.id,
 				showThread: (thread, messages) => deps.t3.showThread(thread, messages),
 				readPr: (repository, number) => deps.github.readPr(repository, number),
 				now: deps.now,

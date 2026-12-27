@@ -41,7 +41,7 @@ import { captureConversationSettings, openStore } from "./conversation.ts";
 import { delegationWake, makeDelegateDeps, wireDelegation } from "./delegation-lifecycle.ts";
 import { makeT3 } from "./t3.ts";
 import { makeGitHub } from "./github.ts";
-import { reminderChat } from "./reminder-chat.ts";
+import { reminderChat, reminderDelivery } from "./reminder-chat.ts";
 import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
@@ -558,10 +558,7 @@ async function boot() {
 		push: appPush,
 	});
 	delivery.firingDeps.flushReminders = () => {
-		const fired = reminders.deliverDue({
-			chatFor: (id) => reminderChat({ store, config: () => configRef.current }, id),
-			append: (id, text) => void store.append(id, [noticeMessage(text)]),
-		});
+		const fired = reminders.deliverDue(reminderDelivery({ store, sources, config: () => configRef.current }));
 		for (const { id, conversationId, scheduledFor } of fired) {
 			runtime.emitConversationHistory(conversationId);
 			appPush.notifyNotice(conversationId, { key: `reminder:${id}:${scheduledFor}`, body: "A reminder is due" }).catch((err: unknown) => {

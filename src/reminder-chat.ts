@@ -1,7 +1,10 @@
+import { noticeMessage } from "./app-approvals.ts";
 import type { Config } from "./config-schema.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { mainChatId } from "./program-alert-delivery.ts";
 import { programRunHomeChat } from "./program-alerts.ts";
+import type { ReminderDelivery } from "./reminders.ts";
+import type { SourceStore } from "./sources.ts";
 
 export interface ReminderChatDeps {
 	store: Pick<ConversationStore, "db" | "get" | "appRollDestination" | "isAppRoll" | "currentAppRoll" | "rollApp">;
@@ -21,4 +24,16 @@ export function reminderChat(deps: ReminderChatDeps, conversationId: string): st
 		return mainChatId(deps.store, deps.config());
 	}
 	return target;
+}
+
+export function reminderDelivery(
+	deps: ReminderChatDeps & { store: Pick<ConversationStore, "append">; sources: Pick<SourceStore, "markConversation"> },
+): ReminderDelivery {
+	return {
+		chatFor: (id) => reminderChat(deps, id),
+		append: (id, text, outsideOrigins) => {
+			deps.store.append(id, [noticeMessage(text)]);
+			if (outsideOrigins !== null) deps.sources.markConversation(id, ["reminder", ...outsideOrigins]);
+		},
+	};
 }

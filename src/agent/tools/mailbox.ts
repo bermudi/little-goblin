@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { log } from "../../log.ts";
 import type { MailApproval } from "../../mail-approval.ts";
+import { FAULT_HINTS, localFault, mailboxFault } from "../../mailbox-fault.ts";
 import { fenceMailbox, mailboxFilterSchema, mailboxMessageIdSchema, mailboxSummary, uidSchema } from '../../mailbox.ts';
 import type { Inbox, MailboxReader } from '../../mailbox.ts';
 import type { startMailboxWatcher } from "../../mailbox-watcher.ts";
@@ -91,9 +92,10 @@ export function mailboxTool(deps: MailboxToolDeps) {
 					if (result === null) return { error: "message not found in INBOX" };
 					payload = `${JSON.stringify(mailboxSummary(reader.id, inbox.validity, result.headers), null, 2)}\n\n${result.text}`;
 				}
-			} catch {
-				log.warn("dedicated mailbox tool could not read INBOX", { action: input.action });
-				return { error: "could not read the dedicated inbox; check its settings and connection" };
+			} catch (err) {
+				const cause = mailboxFault(err);
+				log.warn("dedicated mailbox tool could not read INBOX", { action: input.action, cause, ...localFault(err) });
+				return { error: `could not read the dedicated inbox: ${FAULT_HINTS[cause]}`, cause };
 			} finally {
 				inbox?.close();
 			}

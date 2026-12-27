@@ -4,6 +4,8 @@ import { breakBlocks, parseHtmlDocument } from "./linkedom.ts";
 import { z } from "zod";
 import type { MailboxConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
+import { MailboxError, connectionFault } from "./mailbox-fault.ts";
+import type { MailboxFault } from "./mailbox-fault.ts";
 import { inboxIdentity, mailboxHash, uidSchema, validitySchema } from './mailbox.ts';
 import type { Inbox, MailboxMessage, MailboxReader } from './mailbox.ts';
 
@@ -75,11 +77,11 @@ function inlineText(type: string, body: string) {
 	return truncated ? `${kept.replace(/\uFFFD+$/, "")}\n[body truncated]` : kept;
 }
 
-async function attempt<T>(stage: string, work: () => Promise<T>): Promise<T> {
+async function attempt<T>(stage: string, work: () => Promise<T>, fault?: MailboxFault): Promise<T> {
 	try {
 		return await work();
-	} catch {
-		throw new Error(`IMAP ${stage} failed`);
+	} catch (err) {
+		throw new MailboxError(`IMAP ${stage} failed`, fault ?? connectionFault(err));
 	}
 }
 
@@ -88,7 +90,7 @@ export function makeImapMailbox(config: MailboxConfig, password: () => Promise<s
 		id: inboxIdentity(config),
 		address: config.address,
 		async open(signal, onArrival) {
-			const pass = await attempt("local key lookup", password);
+			const pass = await attempt("local key lookup", password, "local");
 			signal?.throwIfAborted();
 			const secure = config.imap.encryption === "tls";
 			const client = new ImapFlow({
@@ -112,15 +114,15 @@ export function makeImapMailbox(config: MailboxConfig, password: () => Promise<s
 				signal?.removeEventListener("abort", close);
 				resolve();
 			});
-			client.on("error", () => {
-				log.warn("IMAP connection failed");
+			client.on("error", (err: unknown) => {
+				log.warn("IMAP connection failed", { cause: connectionFault(err) });
 				close();
 			});
 			if (onArrival !== undefined) client.on("exists", onArrival);
 			signal?.addEventListener("abort", close, { once: true });
 			try {
 				await attempt("TLS connection or authentication", () => client.connect());
-				if (!client.secureConnection) throw new Error("IMAP refused: TLS is required");
+				if (!client.secureConnection) throw new MailboxError("IMAP refused: TLS is required", "tls");
 				if (onArrival !== undefined && !client.capabilities.has("IDLE")) {
 					log.warn("IMAP server does not support IDLE; catch-up polling remains active");
 				}
@@ -162,8 +164,8 @@ export function makeImapMailbox(config: MailboxConfig, password: () => Promise<s
 				return inbox;
 			} catch (err) {
 				close();
-				if (err instanceof Error && err.message.startsWith("IMAP ")) throw err;
-				throw new Error("IMAP returned invalid INBOX metadata");
+				if (err instanceof MailboxError) throw err;
+				throw new MailboxError("IMAP returned invalid INBOX metadata", "server");
 			}
 		},
 	};

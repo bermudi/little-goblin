@@ -4,6 +4,9 @@ import { mailboxTool } from "./agent/tools/mailbox.ts";
 import { openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
 import { mailboxHash, type Inbox, type MailboxMessage, type MailboxReader } from "./mailbox.ts";
+import type { MailboxFault } from "./mailbox-fault.ts";
+import { MailboxError } from "./mailbox-fault.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import { startMailboxWatcher } from "./mailbox-watcher.ts";
 import { System1Error } from "./system1.ts";
@@ -27,7 +30,7 @@ function fixture(
 	let messages: MailboxMessage[] = [];
 	let active: { close(): void; arrival?: () => void } | null = null;
 	let offline = false;
-	let openError = "IMAP connection refused";
+	let openError: Error = new MailboxError("IMAP connection refused", "network");
 	let noticeFails = false;
 	let attempts = 0;
 	let hanging: { promise: Promise<void>; started: PromiseWithResolvers<void>; release(): void } | null = null;
@@ -43,7 +46,7 @@ function fixture(
 		id: mailboxHash("test-inbox"),
 		async open(signal, arrival) {
 			attempts += 1;
-			if (offline) throw new Error(openError);
+			if (offline) throw openError;
 			if (hanging !== null) {
 				const current = hanging;
 				hanging = null;
@@ -119,7 +122,14 @@ function fixture(
 	return {
 		start, watch, add, seen, notices, scans, watches, wakes, store, register,
 		attempts: () => attempts,
-		failWith(message: string) { openError = message; },
+		failWith(error: Error) { openError = error; },
+		read: () => mailboxTool({
+			reader: () => reader, conversationId: conv.id,
+			async addWatch() { throw new Error("unexpected watch"); },
+			async requestDraft() { throw new Error("unexpected draft"); },
+			async withdrawDraft() { throw new Error("unexpected cancel"); },
+			waitingDrafts() { throw new Error("unexpected waiting"); },
+		}).execute({ action: "search" }, { toolCallId: "search" }),
 		failNotice(value: boolean) { noticeFails = value; },
 		hangOpen() {
 			const started = Promise.withResolvers<void>();
@@ -317,6 +327,36 @@ test("IDLE, safety poll, dropped connection with gap mail, and restart use the s
 	}
 });
 
+test.each<[string, Error, MailboxFault, string | undefined]>([
+	["a refused login", new MailboxError("IMAP login failed", "auth"), "auth", undefined],
+	["a locked database", Object.assign(new Error("private text"), { code: "SQLITE_BUSY" }), "local", "SQLITE_BUSY"],
+])("%s names its cause in the log, the watch result and the tool result", async (_name, error, cause, code) => {
+	const f = fixture();
+	const lines: string[] = [];
+	setLogFile("mail.log");
+	setLogWriter((_path, line) => { lines.push(line); });
+	f.online(false);
+	f.failWith(error);
+	const owner = f.start();
+	const logged = (msg: string) => lines.map((line) => JSON.parse(line) as Record<string, unknown>).find((line) => line["msg"] === msg);
+	try {
+		await waitUntil(() => logged("IMAP watch interrupted — reconnecting") !== undefined, "interrupted watch logged");
+		expect(await f.register(owner, "any")).toMatchObject({ error: expect.stringContaining("no mailbox watch was created"), cause });
+		expect(await f.read()).toMatchObject({ error: expect.stringContaining("could not read the dedicated inbox"), cause });
+		for (const msg of [
+			"IMAP watch interrupted — reconnecting",
+			"could not prepare the dedicated inbox for a watch",
+			"dedicated mailbox tool could not read INBOX",
+		]) expect([msg, logged(msg)?.["cause"], logged(msg)?.["code"]]).toEqual([msg, cause, code]);
+		expect(lines.join("")).not.toContain("private text");
+	} finally {
+		await owner.stop();
+		f.store.close();
+		setLogFile(null);
+		setLogWriter(null);
+	}
+});
+
 test("a short outage posts no notice and recovery catches up gap mail", async () => {
 	const f = fixture(60_000, undefined, 5_000);
 	const owner = f.start();
@@ -346,7 +386,7 @@ test("a long outage posts one notice even when the error changes, and a new outa
 		const beforeOutage = f.attempts();
 		f.online(false);
 		await waitUntil(() => f.attempts() > beforeOutage, "first failed reconnect");
-		f.failWith("IMAP TLS connection failed");
+		f.failWith(new MailboxError("IMAP TLS connection failed", "tls"));
 		await waitUntil(() => f.attempts() >= beforeOutage + 3, "failures with the new error");
 		await waitUntil(() => outageNotices().length === 1, "outage notice");
 		await waitUntil(() => f.attempts() >= beforeOutage + 6, "more failures after the notice");

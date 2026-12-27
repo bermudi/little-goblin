@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { log } from "./log.ts";
 import { fenceMailbox, mailboxSummary, matchesMailboxFilter } from './mailbox.ts';
 import type { Inbox, MailboxFilter, MailboxMessage, MailboxPosition, MailboxReader } from './mailbox.ts';
+import { FAULT_HINTS, MailboxError, localFault, mailboxFault } from "./mailbox-fault.ts";
 import { openMailboxSeen } from "./mailbox-seen.ts";
 import type { System1Client } from "./system1.ts";
 import { after, every, sleep } from "./timing.ts";
@@ -128,10 +129,10 @@ export function startMailboxWatcher(
 					void inbox.closed.then(() => { disconnected = true; });
 					const check = () => {
 						if (!isCurrent(source, signal)) throw new Error(cancelled);
-						if (disconnected) throw new Error("IMAP connection dropped");
+						if (disconnected) throw new MailboxError("IMAP connection dropped", "network");
 					};
 					check();
-					if (inbox.uidNext === null) throw new Error("IMAP INBOX did not report UIDNEXT");
+					if (inbox.uidNext === null) throw new MailboxError("IMAP INBOX did not report UIDNEXT", "server");
 					const seen = selectGeneration(source, inbox);
 					await scan(inbox, source, seen, check, inbox.uidNext);
 					check();
@@ -139,9 +140,10 @@ export function startMailboxWatcher(
 				} catch (err) {
 					journal = null;
 					if (!isCurrent(source, signal)) return { error: cancelled };
+					const cause = mailboxFault(err);
 					log.warn("could not prepare the dedicated inbox for a watch", { mailbox: source.address },
-						{ reason: err instanceof Error && err.message.startsWith("IMAP ") ? err.message : "local watch setup failed" });
-					return { error: "no mailbox watch was created; check the inbox connection and retry" };
+						{ reason: err instanceof MailboxError ? err.message : "local watch setup failed", cause, ...localFault(err) });
+					return { error: `no mailbox watch was created: ${FAULT_HINTS[cause]}`, cause };
 				} finally {
 					inbox?.close();
 				}
@@ -204,7 +206,7 @@ export function startMailboxWatcher(
 			for (const uid of batch) {
 				const item = byUid.get(uid);
 				if (item === undefined) {
-					if (before !== undefined) throw new Error("IMAP INBOX changed during watch catch-up");
+					if (before !== undefined) throw new MailboxError("IMAP INBOX changed during watch catch-up", "server");
 					continue;
 				}
 				if (seen.has(item.identity)) continue;
@@ -244,7 +246,7 @@ export function startMailboxWatcher(
 		let disconnected = false;
 		void inbox.closed.then(() => { disconnected = true; poke(); });
 		const check = () => {
-			if (!isCurrent(source, signal) || disconnected) throw new Error("IMAP connection dropped");
+			if (!isCurrent(source, signal) || disconnected) throw new MailboxError("IMAP connection dropped", "network");
 		};
 		try {
 			poke();
@@ -265,7 +267,7 @@ export function startMailboxWatcher(
 				if (outage) log.info("IMAP watch recovered");
 				clearOutage();
 			}
-			if (!signal.aborted) throw new Error("IMAP connection dropped");
+			if (!signal.aborted) throw new MailboxError("IMAP connection dropped", "network");
 		} finally {
 			inbox.close();
 		}
@@ -289,8 +291,8 @@ export function startMailboxWatcher(
 				await session(next, cycle);
 			} catch (err) {
 				if (cycle.signal.aborted || stopped) continue;
-				const error = err instanceof Error && err.message.startsWith("IMAP ") ? err.message : "local inbox processing failed";
-				log.warn("IMAP watch interrupted — reconnecting", undefined, { reason: error });
+				const reason = err instanceof MailboxError ? err.message : "local inbox processing failed";
+				log.warn("IMAP watch interrupted — reconnecting", undefined, { reason, cause: mailboxFault(err), ...localFault(err) });
 				startOutage(next);
 				await sleep(backoff, cycle.signal);
 				backoff = Math.min(backoff * 2, maxRetryMs);

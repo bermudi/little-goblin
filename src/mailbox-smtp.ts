@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { MailboxConfig } from "./config-schema.ts";
 import { log } from "./log.ts";
 import { AmbiguousSendError } from "./mail.ts";
+import { MailboxError, connectionFault } from "./mailbox-fault.ts";
 import { senderIdentity } from './mailbox.ts';
 import type { MailboxSender } from './mailbox.ts';
 import { after } from "./timing.ts";
@@ -43,6 +44,7 @@ export function makeSmtpMailbox(config: MailboxConfig, password: () => Promise<s
 					disableUrlAccess: true,
 				}).compile().build();
 			} catch {
+				log.warn("SMTP key or message could not be prepared", { cause: "local" });
 				throw new Error("SMTP could not load the key or prepare the message");
 			}
 			const smtp = new SMTPConnection({
@@ -61,21 +63,29 @@ export function makeSmtpMailbox(config: MailboxConfig, password: () => Promise<s
 			});
 			const { promise: dropped, resolve: drop } = Promise.withResolvers<void>();
 			smtp.on("end", drop);
-			smtp.on("error", drop);
-			const timeout = after(60_000, "SMTP submission timeout", drop);
+			let failure: Error | undefined;
+			smtp.on("error", (err: Error) => {
+				failure = err;
+				drop();
+			});
+			const timeout = after(60_000, "SMTP submission timeout", () => {
+				failure ??= new MailboxError("SMTP submission timed out", "timeout");
+				drop();
+			});
 			async function step<T>(operation: (resolve: (value: T) => void, reject: (error: unknown) => void) => void): Promise<T> {
 				return Promise.race([
 					new Promise<T>(operation),
-					dropped.then(() => { throw new Error("SMTP connection lost"); }),
+					dropped.then(() => { throw failure ?? new MailboxError("SMTP connection lost", "network"); }),
 				]);
 			}
 			try {
 				try {
 					await step<void>((resolve, reject) => smtp.connect((err) => err ? reject(err) : resolve()));
-					if (!smtp.secure) throw new Error("TLS is required");
+					if (!smtp.secure) throw new MailboxError("TLS is required", "tls");
 					await step<void>((resolve, reject) => smtp.login({ user: config.login, pass }, (err) => err ? reject(err) : resolve()));
-					if (!smtp.authenticated) throw new Error("SMTP authentication is required");
-				} catch {
+					if (!smtp.authenticated) throw new MailboxError("SMTP authentication is required", "auth");
+				} catch (err) {
+					log.warn("SMTP connection or login failed before sending", { cause: connectionFault(err) });
 					throw new Error("SMTP TLS connection or login failed before sending");
 				}
 				log.info("SMTP connection authenticated");
@@ -91,6 +101,7 @@ export function makeSmtpMailbox(config: MailboxConfig, password: () => Promise<s
 						const { command, response } = answer.data;
 						throw new Error(`SMTP server refused ${refused[command]} (code ${response.slice(0, 3)})`);
 					}
+					log.warn("SMTP delivery could not be confirmed", { cause: connectionFault(err) });
 					throw new AmbiguousSendError("SMTP delivery could not be confirmed", undefined);
 				}
 				const result = delivery.safeParse(reply);

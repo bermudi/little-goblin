@@ -6,7 +6,15 @@ import type { MailboxConfig } from "./config-schema.ts";
 import { inboxIdentity, matchesMailboxFilter, senderIdentity } from "./mailbox.ts";
 import { makeImapMailbox } from "./mailbox-imap.ts";
 import { makeSmtpMailbox } from "./mailbox-smtp.ts";
+import { MailboxError, connectionFault } from "./mailbox-fault.ts";
+import type { MailboxFault } from "./mailbox-fault.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 import { tmpDir, waitUntil } from "./testkit.ts";
+
+async function faultOf(work: Promise<unknown>): Promise<MailboxFault | "not a mailbox error"> {
+	const err = await work.then(() => null, (reason: unknown) => reason);
+	return err instanceof MailboxError ? err.fault : "not a mailbox error";
+}
 
 async function withMailbox(run: (fixture: Awaited<ReturnType<typeof makeFakeMailbox>>, home: string) => Promise<void>) {
 	const home = tmpDir("goblin-mailbox-transport-");
@@ -261,6 +269,59 @@ test("a copy reaches every recipient, and a partly or possibly delivered mail is
 	expect(JSON.parse(first ?? "{}")).toMatchObject({ recipients: [expect.stringContaining("ana@"), expect.stringContaining("ben@")] });
 }));
 
+test("a refused password is an auth fault, with no server text or password in the error or the log", () => withMailbox(async (_fixture, home) => {
+	await runWithFixtureCa(home, `
+		import { makeImapMailbox } from "./src/mailbox-imap.ts";
+		import { makeSmtpMailbox } from "./src/mailbox-smtp.ts";
+		import { setLogFile, setLogWriter } from "./src/log.ts";
+		const lines = [];
+		setLogFile("mail.log");
+		setLogWriter((_path, line) => lines.push(line));
+		const wrong = async () => "wrong-secret";
+		await assert.rejects(makeImapMailbox(config, wrong).open(),
+			{ name: "MailboxError", message: "IMAP TLS connection or authentication failed", fault: "auth" });
+		await assert.rejects(makeSmtpMailbox(config, wrong).send({ to: ["ana@example.test"], subject: "s", body: "b" }, () => {}),
+			{ message: "SMTP TLS connection or login failed before sending" });
+		const log = lines.join("");
+		assert.match(log, /SMTP connection or login failed.*"cause":"auth"/);
+		assert.doesNotMatch(log, /wrong-secret|AUTHENTICATIONFAILED|535/);
+	`);
+}));
+
+test("a server nobody answers on is a network fault", async () => {
+	const free = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { data() {} } });
+	const port = free.port;
+	free.stop(true);
+	const config: MailboxConfig = {
+		address: "goblin@example.test", login: "goblin@example.test", passwordAuth: "fixture",
+		imap: { host: "127.0.0.1", port, encryption: "tls" },
+		smtp: { host: "127.0.0.1", port, encryption: "tls" },
+	};
+	const lines: string[] = [];
+	setLogFile("mail.log");
+	setLogWriter((_path, line) => { lines.push(line); });
+	try {
+		expect(await faultOf(makeImapMailbox(config, async () => "x").open())).toBe("network");
+		expect(await faultOf(makeImapMailbox(config, async () => { throw new Error("no key"); }).open())).toBe("local");
+		await expect(makeSmtpMailbox(config, async () => "x").send({ to: ["ana@example.test"], subject: "s", body: "b" }, () => {}))
+			.rejects.toThrow("before sending");
+		expect(lines.join("")).toMatch(/SMTP connection or login failed.*"cause":"network"/);
+	} finally {
+		setLogFile(null);
+		setLogWriter(null);
+	}
+});
+
+test("each library error maps to one fixed cause", () => {
+	const faults = [
+		{ code: "GREETING_TIMEOUT" }, { code: "ETIMEDOUT" },
+		{ code: "ESOCKET", originalCode: "DEPTH_ZERO_SELF_SIGNED_CERT" }, { code: "ERR_TLS_CERT_ALTNAME_INVALID" },
+		{ code: "ENOTFOUND" }, { code: "EConnectionClosed" },
+		{ responseStatus: "NO" }, new Error("bad shape"),
+	].map((err) => connectionFault(err));
+	expect(faults).toEqual(["timeout", "timeout", "tls", "tls", "network", "network", "server", "server"]);
+});
+
 test("a server whose certificate is not trusted gets no password", () => withMailbox(async (_fixture, home) => {
 	const ports = fixturePortsSchema.parse(JSON.parse(readFileSync(fixturePorts(home), "utf8")));
 	const config: MailboxConfig = {
@@ -269,7 +330,7 @@ test("a server whose certificate is not trusted gets no password", () => withMai
 		smtp: { host: "localhost", port: ports.smtp, encryption: "tls" },
 	};
 	const password = async () => fixturePassword;
-	await expect(makeImapMailbox(config, password).open()).rejects.toThrow("IMAP TLS");
+	await expect(makeImapMailbox(config, password).open()).rejects.toMatchObject({ message: expect.stringContaining("IMAP TLS"), fault: "tls" });
 	await expect(makeSmtpMailbox(config, password).send({ to: ["ana@example.test"], subject: "s", body: "b" }, () => {}))
 		.rejects.toThrow("before sending");
 	expect(existsSync(join(home, "mailbox-wire.log"))).toBe(false);

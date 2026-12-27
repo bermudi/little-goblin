@@ -11,6 +11,7 @@ import type { Config } from "./config-schema.ts";
 import { openStore } from "./conversation.ts";
 import { Runtime, userMessage } from "./runtime.ts";
 import { isClaudeStep } from "./agent/claude-code/mod.ts";
+import { claudeScript } from "./testkit/turn-script-claude.ts";
 import { sdkScript } from "./testkit/turn-script-sdk.ts";
 import { fakeClaude } from "./testkit/fake-claude.ts";
 import { policyForTestTools, RecordingSink, tmpDb, tmpDir, useHome, waitUntil } from "./testkit.ts";
@@ -581,6 +582,60 @@ describe("claude native sessions (#418)", () => {
 			expect(prompt).toContain("opus ask");
 			expect(prompt).toContain("sonnet ask two");
 			expect(prompt).not.toContain("SONNET-ONE");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
+	test("a withdrawn fire does not make the next turn repeat a message that joined after it", async () => {
+		useHome("goblin-claude-session-h-");
+		const store = openStore(tmpDb("goblin-claude-session-h-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const script = claudeScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next answer" }] },
+		);
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			buildStep: () => script.step(),
+			policyOf: policyForTestTools(["probe"]),
+			claudeSessions: openClaudeSessions(store.db),
+		});
+		const submit = (text: string, sink = new RecordingSink()) => {
+			runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+			return sink;
+		};
+		let reason: string | null = null;
+		const fire = Object.assign(new RecordingSink(), { withdrawn: () => reason });
+		let typed: RecordingSink | undefined;
+		runtime.mount({
+			makeTools: () => ({
+				probe: defineTool({
+					description: "probe",
+					input: z.object({}),
+					execute: () => {
+						submit("paused program event", fire);
+						typed = submit("typed by the operator");
+						reason = "Not run: the program was paused.";
+						return "ok";
+					},
+				}),
+			}),
+		});
+		try {
+			expect(await submit("head").done).toEqual({ kind: "completed" });
+			expect(await typed!.done).toEqual({ kind: "completed" });
+			expect(await fire.done).toEqual({ kind: "fenced", withdrawn: true });
+			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+			expect(await submit("next question").done).toEqual({ kind: "completed" });
+			const next = script.requests().at(-1)!;
+			expect(next).toContain("next question");
+			expect(next).toContain("Not run: the program was paused.");
+			expect(next).not.toContain("typed by the operator");
 		} finally {
 			await runtime.shutdown();
 			store.close();

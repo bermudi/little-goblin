@@ -13,6 +13,7 @@ export interface QueuedTurn {
 	sink: TurnSink;
 	doneSent: boolean;
 	isolated?: boolean;
+	withdrawnReason?: string;
 	streamFailed?: boolean;
 	release?: (() => void) | undefined;
 }
@@ -56,26 +57,28 @@ function claimableCount(pending: QueuedTurn[], headStreams: boolean, headLeads: 
 	return first === -1 ? limit : Math.min(limit, first);
 }
 
+function withdrawnReason(turn: QueuedTurn): string | null {
+	return turn.withdrawnReason ?? turn.sink.withdrawn?.() ?? null;
+}
+
 function claimPending(
 	lane: Lane,
 	headStreams: boolean,
 	headLeads = true,
 	stopAtFollowUp = false,
 ): QueuedTurn[] {
-	const count = claimableCount(lane.pending, headStreams, headLeads);
-	if (!stopAtFollowUp) return lane.pending.splice(0, count);
-
-	const prefix = lane.pending.splice(0, count);
-	const claimed = prefix.filter((turn) => turn.pending?.mode !== "followUp");
-	const followUps = prefix.filter((turn) => turn.pending?.mode === "followUp");
-	lane.pending.unshift(...followUps);
+	const candidates = lane.pending.filter((turn) => headLeads || turn.withdrawnReason === undefined);
+	const claimed = candidates
+		.slice(0, claimableCount(candidates, headStreams, headLeads))
+		.filter((turn) => !stopAtFollowUp || turn.pending?.mode !== "followUp");
+	lane.pending = lane.pending.filter((turn) => !claimed.includes(turn));
 	return claimed;
 }
 
 function hasClaimable(lane: Lane, headStreams: boolean): boolean {
-	const count = claimableCount(lane.pending, headStreams, false);
-	return lane.pending
-		.slice(0, count)
+	const candidates = lane.pending.filter((turn) => withdrawnReason(turn) === null);
+	return candidates
+		.slice(0, claimableCount(candidates, headStreams, false))
 		.some((turn) => turn.pending?.mode !== "followUp");
 }
 
@@ -182,12 +185,30 @@ export class LaneRegistry {
 		return lane.pending[0]?.sink.delivery === "stream";
 	}
 
+	holdWithdrawn(convId: string): string[] {
+		return (this.lanes.get(convId)?.pending ?? []).flatMap((turn) => {
+			if (turn.withdrawnReason !== undefined) return [];
+			const reason = withdrawnReason(turn);
+			if (reason === null) return [];
+			turn.withdrawnReason = reason;
+			return [reason];
+		});
+	}
+
+	withdrawnSeqs(convId: string): Set<number> {
+		return new Set(
+			(this.lanes.get(convId)?.pending ?? []).flatMap((turn) =>
+				turn.withdrawnReason === undefined || turn.seq === null ? [] : [turn.seq],
+			),
+		);
+	}
+
 	takeWithdrawn(convId: string): { turn: QueuedTurn; reason: string }[] {
 		const lane = this.lanes.get(convId);
 		if (lane === undefined) return [];
 		const taken: { turn: QueuedTurn; reason: string }[] = [];
 		lane.pending = lane.pending.filter((turn) => {
-			const reason = turn.sink.withdrawn?.() ?? null;
+			const reason = withdrawnReason(turn);
 			if (reason !== null) taken.push({ turn, reason });
 			return reason === null;
 		});

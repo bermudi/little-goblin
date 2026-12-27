@@ -36,6 +36,7 @@ import {
 } from "../handover-message.ts";
 import { isEmptyAnswerNotice } from "./empty-answer.ts";
 import { isBareInterruption } from "./unlanded-progress.ts";
+import { withdrawnBesideNotice } from "./withdrawn-input.ts";
 import type { SourceKind } from "../sources.ts";
 import { isObject } from "../narrow.ts";
 
@@ -342,7 +343,7 @@ export async function buildModelView(
 		}
 	}
 	const baseView = withMemoryBlocks(
-		options.entries,
+		withdrawnBesideNotice(options.entries),
 		options.prior,
 		options.current,
 		options.summarySeq,

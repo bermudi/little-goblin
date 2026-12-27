@@ -99,6 +99,7 @@ import { channelOf } from "./conversation-address.ts";
 import { isOperatorChat } from "./targets.ts";
 import { presentActionRequest } from "./app-approvals.ts";
 import { noticeMessage } from "./app-approvals.ts";
+import { withdrawnInputMetadata } from "./turn/withdrawn-input.ts";
 import { EMPTY_ANSWER_TEXT, emptyAnswerNotice } from "./turn/empty-answer.ts";
 import { artifactOf } from "./agent/tools/artifact-schema.ts";
 import { PUBLIC_LOOKUP_TOOL_SOURCE } from "./agent/frozen-tools.ts";
@@ -929,7 +930,9 @@ export class Runtime {
 	private dropWithdrawn(convId: string): Promise<void>[] {
 		return this.lanes.takeWithdrawn(convId).map(({ turn, reason }) => {
 			log.info("queued input withdrawn before its turn", { conversation: convId, reason });
-			this.deps.store.append(convId, [noticeMessage(reason)]);
+			this.deps.store.append(convId, [
+				noticeMessage(reason, turn.seq === null ? undefined : withdrawnInputMetadata(turn.seq)),
+			]);
 			return this.notifyDone(turn, { kind: "fenced", withdrawn: true });
 		});
 	}
@@ -940,19 +943,24 @@ export class Runtime {
 		live: LiveWire,
 		members: ClaimedTurn[],
 	): ClaimedTurn[] {
-		void Promise.all(this.dropWithdrawn(convId));
 		return claimMembers<ClaimedTurn>(
 			convId,
-			() =>
-				this.lanes.claim(
-					convId,
-					sink.delivery === "stream",
-					false,
-					(turns) => this.materializeClaimed(convId, turns),
-					true,
-				),
+			() => this.claimForRunningTurn(convId, sink),
 			live,
 			members,
+		);
+	}
+
+	private claimForRunningTurn(convId: string, sink: TurnSink): ClaimedTurn[] {
+		for (const reason of this.lanes.holdWithdrawn(convId)) {
+			log.info("withdrawn input kept out of the running turn", { conversation: convId, reason });
+		}
+		return this.lanes.claim(
+			convId,
+			sink.delivery === "stream",
+			false,
+			(turns) => this.materializeClaimed(convId, turns),
+			true,
 		);
 	}
 
@@ -1743,14 +1751,7 @@ export class Runtime {
 			messages: view.messages,
 			tools,
 			view: view.ctx,
-			claimSteers: () =>
-				this.lanes.claim(
-					convId,
-					sink.delivery === "stream",
-					false,
-					(claimed) => this.materializeClaimed(convId, claimed),
-					true,
-				),
+			claimSteers: () => this.claimForRunningTurn(convId, sink),
 			unrequeueSteers: (steered) => this.lanes.unrequeue(convId, steered),
 			settle: (m, done) => void this.notifyDone(m, done),
 			steerMarkSeed: snapshot.steerMarkSeed,
@@ -1926,9 +1927,10 @@ export class Runtime {
 		let seenSeq = view.sentSeqMax ?? view.claudeRec?.seenSeq ?? 0;
 		if (foldedSeqs.size > 0) {
 			const top = Math.max(...foldedSeqs);
+			const withdrawn = this.lanes.withdrawnSeqs(convId);
 			const unsent = this.deps.store
 				.modelEntries(convId)
-				.filter((e) => e.seq > seenSeq && e.seq <= top && !foldedSeqs.has(e.seq))
+				.filter((e) => e.seq > seenSeq && e.seq <= top && !foldedSeqs.has(e.seq) && !withdrawn.has(e.seq))
 				.map((e) => e.seq);
 			if (unsent.length === 0) seenSeq = top;
 			else {

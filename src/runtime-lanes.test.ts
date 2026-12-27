@@ -199,3 +199,24 @@ test("one failing event listener does not silence the others, and a removed one 
 	lanes.emitConversation("app/test", { type: "turn-end" });
 	expect(heard).toEqual(["history"]);
 });
+
+test("a withdrawn input is no reason to cut a tool run short, and what waits behind it can still join", () => {
+	const lanes = new LaneRegistry();
+	const fire = admittedTurn("fire", 4);
+	fire.isolated = true;
+	let reason: string | null = null;
+	fire.sink = Object.assign(new RecordingSink(), { withdrawn: () => reason });
+	lanes.enqueue("app/test", fire);
+	expect(lanes.holdWithdrawn("app/test")).toEqual([]);
+	reason = "paused";
+	expect(lanes.claimablePending("app/test", true)).toBe(false);
+	lanes.enqueue("app/test", pendingTurn("typed", "steer"));
+	expect(lanes.claimablePending("app/test", true)).toBe(true);
+
+	expect(lanes.holdWithdrawn("app/test")).toEqual(["paused"]);
+	expect(lanes.holdWithdrawn("app/test")).toEqual([]);
+	expect(lanes.claim("app/test", true, false, materialize, true).map((turn) => turn.message.id)).toEqual(["typed"]);
+	expect(lanes.pendingSeqs("app/test")).toEqual(new Set([4]));
+	reason = null;
+	expect(lanes.takeWithdrawn("app/test")).toEqual([{ turn: fire, reason: "paused" }]);
+});

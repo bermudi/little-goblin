@@ -30,6 +30,7 @@ import { INSERTS_PART } from "./agent/turn-inserts.ts";
 import { systemPromptFor } from "./agent/prompt.ts";
 import { toolNames } from "./agent/tools/mod.ts";
 import { bashTool } from "./agent/tools/bash.ts";
+import { mailTool } from "./agent/tools/mail.ts";
 import { readFileTool } from "./agent/tools/read.ts";
 import { sendFileTool } from "./agent/tools/send.ts";
 import { withScript } from "./agent/tools/script.ts";
@@ -3708,6 +3709,37 @@ describe("cache stability", () => {
 		expect(rejected).toMatchObject({ tool: "read_file", arg: "{}" });
 		expect(String(rejected?.error)).toContain("path");
 		expect(lines.find((l) => l.msg === "turn completed")?.finish).toBe("stop");
+		await r.runtime.shutdown();
+		r.store.close();
+	});
+
+	test.each([
+		["accepted", { action: "send", to: ["a@example.com"], subject: "zanzibar", body: "zanzibar" }, "tool call"],
+		["refused", { action: "send", to: "a@example.com", subject: "zanzibar", body: "zanzibar" }, "tool call rejected"],
+	] as const)("a mail call that is %s keeps the draft out of the log", async (_name, input, msg) => {
+		const script = sdkScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "mail", input }] },
+			{ kind: "reply", parts: [{ type: "text", text: "ok" }] },
+		);
+		const r = rig({
+			script,
+			step: { contextWindow: 1000 },
+			tools: {
+				mail: mailTool({
+					requestDraft: async () => ({ queued: 1, status: "waiting" }),
+					withdrawDraft: async (id) => ({ cancelled: id, status: "cancelled" }),
+					waitingDrafts: () => ({ drafts: [] }),
+				}),
+			},
+		});
+		const lines = await capturedLog(async () => {
+			const sink = submit(r, "draft a mail");
+			expect(await sink.done).toEqual({ kind: "completed" });
+		});
+		expect(lines.find((l) => l.msg === msg)).toMatchObject({ tool: "mail", arg: "[omitted]" });
+		expect(JSON.stringify(lines)).not.toContain("zanzibar");
+		expect(JSON.stringify(lines)).not.toContain("a@example.com");
 		await r.runtime.shutdown();
 		r.store.close();
 	});

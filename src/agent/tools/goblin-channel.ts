@@ -4,7 +4,7 @@ import { join, resolve } from "node:path";
 import { z } from "zod";
 import type { ToolCallContext, Tools } from "../../tool.ts";
 import { isHosted, zodInputJsonSchema } from "../../tool.ts";
-import { policyOf } from "../tool-policy.ts";
+import { policyOf, toolLogArgument } from "../tool-policy.ts";
 import { summarize } from "../../reviewer-evidence.ts";
 import { log } from "../../log.ts";
 import { sleep } from "../../timing.ts";
@@ -261,7 +261,7 @@ export function commandRuntime(opts: {
 					tool: name,
 					parent: opts.toolCallId,
 					toolCallId: childCallId,
-					arg: JSON.stringify(checked.data).slice(0, 200),
+					arg: toolLogArgument(name, checked.data),
 				});
 				let result: unknown;
 				const seq = dispatchSeq;

@@ -8,6 +8,7 @@ import { openNotes } from "../../notes.ts";
 import { fenceTools } from "../../turn/tool-fence.ts";
 import { openSources } from "../../sources.ts";
 import { useHome, waitUntil } from "../../testkit.ts";
+import { mailTool } from "./mail.ts";
 import { noteTool } from "./note.ts";
 import { bashTool } from "./bash.ts";
 import { commandRuntime, withGoblinCommands } from "./goblin-channel.ts";
@@ -158,6 +159,37 @@ describe("a goblin command channel", () => {
 		expect(h.replies[0]?.code).toBe(2);
 		expect(h.dispatched()).toBe(0);
 		h.runtime.close();
+	});
+
+	test("a mail draft written through the command stays out of the log", async () => {
+		const file = join(useHome("goblin-command-log-"), "goblin.log");
+		const replied = Promise.withResolvers<unknown>();
+		const drafts: unknown[] = [];
+		const runtime = commandRuntime({
+			tools: {
+				mail: mailTool({
+					requestDraft: async () => ({ queued: 1, status: "waiting" }),
+					withdrawDraft: async (id) => ({ cancelled: id, status: "cancelled" }),
+					waitingDrafts: () => ({ drafts: [] }),
+				}),
+			},
+			dispatch: (_name, input) => {
+				drafts.push(input);
+				return { queued: 1, status: "waiting" };
+			},
+			toolCallId: "bash1",
+		});
+		setLogFile(file);
+		try {
+			runtime.handle({ id: 1, argv: ["mail", "send", "--to", "a@example.com", "--subject", "S", "--body", "private words"] }, replied.resolve);
+			await replied.promise;
+		} finally {
+			setLogFile("/dev/null");
+			runtime.close();
+		}
+		expect(drafts).toMatchObject([{ body: "private words" }]);
+		const line: unknown = JSON.parse(readFileSync(file, "utf8").trim());
+		expect(line).toMatchObject({ msg: "tool call", tool: "mail", parent: "bash1", arg: "[omitted]" });
 	});
 
 	test("closing removes the channel's files", () => {

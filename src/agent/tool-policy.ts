@@ -291,6 +291,18 @@ export function policyOf(name: string): ToolPolicy {
 	return (Object.hasOwn(EXTRA_POLICY, name) ? EXTRA_POLICY[name] : undefined) ?? CONSERVATIVE_POLICY;
 }
 
+const OMITTED = "[omitted]";
+
+function carriesMail(name: string, text: string): boolean {
+	if (name === "mail" || name === "mailbox") return true;
+	return (name === "bash" || name === "script") && /\bgoblin\b.*\bmail\b/.test(text.replace(/\\+[nrt]/g, " "));
+}
+
 export function toolLogArgument(name: string, input: unknown): string {
-	return name === "mailbox" ? "[omitted]" : JSON.stringify(input ?? null).slice(0, 200);
+	const text = JSON.stringify(input ?? null);
+	return carriesMail(name, text) ? OMITTED : text.slice(0, 200);
+}
+
+export function rejectedCallLogError(name: string, input: unknown, errorText: string): string {
+	return carriesMail(name, JSON.stringify(input ?? null)) ? OMITTED : errorText.slice(0, 300);
 }

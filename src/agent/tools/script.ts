@@ -5,7 +5,7 @@ import { defineTool, isHosted } from '../../tool.ts';
 import type { ToolCallContext, ToolOutput, Tools } from '../../tool.ts';
 import { CodemodeSandbox } from '@earendil-works/pi-codemode';
 import type { CodemodeErrorKind, CodemodeResult, CodemodeTool } from '@earendil-works/pi-codemode';
-import { policyOf } from "../tool-policy.ts";
+import { policyOf, toolLogArgument } from "../tool-policy.ts";
 import { paths } from "../../home-layout.ts";
 import { log } from "../../log.ts";
 import { summarize } from "../../reviewer-evidence.ts";
@@ -253,7 +253,7 @@ const scriptTool = (tools: Tools, callable: string[], deps: ScriptDeps, ref: Dis
 						conversation: deps.conversation,
 						tool: name,
 						parent: parentId,
-						arg: JSON.stringify(args).slice(0, 200),
+						arg: toolLogArgument(name, args),
 					});
 					let result: unknown;
 					try {

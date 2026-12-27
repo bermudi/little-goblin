@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { policyOf, toolLogArgument } from "../agent/tool-policy.ts";
+import { policyOf, rejectedCallLogError, toolLogArgument } from "../agent/tool-policy.ts";
 import { log } from "../log.ts";
 import { summarize, toolOk } from '../reviewer-evidence.ts';
 import type { EvidenceLimits, ToolCallDigest } from '../reviewer-evidence.ts';
@@ -75,7 +75,7 @@ export function noteToolInputRejected(
 		conversation: deps.convId,
 		tool: toolName,
 		arg: toolLogArgument(toolName, input),
-		error: errorText.slice(0, 300),
+		error: rejectedCallLogError(toolName, input, errorText),
 	});
 	deps.onCompleted(toolName, input, errorText, true);
 }

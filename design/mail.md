@@ -19,7 +19,8 @@ Mail searches, reads and watcher events are fenced as untrusted and scored for p
 injection. Scoring fails open on outage, with the outage indicated; without
 the gate, watcher events are unscored. A model with bash can call gws directly
 and bypass the wrapper, so this is not a hard security boundary. Event text
-sent for scoring reaches the scoring provider; mail bodies are not logged.
+sent for scoring reaches the scoring provider; mail bodies are not logged,
+and neither are the arguments of the `mail` and `mailbox` tools.
 
 The mail tool requests a draft, never a send. Only an authorized operator's
 approval can trigger a send through the separate send credential. This

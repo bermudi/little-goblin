@@ -305,6 +305,21 @@ test("these calls can not be filed for approval once the chat is marked", () => 
 	);
 });
 
+test.each([
+	["the mail tool", "mail", { action: "send", to: ["a@example.com"], subject: "S", body: "private words" }],
+	["bash", "bash", { command: "cd /tmp\ngoblin mail send --to a@example.com --body 'private words'" }],
+	["bash with the command split over lines", "bash", { command: "goblin \\\nmail send --to a@example.com --body 'private words'" }],
+	["a script", "script", { code: "await tools.bash({ command: \"goblin mail send --body 'private words'\" })" }],
+])("the log keeps nothing of a draft written through %s", (_name, tool, input) => {
+	expect(toolLogArgument(tool, input)).toBe("[omitted]");
+});
+
+test("the log keeps the short line of a shell command that writes no mail", () => {
+	for (const command of ["goblin note list", "gws gmail list", "ls mail"]) {
+		expect(toolLogArgument("bash", { command })).toBe(JSON.stringify({ command }));
+	}
+});
+
 test("the log keeps a short line per call and nothing of the mailbox", () => {
 	expect(toolLogArgument("mailbox", { action: "read", id: "private" })).toBe("[omitted]");
 	expect(toolLogArgument("fetch", { url: "u".repeat(500) })).toHaveLength(200);

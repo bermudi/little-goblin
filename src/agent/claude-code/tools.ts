@@ -14,7 +14,7 @@ import { log } from "../../log.ts";
 import { stableStringify } from "../../loop-detect.ts";
 import { inputJsonSchema, isDeclared, isHosted } from '../../tool.ts';
 import type { Tools, ToolOutput } from '../../tool.ts';
-import { toolLogArgument } from "../tool-policy.ts";
+import { rejectedCallLogError, toolLogArgument } from "../tool-policy.ts";
 import { isObject } from "../../narrow.ts";
 
 export const MCP_SERVER_NAME = "goblin";
@@ -215,7 +215,7 @@ export function createToolBridge(deps: ToolBridgeDeps): ToolBridge {
 					conversation: convId,
 					tool: name,
 					arg: toolLogArgument(name, input),
-					error: errorText.slice(0, 300),
+					error: rejectedCallLogError(name, input, errorText),
 				});
 				record.error = errorText;
 				record.done = true;

@@ -581,7 +581,7 @@ export async function handleChatRoute(
 				);
 			}
 			if (message.parts.some((part) => part.type === "file")) {
-				const storedParts = store.history(convId).find((m) => m.id === editId)?.parts ?? [];
+				const storedParts = store.historyData(convId, [editTarget.seq])[0]?.message.parts ?? [];
 				const used = new Set<number>();
 				for (const [i, part] of message.parts.entries()) {
 					if (part.type !== "file") continue;

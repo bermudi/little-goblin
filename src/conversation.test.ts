@@ -1,5 +1,5 @@
 import { Database } from "bun:sqlite";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { join } from "node:path";
 import type { Message } from "./message.ts";
 import { _primeOpenRouterCatalog } from "./agent/models-dev.ts";
@@ -13,9 +13,12 @@ import { DeleteRefused } from "./conversation-delete.ts";
 import { captureConversationSettings, commitConfigWithAppSettings, openStore } from "./conversation.ts";
 import type { Config } from "./config-schema.ts";
 import {
+	EVENTS_BY_MESSAGE_ID_SQL,
 	EVENTS_THROUGH_SQL,
 	HISTORY_CAUSAL_SQL,
+	HISTORY_SLIM_SQL,
 	LAST_BY_ROLE_SQL,
+	MESSAGE_IDS_SQL,
 	PROJECTIONS_THROUGH_SQL,
 	REWIND_EVENTS_SQL,
 	REWIND_PROJECTIONS_SQL,
@@ -769,6 +772,91 @@ describe("compaction pointers", () => {
 			}
 		}
 		store.close();
+	});
+
+	test("message id and skeleton reads stay inside their indexes", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		store.append(c.id, [msg("one"), msg("two")]);
+		const planOf = (sql: string, ...params: string[]) =>
+			store.db.query<{ detail: string }, string[]>(`EXPLAIN QUERY PLAN ${sql}`).all(...params)
+				.map((row) => row.detail).join("\n");
+		const lookup = planOf(EVENTS_BY_MESSAGE_ID_SQL, c.id, "m1");
+		expect(lookup).toContain("INDEX events_message_id (conversation_id=? AND <expr>=?)");
+		expect(lookup).not.toContain("TEMP B-TREE");
+		expect(planOf(MESSAGE_IDS_SQL, c.id, "[1,2]")).toContain("COVERING INDEX events_message_id");
+		const skeleton = planOf(HISTORY_SLIM_SQL, c.id);
+		expect(skeleton).toContain("COVERING INDEX events_skeleton");
+		expect(skeleton).not.toContain("TEMP B-TREE");
+		store.close();
+	});
+
+	test("a message is found by id exactly as a read of the whole chat finds it", () => {
+		const path = tmpDb("goblin-test-");
+		const store = openStore(path);
+		const c = store.resolve(appAddress("lookup"), "/w");
+		const other = store.resolve(appAddress("lookup-other"), "/w");
+		const said = (id: string, role: "user" | "assistant" = "user"): Message =>
+			({ id, role, parts: [{ type: "text", text: id }] });
+		store.append(other.id, [said("elsewhere")]);
+		store.append(c.id, [said("u1"), said("twice"), said("twice", "assistant"), said("bad-then-good")]);
+		store.append(c.id, [said("bad-then-good", "assistant"), said("bad-shape"), said("bad-json"), said("bad-version")]);
+		store.append(c.id, [said("late", "assistant")], { anchorSeq: 1 });
+		const damage = (seq: number, data: string) =>
+			store.db.run("UPDATE events SET data = ? WHERE conversation_id = ? AND seq = ?", [data, c.id, seq]);
+		damage(4, JSON.stringify({ v: 1, message: { id: "bad-then-good", role: "user", parts: [{ type: "text" }] } }));
+		damage(6, JSON.stringify({ v: 1, message: { id: "bad-shape", role: "user" } }));
+		damage(7, '{"v":1,"message":{"id":"bad-json"');
+		damage(8, JSON.stringify({ v: 2, message: said("bad-version") }));
+		store.append(c.id, [said("gone"), said("gone-too", "assistant")]);
+		store.editUserMessage(c.id, "gone", said("edited"));
+		store.setCompaction(c.id, {
+			boundarySeq: 3, summary: "folded", tokensBefore: 10, model: "m", createdAt: new Date().toISOString(),
+		});
+		const byWholeRead = (reader: ConversationStore, id: string) => {
+			const found = reader.historyDetail(c.id).toSorted((a, b) => a.seq - b.seq).find((e) => e.message.id === id);
+			return found === undefined ? null : { seq: found.seq, role: found.message.role };
+		};
+		const check = (reader: ConversationStore) => {
+			for (const id of ["u1", "twice", "bad-then-good", "bad-shape", "bad-json", "bad-version", "late", "gone",
+				"gone-too", "edited", "elsewhere", "never", ""]) {
+				expect({ id, found: reader.messageEvent(c.id, id) }).toEqual({ id, found: byWholeRead(reader, id) });
+			}
+			expect(reader.messageEvent(c.id, "twice")).toEqual({ seq: 2, role: "user" });
+			expect(reader.messageEvent(c.id, "bad-then-good")).toEqual({ seq: 5, role: "assistant" });
+			expect(reader.messageEvent(c.id, "gone")).toBeNull();
+			expect([...reader.messageIdsForSeqs(c.id, [9, 1, 2, 3, 5, 7])]).toEqual(
+				[[1, "u1"], [2, "twice"], [3, "twice"], [5, "bad-then-good"], [7, "corrupt-7"], [9, "late"]],
+			);
+			expect(reader.historySlim(c.id)).toEqual(
+				reader.historyDetail(c.id).map(({ seq, anchorSeq, message, createdAt }) => ({ seq, anchorSeq, role: message.role, createdAt })),
+			);
+		};
+		check(store);
+		store.db.run("DROP INDEX events_message_id");
+		store.db.run("DROP INDEX events_skeleton");
+		store.close();
+		const upgraded = openStore(path);
+		check(upgraded);
+		upgraded.close();
+	});
+
+	test("finding one message does not decode the rest of the chat", () => {
+		const store = openStore(tmpDb("goblin-test-"));
+		const c = store.resolve(appAddress("lookup-cost"), "/w");
+		store.append(c.id, Array.from({ length: 50 }, (_, i): Message => ({
+			id: `m${i}`, role: "user", parts: [{ type: "text", text: "words" }],
+		})));
+		const parse = spyOn(JSON, "parse");
+		try {
+			expect(store.messageEvent(c.id, "new")).toBeNull();
+			expect(parse).toHaveBeenCalledTimes(0);
+			expect(store.messageEvent(c.id, "m40")).toEqual({ seq: 41, role: "user" });
+			expect(parse).toHaveBeenCalledTimes(1);
+		} finally {
+			parse.mockRestore();
+			store.close();
+		}
 	});
 
 	test("lastEntry returns the causal-last message of a role, not the max-seq one", () => {

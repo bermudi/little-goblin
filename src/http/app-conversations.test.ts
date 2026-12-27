@@ -488,6 +488,26 @@ describe("app conversations", () => {
 		}
 	});
 
+	test("a chat with a reply that is not JSON still opens and names the reply by its place", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const { id } = store.resolve(appAddress("damaged-01"), "/w");
+			store.append(id, [{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] }]);
+			store.append(id, [{ id: "a1", role: "assistant", parts: [{ type: "text", text: "lost" }] }], { anchorSeq: 1 });
+			store.append(id, [{ id: "u2", role: "user", parts: [{ type: "text", text: "again" }] }]);
+			store.append(id, [{ id: "a2", role: "assistant", parts: [{ type: "text", text: "kept" }] }], { anchorSeq: 3 });
+			store.db.run("UPDATE events SET data = '{\"v\":1,' WHERE conversation_id = ? AND seq = 2", [id]);
+			const res = await call("/api/app/conversations/damaged-01/messages");
+			expect(res.status).toBe(200);
+			const page = (await res.json()) as { messages: { id: string }[]; rateableMessageIds: string[] };
+			expect(page.messages.map((m) => m.id)).toEqual(["u1", "corrupt-2", "u2", "a2"]);
+			expect(page.rateableMessageIds).toEqual(["corrupt-2", "a2"]);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
 	test("served messages carry the row's append stamp as metadata.createdAt", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {

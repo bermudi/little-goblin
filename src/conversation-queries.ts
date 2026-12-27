@@ -42,6 +42,11 @@ export interface Row {
 // must share this constant — drift silently degrades to full scan + sort.
 export const CAUSAL_KEY_SQL = "COALESCE(anchor_seq, seq)";
 
+export const MESSAGE_ID_SQL = "json_extract(CASE WHEN json_valid(data) THEN data ELSE '{}' END, '$.message.id')";
+export const EVENTS_BY_MESSAGE_ID_SQL = `SELECT seq, role, data FROM events WHERE conversation_id = ? AND ${MESSAGE_ID_SQL} = ? ORDER BY seq`;
+export const HISTORY_SLIM_SQL = "SELECT seq, anchor_seq, role, created_at FROM events WHERE conversation_id = ? ORDER BY seq";
+export const MESSAGE_IDS_SQL = `SELECT seq, ${MESSAGE_ID_SQL} AS mid FROM events WHERE conversation_id = ? AND +seq IN (SELECT value FROM json_each(?)) ORDER BY +seq`;
+
 // The model view's bounded twin: the compaction cut lives in SQL,
 // so pre-boundary rows (data blobs included) are never read/parsed.
 // Ordered by the causal key so events_causal serves the scan with no
@@ -178,7 +183,7 @@ export function prepareConversationQueries(db: Database) {
 	const qHistorySlim = db.query<
 		{ seq: number; anchor_seq: number | null; role: string; created_at: string },
 		[string]
-	>("SELECT seq, anchor_seq, role, created_at FROM events WHERE conversation_id = ? ORDER BY seq");
+	>(HISTORY_SLIM_SQL);
 	// Full rows for one served window; the seq list rides a json_each
 	// parameter so one prepared statement serves every window size.
 	const qHistoryData = db.query<
@@ -190,8 +195,9 @@ export function prepareConversationQueries(db: Database) {
 	// Message ids for a seq set — the rating seam joins durable seqs to
 	// the envelope's message.id without parsing every row. Corrupt rows
 	// surface NULL; the caller names them like corruptPlaceholder does.
-	const qMessageIds = db.query<{ seq: number; mid: string | null }, [string, string]>(
-		"SELECT seq, json_extract(data, '$.message.id') AS mid FROM events WHERE conversation_id = ? AND seq IN (SELECT value FROM json_each(?))",
+	const qMessageIds = db.query<{ seq: number; mid: string | null }, [string, string]>(MESSAGE_IDS_SQL);
+	const qEventsByMessageId = db.query<{ seq: number; role: string; data: string }, [string, string]>(
+		EVENTS_BY_MESSAGE_ID_SQL,
 	);
 	const qLastByRole = db.query<
 		{ seq: number; anchor_seq: number | null; role: string; data: string },
@@ -499,6 +505,7 @@ export function prepareConversationQueries(db: Database) {
 		qHistorySlim,
 		qHistoryData,
 		qMessageIds,
+		qEventsByMessageId,
 		qLastByRole,
 		qLastEventSeq,
 		qLastReplyAnchor,

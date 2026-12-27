@@ -1,7 +1,7 @@
 import type { Database } from "bun:sqlite";
 import { ensureBotsSchema } from "./bots.ts";
 import { isPrivateChatId, rollingDmOrdinal } from "./conversation-address.ts";
-import { CAUSAL_KEY_SQL } from "./conversation-queries.ts";
+import { CAUSAL_KEY_SQL, MESSAGE_ID_SQL } from "./conversation-queries.ts";
 import type { Row } from "./conversation-queries.ts";
 import { ensureAppPushSchema } from "./app-push-schema.ts";
 import { ensureClaudeSessionsSchema } from "./claude-sessions.ts";
@@ -255,6 +255,8 @@ export function ensureConversationSchema(db: Database): void {
 	db.run(
 		`CREATE INDEX IF NOT EXISTS events_causal ON events(conversation_id, ${CAUSAL_KEY_SQL}, seq)`,
 	);
+	db.run(`CREATE INDEX IF NOT EXISTS events_message_id ON events(conversation_id, ${MESSAGE_ID_SQL}, seq)`);
+	db.run("CREATE INDEX IF NOT EXISTS events_skeleton ON events(conversation_id, seq, anchor_seq, role, created_at)");
 	// Contentless FTS5, not external-content — events stores JSON
 	// envelopes, so there is no plain-text column to point at. Created
 	// before the envelope migration below so the update trigger re-indexes

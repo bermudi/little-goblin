@@ -93,6 +93,7 @@ export function makeConversationHistory(
 		| "qHistorySlim"
 		| "qHistoryData"
 		| "qMessageIds"
+		| "qEventsByMessageId"
 		| "qLastByRole"
 		| "qProjections"
 		| "qInsertProjection"
@@ -114,6 +115,7 @@ export function makeConversationHistory(
 		qHistorySlim,
 		qHistoryData,
 		qMessageIds,
+		qEventsByMessageId,
 		qLastByRole,
 		qProjections,
 		qInsertProjection,
@@ -126,26 +128,11 @@ export function makeConversationHistory(
 		qContext,
 	} = queries;
 
-	// The message id is the only identity the client and the store share;
-	// resolve it by decoding rows (the JSON envelope is not a column the
-	// wire can address). Corrupt rows decode to null and simply never
-	// match.
-	function findEvent(
-		id: string,
-		messageId: string,
-	): { seq: number; role: string; anchorSeq: number | null } | null {
-		for (const row of qHistory.all(id)) {
-			const message = parseEvent(id, row.seq, row.role, row.data);
-			if (message !== null && message.id === messageId) {
-				return { seq: row.seq, role: row.role, anchorSeq: row.anchor_seq };
-			}
+	function messageEvent(id: string, messageId: string): { seq: number; role: string } | null {
+		for (const row of qEventsByMessageId.all(id, messageId)) {
+			if (parseEvent(id, row.seq, row.role, row.data)?.id === messageId) return { seq: row.seq, role: row.role };
 		}
 		return null;
-	}
-
-	function messageEvent(id: string, messageId: string) {
-		const found = findEvent(id, messageId);
-		return found === null ? null : { seq: found.seq, role: found.role };
 	}
 
 	function* searchRows(match: string, scope: SearchScope, limit: number, query = qSearch): Generator<RowHit> {

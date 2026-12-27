@@ -75,6 +75,7 @@ import { ConversationRow } from "./ConversationList.tsx";
 import { HomeList, useHomeList } from './HomeList.tsx';
 import type { RenderRow } from './HomeList.tsx';
 import { useMarkRead } from "./useMarkRead.ts";
+import type { ShownHistory } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
 import { flatLine, flatTitle } from "./flatText.ts";
@@ -541,7 +542,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const composeStaged = route.kind === "home" && route.composing;
 	const railCurrent = route.kind === "conversation" || route.kind === "window" ? route.id : null;
 	const openRoll = route.kind === "page" && route.page === "rolling" ? rollingId : null;
-	const seen = useMarkRead(token, current ?? openRoll);
+	const [shownHistory, setShownHistory] = useState<ShownHistory | null>(null);
+	const historyShown = useCallback((id: string, throughSeq: number) => setShownHistory({ id, throughSeq }), []);
+	const seen = useMarkRead(token, current ?? openRoll, shownHistory);
 	const desktopScope = current ?? openRoll;
 	const page: Page = route.kind === "home" || route.kind === "conversation"
 		? "chat"
@@ -1944,6 +1947,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					) : (
 							<ChatView
 								key={current}
+								onHistoryShown={historyShown}
 								token={token}
 								conversationId={current}
 								deleted={deletedChat === current}
@@ -2067,6 +2071,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					) : !starterDraftMoved ? null : (
 						<ChatView
 							key={`rolling:${rollingId}`}
+							onHistoryShown={historyShown}
 							token={token}
 							conversationId={rollingId}
 							shared={sharedFor({ kind: "rolling" })}

@@ -1097,6 +1097,7 @@ export async function handleConversationsRoute(
 			olderCursor:
 				// oxlint-disable-next-line typescript/no-non-null-assertion -- start > 0 means start = end - MESSAGES_PAGE with end <= slim.length, so slim[start] exists
 				start > 0 ? `${causal[start]}:${slim[start]!.seq}` : null,
+			...(before === null ? { throughSeq: slim.reduce((max, entry) => Math.max(max, entry.seq), 0) } : {}),
 			ratings: ratedReplies(store, convId.id, seqToId),
 			rateableMessageIds: [...seqToId.values()],
 			compactions,

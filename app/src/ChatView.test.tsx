@@ -2482,6 +2482,119 @@ describe("ChatView reload window (issue #79)", () => {
     expect(dom.container.textContent).toContain("settled after reconnect");
   });
 
+  describe("an event stream that goes silent", () => {
+    const encoder = new TextEncoder();
+    const until = async (done: () => boolean) => {
+      for (let i = 0; i < 200 && !done(); i++)
+        await act(async () => new Promise((resolve) => setTimeout(resolve, 10)));
+      expect(done()).toBe(true);
+    };
+    const mountSilent = async (options: { live?: boolean; beat?: boolean; mute?: boolean } = {}) => {
+      const server = {
+        stored: [userMsg("u1", "hello")] as UIMessage[],
+        live: options.live === true,
+        connections: 0,
+        histories: 0,
+        streams: 0,
+        streamsAborted: 0,
+        reply: "",
+        shown: [] as number[],
+      };
+      const beats: ReturnType<typeof setInterval>[] = [];
+      const sse = { headers: { "content-type": "text/event-stream", "x-vercel-ai-ui-message-stream": "v1" } };
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL, init?: RequestInit) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          const hang = (start: (c: ReadableStreamDefaultController<Uint8Array>) => void) =>
+            new Response(new ReadableStream<Uint8Array>({
+              start(c) {
+                start(c);
+                init?.signal?.addEventListener("abort", () => c.error(new DOMException("aborted", "AbortError")));
+              },
+            }), sse);
+          if (url.endsWith("/messages")) {
+            server.histories++;
+            return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [], throughSeq: server.stored.length });
+          }
+          if (url.endsWith("/events")) {
+            server.connections++;
+            return hang((c) => {
+              if (options.mute === true && server.connections === 1) return;
+              c.enqueue(encoder.encode(`data: ${JSON.stringify(server.live ? { type: "state", live: true, elapsedMs: 0 } : { type: "state", live: false })}\n\n`));
+              if (options.beat === true)
+                beats.push(setInterval(() => c.enqueue(encoder.encode(": keepalive\n\n")), 20));
+            });
+          }
+          if (url.endsWith("/stream")) {
+            if (!server.live) return new Response(null, { status: 204 });
+            server.streams++;
+            init?.signal?.addEventListener("abort", () => server.streamsAborted++);
+            return hang((c) => {
+              for (const chunk of [
+                { type: "start", messageId: "a1" },
+                { type: "text-start", id: "t1" },
+                { type: "text-delta", id: "t1", delta: server.reply },
+              ]) c.enqueue(encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`));
+            });
+          }
+          if (url.endsWith("/pending")) return jsonResponse({ items: [] });
+          return jsonResponse({ model: "prov/model", thinking: "off", favorites: [], catalog: [], thinkingLevels: ["off"] });
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      server.reply = "first half";
+      dom.root = createRoot(dom.container);
+      await act(async () =>
+        dom.root?.render(
+          <ChatView
+            token={null}
+            conversationId="app/chat-01"
+            title={null}
+            seed={null}
+            onSeeded={() => {}}
+            onHistoryShown={(_id, seq) => server.shown.push(seq)}
+            eventSilence={{ firstEventMs: 120, byteMs: 120 }}
+          />,
+        ),
+      );
+      return { server, stopBeats: () => beats.forEach(clearInterval) };
+    };
+    const count = (text: string) => (dom.container.textContent ?? "").split(text).length - 1;
+
+    test("reconnects and shows a missed reply once", async () => {
+      const { server } = await mountSilent();
+      await until(() => server.connections === 1);
+      expect(server.shown.at(-1)).toBe(1);
+      server.stored = [...server.stored, assistantMsg("a1", "the missed reply")];
+      await until(() => server.connections > 1 && count("the missed reply") === 1);
+      expect(server.shown.at(-1)).toBe(2);
+      expect(count("hello")).toBe(1);
+    });
+
+    test("a connection that never says anything is dropped too", async () => {
+      const { server } = await mountSilent({ mute: true });
+      server.stored = [...server.stored, assistantMsg("a1", "the missed reply")];
+      await until(() => server.connections > 1 && count("the missed reply") === 1);
+    });
+
+    test("keepalive bytes keep the connection", async () => {
+      const { server, stopBeats } = await mountSilent({ beat: true });
+      await act(async () => new Promise((resolve) => setTimeout(resolve, 500)));
+      stopBeats();
+      expect(server.connections).toBe(1);
+    });
+
+    test("a reply in progress is read again without a second copy", async () => {
+      const { server } = await mountSilent({ live: true });
+      await until(() => count("first half") === 1);
+      server.reply = "first half, second half";
+      await until(() => count("first half, second half") === 1);
+      expect(server.streams).toBeGreaterThan(1);
+      expect(server.streamsAborted).toBeGreaterThan(0);
+      expect(count("first half")).toBe(1);
+    });
+  });
+
   describe("a dropped connection during a reply", () => {
     const encoder = new TextEncoder();
     const sse = (value: unknown) => encoder.encode(`data: ${JSON.stringify(value)}\n\n`);

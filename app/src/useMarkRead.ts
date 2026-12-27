@@ -15,7 +15,12 @@ function useDocumentVisible(): boolean {
 	);
 }
 
-export function useMarkRead(token: string | null, onScreen: string | null): string | null {
+export interface ShownHistory {
+	id: string;
+	throughSeq: number;
+}
+
+export function useMarkRead(token: string | null, onScreen: string | null, shown: ShownHistory | null): string | null {
 	const list = useLive("conversations").data;
 	const store = useLiveStore();
 	const status = useLiveStatus();
@@ -25,7 +30,9 @@ export function useMarkRead(token: string | null, onScreen: string | null): stri
 		(entry) => entry.id === onScreen,
 	);
 	const id = conv?.id ?? null;
-	const seq = conv === undefined || conv.busy ? null : conv.newReply;
+	const through = shown !== null && shown.id === id ? shown.throughSeq : 0;
+	const newReply = conv === undefined || conv.busy ? null : conv.newReply;
+	const seq = newReply !== null && newReply <= through ? newReply : null;
 
 	useEffect(() => {
 		if (!visible || id === null || seq === null) return;

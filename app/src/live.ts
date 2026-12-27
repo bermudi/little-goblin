@@ -68,12 +68,13 @@ export interface LiveTiming {
 	retryMs: number;
 }
 
+export const FEED_SILENCE = { firstEventMs: 10_000, byteMs: 40_000 };
+
 const DEFAULT_TIMING: LiveTiming = {
 	backoffMs: 250,
 	backoffMaxMs: 10_000,
 	lostMs: 3_000,
-	firstEventMs: 10_000,
-	byteMs: 40_000,
+	...FEED_SILENCE,
 	retryMs: 10_000,
 };
 

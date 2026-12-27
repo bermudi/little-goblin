@@ -59,6 +59,7 @@ describe("home screen", () => {
 	let otherBusy: number;
 	let listVersion: number;
 	let listGets: number;
+	let throughSeq: number;
 	let tokenDead: boolean;
 	let listDown = false;
 	let messageGets: string[];
@@ -191,6 +192,7 @@ describe("home screen", () => {
 				messages: [],
 				start: 0,
 				olderCursor: null,
+				throughSeq,
 				ratings: [],
 				rateableMessageIds: [],
 				compactions: [],
@@ -222,6 +224,7 @@ describe("home screen", () => {
 		otherBusy = 0;
 		listVersion = 1;
 		listGets = 0;
+		throughSeq = 1000;
 		tokenDead = false;
 		listDown = false;
 		messageGets = [];
@@ -737,6 +740,19 @@ describe("home screen", () => {
 		await waitFor(() => listGets > before, "the list read after the mark");
 		await publish();
 		expect(reads).toHaveLength(1);
+	});
+
+	test("a reply the open chat has not shown is not marked read until it has", async () => {
+		throughSeq = 3;
+		conversations = [conv("one")];
+		await open("/app/c/one");
+		await publish({ conversations: [conv("one", { newReply: 4 })] });
+		expect(reads).toEqual([]);
+		throughSeq = 4;
+		await setHidden(true);
+		await setHidden(false);
+		await waitFor(() => reads.length > 0, "the mark after the chat caught up");
+		expect(reads.map(({ id, body }) => ({ id, body }))).toEqual([{ id: "one", body: { seq: 4 } }]);
 	});
 
 	test("T15: a chat that still replies is marked read only when the reply ends", async () => {

@@ -181,6 +181,7 @@ export interface AppMessageList {
 	/** Set while entries older than `start` remain — feed back as
 	 *  `?before=` for the next page up. */
 	olderCursor: string | null;
+	throughSeq?: number;
 	ratings: AppRatedReply[];
 	rateableMessageIds: string[];
 	/** Fold pointers as transcript marks, oldest first — each renders a

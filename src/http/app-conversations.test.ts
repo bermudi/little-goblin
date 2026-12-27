@@ -241,6 +241,7 @@ describe("app conversations", () => {
 					messages: unknown[];
 					start: number;
 					olderCursor: string | null;
+					throughSeq: number;
 					ratings: unknown[];
 					rateableMessageIds: unknown[];
 					compactions: unknown[];
@@ -249,6 +250,7 @@ describe("app conversations", () => {
 				messages: [],
 				start: 0,
 				olderCursor: null,
+				throughSeq: 0,
 				ratings: [],
 				rateableMessageIds: [],
 				compactions: [],
@@ -296,6 +298,10 @@ describe("app conversations", () => {
 		try {
 			const chat = store.resolve(appAddress("read-route"), "/w");
 			store.append(chat.id, [{ id: "a1", role: "assistant", parts: [{ type: "text", text: "reply" }] }]);
+			const unread = (await (await call("/api/app/conversations")).json() as { conversations: { newReply: number | null }[] }).conversations[0]?.newReply;
+			const shown = await (await call("/api/app/conversations/read-route/messages")).json() as { throughSeq: number };
+			expect(unread).toBe(1);
+			expect(shown.throughSeq).toBe(1);
 			const post = (body: string, method = "POST") =>
 				call(`/api/app/conversations/${encodeURIComponent("read-route")}/read`, {
 					method,

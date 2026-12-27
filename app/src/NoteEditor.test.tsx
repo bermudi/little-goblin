@@ -66,6 +66,8 @@ let conflictOnce: AppNote | null = null;
 // TypeError mimicking a dropped network.
 let failPatchOnce: { status: number; body: unknown } | null = null;
 let rejectPatchOnce = false;
+let loseAnswers = 0;
+let checkRev = false;
 // The fake's note row — a PATCH mutates it, so an ack always carries
 // the server's real rev/token for the write it just accepted.
 let stored: AppNote = { ...note };
@@ -133,6 +135,8 @@ beforeEach(() => {
 	conflictOnce = null;
 	failPatchOnce = null;
 	rejectPatchOnce = false;
+	loseAnswers = 0;
+	checkRev = false;
 	stored = { ...note };
 	pendingCreateRelease = null;
 	rewrites.length = 0;
@@ -227,6 +231,18 @@ beforeEach(() => {
 				stored.stateRev += 1;
 				return { ...stored };
 			};
+			if (checkRev) {
+				const match = (init?.headers as Record<string, string>)["if-match"];
+				if (match !== `"${stored.rev}"`)
+					return Promise.resolve(jsonResponse({ error: "conflict", note: { ...stored } }, 409));
+				if (body.body === stored.body && (body.title === undefined || body.title === stored.title))
+					return Promise.resolve(jsonResponse({ ...stored }));
+			}
+			if (loseAnswers > 0) {
+				loseAnswers -= 1;
+				apply();
+				return Promise.reject(new TypeError("fetch failed"));
+			}
 			if (holdPatchFlag) {
 				holdPatchFlag = false;
 				return new Promise<Response>((res) => {
@@ -1145,6 +1161,81 @@ describe("NoteEditor save loop", () => {
 		expect(patches).toHaveLength(1);
 	});
 
+	test("a save whose answer was lost settles as saved, and later edits save", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		checkRev = true;
+		loseAnswers = 1;
+		await edit(ref, "v2");
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Saved" && patches.length > 1, "the saved status");
+		expect(conflicts).toEqual([]);
+		expect(stored).toMatchObject({ rev: 2, body: "v2\n" });
+		expect(savedNotes.at(-1)?.rev).toBe(2);
+		expect(storedDraft()).toBeNull();
+		await edit(ref, "v3");
+		await until(() => stored.body === "v3\n", "the later save");
+		await settle();
+		expect(conflicts).toEqual([]);
+		expect(stored.rev).toBe(3);
+	});
+
+	test("words typed after a lost answer are saved over it", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 600);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		checkRev = true;
+		loseAnswers = 1;
+		await edit(ref, "v2");
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Offline — retrying", "the offline status");
+		await edit(ref, "v2 and more");
+		await until(() => stored.body === "v2 and more\n", "the retried save");
+		await settle();
+		expect(conflicts).toEqual([]);
+		expect(stored.rev).toBe(3);
+		expect(container.querySelector(".note-save-status")?.textContent).toBe("Saved");
+	});
+
+	test("a title sent with a lost answer is acknowledged", async () => {
+		root = createRoot(container);
+		const ref = await mount();
+		await until(() => ref.current?.editor() !== null, "the editor");
+		checkRev = true;
+		loseAnswers = 1;
+		await act(async () => void (await ref.current?.saveTitle("new name")));
+		await act(async () => expect(await ref.current?.saveTitle("new name")).toBe(true));
+		expect(conflicts).toEqual([]);
+		expect(stored).toMatchObject({ rev: 2, title: "new name" });
+	});
+
+	test("a rename after a lost body save reaches the server without a conflict", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 600);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		checkRev = true;
+		loseAnswers = 1;
+		await edit(ref, "v2");
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Offline — retrying", "the offline status");
+		await act(async () => expect(await ref.current?.saveTitle("new name")).toBe(true));
+		expect(conflicts).toEqual([]);
+		expect(stored).toMatchObject({ rev: 3, title: "new name", body: "v2\n" });
+	});
+
+	test("another device's text after a lost answer still raises the conflict", async () => {
+		root = createRoot(container);
+		const ref = await mount(note.body, 600);
+		await until(() => ref.current?.editor() !== null, "the editor");
+		checkRev = true;
+		loseAnswers = 1;
+		await edit(ref, "v2");
+		await until(() => container.querySelector(".note-save-status")?.textContent === "Offline — retrying", "the offline status");
+		stored = { ...stored, rev: 3, stateRev: 3, body: "theirs" };
+		await until(() => conflicts.length > 0, "the conflict");
+		await settle();
+		expect(conflicts.at(-1)?.body).toBe("theirs");
+		expect(stored.body).toBe("theirs");
+	});
+
 	test("a network failure retries on the debounce", async () => {
 		root = createRoot(container);
 		const ref = await mount();
@@ -1440,6 +1531,26 @@ describe("NoteEditor selection rewrite", () => {
 		expect(panelText(".note-rewrite-preview")).toBe("**rewritten**");
 		expect(container.querySelector(".note-save-status")!.textContent).toBe("Conflict");
 		expect(ref.current?.editor()?.action(getMarkdown())).toContain("beta");
+	});
+
+	test("a rewrite whose answer was lost can be applied again without a conflict", async () => {
+		root = createRoot(container);
+		const ref = await mount("alpha beta gamma");
+		await until(() => ref.current?.editor() !== null, "the editor");
+		await openFlow(ref, 7, 11);
+		await clickBtn("Generate rewrite");
+		await settle();
+		checkRev = true;
+		loseAnswers = 1;
+		await clickBtn("Apply rewrite");
+		await settle();
+		expect(panelText(".note-rewrite-error")).toContain("Couldn't save");
+		await clickBtn("Apply rewrite");
+		await settle();
+		expect(conflicts).toEqual([]);
+		expect(stored.rev).toBe(2);
+		expect(container.querySelector(".note-rewrite")).toBeNull();
+		expect(ref.current?.editor()?.action(getMarkdown())).toBe(stored.body);
 	});
 
 	test("cancel aborts the request and ignores the late output", async () => {

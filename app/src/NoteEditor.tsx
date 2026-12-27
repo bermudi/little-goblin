@@ -24,6 +24,7 @@ import { typedKeys } from "../../src/narrow.ts";
 import { downloadInApp } from "./download.ts";
 
 export interface NoteEditorHandle {
+	isOwnWrite(remote: AppNote): boolean;
 	// A server-side content change landed (append, restore, another
 	// writer's save): replaces the doc, rebases the baseline to the
 	// serializer's own output, clears the conflict.
@@ -87,6 +88,7 @@ const DEBOUNCE_MS = 1000;
 // measures the wire bytes, not the markdown.
 const KEEPALIVE_BODY_MAX = 60_000;
 const utf8 = new TextEncoder();
+const SENT_MAX = 50;
 
 const NoteEditor = forwardRef<
 	NoteEditorHandle,
@@ -137,6 +139,7 @@ const NoteEditor = forwardRef<
 	// rev orders only content writes; stateRev is the monotonic token
 	// stale-response guards run on — flag responses advance it too.
 	const stateRevRef = useRef(initialNote.stateRev);
+	const sentRef = useRef<{ rev: number; body: string; title: string }[]>([]);
 	// The title the server last acked — saveTitle() resolves true
 	// only once a response carries exactly it.
 	const titleAckRef = useRef(initialNote.title);
@@ -406,6 +409,47 @@ const NoteEditor = forwardRef<
 		return reason === "" ? {} : { reason };
 	}
 
+	function isOwnWrite(remote: AppNote): boolean {
+		return (
+			remote.archivedAt === null &&
+			sentRef.current.some(
+				(sent) => remote.rev === sent.rev + 1 && remote.body === sent.body && remote.title === sent.title,
+			)
+		);
+	}
+
+	async function sendContent(
+		patch: { body: string; title?: string; reason?: string; source?: "rewrite" },
+		rev: number,
+		keepalive = false,
+	): Promise<AppNote> {
+		const title = patch.title?.trim() ?? titleAckRef.current;
+		sentRef.current = [
+			...sentRef.current
+				.filter((sent) => sent.rev === rev && (sent.body !== patch.body || sent.title !== title))
+				.slice(1 - SENT_MAX),
+			{ rev, body: patch.body, title },
+		];
+		try {
+			return (await patchNote(token, noteId, patch, { ifMatch: rev, keepalive })).data;
+		} catch (e) {
+			if (!(e instanceof NoteConflictError) || !isOwnWrite(e.note)) throw e;
+			const landed = e.note;
+			console.info("note save had landed without its answer", { note: noteId, rev: landed.rev });
+			if (landed.rev > revRef.current) revRef.current = landed.rev;
+			if (landed.stateRev >= stateRevRef.current) {
+				stateRevRef.current = landed.stateRev;
+				serverBodyRef.current = landed.body;
+				titleAckRef.current = landed.title;
+			}
+			if (conflictRef.current === null) {
+				draftBaseRef.current = { rev: landed.rev, body: landed.body };
+				persistDraft(editorRef.current?.action(getMarkdown()) ?? patch.body, true);
+			}
+			return sendContent(patch, landed.rev, keepalive);
+		}
+	}
+
 	async function save(
 		expectedRev: number,
 		opts: {
@@ -469,12 +513,12 @@ const NoteEditor = forwardRef<
 					...(opts.title !== undefined ? { title: opts.title } : {}),
 					...reasonPatch(submittedReason),
 				};
-				const { data } = await patchNote(token, noteId, patch, {
-					ifMatch: expectedRev,
-					keepalive:
-						opts.keepalive === true &&
+				const data = await sendContent(
+					patch,
+					expectedRev,
+					opts.keepalive === true &&
 						utf8.encode(JSON.stringify(patch)).length <= KEEPALIVE_BODY_MAX,
-				});
+				);
 				if (submittedReason?.text && data.rev > expectedRev && reasonRef.current === submittedReason) {
 					changeReason("");
 				}
@@ -912,11 +956,9 @@ const NoteEditor = forwardRef<
 		try {
 			const expectedRev = revRef.current;
 			const submittedReason = reasonEditingRef.current ? null : reasonRef.current;
-			const { data } = await patchNote(
-				token,
-				noteId,
+			const data = await sendContent(
 				{ body: nextBody, source: "rewrite", ...reasonPatch(submittedReason) },
-				{ ifMatch: expectedRev },
+				expectedRev,
 			);
 			if (submittedReason?.text && data.rev > expectedRev && reasonRef.current === submittedReason) {
 				changeReason("");
@@ -1276,6 +1318,7 @@ const NoteEditor = forwardRef<
 				return md !== baselineRef.current && md !== discardedBodyRef.current;
 			},
 			editor: () => editorRef.current,
+			isOwnWrite,
 			flush: () => flush(),
 			flushAndWait,
 			saveTitle,

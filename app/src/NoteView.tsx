@@ -397,7 +397,8 @@ export function NoteView({
 			(data.rev !== cur.rev ||
 				data.archivedAt !== cur.archivedAt ||
 				(titleDirty && data.title !== cur.title && draft.trim() !== data.title));
-		if (!own && diverged && (bodyDirty || titleDirty)) {
+		const ours = own || (standing === null && editorRef.current?.isOwnWrite(data) === true);
+		if (!ours && diverged && (bodyDirty || titleDirty)) {
 			if (!keepTitle) takeUneditedTitle(data);
 			noteRef.current = data;
 			setNote(data);

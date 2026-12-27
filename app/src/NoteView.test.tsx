@@ -418,6 +418,31 @@ describe("main branch regressions", () => {
 		expect(container.querySelector(".note-conflict")).toBeNull();
 	});
 
+	test.each([
+		["your own lost save", "typed here", false],
+		["another device's text", "typed elsewhere", true],
+	])("a refresh that finds %s while you type", async (_label, found, conflicted) => {
+		await mount(async () => {});
+		const pageFetch = globalThis.fetch;
+		let lost = 0;
+		globalThis.fetch = Object.assign(
+			(input: RequestInfo | URL, init?: RequestInit) => {
+				if (init?.method !== "PATCH") return pageFetch(input, init);
+				lost += 1;
+				return Promise.reject(new TypeError("fetch failed"));
+			},
+			{ preconnect: realFetch.preconnect },
+		);
+		await editBody("typed here");
+		for (let i = 0; i < 100 && lost === 0; i++) await settle();
+		expect(lost).toBe(1);
+		await editBody("typed here and more");
+		stored = { ...stored, rev: stored.rev + 1, stateRev: stored.stateRev + 1, body: `${found}\n` };
+		await refocus();
+		expect(container.querySelector(".note-conflict") !== null).toBe(conflicted);
+		expect(container.querySelector(".ProseMirror")?.textContent).toContain("typed here and more");
+	});
+
 	test("an archive made elsewhere while you type raises the conflict bar", async () => {
 		await mount(async () => {});
 		await editBody("still typing");

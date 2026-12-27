@@ -7,8 +7,8 @@ import { LITTLE_GOBLIN_NOTE_OWNER } from '../note-owner.ts';
 import type { NoteOwner } from '../note-owner.ts';
 import { NOTE_BODY_MAX, NoteConflictError, NoteInputError, NoteRangeError, NoteSelectionError } from '../notes.ts';
 import type { Note, NoteStore } from '../notes.ts';
-import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
-import { forPerson, refusalText } from "./refusal-words.ts";
+import { NO_STORE, parsedJson } from './app-shared.ts';
+import { forPerson } from "./refusal-words.ts";
 import type { AppChannelDeps } from './app-shared.ts';
 import type {
 	AppNote,
@@ -214,27 +214,14 @@ export async function handleNotesRoute(
 				: Response.json(body, { headers: NO_STORE });
 		}
 		if (req.method === "POST") {
-			const refusedJson = jsonBodyRefusal(req);
-			if (refusedJson !== null) return refusedJson;
-			let json: unknown;
+			const parsed = await parsedJson(req, noteCreateBody);
+			if (parsed instanceof Response) return parsed;
 			try {
-				json = await req.json();
-			} catch {
-				return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-			}
-			const parsed = noteCreateBody.safeParse(json);
-			if (!parsed.success) {
-				return Response.json(
-					{ error: refusalText(parsed.error) },
-					{ status: 422, headers: NO_STORE },
-				);
-			}
-			try {
-				const conversation = parsed.data.conversation;
+				const conversation = parsed.conversation;
 				if (conversation !== undefined && deps.store.get(conversation) === null) {
 					return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 				}
-				const note = deps.notes.create(parsed.data);
+				const note = deps.notes.create(parsed);
 				return noteResponse(note, 201);
 			} catch (err) {
 				const res = noteError(err);
@@ -249,20 +236,10 @@ export async function handleNotesRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
+		const parsed = await parsedJson(req, noteBatch);
+		if (parsed instanceof Response) return parsed;
 		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = noteBatch.safeParse(json);
-		if (!parsed.success) {
-			return Response.json({ error: refusalText(parsed.error) }, { status: 422, headers: NO_STORE });
-		}
-		try {
-			deps.notes.batch(parsed.data.selection, parsed.data.change);
+			deps.notes.batch(parsed.selection, parsed.change);
 			return Response.json({ ok: true }, { headers: NO_STORE });
 		} catch (err) {
 			const res = noteError(err);
@@ -279,21 +256,8 @@ export async function handleNotesRoute(
 		if (deps.rewriteNote === undefined) {
 			return Response.json({ error: "rewrite unavailable" }, { status: 503, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = noteRewriteBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: refusalText(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
+		const parsed = await parsedJson(req, noteRewriteBody);
+		if (parsed instanceof Response) return parsed;
 		const note = deps.notes.get(matchGroup(noteRewriteMatch, 1));
 		if (note === null) {
 			return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
@@ -304,7 +268,7 @@ export async function handleNotesRoute(
 		}
 		let replacement: string;
 		try {
-			replacement = await deps.rewriteNote(note.id, parsed.data, req.signal);
+			replacement = await deps.rewriteNote(note.id, parsed, req.signal);
 		} catch (err) {
 			log.warn("app note rewrite failed", err, { note: note.id });
 			return Response.json({ error: rewriteFailure(err) }, { status: 502, headers: NO_STORE });
@@ -413,23 +377,10 @@ export async function handleNotesRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
+		const parsed = await parsedJson(req, noteAppendBody);
+		if (parsed instanceof Response) return parsed;
 		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = noteAppendBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: refusalText(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
-		try {
-			const note = deps.notes.append(matchGroup(noteAppendMatch, 1), parsed.data.text, "append");
+			const note = deps.notes.append(matchGroup(noteAppendMatch, 1), parsed.text, "append");
 			return noteResponse(note);
 		} catch (err) {
 			const res = noteError(err);
@@ -461,26 +412,13 @@ export async function handleNotesRoute(
 		if (req.method !== "PATCH") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = notePatchBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: refusalText(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
+		const parsed = await parsedJson(req, notePatchBody);
+		if (parsed instanceof Response) return parsed;
 		const note = deps.notes.get(noteId);
 		if (note === null) {
 			return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 		}
-		const patch = parsed.data;
+		const patch = parsed;
 		const wantsContent = patch.title !== undefined || patch.body !== undefined;
 		let expectedRev: number | undefined;
 		if (wantsContent) {
@@ -502,9 +440,9 @@ export async function handleNotesRoute(
 			}
 		}
 		try {
-			const updated = deps.notes.patch(noteId, parsed.data, parsed.data.source ?? "app", {
+			const updated = deps.notes.patch(noteId, parsed, parsed.source ?? "app", {
 				expectedRev,
-				reason: parsed.data.reason,
+				reason: parsed.reason,
 			});
 			return noteResponse(updated);
 		} catch (err) {

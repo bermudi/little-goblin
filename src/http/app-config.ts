@@ -4,7 +4,7 @@ import { ConfigValidationError, loadConfig, parseConfig, writeConfig } from "../
 import { splitModelRef } from "../config-schema.ts";
 import { commitConfigWithAppSettings } from "../conversation.ts";
 import { log } from "../log.ts";
-import { configPatchBody, configView, jsonBodyRefusal, modelSettingsBody, NO_STORE, parsedJson, resolveModelSettings } from './app-shared.ts';
+import { configPatchBody, configView, modelSettingsBody, NO_STORE, parsedJson, resolveModelSettings } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import type { AppConfigPatchResponse } from "./app-wire.ts";
 
@@ -42,27 +42,14 @@ export async function handleConfigRoute(
 			return Response.json(configView(deps.configRef.current), { headers: NO_STORE });
 		}
 		if (req.method === "PATCH" || req.method === "POST") {
-			const refusedJson = jsonBodyRefusal(req);
-			if (refusedJson !== null) return refusedJson;
-			let json: unknown;
-			try {
-				json = await req.json();
-			} catch {
-				return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-			}
-			const parsed = configPatchBody.safeParse(json);
-			if (!parsed.success) {
-				return Response.json(
-					{ error: z.prettifyError(parsed.error) },
-					{ status: 422, headers: NO_STORE },
-				);
-			}
+			const parsed = await parsedJson(req, configPatchBody);
+			if (parsed instanceof Response) return parsed;
 			try {
 				const base = loadConfig() ?? parseConfig(deps.configRef.current);
-				const merged = parseConfig({ ...base, ...parsed.data });
+				const merged = parseConfig({ ...base, ...parsed });
 				// A stored level the model can't express is a lie — write the
 				// rung the wire clamp would land on, on both channels.
-				const askedThinking = parsed.data.thinking ?? base.thinking;
+				const askedThinking = parsed.thinking ?? base.thinking;
 				merged.thinking = clampThinkingFor(merged.providers, merged.model, askedThinking);
 				// A disabled channel's saved pin is dormant state — leave
 				// model and thinking untouched until it is re-enabled.
@@ -78,8 +65,8 @@ export async function handleConfigRoute(
 				if (fresh !== null) deps.configRef.current = fresh;
 				deps.onConfigWritten();
 				log.info("config written via app channel", {
-					model: parsed.data.model,
-					thinking: parsed.data.thinking,
+					model: parsed.model,
+					thinking: parsed.thinking,
 				});
 				const body: AppConfigPatchResponse = {
 					...configView(fresh ?? merged),
@@ -109,22 +96,9 @@ export async function handleConfigRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = favoriteToggleBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
-		const { ref, on } = parsed.data;
+		const parsed = await parsedJson(req, favoriteToggleBody);
+		if (parsed instanceof Response) return parsed;
+		const { ref, on } = parsed;
 		// Adding names a real model — a typo'd ref or a provider that
 		// isn't configured would favorite a dead entry. Removing accepts
 		// anything, so a stale or malformed entry can always leave.

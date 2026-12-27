@@ -181,7 +181,6 @@ export interface TurnJournal {
 		status: "fenced" | "completed" | "error",
 		delivery: "delivered" | "undelivered" | "failed",
 	): void;
-	inheritCalls(sourceRunId: string, intoRunId: string): void;
 	noteStopped(conversationId: string): void;
 	interrupted(): TurnRun[];
 	// #579 — the boot-notice outbox. Open consumes the crash windows
@@ -1097,9 +1096,6 @@ export function openTurnJournal(db: Database, opts: OpenTurnJournalOpts = {}): T
 		},
 		markReplyDelivered(runId) {
 			return qMarkDelivered.run(runId).changes > 0;
-		},
-		inheritCalls(sourceRunId, intoRunId) {
-			qInherit.run(intoRunId, sourceRunId, sourceRunId, sourceRunId);
 		},
 		noteStopped(conversationId) {
 			db.transaction(() => {

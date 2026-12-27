@@ -29,7 +29,7 @@ import { paths } from "../home-layout.ts";
 import { projectRollText, rollLaneNow, routeLane, routeLaneMessage } from '../rolling.ts';
 import type { RollLane, RollDeps } from '../rolling.ts';
 import { frozenToolsFor } from "../agent/frozen-tools.ts";
-import { jsonBodyRefusal, modelSettingsBody, NO_STORE, resolveModelSettings } from './app-shared.ts';
+import { modelSettingsBody, NO_STORE, parsedJson, resolveModelSettings } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import { appConversationSink } from "./app-sse.ts";
 import type { AppRollResponse, AppTtsResponse } from "./app-wire.ts";
@@ -38,7 +38,7 @@ import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { HANDOVER_OPERATOR_PART, HANDOVER_PART, HANDOVER_STOP_PART, HANDOVER_WORK_PART, isHandoverCard } from "../handover-message.ts";
 import { isObject } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
-import { forPerson, refusalText } from "./refusal-words.ts";
+import { forPerson } from "./refusal-words.ts";
 
 const conversationIdSchema = z
 	.string()
@@ -326,31 +326,18 @@ export async function handleChatRoute(
 				{ status: 503, headers: NO_STORE },
 			);
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = ttsBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: refusalText(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
+		const parsed = await parsedJson(req, ttsBody);
+		if (parsed instanceof Response) return parsed;
 		try {
 			// The client sends raw reply markdown; the voice speaks the
 			// spoken content only — same strip the tg doors run before
 			// their speaker (2026-10-19: "the voice keeps reading
 			// asterisk asterisk"). A reply that strips to nothing (pure
 			// code block) is a refusal, not silence with a 500.
-			const spoken = spokenText(parsed.data);
+			const spoken = spokenText(parsed);
 			if (spoken === "") {
 				return Response.json(
-					{ error: parsed.data.source === "reply" ? "nothing speakable in this reply" : "There is nothing to read aloud in this file." },
+					{ error: parsed.source === "reply" ? "nothing speakable in this reply" : "There is nothing to read aloud in this file." },
 					{ status: 422, headers: NO_STORE },
 				);
 			}
@@ -405,22 +392,9 @@ export async function handleChatRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = chatBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: refusalText(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
-		for (const part of parsed.data.message?.parts ?? []) {
+		const parsed = await parsedJson(req, chatBody);
+		if (parsed instanceof Response) return parsed;
+		for (const part of parsed.message?.parts ?? []) {
 			if (part.type !== SKILL_PART) continue;
 			const ref = skillPartDataSchema.parse(part.data);
 			if (!("name" in ref) || hasUsableSkill(paths.skills(), ref.name)) continue;
@@ -431,8 +405,8 @@ export async function handleChatRoute(
 			});
 			return Response.json({ error }, { status: 400, headers: NO_STORE });
 		}
-		const rolling = parsed.data.rolling === true;
-		let convId = parsed.data.conversationId ?? "";
+		const rolling = parsed.rolling === true;
+		let convId = parsed.conversationId ?? "";
 		let conv = convId === "" ? null : store.get(convId);
 		const membership = conv === null ? null : store.bots.membership(conv.id);
 		const mainBotId = membership?.mainOrdinal != null ? membership.botId : null;
@@ -463,7 +437,7 @@ export async function handleChatRoute(
 			append: (messages: Message[], opts?: Parameters<typeof store.append>[2]) =>
 				store.append(convId, messages, opts),
 		};
-		if (parsed.data.retry === true) {
+		if (parsed.retry === true) {
 			if (conv === null) {
 				return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 			}
@@ -515,7 +489,7 @@ export async function handleChatRoute(
 		}
 
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- the body schema refine rejects a missing message at parse time above
-		const message = toMessage(parsed.data.message!);
+		const message = toMessage(parsed.message!);
 		message.parts.push({ type: HANDOVER_OPERATOR_PART, data: randomUUID() });
 
 		// /learn, the app door: a leading "/learn" text part rewrites to
@@ -550,7 +524,7 @@ export async function handleChatRoute(
 				{ status: 202, headers: NO_STORE },
 			);
 		};
-		if (parsed.data.editMessageId === undefined) {
+		if (parsed.editMessageId === undefined) {
 			const laneNow = mainBotId === null ? appLane() : botLane(mainBotId);
 			const accepted = acceptedResponse(routesMain ? laneNow.current() : conv);
 			if (accepted !== null) return accepted;
@@ -558,7 +532,7 @@ export async function handleChatRoute(
 
 		// Validate the edit target before any transcript/attachment prep —
 		// a refused edit must not pay for transcription it will discard.
-		const editId = parsed.data.editMessageId;
+		const editId = parsed.editMessageId;
 		let editTarget: { seq: number; role: string } | null = null;
 		if (editId !== undefined) {
 			if (conv === null) {
@@ -716,8 +690,8 @@ export async function handleChatRoute(
 		let rolled = false;
 		if (routesMain) {
 			let initialSettings: ModelSettings | undefined;
-			if (parsed.data.initialModelSettings !== undefined) {
-				const resolved = resolveModelSettings(deps.configRef.current, parsed.data.initialModelSettings);
+			if (parsed.initialModelSettings !== undefined) {
+				const resolved = resolveModelSettings(deps.configRef.current, parsed.initialModelSettings);
 				if (resolved instanceof Response) return resolved;
 				initialSettings = resolved.settings;
 				if (store.currentAppRoll() !== null) {
@@ -727,7 +701,7 @@ export async function handleChatRoute(
 					);
 				}
 			}
-			const pinnedNoteIds = parsed.data.pinnedNoteIds ?? [];
+			const pinnedNoteIds = parsed.pinnedNoteIds ?? [];
 			if (pinnedNoteIds.length > 0 && store.currentAppRoll() !== null) {
 				return Response.json(
 					{ error: "Little Goblin's chat already exists — pin notes from its composer" },
@@ -744,7 +718,7 @@ export async function handleChatRoute(
 			};
 			let result: Awaited<ReturnType<typeof routeLaneMessage>>;
 			try {
-				if (parsed.data.requireBotTool === true) {
+				if (parsed.requireBotTool === true) {
 					const current = lane.current();
 					if (current !== null && frozenToolsFor(store, current, deps.configRef.current).bot === "withheld") {
 						log.info("app bot request needs a fresh chat", { conversation: current?.id });
@@ -829,7 +803,7 @@ export async function handleChatRoute(
 				const pendingId = runtime.submitPending(
 					conv,
 					message,
-					parsed.data.whenBusy ?? "steer",
+					parsed.whenBusy ?? "steer",
 					sink,
 				);
 				bumpSkillUsage(convId, message.parts);

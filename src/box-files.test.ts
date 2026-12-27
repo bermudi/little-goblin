@@ -17,7 +17,6 @@ import { join } from "node:path";
 import {
 	BOX_FILE_MAX_BYTES,
 	exportBytes,
-	exportNamedBytes,
 	readWorkspaceFile,
 	resolveExport,
 	resolveImport,
@@ -214,17 +213,6 @@ describe("exportBytes", () => {
 		const out = exportBytes(workspace, join("link", "new"), "x.bin", new Uint8Array([1]));
 		expect("error" in out && out.error).toContain("outside the workspace");
 		expect(existsSync(join(outside, "new"))).toBe(false);
-	});
-});
-
-describe("exportNamedBytes", () => {
-	test("the same name rewrites the same path instead of numbering", () => {
-		const { workspace } = ws();
-		const a = exportNamedBytes(workspace, "subagents/7", "result.txt", new Uint8Array([1]));
-		const b = exportNamedBytes(workspace, "subagents/7", "result.txt", new Uint8Array([2]));
-		expect("rel" in a && a.rel).toBe(join("subagents", "7", "result.txt"));
-		expect("rel" in b && b.rel).toBe(join("subagents", "7", "result.txt"));
-		expect(readFileSync(join(workspace, "subagents", "7", "result.txt"))[0]).toBe(2);
 	});
 });
 

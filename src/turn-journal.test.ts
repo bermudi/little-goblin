@@ -18,7 +18,7 @@ import {
 
 setLogFile(null);
 
-function begunRun(journal: ReturnType<typeof openTurnJournal>, convId: string, runId = "run-1") {
+function begunRun(journal: ReturnType<typeof openTurnJournal>, convId: string, runId = "run-1", inheritFrom: string[] = []) {
 	journal.beginRun({
 		runId,
 		conversationId: convId,
@@ -28,6 +28,7 @@ function begunRun(journal: ReturnType<typeof openTurnJournal>, convId: string, r
 		convSnapshot: { model: "z.ai/glm-5", thinking: "low" },
 		toolNames: ["probe", "bash"],
 		startedAt: "2026-10-11T00:00:00.000Z",
+		inheritFrom,
 	});
 	return runId;
 }
@@ -597,7 +598,7 @@ describe("turn journal", () => {
 		store.close();
 	});
 
-	test("inheritCalls carries settled history to the successor, never 'dispatched'", () => {
+	test("a new run carries settled history to the successor, never 'dispatched'", () => {
 		const store = openStore(tmpDb("goblin-tj-"));
 		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
 		const journal = openTurnJournal(store.db, { modelCallId: () => "call-x" });
@@ -614,8 +615,7 @@ describe("turn journal", () => {
 			[src],
 		);
 
-		const next = begunRun(journal, conv.id, "run-next");
-		journal.inheritCalls(src, next);
+		const next = begunRun(journal, conv.id, "run-next", [src, src]);
 		const calls = journal.callsFor(next);
 		expect(calls.map((c) => c.toolCallId).sort()).toEqual([
 			"run-src:amb",
@@ -625,8 +625,6 @@ describe("turn journal", () => {
 		expect(calls.find((c) => c.toolCallId === "run-src:done")!.result).toBe('{"out":"landed"}');
 		expect(calls.find((c) => c.toolCallId === "run-src:done")!.modelCallId).toBe("call-x");
 		expect(calls.find((c) => c.toolCallId === "run-src:amb")!.state).toBe("resolved-skip");
-		journal.inheritCalls(src, next);
-		expect(journal.callsFor(next)).toHaveLength(3);
 		store.close();
 	});
 
@@ -821,8 +819,7 @@ describe("turn journal", () => {
 		expect(replayed.state).toBe("completed");
 		expect(replayed.name).toBe("probe");
 		expect(replayed.argsHash).toBe(executed.argsHash);
-		const next = begunRun(journal, conv.id, "run-next");
-		journal.inheritCalls(runId, next);
+		const next = begunRun(journal, conv.id, "run-next", [runId]);
 		expect(journal.callsFor(next).find((c) => c.toolCallId === "run-1:c-replay")!.replayed).toBe(
 			true,
 		);
@@ -935,8 +932,7 @@ describe("turn journal", () => {
 
 		journal.noteToolResult(runId, "big-in", { out: "landed" });
 
-		const next = begunRun(journal, conv.id, "run-next");
-		journal.inheritCalls(runId, next);
+		const next = begunRun(journal, conv.id, "run-next", [runId]);
 		const inh = journal.callsFor(next).find((c) => c.toolCallId === "run-1:big-in")!;
 		expect(inh.argsHash).toBe(hashOf(huge));
 		expect(inh.args as string).toContain("[truncated]");
@@ -1167,11 +1163,8 @@ describe("turn journal rows", () => {
 		journal.noteToolDispatch("run-1", "c1", "probe", {});
 		journal.noteToolResult("run-1", "c1", "done");
 		journal.noteToolDispatch("run-1", "c2", "probe", {});
-		begunRun(journal, conv.id, "run-2");
-		journal.inheritCalls("run-1", "run-2");
-		begunRun(journal, conv.id, "run-3");
-		journal.inheritCalls("run-2", "run-3");
-		journal.inheritCalls("run-1", "run-3");
+		begunRun(journal, conv.id, "run-2", ["run-1"]);
+		begunRun(journal, conv.id, "run-3", ["run-2", "run-1"]);
 		expect(journal.callsFor("run-3").map((call) => call.toolCallId)).toEqual(["run-1:c1"]);
 		store.close();
 	});
@@ -1182,8 +1175,7 @@ describe("turn journal rows", () => {
 		begunRun(journal, conv.id, "open");
 		journal.noteToolDispatch("open", "c1", "probe", {});
 		journal.noteToolResult("open", "c1", "done");
-		begunRun(journal, conv.id, "copy");
-		journal.inheritCalls("open", "copy");
+		begunRun(journal, conv.id, "copy", ["open"]);
 		begunRun(journal, other.id, "elsewhere");
 		expect(listToolRuns(store.db, conv.id, 0, []).map((row) => [row.runId, row.toolCallId])).toEqual([["open", "c1"]]);
 		expect(countToolRuns(store.db, conv.id, 0, [])).toBe(1);

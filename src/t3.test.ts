@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { T3Error, makeT3, t3CutShort, t3Waiting, t3Working, type T3RunResult } from "./t3.ts";
+import { T3Error, makeT3, t3Working, type T3RunResult } from "./t3.ts";
 import { setLogFile, setLogWriter } from "./log.ts";
 
 // The t3 CLI is faked at the process edge: the runner seam records the
@@ -273,13 +273,5 @@ describe("thread status classifiers", () => {
 		for (const s of ["waiting", "idle", "completed", "failed", "interrupted", "weird"]) {
 			expect(t3Working(s)).toBe(false);
 		}
-	});
-	test("waiting is exactly the waiting status", () => {
-		expect(t3Waiting("waiting")).toBe(true);
-		expect(t3Waiting("running")).toBe(false);
-	});
-	test("cut short covers interrupted, cancelled and rolled_back", () => {
-		for (const s of ["interrupted", "cancelled", "rolled_back"]) expect(t3CutShort(s)).toBe(true);
-		expect(t3CutShort("failed")).toBe(false);
 	});
 });

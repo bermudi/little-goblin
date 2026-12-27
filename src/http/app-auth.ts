@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { AuthStore } from "../auth.ts";
 import type { ConfigRef } from "../config.ts";
 import { log } from "../log.ts";
-import { NO_STORE } from "./app-shared.ts";
+import { jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
 
 export interface AppAuthDeps {
 	auth: Pick<AuthStore, "resolve">;
@@ -80,12 +80,6 @@ function browserMutationRefusal(
 		);
 	}
 	return null;
-}
-
-function jsonBodyRefusal(req: Request): Response | null {
-	const mediaType = (req.headers.get("content-type") ?? "").split(";")[0]?.trim().toLowerCase();
-	if (mediaType === "application/json") return null;
-	return Response.json({ error: "expected application/json" }, { status: 415, headers: NO_STORE });
 }
 
 export async function appAuth(

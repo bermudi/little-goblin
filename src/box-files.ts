@@ -325,27 +325,6 @@ export function exportBytes(
 	};
 }
 
-/** Write exported bytes under `<relDir>/<name>` exactly — the
- *  deterministic variant for run exports: idempotent across a
- *  restart, so a re-export lands on the same path instead of
- *  numbering a duplicate. */
-export function exportNamedBytes(
-	workspace: string,
-	relDir: string,
-	name: string,
-	data: Uint8Array,
-): { rel: string } | { error: string } {
-	if (data.byteLength > BOX_FILE_MAX_BYTES) {
-		return {
-			error: `refused: export exceeds the ${BOX_FILE_MAX_BYTES / (1024 * 1024)} MiB cap`,
-		};
-	}
-	const rel = join(relDir, basename(name));
-	const written = writeExportBytes(workspace, rel, data);
-	if ("error" in written) return written;
-	return { rel };
-}
-
 // ---------- the app document reader ----------
 
 // A viewer read is bounded by what the app can pull, not the 100 MiB

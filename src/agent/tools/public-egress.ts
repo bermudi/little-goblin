@@ -360,8 +360,6 @@ export function pinnedRequest(hop: PinnedHop): Promise<HopResponse> {
 	});
 }
 
-export const realPinnedRequest = pinnedRequest;
-
 async function defaultResolve(host: string): Promise<{ address: string; family: 4 | 6 }[]> {
 	const rows = await new Promise<{ address: string; family: number }[]>((resolve, reject) => {
 		dnsLookup(host, { all: true, verbatim: true }, (err, addresses) => {

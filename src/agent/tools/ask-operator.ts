@@ -19,8 +19,6 @@ export interface AskOperatorToolDeps {
 	recordAsk(question: string): { ok: true } | { error: string };
 }
 
-export const ASK_OPERATOR_TOOL_NAME = "ask_operator";
-
 export function askOperatorTool(deps: AskOperatorToolDeps) {
 	return defineTool({
 		description:

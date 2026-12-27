@@ -4,10 +4,10 @@ import { PROPOSAL_CHARTER_MAX } from "../program-proposals.ts";
 import type { ProgramOpResult } from "../program-ops.ts";
 import { LATENESS_NEEDS_CRON } from "../programs.ts";
 import type { Program } from "../programs.ts";
-import { jsonBodyRefusal, NO_STORE } from './app-shared.ts';
+import { NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import type { AppProgramMutationResponse, AppProgramView } from "./app-wire.ts";
-import { forPerson, refusalText } from "./refusal-words.ts";
+import { forPerson } from "./refusal-words.ts";
 
 const patchBody = z
 	.object({
@@ -33,25 +33,6 @@ function programUnavailable(): Response {
 		{ error: "program operations are not configured" },
 		{ status: 503, headers: NO_STORE },
 	);
-}
-
-async function parsedJson<T>(req: Request, schema: z.ZodType<T>): Promise<T | Response> {
-	const refusedJson = jsonBodyRefusal(req);
-	if (refusedJson !== null) return refusedJson;
-	let json: unknown;
-	try {
-		json = await req.json();
-	} catch {
-		return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-	}
-	const parsed = schema.safeParse(json);
-	if (!parsed.success) {
-		return Response.json(
-			{ error: refusalText(parsed.error) },
-			{ status: 422, headers: NO_STORE },
-		);
-	}
-	return parsed.data;
 }
 
 function programView(program: Program): AppProgramView {

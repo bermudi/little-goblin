@@ -407,30 +407,17 @@ export async function handleConversationsRoute(
 		if (req.method !== "POST") {
 			return Response.json({ error: "method" }, { status: 405, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = readBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
+		const parsed = await parsedJson(req, readBody);
+		if (parsed instanceof Response) return parsed;
 		if (store.get(convId.id) === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
-		const moved = store.markRead(convId.id, parsed.data.seq);
+		const moved = store.markRead(convId.id, parsed.seq);
 		const body: AppConversationReadResponse = { ok: true };
 		if (moved) {
-			log.info("app conversation marked read", { conversation: convId.id, seq: parsed.data.seq });
+			log.info("app conversation marked read", { conversation: convId.id, seq: parsed.seq });
 		} else {
-			log.debug("app conversation already read", { conversation: convId.id, seq: parsed.data.seq });
+			log.debug("app conversation already read", { conversation: convId.id, seq: parsed.seq });
 		}
 		return Response.json(body, { headers: NO_STORE });
 	}
@@ -445,29 +432,16 @@ export async function handleConversationsRoute(
 			return versionedJson(body);
 		}
 		if (req.method === "POST") {
-			const refusedJson = jsonBodyRefusal(req);
-			if (refusedJson !== null) return refusedJson;
-			let json: unknown;
-			try {
-				json = await req.json();
-			} catch {
-				return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-			}
-			const parsed = createBody.safeParse(json);
-			if (!parsed.success) {
-				return Response.json(
-					{ error: refusalText(parsed.error) },
-					{ status: 422, headers: NO_STORE },
-				);
-			}
+			const parsed = await parsedJson(req, createBody);
+			if (parsed instanceof Response) return parsed;
 			const cfg = deps.configRef.current;
-			const bot = parsed.data.botId === undefined ? null : store.bots.get(parsed.data.botId);
-			if (parsed.data.botId !== undefined && bot === null) {
+			const bot = parsed.botId === undefined ? null : store.bots.get(parsed.botId);
+			if (parsed.botId !== undefined && bot === null) {
 				return Response.json({ error: "No such bot." }, { status: 404, headers: NO_STORE });
 			}
 			let initialSettings: ModelSettings | undefined;
-			if (parsed.data.initialModelSettings !== undefined) {
-				const resolved = resolveModelSettings(cfg, parsed.data.initialModelSettings);
+			if (parsed.initialModelSettings !== undefined) {
+				const resolved = resolveModelSettings(cfg, parsed.initialModelSettings);
 				if (resolved instanceof Response) return resolved;
 				initialSettings = resolved.settings;
 			} else if (bot !== null) {
@@ -478,9 +452,9 @@ export async function handleConversationsRoute(
 				if (resolved instanceof Response) return resolved;
 				initialSettings = resolved.settings;
 			}
-			const appId = parsed.data.id ?? randomUUID();
+			const appId = parsed.id ?? randomUUID();
 			const convId = `app/${appId}`;
-			const pinnedNoteIds = parsed.data.pinnedNoteIds ?? [];
+			const pinnedNoteIds = parsed.pinnedNoteIds ?? [];
 			const create = store.db.transaction(
 				():
 					| { kind: "ok"; conv: NonNullable<ReturnType<typeof store.get>> }
@@ -489,11 +463,11 @@ export async function handleConversationsRoute(
 					| { kind: "botConflict" } => {
 					const existing = store.get(convId);
 					const existingBot = store.bots.membership(convId);
-					if (existing !== null && (existingBot?.botId ?? null) !== (parsed.data.botId ?? null)) {
+					if (existing !== null && (existingBot?.botId ?? null) !== (parsed.botId ?? null)) {
 						return { kind: "botConflict" };
 					}
-					if (existing !== null && parsed.data.memoryExcluded !== undefined &&
-						existing.memoryExcluded !== parsed.data.memoryExcluded) {
+					if (existing !== null && parsed.memoryExcluded !== undefined &&
+						existing.memoryExcluded !== parsed.memoryExcluded) {
 						return { kind: "memoryConflict" };
 					}
 					if (existing !== null && initialSettings !== undefined) {
@@ -511,11 +485,11 @@ export async function handleConversationsRoute(
 						existing !== null || initialSettings === undefined ? cfg : { ...cfg, ...initialSettings },
 					);
 					if (existing === null && bot !== null) store.bots.attachSideChat(row.id, bot.id);
-					if (existing === null && parsed.data.memoryExcluded === true) {
+					if (existing === null && parsed.memoryExcluded === true) {
 						store.setMeta(row.id, { memoryExcluded: true });
 					}
-					if (parsed.data.title !== undefined) {
-						store.setMeta(row.id, { title: parsed.data.title, titleImplicit: false });
+					if (parsed.title !== undefined) {
+						store.setMeta(row.id, { title: parsed.title, titleImplicit: false });
 					}
 					if (existing === null) store.chatNotePins.pinAll(row.id, pinnedNoteIds);
 					// oxlint-disable-next-line typescript/no-non-null-assertion -- row was just resolved (created or found) above in this transaction
@@ -642,27 +616,14 @@ export async function handleConversationsRoute(
 		// onto the shared config view at the end.
 		let patchExtras: Pick<AppConfigPatchResponse, "appliesFrom" | "thinkingClamped"> = {};
 		if (req.method === "PATCH") {
-			const refusedJson = jsonBodyRefusal(req);
-			if (refusedJson !== null) return refusedJson;
-			let json: unknown;
-			try {
-				json = await req.json();
-			} catch {
-				return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-			}
-			const parsed = configPatchBody.safeParse(json);
-			if (!parsed.success) {
-				return Response.json(
-					{ error: z.prettifyError(parsed.error) },
-					{ status: 422, headers: NO_STORE },
-				);
-			}
+			const parsed = await parsedJson(req, configPatchBody);
+			if (parsed instanceof Response) return parsed;
 			if (store.get(convId.id) === null) {
 				return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 			}
 			const cfg = deps.configRef.current;
 			try {
-				parseConfig({ ...cfg, ...parsed.data });
+				parseConfig({ ...cfg, ...parsed });
 			} catch (err) {
 				if (err instanceof ConfigValidationError) {
 					return Response.json({ error: err.message }, { status: 422, headers: NO_STORE });
@@ -676,20 +637,20 @@ export async function handleConversationsRoute(
 			const stored = store.readAppSettings(convId.id, cfg);
 			// A stored level the target model can't express is a lie — the
 			// write persists what the wire clamp would send instead.
-			const askedThinking = parsed.data.thinking ?? stored.thinking;
+			const askedThinking = parsed.thinking ?? stored.thinking;
 			const thinking = clampThinkingFor(
 				cfg.providers,
-				parsed.data.model ?? stored.model,
+				parsed.model ?? stored.model,
 				askedThinking,
 			);
 			store.setMeta(convId.id, {
-				...(parsed.data.model !== undefined ? { model: parsed.data.model } : {}),
+				...(parsed.model !== undefined ? { model: parsed.model } : {}),
 				thinking,
 			});
 			log.info("app conversation settings changed", {
 				conversation: convId.id,
-				...parsed.data,
-				...(parsed.data.thinking !== thinking ? { thinkingApplied: thinking } : {}),
+				...parsed,
+				...(parsed.thinking !== thinking ? { thinkingApplied: thinking } : {}),
 				applies: "next turn",
 			});
 			patchExtras = {
@@ -1121,21 +1082,8 @@ export async function handleConversationsRoute(
 		if (conv === null) {
 			return Response.json({ error: "no such conversation" }, { status: 404, headers: NO_STORE });
 		}
-		const refusedJson = jsonBodyRefusal(req);
-		if (refusedJson !== null) return refusedJson;
-		let json: unknown;
-		try {
-			json = await req.json();
-		} catch {
-			return Response.json({ error: "bad json" }, { status: 400, headers: NO_STORE });
-		}
-		const parsed = branchBody.safeParse(json);
-		if (!parsed.success) {
-			return Response.json(
-				{ error: z.prettifyError(parsed.error) },
-				{ status: 422, headers: NO_STORE },
-			);
-		}
+		const parsed = await parsedJson(req, branchBody);
+		if (parsed instanceof Response) return parsed;
 		// A live turn would copy a half-written tail; an interrupted one
 		// would copy an exchange whose reply is still owed.
 		if (runtime.busy(convId.id)) {
@@ -1144,7 +1092,7 @@ export async function handleConversationsRoute(
 				{ status: 409, headers: NO_STORE },
 			);
 		}
-		const target = store.messageEvent(convId.id, parsed.data.messageId);
+		const target = store.messageEvent(convId.id, parsed.messageId);
 		if (target === null) {
 			return Response.json({ error: "no such message" }, { status: 404, headers: NO_STORE });
 		}
@@ -1163,7 +1111,7 @@ export async function handleConversationsRoute(
 		log.info("app conversation branched", {
 			conversation: forked.id,
 			from: convId.id,
-			message: parsed.data.messageId,
+			message: parsed.messageId,
 			throughSeq: target.seq,
 		});
 		const body: AppConversationBranch = {

@@ -344,13 +344,3 @@ const WORKING_STATUSES: ReadonlySet<string> = new Set([
 export function t3Working(status: string): boolean {
 	return WORKING_STATUSES.has(status);
 }
-/** True when the thread stopped for an answer the operator or goblin
- *  must supply (`--wait` exit 2 is the same condition). */
-export function t3Waiting(status: string): boolean {
-	return status === "waiting";
-}
-/** True when the thread ended without a result to evaluate — someone
- *  interrupted or cancelled it; treated as an outside stop. */
-export function t3CutShort(status: string): boolean {
-	return status === "interrupted" || status === "cancelled" || status === "rolled_back";
-}

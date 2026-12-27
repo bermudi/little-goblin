@@ -1155,6 +1155,64 @@ describe("runtime action requests", () => {
 		}
 	});
 
+	function heldSnapshotRig() {
+		const state = { runs: 0, duringSnapshot: () => {} };
+		const r = rig({
+			toolMaker: () => ({
+				artifact: {
+					...defineTool({
+						description: "artifact",
+						input: z.object({ title: z.string() }),
+						execute: () => { state.runs++; return { ok: true }; },
+					}),
+					approvalSnapshot: async () => {
+						await Promise.resolve();
+						state.duringSnapshot();
+						return { target: { kind: "artifact", sha256: "same" }, snapshot: "bytes" };
+					},
+					executeApprovedSnapshot: async () => { state.runs++; return { ok: true }; },
+				},
+			}),
+		});
+		return { r, state };
+	}
+
+	test("an approved artifact expires when the chat changes while its target is checked", async () => {
+		const { r, state } = heldSnapshotRig();
+		try {
+			const request = requestFor(r, "artifact", { title: "Report" }, { kind: "artifact", sha256: "same" });
+			state.duringSnapshot = () => { r.runtime.stop(r.conv.id); };
+			expect(await r.runtime.runActionRequest(request.id, "app")).toBe("expired");
+			expect(state.runs).toBe(0);
+			expect(r.actionRequests.get(request.id)).toMatchObject({ state: "expired", reason: "the chat changed" });
+			expect(JSON.stringify(r.store.history(r.conv.id))).toContain("expired: the chat changed. Nothing ran.");
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
+	test("a turn stopped while an artifact is read for its request files no card", async () => {
+		const { r, state } = heldSnapshotRig();
+		try {
+			let stopped = false;
+			state.duringSnapshot = () => { stopped = true; r.runtime.stop(r.conv.id); };
+			expect((await submitTool(r, { title: "Report" }, "stopped-filing", "artifact")).kind).toBe("fenced");
+			expect(stopped).toBe(true);
+			expect(pending(r)).toHaveLength(0);
+			expect(JSON.stringify(r.store.history(r.conv.id))).not.toContain("data-approval");
+			state.duringSnapshot = () => {};
+			r.script.script({ kind: "reply", parts: [{ type: "text", text: "Still here." }] });
+			const sink = new RecordingSink();
+			r.runtime.submit(r.store.get(r.conv.id)!, userMessage([{ type: "text", text: "and now" }]), sink);
+			expect((await sink.done).kind).toBe("completed");
+			expect(state.runs).toBe(0);
+		} finally {
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a huge approved result reaches the chat cut short and still readable", async () => {
 		const r = rig({
 			toolMaker: () => ({

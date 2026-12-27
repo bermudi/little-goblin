@@ -1627,6 +1627,31 @@ describe("app deep links (Notes)", () => {
 			rmSync(dir, { recursive: true, force: true });
 		}
 	});
+
+	test("another site cannot frame the app, and the Telegram door stays frameable", async () => {
+		const dir = tmpDir("goblin-appdist-");
+		try {
+			writeFileSync(join(dir, "index.html"), "<html><body>SENTINEL SHELL</body></html>\n");
+			const { http, get } = setup(undefined, undefined, undefined, dir);
+			try {
+				for (const path of ["/app", "/app/", "/app/index.html", "/app/settings", "/app/c/spun-1_valid"]) {
+					const res = await get(path);
+					expect(res.status, path).toBe(200);
+					expect(res.headers.get("content-security-policy"), path).toBe("frame-ancestors 'self'");
+				}
+				for (const path of ["/t", "/t/", "/t/settings", "/t/memory"]) {
+					const res = await get(path);
+					expect(res.status, path).toBe(200);
+					expect(res.headers.get("content-security-policy"), path).toBeNull();
+					expect(res.headers.get("x-frame-options"), path).toBeNull();
+				}
+			} finally {
+				http.stop();
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
 });
 
 test("settings saves freeze untouched legacy app settings before updating defaults", async () => {

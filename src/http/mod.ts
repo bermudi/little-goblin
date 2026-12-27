@@ -86,6 +86,12 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 	const serveClient = (req: Request, rel: string) =>
 		serveAppDist(rel, deps.appDistDir, req.headers.get("accept-encoding"));
 
+	async function serveApp(req: Request, rel: string): Promise<Response> {
+		const res = await serveClient(req, rel);
+		res.headers.set("content-security-policy", "frame-ancestors 'self'");
+		return res;
+	}
+
 	async function handleHook(req: Request, token: string): Promise<Response> {
 		const t0 = Date.now();
 		// The program the token resolved to before any failure — the
@@ -191,17 +197,17 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 			return deps.appApi(req, url);
 		}
 		if (url.pathname === "/app") {
-			return serveClient(req, "");
+			return serveApp(req, "");
 		}
 		if (parseAppPath(url.pathname) !== null) {
-			return serveClient(req, "");
+			return serveApp(req, "");
 		}
 		if (/^\/app\/[cpn]\//.test(url.pathname)) {
 			// An id route with a malformed id is a 404, never an asset lookup.
 			return Response.json({ error: "not found" }, { status: 404 });
 		}
 		if (url.pathname.startsWith("/app/")) {
-			return serveClient(req, url.pathname.slice("/app/".length));
+			return serveApp(req, url.pathname.slice("/app/".length));
 		}
 		if (
 			url.pathname === "/t" ||

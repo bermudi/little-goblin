@@ -297,6 +297,12 @@ Telegram. The mode resolves once at boot (`src/http/app-auth.ts`
   boundary is required; pinning origins only to `publicUrl` would be a
   different access policy.
 
+  That check cannot see a framed copy of the app, whose own requests are
+  same-origin. So everything under `/app` is served with
+  `frame-ancestors 'self'` (#1298). The Telegram door `/t` has no such
+  rule: Telegram's web clients open it in a frame, and Telegram publishes
+  no list of their origins. A framed `/t` still needs signed `initData`.
+
 ### The sandbox tool's egress
 
 When the `sandbox` block is configured, the model can run code inside a

@@ -77,13 +77,13 @@ export function PromptReview({
 	const untrusted = data === null ? 0 : data.inputs.filter((input) => input.trust !== "trusted").length;
 	return (
 		<section className="prompt-review">
-			<h2>Prompt review</h2>
-			<p>
+			<h2 className="ops-h2 set-h2">Prompt review</h2>
+			<p className="set-purpose">
 				A new chat checks the inputs its prompt uses. Any untrusted input marks that chat. A chat that is already
 				marked stays marked until you start a new conversation.
 			</p>
 			{data !== null && (
-				<p className="prompt-review-count" aria-live="polite">
+				<p className="prompt-review-count set-purpose" aria-live="polite">
 					{untrusted} {untrusted === 1 ? "input" : "inputs"} not trusted
 				</p>
 			)}
@@ -91,7 +91,7 @@ export function PromptReview({
 			{error !== null && <button type="button" className="ghost" onClick={() => void refresh()}>Try again</button>}
 			{[...grouped].map(([group, inputs], index) => (
 				<section key={group} aria-labelledby={`${sectionId}-group-${index}`}>
-					<h3 id={`${sectionId}-group-${index}`}>{group}</h3>
+					<h3 className="ops-h3" id={`${sectionId}-group-${index}`}>{group}</h3>
 					{inputs.map((input) => (
 						<article className="prompt-review-item" key={input.key}>
 							<div className="prompt-review-heading">

@@ -2975,6 +2975,15 @@ button.pathchip:hover svg {
 .composer:focus-within {
 	border-color: color-mix(in oklab, var(--app-fg) 22%, transparent);
 }
+@media (prefers-color-scheme: light) {
+	.composer {
+		background: var(--app-gray-50);
+		border-color: var(--app-control-border);
+	}
+	.composer:focus-within {
+		border-color: color-mix(in oklab, var(--app-fg) 45%, transparent);
+	}
+}
 @media (max-height: 240px) {
 	main > header:has(+ .player-bar),
 	main > header:has(+ .chat),
@@ -4000,7 +4009,20 @@ button.pathchip:hover svg {
 }
 @container (max-width: 40rem) {
 	.archive-table .dt-row {
-		grid-template-columns: minmax(0, 1fr) auto;
+		grid-template-columns: minmax(0, 1fr);
+		row-gap: 0.4rem;
+	}
+	.archive-table a.dt-main {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+	.archive-table a.dt-main small {
+		white-space: nowrap;
+	}
+	.archive-table .dt-row > .dt-status {
+		grid-column: 1;
+		grid-row: 2;
+		justify-content: flex-start;
 	}
 }
 
@@ -4653,6 +4675,12 @@ button.pathchip:hover svg {
 	flex-wrap: wrap;
 	gap: 0.35rem 0.5rem;
 }
+.chain-head:has(> .keystat) > .fav-cell {
+	flex-basis: 16rem;
+}
+.chain-head > .keystat ~ .chain-btns {
+	margin-left: auto;
+}
 .chain-head .fav-name,
 .chain-head .fav-ref {
 	white-space: normal;
@@ -5001,6 +5029,9 @@ button.pathchip:hover svg {
 	color: var(--app-fg-muted);
 	margin-left: auto;
 	white-space: nowrap;
+}
+.card > .pk-list:empty {
+	display: none;
 }
 .card > .pk-list {
 	max-height: min(24rem, 50dvh);
@@ -5649,8 +5680,6 @@ a.pill {
 .prompt-review {
 	display: flex;
 	flex-direction: column;
-	gap: 0.75rem;
-	padding: 0.75rem;
 }
 .prompt-review-item {
 	display: flex;
@@ -5660,6 +5689,7 @@ a.pill {
 	padding: 0.75rem;
 	border: 1px solid var(--app-divider);
 	border-radius: 10px;
+	background: var(--app-gray-50);
 }
 .prompt-review-heading {
 	display: flex;
@@ -6750,6 +6780,13 @@ select.ui-input option {
 	details.status-raw summary {
 		padding-block: 0.6rem;
 	}
+	.msheet-head {
+		padding-block: 0.35rem;
+	}
+	.msheet-head button {
+		min-width: 2.25rem;
+		min-height: 2.25rem;
+	}
 	:is(.ask-dismiss, .user-fold-toggle, .status-part-go, .note-list-title, .note-select) {
 		position: relative;
 	}
@@ -7096,6 +7133,9 @@ select.ui-input option {
 }
 .proj-sec-head .ops-h2 {
 	margin: 0;
+}
+.notes-manager > .ops-back {
+	margin-bottom: 0.75rem;
 }
 .proj-seg {
 	flex-wrap: nowrap;
@@ -9426,6 +9466,9 @@ button.link:hover {
 	color: var(--app-fg);
 	margin: 1.75rem 0.1rem 0.15rem;
 }
+.settings .set-h2:has(+ .card) {
+	margin-bottom: 0.55rem;
+}
 .settings .set-purpose {
 	margin: 0 0.1rem 0.55rem;
 	font-size: 12.5px;
@@ -9750,6 +9793,18 @@ button.link:hover {
 .bot-settings-fields .frow {
 	flex: 1 1 12rem;
 	margin: 0;
+}
+.bot-settings-move {
+	margin-top: 1rem;
+}
+.bot-save {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.4rem 0.75rem;
+}
+.bot-save span {
+	flex: 1 1 12rem;
 }
 .bot-settings-move p {
 	margin: 0 0 0.75rem;

@@ -105,7 +105,7 @@ export function ChatGptAccount({
 	if (status === null) {
 		return (
 			<>
-				<h2 className="ops-h2">ChatGPT</h2>
+				<h2 className="ops-h2 set-h2">ChatGPT</h2>
 				<div className="card">
 					{readErr === null
 						? <div className="cap">Loading…</div>
@@ -133,7 +133,7 @@ export function ChatGptAccount({
 	const pending = status.pending;
 	return (
 		<>
-			<h2 className="ops-h2">ChatGPT</h2>
+			<h2 className="ops-h2 set-h2">ChatGPT</h2>
 			<div className="card">
 				{status.state === "pending" && pending !== null ? (
 					<>

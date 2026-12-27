@@ -1179,6 +1179,39 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		gate.release();
 	});
 
+	test("a public lookup queued behind a busy parent runs after a graceful shutdown", async () => {
+		const r = rig({ maxRunning: 1 });
+		const held = gated("HELD");
+		const parentHeld = gated("PARENT");
+		r.queue.push(held.calls, parentHeld.calls);
+		await spawn(r, "hold capacity");
+		const { child } = await r.engine.spawnPublic(r.parent, "approved brief");
+		r.runtime.submit(r.parent, userMessage([{ type: "text", text: "go on" }]), quietSink);
+		await waitUntil(() => r.model.calls() === 2, "child and parent running");
+		const down = r.runtime.shutdown();
+		held.release();
+		parentHeld.release();
+		await down;
+
+		const model = make();
+		model.script(...reply("PUBLIC DONE"));
+		const runtime = new Runtime({ engines: model.engines, store: r.store, buildStep: () => model.step() });
+		runtime.mount({ makeTools: () => ({}) });
+		const after = startAgentChildren({
+			store: r.store,
+			runtime,
+			record: () => ({ eventId: 1, wakeId: 0, created: true }),
+			bell: () => quietSink,
+			maxRunning: () => 1,
+			now: () => new Date("2026-11-16T00:00:00.000Z"),
+		});
+		after.recoverAtBoot();
+		const settlement = await after.awaitSettlement(child.conversationId);
+		expect(settlement.child.status).toBe("done");
+		expect(settlement.result).toBe("PUBLIC DONE");
+		await runtime.shutdown();
+	});
+
 	test("boot recovery settles a running public child failed and revokes it", async () => {
 		const r = rig();
 		const gate = gated("CUT SHORT");

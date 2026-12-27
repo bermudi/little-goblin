@@ -97,6 +97,34 @@ function harness(opts: { publicUrl?: string; send?: FakeSend; mcpSender?: GmailM
 	return { ...app, programs, programsPath, outbox, outboxPath, program, mail, sent, botProposals: bot, action };
 }
 
+test("an approval that arrives during shutdown is refused and stays pending", async () => {
+	const h = harness();
+	try {
+		const conv = h.store.resolve(appAddress("action-restart"), paths.workspace());
+		const request = h.action.file({
+			conversationId: conv.id,
+			runId: "run-action",
+			toolCallId: "call-action",
+			epoch: conv.epoch,
+			tool: "write_file",
+			args: { path: "/tmp/example", content: "exact" },
+			target: null,
+			origins: [],
+		});
+		await h.runtime.shutdown();
+		const answer = await h.call(`/api/app/approvals/action/${request.id}`, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify({ action: "approve", key: request.key }),
+		});
+		expect(answer.status).toBe(503);
+		expect(await answer.json()).toEqual({ error: "Goblin is restarting — approve it again in a moment" });
+		expect(h.action.get(request.id)?.state).toBe("pending");
+	} finally {
+		await cleanup(h);
+	}
+});
+
 test("approvals lists exact pending action requests and the action route validates decisions", async () => {
 	const h = harness();
 	try {

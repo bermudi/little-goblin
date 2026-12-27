@@ -172,8 +172,8 @@ export interface Cancellation {
 }
 
 export class FencedError extends Error {
-	constructor(convId: string) {
-		super(`turn fenced: conversation ${convId} epoch advanced`);
+	constructor(convId: string, cause = "epoch advanced") {
+		super(`turn fenced: conversation ${convId} ${cause}`);
 		this.name = "FencedError";
 	}
 }
@@ -259,7 +259,8 @@ export class Runtime {
 		return this.mounted;
 	}
 
-	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain"> {
+	async runActionRequest(id: number, actor: string, expectedKey?: string): Promise<"settled" | "gone" | "expired" | "done" | "failed" | "uncertain" | "restarting"> {
+		if (this.closed) return "restarting";
 		const requests = this.deps.actionRequests;
 		if (requests === undefined) return "gone";
 		let request: ReturnType<typeof requests.get>;
@@ -344,6 +345,10 @@ export class Runtime {
 			}
 		} catch (err) {
 			return expire(`could not check the target: ${err instanceof Error ? err.message : String(err)}`);
+		}
+		if (this.closed) {
+			log.info("action request left for the next boot — runtime closed", { request: id, conversation: request.conversationId, tool: request.tool });
+			return "restarting";
 		}
 		let started: boolean;
 		try {
@@ -608,7 +613,8 @@ export class Runtime {
 		}
 		const drains: Promise<void>[] = [];
 		for (const convId of this.lanes.conversationIds()) {
-			drains.push(this.stop(convId).settled);
+			const epoch = this.deps.store.epochOf(convId);
+			if (epoch !== null) drains.push(this.cancelFenced(convId, epoch).settled);
 		}
 		drains.push(...this.lanes.drainingPromises());
 		await Promise.all(drains);
@@ -652,7 +658,7 @@ export class Runtime {
 	private cancelFenced(convId: string, epoch: number): Cancellation {
 		if (
 			!Number.isSafeInteger(epoch) ||
-			epoch <= 0 ||
+			epoch < 0 ||
 			this.deps.store.get(convId)?.epoch !== epoch
 		) {
 			throw new Error(
@@ -924,8 +930,12 @@ export class Runtime {
 	}
 
 	private checkAuthority(convId: string, epoch: number): void {
-		const current = this.deps.store.epochOf(convId) ?? undefined;
-		if (current !== epoch) throw new FencedError(convId);
+		if (this.closed) throw new FencedError(convId, "the process is shutting down");
+		if (!this.holdsAuthority(convId, epoch)) throw new FencedError(convId);
+	}
+
+	private holdsAuthority(convId: string, epoch: number): boolean {
+		return !this.closed && this.deps.store.epochOf(convId) === epoch;
 	}
 
 	private dropWithdrawn(convId: string): Promise<void>[] {
@@ -1158,7 +1168,7 @@ export class Runtime {
 		let admittedEpoch: number | undefined;
 		const notifyAll = async (done: TurnDone) => {
 			const final = this.withCause(done);
-			if (final.kind === "error" && (admittedEpoch === undefined || store.get(convId)?.epoch === admittedEpoch))
+			if (final.kind === "error" && (admittedEpoch === undefined || this.holdsAuthority(convId, admittedEpoch)))
 				this.keepFailure(convId, turns, final.message);
 			this.turnEndWatchers.set(convId, this.hasConversationWatchers(convId));
 			endLive(live, final, convId);
@@ -1247,7 +1257,7 @@ export class Runtime {
 			const eligible = store.memoryEligibility(convId).eligibleSeqs;
 			return admissionExchangeExcluded || [...ownedInputSeqs].some((seq) => !eligible.has(seq));
 		};
-		const holdsAuthority = (): boolean => store.get(convId)?.epoch === epoch;
+		const holdsAuthority = (): boolean => this.holdsAuthority(convId, epoch);
 		sink.setAuthorityCheck?.(
 			holdsAuthority,
 			snapshot.anchorSeq,
@@ -1288,7 +1298,7 @@ export class Runtime {
 			runOwnership: this.getMount().runOwnership,
 			modelFallbacks: this.deps.modelFallbacks,
 			convId,
-			epoch,
+			holdsAuthority,
 			convModel: conv.model,
 			recovery,
 			ownedInputSeqs,
@@ -1558,6 +1568,7 @@ export class Runtime {
 			});
 		}
 		const persistedTools = await persistableToolSet(tools);
+		this.checkAuthority(convId, epoch);
 		if ("unpersistable" in persistedTools) {
 			journaled(() => this.deps.store.saveLastTurnTools(convId, epoch, null));
 			log.warn("last-turn tools not persistable", {

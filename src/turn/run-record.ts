@@ -36,7 +36,7 @@ export interface RunRecordDeps {
 	runOwnership?: RunOwnershipHooks | undefined;
 	modelFallbacks?: (() => readonly string[]) | undefined;
 	convId: string;
-	epoch: number;
+	holdsAuthority(): boolean;
 	convModel: string | null;
 	recovery: TurnRecovery | undefined;
 	ownedInputSeqs: Set<number>;
@@ -44,7 +44,7 @@ export interface RunRecordDeps {
 }
 
 export function openRunRecord(deps: RunRecordDeps): RunRecord {
-	const { journal, store, convId, epoch, convModel, recovery, ownedInputSeqs } = deps;
+	const { journal, store, convId, convModel, recovery, ownedInputSeqs } = deps;
 	const trail: FallbackTrail | undefined = recovery?.fallback;
 	const configured = trail?.configured ?? convModel;
 	const fresh =
@@ -95,8 +95,7 @@ export function openRunRecord(deps: RunRecordDeps): RunRecord {
 	const recordUnlandedProgress = (outcome: UnlandedOutcome, reply: Message | null): void => {
 		const id = deps.runId();
 		if (journal === undefined || id === null || runStamped || replyLanded) return;
-		const current = store.get(convId);
-		if (current === null || (outcome.kind === "failed" && current.epoch !== epoch)) return;
+		if (store.get(convId) === null || (outcome.kind === "failed" && !deps.holdsAuthority())) return;
 		try {
 			const rendered = renderUnlandedTurnProgress({
 				runId: id,

@@ -26,7 +26,7 @@ function record(over: Partial<RunRecordDeps> & Pick<RunRecordDeps, "store">) {
 	return openRunRecord({
 		journal,
 		convId: "c1",
-		epoch: 0,
+		holdsAuthority: () => true,
 		convModel: "a/model",
 		recovery: undefined,
 		ownedInputSeqs: new Set(),
@@ -40,7 +40,7 @@ describe("the record of a turn that did not finish", () => {
 	test("answers the latest message a stopped turn had taken in", () => {
 		const { store, conv, seqs } = twoInputs("goblin-run-record-anchor-");
 		try {
-			record({ store, convId: conv.id, epoch: conv.epoch, ownedInputSeqs: new Set(seqs) })
+			record({ store, convId: conv.id, ownedInputSeqs: new Set(seqs) })
 				.recordUnlandedProgress({ kind: "failed", failure: "provider gone" }, null);
 			expect(lastAnchor(store, conv.id)).toBe(seqs[1]);
 		} finally {

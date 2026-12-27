@@ -381,6 +381,12 @@ export async function handleApprovalsRoute(
 			return Response.json({ status: "declined" } satisfies AppActionDecisionResponse, { headers: NO_STORE });
 		}
 		const status = await deps.runtime.runActionRequest(id, APP_ACTOR, parsed.data.key);
+		if (status === "restarting") {
+			return Response.json(
+				{ error: "Goblin is restarting — approve it again in a moment" },
+				{ status: 503, headers: NO_STORE },
+			);
+		}
 		const request = deps.approvals.action.get(id);
 		if (status === "gone" || request === null || deps.store.get(request.conversationId) === null) {
 			return Response.json({ status: "gone" } satisfies AppActionDecisionResponse, { headers: NO_STORE });

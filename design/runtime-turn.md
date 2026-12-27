@@ -92,6 +92,8 @@ start: settled when the reply had landed, failed when it had not.
 
 Announce a scheduled turn's failure before it has a run record. Without a
 record or a failure notice, the dispatcher can re-admit the same trigger.
+Shutdown is not a failure: a wake cut before its run record stays open, and
+the next start runs it.
 Store the reply and its landed flag atomically, so a crash cannot leave a
 durable reply that recovery treats as unlanded.
 

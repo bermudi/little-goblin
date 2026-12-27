@@ -3,7 +3,7 @@ import type { Program, ProgramsStore } from "../programs.ts";
 import type { System1Client } from "../system1.ts";
 import type { DelegationsStore } from "../delegations.ts";
 import { log } from "../log.ts";
-import { readBodyCapped, serveInjectionCheck } from "./check.ts";
+import { isLoopbackHost, readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
 import { capBody } from "./app-shared.ts";
 import { compressJson } from "./compress.ts";
@@ -46,6 +46,12 @@ const NO_STORE = { "cache-control": "no-store" };
 // loopback, so these are the only addresses a connected peer can have.
 export function isLoopback(addr: string | undefined): boolean {
 	return addr === "127.0.0.1" || addr === "::1" || addr === "::ffff:127.0.0.1";
+}
+
+const PROXY_HEADER = /^(?:forwarded|via|x-real-ip|x-forwarded-.+|tailscale-.+)$/i;
+
+function cameThroughProxy(req: Request): boolean {
+	return !isLoopbackHost(req) || [...req.headers.keys()].some((name) => PROXY_HEADER.test(name));
 }
 
 // A /hook/ pathname is the webhook credential itself — logs record the
@@ -259,8 +265,9 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 			// Loopback only: this answers the release script's idle wait on
 			// this box; the network never sees which lanes are running.
 			const address = server.requestIP(req)?.address;
-			if (!isLoopback(address)) {
-				log.warn("runtime busy refused — not loopback", { path: url.pathname });
+			const proxied = cameThroughProxy(req);
+			if (!isLoopback(address) || proxied) {
+				log.warn("runtime busy refused — not loopback", { path: url.pathname, proxied });
 				return Response.json({ error: "loopback only" }, { status: 403, headers: NO_STORE });
 			}
 			if (req.method !== "GET") {

@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { waitForIdle } from "../../scripts/release.ts";
 import { hookTokenHash } from "../program-hook.ts";
 import type { Config, MemoryConfig } from "../config-schema.ts";
 import { loadConfig } from "../config.ts";
@@ -1885,6 +1886,49 @@ describe("runtime busy endpoint", () => {
 			expect(await res.json()).toEqual({ busy: ["conv-1", "conv-2"] });
 			const post = await fetch(url, { method: "POST" });
 			expect(post.status).toBe(405);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("a request that came through a proxy is refused, with or without its original host", async () => {
+		useHome("goblin-http-");
+		let busy = ["conv-1"];
+		const http = startHttp({
+			configRef: { current: { ...baseConfig } },
+			botToken: TOKEN,
+			onConfigWritten: () => {},
+			busyConversations: () => busy,
+		});
+		try {
+			const url = `http://127.0.0.1:${http.port}/api/runtime/busy`;
+			const proxied: Record<string, string>[] = [
+				{ host: "goblin.example.ts.net", "x-forwarded-for": "100.64.0.9", "x-forwarded-host": "goblin.example.ts.net", "x-forwarded-proto": "https" },
+				{ host: "goblin.example.ts.net" },
+				{ "x-forwarded-for": "100.64.0.9" },
+				{ "x-forwarded-host": "goblin.example.ts.net" },
+				{ "x-forwarded-proto": "https" },
+				{ "x-real-ip": "100.64.0.9" },
+				{ forwarded: "for=100.64.0.9" },
+				{ via: "1.1 proxy" },
+				{ "tailscale-user-login": "someone@example.com" },
+			];
+			for (const headers of proxied) {
+				const res = await fetch(url, { headers });
+				expect(res.status, JSON.stringify(headers)).toBe(403);
+				expect(await res.text()).not.toContain("conv-1");
+			}
+			const waitedOn: string[][] = [];
+			const outcome = await waitForIdle({
+				port: http.port,
+				sleepMs: 1,
+				onWaiting: (ids) => {
+					waitedOn.push(ids);
+					busy = [];
+				},
+			});
+			expect(outcome).toBe("idle");
+			expect(waitedOn).toEqual([["conv-1"]]);
 		} finally {
 			http.stop();
 		}

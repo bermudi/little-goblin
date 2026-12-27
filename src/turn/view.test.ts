@@ -7,7 +7,12 @@ import type { PromptMessage } from "../prompt-message.ts";
 import type { Message } from "../message.ts";
 import { attachmentPart } from "../agent/attachments.ts";
 import { promptText, serializePrompt } from "../agent/claude-code/prompt.ts";
+import { openStore } from "../conversation.ts";
 import { summaryMessage } from "../conversation-events.ts";
+import { compactionSummaryId } from "../tags.ts";
+import { tmpDb } from "../testkit.ts";
+import storedHistory from "./fixtures/history-before-prompt-order.json";
+import { DISPLAY_ONLY } from "./prompt-order.ts";
 import { reminderNotice } from "../reminders.ts";
 import {
 	ADDITIONAL_TOOLS_PREFIX,
@@ -1661,7 +1666,130 @@ describe("parts only one provider understands", () => {
 	});
 });
 
+describe("the order of rows around a reply", () => {
+	const notice = (id: string, text: string): Message => ({ id, role: "system", parts: [{ type: "text", text }] });
+	const ordered = (id: string, seen: number[], missed: number[]): Message => ({
+		id,
+		role: "assistant",
+		metadata: { promptOrder: { seen, missed } },
+		parts: [{ type: "text", text: id }],
+	});
+
+	test("history stored before replies recorded their order keeps its exact prompt", async () => {
+		const { events, prompt } = storedHistory as unknown as {
+			events: { seq: number; anchorSeq: number | null; message: Message }[];
+			prompt: PromptMessage[];
+		};
+		const store = openStore(tmpDb("goblin-view-order-"));
+		try {
+			const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+			for (const { seq, anchorSeq, message } of events) {
+				const data = JSON.stringify({ v: 1, message });
+				expect(store.append(conv.id, [message], anchorSeq === null ? {} : { anchorSeq })).toEqual([seq]);
+				store.db.run("UPDATE events SET data = ? WHERE conversation_id = ? AND seq = ?", [
+					data, conv.id, seq,
+				]);
+			}
+			const before = JSON.stringify(prompt);
+			expect(JSON.stringify(await build(store.modelEntries(conv.id)))).toBe(before);
+			const next = store.append(conv.id, [user("later", "a later question")])[0]!;
+			const joined = store.append(conv.id, [notice("n", "missed"), user("joined", "joined")])[1]!;
+			store.append(conv.id, [ordered("later reply", [], [joined - 1])], { anchorSeq: joined });
+			const after = await build(store.modelEntries(conv.id));
+			expect(next).toBe(events.length + 1);
+			expect(JSON.stringify(after.slice(0, prompt.length - 1))).toBe(JSON.stringify(prompt.slice(0, -1)));
+			const merged = after[prompt.length - 1]!.content;
+			expect(JSON.stringify((merged as unknown[]).slice(0, 1))).toBe(JSON.stringify(prompt.at(-1)!.content));
+			expect(texts(after).slice(-2)).toEqual(["later reply", "[system event: missed]"]);
+		} finally {
+			store.close();
+		}
+	});
+
+	test("a row two replies did not see comes after both", async () => {
+		const view = await build([
+			{ seq: 1, message: user("u1", "one") },
+			{ seq: 2, message: notice("n", "waited") },
+			{ seq: 3, message: user("u3", "joined") },
+			{ seq: 4, message: ordered("first reply", [], [2]) },
+			{ seq: 5, message: user("u5", "two") },
+			{ seq: 6, message: ordered("second reply", [], [2]) },
+		]);
+		expect(texts(view)).toEqual(["one", "joined", "first reply", "two", "second reply", "[system event: waited]"]);
+	});
+
+	test("a fold that cuts inside a reply still holds the row that reply did not see", async () => {
+		const view = await build(
+			[
+				{ seq: 1, message: user("u1", "one") },
+				{ seq: 2, message: notice("n", "waited") },
+				{ seq: 3, message: user("u3", "joined") },
+			],
+			[],
+			null,
+			ordered("first half", [], [2]),
+		);
+		expect(texts(view)).toEqual(["one", "joined", "first half", "[system event: waited]"]);
+	});
+
+	test("a summary stays first when it stands for a row the reply did not see", async () => {
+		const view = await build([
+			{ seq: 2, message: { ...user("s", "the summary"), id: compactionSummaryId(2) } },
+			{ seq: 3, message: user("u3", "joined") },
+			{ seq: 4, message: ordered("reply", [], [2]) },
+		], [], null, null, 2);
+		expect(texts(view)).toEqual(["the summary", "joined", "reply"]);
+	});
+
+	test("a display-only file still marks the chat, though the model reads nothing of it", async () => {
+		const marked: string[][] = [];
+		const file = {
+			id: "media",
+			role: "assistant",
+			metadata: DISPLAY_ONLY,
+			parts: [
+				{ type: "data-attachment", data: { path: "/a/cat.png", mediaType: "image/png", filename: "cat.png", size: 1 } },
+				{ type: "text", text: "a red cat" },
+			],
+		} as unknown as Message;
+		const view = await build(entries([user("u1", "draw"), file]), [], null, null, null, {
+			markUntrustedInput: (origins) => marked.push(origins),
+		});
+		expect(texts(view)).toEqual(["draw"]);
+		expect(marked).toEqual([["attachment"]]);
+	});
+});
+
 describe("Codex tool changes", () => {
+	test("a pending change sits before a resumed partial, where the landed reply keeps it", async () => {
+		const change: ToolChange = { added: [declaration("y")], removed: [] };
+		const landedFirst: Message = {
+			id: "a1", role: "assistant",
+			parts: [toolStamp({ added: [declaration("x")], removed: [] }), { type: "text", text: "a1" }],
+		};
+		const partial: Message = {
+			id: "a2", role: "assistant",
+			parts: [
+				{ type: INSERTS_PART, data: { inserts: [{ step: 0, items: [{ kind: "text", text: "note" }] }] } } as Message["parts"][number],
+				{ type: "step-start" }, { type: "text", text: "step one" },
+				{ type: "step-start" }, { type: "text", text: "step two" },
+			],
+		};
+		const history = () => structuredClone([user("u1", "a"), landedFirst, user("u2", "b")]);
+		const codex = { ...ctx, toolsInInput: true };
+		const view = { prior: [], current: null, summarySeq: null, assertAuthority: () => {} };
+		const pending = { ...codex, pendingToolChange: change };
+		const resumed = await buildModelView(pending, {
+			...view, entries: entries(history()), partial, partialResumes: true, partialInsertLimit: Number.POSITIVE_INFINITY,
+		});
+		const landed = await buildModelView(codex, {
+			...view, entries: entries([...history(), { ...partial, parts: [toolStamp(change), ...partial.parts] }]), partial: null,
+		});
+		expect(JSON.stringify(resumed)).toBe(JSON.stringify(landed));
+		const cutHistory = await buildModelView(pending, { ...view, entries: entries(history()), partial });
+		expect(JSON.stringify(cutHistory.at(-1))).toContain(ADDITIONAL_TOOLS_PREFIX);
+	});
+
 	test("a tool that came back, or was redefined, is not reported as gone", async () => {
 		const stamped = (id: string, change: ToolChange): Message => ({
 			id,

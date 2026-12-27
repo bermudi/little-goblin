@@ -28,6 +28,7 @@ export interface TurnRecovery {
 	recallVersion?: number | null | undefined;
 	sourceInputSeq?: number | null | undefined;
 	ownedInputSeqs?: number[] | undefined;
+	shownSeqs?: number[] | undefined;
 	admissionExchangeExcluded?: boolean | undefined;
 	fallback?: FallbackTrail | undefined;
 	skillsWritten?: string[] | undefined;

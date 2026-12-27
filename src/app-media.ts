@@ -7,6 +7,7 @@ import type { OutgoingFile } from "./agent/tools/send.ts";
 import type { SentMediaMetadata } from "./http/app-wire.ts";
 import { log } from "./log.ts";
 import { FencedError } from "./runtime.ts";
+import { DISPLAY_ONLY } from "./turn/prompt-order.ts";
 import type { TurnDone, TurnSink } from "./turn/sink.ts";
 import { attachmentContentType } from "./stateview.ts";
 
@@ -150,7 +151,7 @@ export function appMediaSink(
 	) => {
 		let excluded = false;
 		const replyId = currentReplyId?.();
-		const metadata = toolCallId !== undefined && replyId !== undefined
+		const sentMedia = toolCallId !== undefined && replyId !== undefined
 			? { sentMedia: { replyId, toolCallId } } satisfies SentMediaMetadata
 			: undefined;
 		try {
@@ -161,7 +162,7 @@ export function appMediaSink(
 					{
 						id: `media-${randomUUID()}`,
 						role: "assistant",
-						...(metadata !== undefined ? { metadata } : {}),
+						metadata: { ...sentMedia, ...DISPLAY_ONLY },
 						parts:
 							caption === undefined || caption === ""
 								? [attachmentPart(ref)]
@@ -190,7 +191,7 @@ export function appMediaSink(
 			mediaType: ref.mediaType,
 			size: ref.size,
 			ownedInputExcluded: excluded,
-			...metadata?.sentMedia,
+			...sentMedia?.sentMedia,
 		});
 	};
 	return {

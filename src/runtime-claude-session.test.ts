@@ -9,6 +9,8 @@ import type { AuthStore } from "./auth.ts";
 import type { ConfigRef } from "./config.ts";
 import type { Config } from "./config-schema.ts";
 import { openStore } from "./conversation.ts";
+import { noticeMessage } from "./app-approvals.ts";
+import { foldSummary } from "./testkit/fake-summary.ts";
 import { Runtime, userMessage } from "./runtime.ts";
 import { isClaudeStep } from "./agent/claude-code/mod.ts";
 import { claudeScript } from "./testkit/turn-script-claude.ts";
@@ -495,6 +497,63 @@ describe("claude native sessions (#418)", () => {
 			expect(prompt).toContain("doomed ask");
 			expect(prompt).toContain("retry ask");
 			expect(prompt).not.toContain("CLAUDE-ONE");
+		} finally {
+			await runtime.shutdown();
+			store.close();
+		}
+	});
+
+	test("a notice held out of a resumed turn still reaches the next turn", async () => {
+		useHome("goblin-claude-session-h-");
+		const store = openStore(tmpDb("goblin-claude-session-h-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const script = claudeScript();
+		script.script(
+			{ kind: "reply", parts: [{ type: "tool-call", toolName: "probe", input: {} }] },
+			{ kind: "fail", parts: [], error: { message: "Prompt is too long: 190234 tokens > 200000 maximum." } },
+			{ kind: "reply", parts: [{ type: "text", text: "done" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "next" }] },
+		);
+		const submit = (text: string) => {
+			const sink = new RecordingSink();
+			runtime.submit(conv, userMessage([{ type: "text", text }]), sink);
+			return sink;
+		};
+		let joined: RecordingSink | undefined;
+		const runtime = new Runtime({
+			store,
+			engines: script.engines,
+			buildStep: () => script.step(),
+			policyOf: policyForTestTools(["probe"]),
+			claudeSessions: openClaudeSessions(store.db),
+			compaction: {
+				modelRef: () => "m",
+				contextWindow: () => 8_000,
+				summarize: async (_conv, _system, prompt) => {
+					if (joined === undefined) {
+						store.append(conv.id, [noticeMessage("Reminder: water the plants")]);
+						joined = submit("joined on resume");
+					}
+					return foldSummary("the folded era", prompt);
+				},
+			},
+		});
+		runtime.mount({
+			makeTools: () => ({ probe: defineTool({ description: "probe", input: z.object({}), execute: () => "ok" }) }),
+		});
+		try {
+			for (let i = 0; i < 6; i++) {
+				const [seq] = store.append(conv.id, [userMessage([{ type: "text", text: `q${i} ${"z".repeat(4_000)}` }])]);
+				store.append(conv.id, [{ id: `old-${i}`, role: "assistant", parts: [{ type: "text", text: `r${i} ${"z".repeat(4_000)}` }] }], { anchorSeq: seq! });
+			}
+			expect(await submit("start").done).toEqual({ kind: "completed" });
+			expect(await joined!.done).toEqual({ kind: "completed" });
+			await waitUntil(() => !runtime.busy(conv.id), "lane drains");
+			const resumed = script.requests().at(-1)!;
+			expect(resumed).toContain("joined on resume");
+			expect(resumed).not.toContain("water the plants");
+			expect(await submit("continue").done).toEqual({ kind: "completed" });
+			expect(script.requests().at(-1)!).toContain("water the plants");
 		} finally {
 			await runtime.shutdown();
 			store.close();

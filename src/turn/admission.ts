@@ -1,6 +1,7 @@
 import type { Message, MessageChunk } from "../message.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
+import { compactionSummaryId } from "../tags.ts";
 import type { TurnSink } from "./sink.ts";
 
 export interface AdmittedMember {
@@ -30,12 +31,14 @@ export interface AdmissionDeps<M extends AdmittedMember = AdmittedMember> {
 export interface AdmissionRecovery {
 	conversation: Conversation;
 	startedAt: number;
+	shownSeqs?: readonly number[] | undefined;
 }
 
 export interface AdmissionSnapshot {
 	conv: Conversation;
 	epoch: number;
 	entries: { seq: number; message: Message }[];
+	heldSeqs: number[];
 	anchorSeq: number | null;
 	steerMarkSeed: number;
 	ownedInputSeqs: number[];
@@ -68,8 +71,16 @@ export function admitTurn<M extends AdmittedMember = AdmittedMember>(
 	const epoch = conv.epoch;
 	if (recovery !== undefined) deps.claimQueued(deps.live);
 	const queuedSeqs = deps.pendingSeqs();
-	const entries = deps.modelEntries().filter((e) => !queuedSeqs.has(e.seq));
 	const owned = deps.ownedInputSeqs();
+	const admissible = deps.modelEntries().filter((e) => !queuedSeqs.has(e.seq));
+	const shown = recovery?.shownSeqs === undefined ? null : new Set(recovery.shownSeqs);
+	const isHeld = (e: { seq: number; message: Message }): boolean =>
+		shown !== null &&
+		!shown.has(e.seq) &&
+		!owned.has(e.seq) &&
+		e.message.id !== compactionSummaryId(e.seq);
+	const entries = admissible.filter((e) => !isHeld(e));
+	const heldSeqs = admissible.filter(isHeld).map((e) => e.seq);
 	let anchorSeq: number | null = null;
 	for (const e of entries) {
 		if (e.message.role === "user" && (anchorSeq === null || e.seq > anchorSeq)) anchorSeq = e.seq;
@@ -79,13 +90,14 @@ export function admitTurn<M extends AdmittedMember = AdmittedMember>(
 	const ownedInputSeqs = entries
 		.filter((e) => e.message.role === "user" && owned.has(e.seq))
 		.map((e) => e.seq);
-	log.info("turn started", { conversation: deps.convId, epoch, history: entries.length });
+	log.info("turn started", { conversation: deps.convId, epoch, history: entries.length, held: heldSeqs.length });
 	return {
 		kind: "admitted",
 		snapshot: {
 			conv,
 			epoch,
 			entries,
+			heldSeqs,
 			anchorSeq,
 			steerMarkSeed,
 			ownedInputSeqs,

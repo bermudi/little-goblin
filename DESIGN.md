@@ -76,8 +76,11 @@ the provider actually cached; see
 [`cache-pruning.test.ts`](src/cache-pruning.test.ts).
 Goblin records mid-turn inserts on the landed reply and replays them at the
 same step in the next view; history saved before this change keeps its old
-rendering (#968, #969). Parallel tool calls run and are sent in the order the
-model started them, live and in the next view.
+rendering (#968, #969). A reply also records which rows its last prompt held or
+missed ([`prompt-order.ts`](src/turn/prompt-order.ts)), so a row it did not
+see comes after it, a row it saw stays before it, and a Codex tool change
+keeps its place when a turn resumes (#1322). Parallel tool calls run and are
+sent in the order the model started them, live and in the next view.
 The model reads a failed tool call the same way during the turn and in every
 later prompt: the plain error message, and `{}` for arguments that are not a
 JSON object or array (#1281).

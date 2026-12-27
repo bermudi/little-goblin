@@ -28,6 +28,7 @@ import {
 } from "./agent/tool-declarations.ts";
 import type { ToolChange } from "./agent/tool-declarations.ts";
 import { INSERTS_PART } from "./agent/turn-inserts.ts";
+import { withPromptOrder } from "./turn/prompt-order.ts";
 import { compactionSummaryId } from "./tags.ts";
 import { PendingInputs } from "./pending-input.ts";
 import type { PendingInput, PendingInputMode } from "./pending-input.ts";
@@ -1207,7 +1208,11 @@ export class Runtime {
 				},
 				recovery === undefined
 					? undefined
-					: { conversation: recovery.conversation, startedAt: recovery.startedAt },
+					: {
+							conversation: recovery.conversation,
+							startedAt: recovery.startedAt,
+							shownSeqs: recovery.shownSeqs,
+						},
 			);
 			if (admitted.kind === "admitted" && recovery === undefined) {
 				const { anchorSeq, entries, ownedInputSeqs } = admitted.snapshot;
@@ -1684,14 +1689,16 @@ export class Runtime {
 			claudeRec === null
 				? guardedEntries
 				: guardedEntries.filter((e) => e.seq > claudeRec.seenSeq && e.seq !== claudeRec.replySeq);
-		const sentSeqMax =
-			viewEntries.length === 0 ? null : Math.max(...viewEntries.map((e) => e.seq));
+		const firstHeld = Math.min(...snapshot.heldSeqs);
+		const sentSeqs = viewEntries.map((e) => e.seq).filter((seq) => seq < firstHeld);
+		const sentSeqMax = sentSeqs.length === 0 ? null : Math.max(...sentSeqs);
 		const options: ViewOptions = {
 			entries: viewEntries,
 			toolHistory,
 			prior: a.progress.memory.prior,
 			current: a.progress.memory.current,
 			partial: a.recovery?.partial ?? null,
+			partialResumes: true,
 			partialInsertLimit: Number.POSITIVE_INFINITY,
 			summarySeq: this.deps.store.memoryEligibility(convId).summarySeq,
 			ownedSeqs: snapshot.ownedInputSeqs,
@@ -1873,7 +1880,17 @@ export class Runtime {
 			append: (messages, opts) =>
 				store.db.transaction(() => {
 					a.checkAuthority();
-					const seqs = store.append(convId, messages, opts);
+					const order = {
+						anchorSeq: opts.anchorSeq ?? null,
+						shownSeqs: new Set(entries.map((e) => e.seq)),
+						joinedSeqs: a.ownedInputSeqs,
+						stored: unfoldedRows(store, convId),
+					};
+					const seqs = store.append(
+						convId,
+						messages.map((message) => withPromptOrder(message, order)),
+						opts,
+					);
 					landedReplySeq = seqs[0] ?? null;
 					record.journaled(() => journal?.noteReplyLanded(seams.auth.runId, landedReplySeq));
 					return seqs;
@@ -2034,6 +2051,14 @@ export class Runtime {
 			});
 		}
 	}
+}
+
+function unfoldedRows(
+	store: RuntimeDeps["store"],
+	convId: string,
+): { seq: number; anchorSeq: number | null }[] {
+	const boundary = store.getCompaction(convId)?.boundarySeq ?? 0;
+	return store.historySlim(convId).filter((row) => (row.anchorSeq ?? row.seq) > boundary);
 }
 
 export function userMessage(parts: Message["parts"]): Message {

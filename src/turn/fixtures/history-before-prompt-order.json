@@ -1,0 +1,510 @@
+{
+	"events": [
+		{
+			"seq": 1,
+			"anchorSeq": null,
+			"message": {
+				"id": "72be0e38-56da-4435-9611-dab94419e557",
+				"role": "user",
+				"parts": [
+					{
+						"type": "text",
+						"text": "draw a cat"
+					},
+					{
+						"type": "data-context",
+						"data": {
+							"at": "2026-12-27 08:06 +00:00",
+							"surface": "app"
+						}
+					}
+				]
+			}
+		},
+		{
+			"seq": 2,
+			"anchorSeq": 1,
+			"message": {
+				"id": "media-fe17b3d3-712e-4a69-bda2-c3caae36e2ca",
+				"role": "assistant",
+				"parts": [
+					{
+						"type": "data-attachment",
+						"data": {
+							"path": "/home/goblin/workspace/attachments/file-7fc07441-a4d6-49e3-a5ac-6f92502ddffc-cat.png",
+							"mediaType": "image/png",
+							"filename": "cat.png",
+							"size": 3,
+							"sha256": "8f8cbb7dcf46e0bc7d53265749a6c17d116093a6ba95e442764060c76fd4a86c"
+						}
+					},
+					{
+						"type": "text",
+						"text": "a red cat"
+					}
+				],
+				"metadata": {
+					"sentMedia": {
+						"replyId": "0fb55fc3-a5f7-44c0-aa90-473a391c10f8",
+						"toolCallId": "call-1"
+					}
+				}
+			}
+		},
+		{
+			"seq": 3,
+			"anchorSeq": null,
+			"message": {
+				"id": "bf2fc1dc-affa-4969-8468-bb9e5bc406c0",
+				"role": "system",
+				"parts": [
+					{
+						"type": "text",
+						"text": "Reminder: water the plants"
+					}
+				]
+			}
+		},
+		{
+			"seq": 4,
+			"anchorSeq": null,
+			"message": {
+				"id": "954e111c-c52e-4dbf-84ac-c9d70cc59095",
+				"role": "user",
+				"parts": [
+					{
+						"type": "text",
+						"text": "also this"
+					},
+					{
+						"type": "data-context",
+						"data": {
+							"at": "2026-12-27 08:06 +00:00",
+							"surface": "app"
+						}
+					}
+				]
+			}
+		},
+		{
+			"seq": 5,
+			"anchorSeq": 4,
+			"message": {
+				"id": "0fb55fc3-a5f7-44c0-aa90-473a391c10f8",
+				"role": "assistant",
+				"parts": [
+					{
+						"type": "data-tools",
+						"data": {
+							"added": [
+								{
+									"type": "function",
+									"name": "probe",
+									"description": "probe",
+									"parameters": {
+										"$schema": "http://json-schema.org/draft-07/schema#",
+										"type": "object",
+										"properties": {},
+										"additionalProperties": false
+									},
+									"strict": false
+								}
+							],
+							"removed": []
+						}
+					},
+					{
+						"type": "data-inserts",
+						"data": {
+							"inserts": [
+								{
+									"step": 0,
+									"items": [
+										{
+											"kind": "text",
+											"text": "[context: 240k token limit]"
+										}
+									]
+								},
+								{
+									"step": 1,
+									"items": [
+										{
+											"kind": "steer",
+											"seq": 4
+										}
+									]
+								}
+							]
+						}
+					},
+					{
+						"type": "step-start"
+					},
+					{
+						"type": "tool-probe",
+						"toolCallId": "script-0",
+						"state": "output-available",
+						"input": {},
+						"output": "sent"
+					},
+					{
+						"type": "step-start"
+					},
+					{
+						"type": "text",
+						"text": "one done",
+						"state": "done"
+					}
+				],
+				"metadata": {
+					"model": "fake/fake-1",
+					"finishReason": "stop",
+					"durationMs": 30,
+					"createdAt": "2026-12-27T08:06:54.563Z",
+					"ttftMs": 24,
+					"usage": {
+						"input": 2,
+						"output": 2,
+						"cacheRead": null,
+						"cacheWrite": null,
+						"lastInput": 1,
+						"lastCacheRead": null
+					},
+					"promptChars": {
+						"identity": 4,
+						"environment": 0,
+						"project": 0,
+						"agentsMd": 0,
+						"userMd": 0,
+						"skills": 0,
+						"toolDefs": 140,
+						"history": 114,
+						"toolResults": 6
+					}
+				}
+			}
+		},
+		{
+			"seq": 6,
+			"anchorSeq": null,
+			"message": {
+				"id": "857bb72e-6c4a-4d95-8c5d-4d269878dea9",
+				"role": "user",
+				"parts": [
+					{
+						"type": "text",
+						"text": "two"
+					},
+					{
+						"type": "data-context",
+						"data": {
+							"at": "2026-12-27 08:06 +00:00",
+							"surface": "app"
+						}
+					}
+				]
+			}
+		},
+		{
+			"seq": 7,
+			"anchorSeq": null,
+			"message": {
+				"id": "c860a024-2db5-468a-8c88-92a29efcc82f",
+				"role": "user",
+				"parts": [
+					{
+						"type": "text",
+						"text": "three"
+					},
+					{
+						"type": "data-context",
+						"data": {
+							"at": "2026-12-27 08:06 +00:00",
+							"surface": "app"
+						}
+					}
+				]
+			}
+		},
+		{
+			"seq": 8,
+			"anchorSeq": null,
+			"message": {
+				"id": "3d3759f1-023d-4d78-a9c9-16812f2c4efc",
+				"role": "system",
+				"parts": [
+					{
+						"type": "text",
+						"text": "Reminder: feed the cat"
+					}
+				]
+			}
+		},
+		{
+			"seq": 9,
+			"anchorSeq": 6,
+			"message": {
+				"id": "c361a5d0-a875-4b10-be18-f47d8f3dd600",
+				"role": "assistant",
+				"parts": [
+					{
+						"type": "data-inserts",
+						"data": {
+							"inserts": [
+								{
+									"step": 0,
+									"items": [
+										{
+											"kind": "text",
+											"text": "[context: 0k of 240k tokens used (0%)]"
+										}
+									]
+								}
+							]
+						}
+					},
+					{
+						"type": "step-start"
+					},
+					{
+						"type": "text",
+						"text": "two done",
+						"state": "done"
+					}
+				],
+				"metadata": {
+					"model": "fake/fake-1",
+					"finishReason": "stop",
+					"durationMs": 7,
+					"createdAt": "2026-12-27T08:06:54.574Z",
+					"ttftMs": 7,
+					"usage": {
+						"input": 1,
+						"output": 1,
+						"cacheRead": null,
+						"cacheWrite": null,
+						"lastInput": 1,
+						"lastCacheRead": null
+					},
+					"promptChars": {
+						"identity": 4,
+						"environment": 0,
+						"project": 0,
+						"agentsMd": 0,
+						"userMd": 0,
+						"skills": 0,
+						"toolDefs": 140,
+						"history": 245,
+						"toolResults": 6
+					}
+				}
+			}
+		},
+		{
+			"seq": 10,
+			"anchorSeq": 7,
+			"message": {
+				"id": "f5f38bd3-77ea-4ac3-9362-dae5a9bdb674",
+				"role": "assistant",
+				"parts": [
+					{
+						"type": "data-inserts",
+						"data": {
+							"inserts": [
+								{
+									"step": 0,
+									"items": [
+										{
+											"kind": "text",
+											"text": "[context: 0k of 240k tokens used (0%)]"
+										}
+									]
+								}
+							]
+						}
+					},
+					{
+						"type": "step-start"
+					},
+					{
+						"type": "text",
+						"text": "three done",
+						"state": "done"
+					}
+				],
+				"metadata": {
+					"model": "fake/fake-1",
+					"finishReason": "stop",
+					"durationMs": 3,
+					"createdAt": "2026-12-27T08:06:54.578Z",
+					"ttftMs": 3,
+					"usage": {
+						"input": 1,
+						"output": 1,
+						"cacheRead": null,
+						"cacheWrite": null,
+						"lastInput": 1,
+						"lastCacheRead": null
+					},
+					"promptChars": {
+						"identity": 4,
+						"environment": 0,
+						"project": 0,
+						"agentsMd": 0,
+						"userMd": 0,
+						"skills": 0,
+						"toolDefs": 140,
+						"history": 365,
+						"toolResults": 6
+					}
+				}
+			}
+		}
+	],
+	"prompt": [
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "draw a cat"
+				},
+				{
+					"type": "text",
+					"text": "[2026-12-27 08:06 +00:00 · app]"
+				}
+			]
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "text",
+					"text": "a red cat"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "[system event: Reminder: water the plants]"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": "[context: 240k token limit]"
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "tool-call",
+					"toolCallId": "script-0",
+					"toolName": "probe",
+					"input": {}
+				}
+			]
+		},
+		{
+			"role": "tool",
+			"content": [
+				{
+					"type": "tool-result",
+					"toolCallId": "script-0",
+					"toolName": "probe",
+					"output": {
+						"type": "text",
+						"value": "sent"
+					}
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "also this"
+				},
+				{
+					"type": "text",
+					"text": "[2026-12-27 08:06 +00:00 · app]"
+				}
+			]
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "text",
+					"text": "one done"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "two"
+				},
+				{
+					"type": "text",
+					"text": "[2026-12-27 08:06 +00:00 · app]"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": "[context: 0k of 240k tokens used (0%)]"
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "text",
+					"text": "two done"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "three"
+				},
+				{
+					"type": "text",
+					"text": "[2026-12-27 08:06 +00:00 · app]"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": "[context: 0k of 240k tokens used (0%)]"
+		},
+		{
+			"role": "assistant",
+			"content": [
+				{
+					"type": "text",
+					"text": "three done"
+				}
+			]
+		},
+		{
+			"role": "user",
+			"content": [
+				{
+					"type": "text",
+					"text": "[system event: Reminder: feed the cat]"
+				}
+			]
+		}
+	]
+}

@@ -106,7 +106,7 @@ describe("app media sink", () => {
 		expect(appended[0]!.anchorSeq).toBe(7);
 		const message = appended[0]!.messages[0]!;
 		expect(message.role).toBe("assistant");
-		expect(message.metadata).toEqual({ sentMedia: { replyId: "file-reply", toolCallId: "file-call" } });
+		expect(message.metadata).toEqual({ displayOnly: true, sentMedia: { replyId: "file-reply", toolCallId: "file-call" } });
 		const ref = attachmentOf(message);
 		expect(ref.filename).toBe("note.txt");
 		expect(ref.mediaType).toMatch(/^text\/plain/);
@@ -121,6 +121,7 @@ describe("app media sink", () => {
 
 		const saved = await sink.onVoiceNote!(new Uint8Array([1, 2, 3]), "voice-call", "Episode 1");
 		expect(appended[0]!.messages[0]!.metadata).toEqual({
+			displayOnly: true,
 			sentMedia: { replyId: "voice-reply", toolCallId: "voice-call" },
 		});
 

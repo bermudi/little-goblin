@@ -102,7 +102,8 @@ and offers "Try again". The next successful read clears the line.
 **Sent files (ruling 2026-11-21, #866).** Files sent by `send_file`,
 `generate_image`, and `speak` are openable immediately below the collapsed
 tool activity that sent them. Each new media message records the reply and
-call IDs. This changes display only, not the order stored for the model.
+call IDs. The model does not read these rows; rows stored before #1322 keep
+their place in its prompt.
 Old media without those IDs stays where it was. If a page does not contain
 the matching call, keep the file visible in its original place.
 

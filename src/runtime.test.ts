@@ -38,7 +38,7 @@ import { parseConfig } from "./config.ts";
 import { memoryConfigSchema } from "./config-schema.ts";
 import { captureConversationSettings, openStore } from "./conversation.ts";
 import { appAddress } from "./conversation-address.ts";
-import { setLogFile } from "./log.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 import { forgetDocument } from "./memory/forget.ts";
 import type { HindsightClient } from "./memory/hindsight.ts";
 import { Reviewer } from "./reviewer.ts";
@@ -2771,19 +2771,29 @@ describe("turn authority", () => {
 	test("a throwing sink still gets exactly one onDone", async () => {
 		const r = rig();
 		let calls = 0;
-		submit(r, "hi", {
-			delivery: "headless",
-			onTextDelta() {},
-			onReasoningDelta() {},
-			onToolCall() {},
-			onDone() {
-				calls++;
-				throw new Error("sink blew up");
-			},
-		});
-		await waitUntil(() => calls >= 1, "onDone called");
-		await drain(r);
+		const lines: string[] = [];
+		setLogWriter((_path, line) => void lines.push(line));
+		setLogFile("capture");
+		try {
+			submit(r, "hi", {
+				delivery: "headless",
+				onTextDelta() {},
+				onReasoningDelta() {},
+				onToolCall() {},
+				onDone() {
+					calls++;
+					throw new Error("sink blew up");
+				},
+			});
+			await waitUntil(() => calls >= 1, "onDone called");
+			await drain(r);
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
 		expect(calls).toBe(1);
+		const failed = lines.map((line) => JSON.parse(line) as Record<string, unknown>).filter(({ msg }) => msg === "sink onDone failed");
+		expect(failed).toEqual([expect.objectContaining({ conversation: r.conv.id, error: "sink blew up" })]);
 		r.store.close();
 	});
 });

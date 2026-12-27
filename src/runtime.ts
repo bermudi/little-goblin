@@ -525,7 +525,7 @@ export class Runtime {
 
 	private admit(conv: Conversation, message: Message, sink: TurnSink, seq: number): boolean {
 		if (this.closed) {
-			void this.notifyDone({ seq, message, sink, doneSent: false }, { kind: "fenced" });
+			void this.notifyDone(conv.id, { seq, message, sink, doneSent: false }, { kind: "fenced" });
 			return false;
 		}
 		this.lanes.enqueue(conv.id, { seq, message, sink, doneSent: false, isolated: isHandoverCard(message.parts) || sink.scheduledRunId !== undefined });
@@ -680,7 +680,7 @@ export class Runtime {
 		}
 		const notifies: Promise<void>[] = [];
 		for (const t of dropped.turns) {
-			notifies.push(this.notifyDone(t, { kind: "fenced" }));
+			notifies.push(this.notifyDone(convId, t, { kind: "fenced" }));
 		}
 		for (const c of dropped.compacts) {
 			c.resolve({ kind: "noop", reason: "stopped" });
@@ -911,13 +911,13 @@ export class Runtime {
 		return done.kind === "fenced" && this.closed ? { kind: "fenced", shutdown: true } : done;
 	}
 
-	private async notifyDone(turn: QueuedTurn, done: TurnDone): Promise<void> {
+	private async notifyDone(convId: string, turn: QueuedTurn, done: TurnDone): Promise<void> {
 		if (turn.doneSent) return;
 		turn.doneSent = true;
 		try {
 			await turn.sink.onDone(this.withCause(done));
 		} catch (err) {
-			log.warn("sink onDone failed", err);
+			log.warn("sink onDone failed", err, { conversation: convId });
 		} finally {
 			turn.release?.();
 		}
@@ -934,7 +934,7 @@ export class Runtime {
 			this.deps.store.append(convId, [
 				noticeMessage(reason, turn.seq === null ? undefined : withdrawnInputMetadata(turn.seq)),
 			]);
-			return this.notifyDone(turn, { kind: "fenced", withdrawn: true });
+			return this.notifyDone(convId, turn, { kind: "fenced", withdrawn: true });
 		});
 	}
 
@@ -1041,7 +1041,7 @@ export class Runtime {
 							const crashed = this.lanes.liveOf(convId);
 							this.keepFailure(convId, turns, done.message);
 							if (crashed !== null) endLive(crashed, done, convId);
-							for (const t of turns) await this.notifyDone(t, done);
+							for (const t of turns) await this.notifyDone(convId, t, done);
 							this.lanes.emitConversation(convId, { type: "turn-end" });
 						}
 						this.lanes.registerController(convId, null);
@@ -1078,7 +1078,7 @@ export class Runtime {
 		});
 		this.lanes.emitConversation(convId, { type: "pending" });
 		const message = `that message was not sent: ${err instanceof Error ? err.message : String(err)}`;
-		for (const turn of stranded) await this.notifyDone(turn, { kind: "error", message });
+		for (const turn of stranded) await this.notifyDone(convId, turn, { kind: "error", message });
 	}
 
 	private keepFailure(convId: string, turns: ClaimedTurn[], failure: string): void {
@@ -1162,7 +1162,7 @@ export class Runtime {
 				this.keepFailure(convId, turns, final.message);
 			this.turnEndWatchers.set(convId, this.hasConversationWatchers(convId));
 			endLive(live, final, convId);
-			for (const t of turns) await this.notifyDone(t, final);
+			for (const t of turns) await this.notifyDone(convId, t, final);
 			this.lanes.emitConversation(convId, { type: "turn-end" });
 			this.turnEndWatchers.delete(convId);
 		};
@@ -1755,7 +1755,7 @@ export class Runtime {
 			view: view.ctx,
 			claimSteers: () => this.claimForRunningTurn(convId, sink),
 			unrequeueSteers: (steered) => this.lanes.unrequeue(convId, steered),
-			settle: (m, done) => void this.notifyDone(m, done),
+			settle: (m, done) => void this.notifyDone(convId, m, done),
 			steerMarkSeed: snapshot.steerMarkSeed,
 			ownedInputSeqs: [...a.ownedInputSeqs],
 			onOwnedInputs: (seqs) => {

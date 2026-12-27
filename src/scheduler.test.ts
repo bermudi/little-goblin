@@ -2316,6 +2316,34 @@ describe("fresh program runs", () => {
 		expect(bells).toEqual(["A scheduled job had a problem"]);
 	});
 
+	test("the log says delivered only when an alert was shown", () => {
+		const h = harness();
+		const runs = h.deps.programs.runs;
+		const { program } = freshProgram(h, { runMode: "chat" });
+		const at = new Date();
+		const silent = runs.start(program.id, at, at);
+		expect(runs.report(silent, "done", null, at)).toBe(true);
+		runs.finish(silent, "turn_completed", at, "Words.");
+		const shown = runs.start(program.id, new Date(at.getTime() + 60_000), at);
+		runs.finish(shown, "turn_failed", at);
+		const lines: string[] = [];
+		setLogWriter((_path, line) => void lines.push(line));
+		setLogFile("capture");
+		const notices: string[] = [];
+		try {
+			flushProgramAlerts(h.store.db, (text) => notices.push(text));
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
+		expect(notices).toHaveLength(1);
+		const said = lines.map((line) => JSON.parse(line) as { msg: string; runId: number }).map(({ msg, runId }) => ({ msg, runId }));
+		expect(said).toEqual([
+			{ msg: "scheduled execution alert not shown — nothing to say", runId: silent },
+			{ msg: "scheduled execution alert delivered", runId: shown },
+		]);
+	});
+
 	test("an alert whose notice rolls back does not ring until it is delivered", async () => {
 		const h = harness();
 		const { program } = freshProgram(h);

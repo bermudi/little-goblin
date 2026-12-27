@@ -209,6 +209,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 			}
 			const token = newHookToken();
 			deps.programs.setHook(id, hookTokenHash(token));
+			log.info("program hook rotated", { program: id, name: current.name });
 			return { kind: "rotated", url: hookUrl(base, token) };
 		},
 

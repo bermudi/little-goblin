@@ -353,9 +353,10 @@ export function flushProgramAlerts(
 		"SELECT run_id FROM program_run_alerts ORDER BY run_id LIMIT 25",
 	);
 	const acknowledge = db.query("DELETE FROM program_run_alerts WHERE run_id = ?");
-	const deliver = db.transaction((id: number): AlertBell | null => {
+	const deliver = db.transaction((id: number): { shown: boolean; bell: AlertBell | null } => {
 		const row = db.query<unknown, [number]>(ALERT_DETAIL).get(id);
-		if (row === null) return null;
+		if (row === null) return { shown: false, bell: null };
+		let shown = true;
 		let bell: AlertBell | null = null;
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
@@ -364,6 +365,7 @@ export function flushProgramAlerts(
 			bell = { runId: id, body: "A scheduled job had a problem" };
 		} else {
 			const text = alertText(parsed.data, publicUrl);
+			shown = text !== null;
 			if (text !== null) {
 				const report = isReport(parsed.data, publicUrl);
 				notify(text, outsideOrigins(parsed.data, publicUrl), report, report ? null : parsed.data.home);
@@ -371,13 +373,19 @@ export function flushProgramAlerts(
 			}
 		}
 		acknowledge.run(id);
-		return bell;
+		return { shown, bell };
 	});
 	for (const { run_id } of pending.all()) {
 		let bell: AlertBell | null;
 		try {
-			bell = deliver.immediate(run_id);
-			log.info("scheduled execution alert delivered", { runId: run_id });
+			const result = deliver.immediate(run_id);
+			bell = result.bell;
+			log.info(
+				result.shown
+					? "scheduled execution alert delivered"
+					: "scheduled execution alert not shown — nothing to say",
+				{ runId: run_id },
+			);
 		} catch (err) {
 			log.error("scheduled execution alert pending until next scan", err, { runId: run_id });
 			continue;

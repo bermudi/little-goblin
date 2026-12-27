@@ -37,7 +37,18 @@ export function composeTurnSinks(...sinks: TurnSink[]): TurnSink {
 			for (const s of sinks) s.setAuthorityCheck?.(check, anchorSeq, memoryExcluded, replyId);
 		},
 		async onDone(done: TurnDone) {
-			for (const s of sinks) await s.onDone(done);
+			const failures: unknown[] = [];
+			for (const s of sinks) {
+				try {
+					await s.onDone(done);
+				} catch (err) {
+					failures.push(err);
+				}
+			}
+			if (failures.length === 1) throw failures[0];
+			if (failures.length > 1) {
+				throw new AggregateError(failures, failures.map((err) => (err instanceof Error ? err.message : String(err))).join("; "));
+			}
 		},
 	};
 	const delivery = sinks.some((s) => s.delivery === "stream") ? "stream" : "headless";

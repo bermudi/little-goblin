@@ -56,6 +56,30 @@ describe("app media sink", () => {
 		expect(chunks).toEqual([chunk]);
 	});
 
+	test("a failing sink does not keep the end of the turn from the next ones, and its error still surfaces", async () => {
+		const ended: string[] = [];
+		const sink = (name: string, error?: Error) => ({
+			delivery: "headless" as const,
+			onTextDelta() {},
+			onReasoningDelta() {},
+			onToolCall() {},
+			onDone() {
+				ended.push(name);
+				if (error !== undefined) throw error;
+			},
+		});
+		const bell = new Error("bell broke");
+		const push = new Error("push broke");
+		const one = composeTurnSinks(sink("bell", bell), sink("settle"));
+		expect(await Promise.resolve(one.onDone({ kind: "completed" })).catch((err: unknown) => err)).toBe(bell);
+		expect(ended).toEqual(["bell", "settle"]);
+		const two = composeTurnSinks(sink("bell", bell), sink("push", push), sink("settle"));
+		const failure = await Promise.resolve(two.onDone({ kind: "completed" })).catch((err: unknown) => err);
+		expect(String(failure)).toContain("bell broke");
+		expect(String(failure)).toContain("push broke");
+		expect(ended).toEqual(["bell", "settle", "bell", "push", "settle"]);
+	});
+
 	test("headless fan-out has no chunk callback", () => {
 		const headless = () => ({
 			delivery: "headless" as const,

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
 import { startProgramOps } from "../program-ops.ts";
 import { hookTokenHash } from "../program-hook.ts";
+import { setLogFile, setLogWriter } from "../log.ts";
 import { setup } from "./app-testing.ts";
 
 const dirs: string[] = [];
@@ -196,10 +197,16 @@ describe("app program operations", () => {
 			});
 			expect(approved.kind).toBe("activated");
 
+			const lines: string[] = [];
+			setLogWriter((_path, line) => void lines.push(line));
+			setLogFile("capture");
 			const rotated = await call(`/api/app/programs/${program.id}/hook`, {
 				method: "POST",
 				headers: { "content-type": "application/json" },
 				body: JSON.stringify({ op: "rotate" }),
+			}).finally(() => {
+				setLogFile(null);
+				setLogWriter(null);
 			});
 			expect(rotated.status).toBe(200);
 			const body = (await rotated.json()) as { status: string; hookUrl?: string };
@@ -207,6 +214,12 @@ describe("app program operations", () => {
 			expect(body.hookUrl).toMatch(/^https:\/\/goblin\.example\/hook\//);
 			const token = body.hookUrl!.split("/hook/")[1]!;
 			expect(programs.get(program.id)?.hookHash).toBe(hookTokenHash(token));
+			const logged = lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(logged.filter(({ msg }) => msg === "program hook rotated")).toEqual([
+				expect.objectContaining({ level: "info", program: program.id }),
+			]);
+			expect(lines.join("")).not.toContain(token);
+			expect(lines.join("")).not.toContain(hookTokenHash(token));
 			const detail = await call(`/api/app/programs/${program.id}`);
 			expect(JSON.stringify(await detail.json())).not.toContain(token);
 		} finally {

@@ -213,6 +213,14 @@ describe("agent tool", () => {
 		expect(result).toMatchObject({ id: "app/agent-x", status: "failed", error: "desktop d1 is held" });
 	});
 
+	test("a spawn stopped before its child started says so and waits for nothing", async () => {
+		const engine = stubEngine({ spawn: async () => ({ child: child("stopped"), queued: false }) });
+		for (const background of [true, false]) {
+			expect(await executeUnknown(agentTool(deps(engine)), { action: "spawn", task: "look", background }))
+				.toMatchObject({ status: "stopped", note: expect.stringContaining("did not run") });
+		}
+	});
+
 	test("stopping the turn stops the child it is waiting on, and only while it waits", async () => {
 		const settled = Promise.withResolvers<Settlement>();
 		const waiting = Promise.withResolvers<boolean>();

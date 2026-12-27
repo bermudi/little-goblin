@@ -222,6 +222,7 @@ export class Runtime {
 	private closed = false;
 	private mounted: RuntimeMount | null = null;
 	private reviewer: Reviewer | undefined;
+	private readonly stopListeners: Array<(convId: string) => boolean> = [];
 	private loopWatchdog: { decide: System1Client["decide"]; every: number } | null = null;
 	private turnCounter = 0;
 	private lastTurns = new Map<string, PriorTurnContext>();
@@ -234,6 +235,22 @@ export class Runtime {
 	mount(mount: RuntimeMount): void {
 		if (this.mounted !== null) throw new Error("runtime mounted twice — boot-order bug");
 		this.mounted = mount;
+	}
+
+	onStop(listener: (convId: string) => boolean): void {
+		this.stopListeners.push(listener);
+	}
+
+	private announceStop(convId: string): boolean {
+		let stopped = false;
+		for (const listener of this.stopListeners) {
+			try {
+				stopped = listener(convId) || stopped;
+			} catch (err) {
+				log.error("stop listener failed", err, { conversation: convId });
+			}
+		}
+		return stopped;
 	}
 
 	private getMount(): RuntimeMount {
@@ -640,8 +657,13 @@ export class Runtime {
 				`cannot cancel conversation ${convId}: committed epoch ${epoch} no longer matches`,
 			);
 		}
-		if (!this.closed) this.noteStopped(convId);
+		let childrenStopped = false;
+		if (!this.closed) {
+			this.noteStopped(convId);
+			childrenStopped = this.announceStop(convId);
+		}
 		const dropped = this.lanes.dropAll(convId);
+		const stopped = dropped.stopped || childrenStopped;
 		const notSent = dropped.turns
 			.flatMap(({ pending, message }) => (pending === undefined ? [] : [{ id: pending.id, message }]));
 		for (const item of notSent) {
@@ -662,13 +684,17 @@ export class Runtime {
 			c.resolve({ kind: "noop", reason: "stopped" });
 		}
 		const reviewsCancelled = this.reviewer ? this.reviewer.cancelReviews(convId) : 0;
-		if (dropped.stopped) {
-			log.info("turn stopped", { conversation: convId, epoch, reviewsCancelled });
+		if (stopped) {
+			log.info(dropped.stopped ? "turn stopped" : "waiting children stopped", {
+				conversation: convId,
+				epoch,
+				reviewsCancelled,
+			});
 		} else {
 			log.debug("stop — nothing was running", { conversation: convId, epoch, reviewsCancelled });
 		}
 		return {
-			stopped: dropped.stopped,
+			stopped,
 			settled: Promise.all(notifies).then(() => undefined),
 			reviewsCancelled,
 			active: this.lanes.activeTurn(convId) ?? Promise.resolve(),

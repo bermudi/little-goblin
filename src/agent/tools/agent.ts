@@ -232,6 +232,9 @@ export const agentTool = (deps: AgentToolDeps) =>
 					if (spawnError !== undefined) {
 						return { ...childSummary(child), error: spawnError };
 					}
+					if (child.status === "stopped") {
+						return { ...childSummary(child), note: "stopped before it started — it did not run" };
+					}
 					// background defaults true (design/agents.md → agent):
 					// only an explicit false waits inside this call.
 					if (input.background === false) {

@@ -714,6 +714,242 @@ describe(`agent children engine — ${engineName(make)}`, () => {
 		await r.runtime.shutdown();
 	});
 
+	const heldClaims = (fake: ReturnType<typeof fakeDesktops>) => {
+		const gate = Promise.withResolvers<void>();
+		const entered = Promise.withResolvers<void>();
+		const claim = fake.desktops.claim;
+		fake.desktops.claim = async (...args) => {
+			entered.resolve();
+			await gate.promise;
+			return await claim(...args);
+		};
+		return { entered: entered.promise, land: () => gate.resolve(), refuse: (why: string) => gate.reject(new DesktopError(why)) };
+	};
+	const spawnComputer = (r: Rig, task = "click the button") =>
+		r.engine.spawn({
+			parent: r.parent,
+			type: COMPUTER_AGENT_TYPE,
+			task,
+			tools: ["inspect", "act"],
+			desktop: "desk",
+		});
+	const claimingChild = (r: Rig) => {
+		const child = r.engine.list(r.parent.id).find((c) => c.type === COMPUTER_AGENT_TYPE.name);
+		if (child === undefined) throw new Error("no computer child");
+		return child;
+	};
+
+	for (const [route, stop] of [
+		["the parent chat's Stop", (r: Rig, _id: string) => void r.runtime.stop(r.parent.id)],
+		["the agent tool's stop", (r: Rig, id: string) => void r.engine.stop(id)],
+		["Stop on the child's own chat", (r: Rig, id: string) => void r.runtime.stop(id)],
+	] as const) {
+		test(`${route} during the desktop claim keeps the child from running and frees the desktop`, async () => {
+			const fake = fakeDesktops();
+			const held = heldClaims(fake);
+			const r = rig({ desktops: fake.desktops });
+			r.queue.push(reply("MUST NOT RUN"));
+			const spawning = spawnComputer(r);
+			await held.entered;
+			const id = claimingChild(r).conversationId;
+			let settlements = 0;
+			const settled = r.engine.awaitSettlement(id).then((s) => {
+				settlements++;
+				return s;
+			});
+			stop(r, id);
+			expect(r.engine.get(id)?.status).toBe("stopped");
+			held.land();
+			const spawned = await spawning;
+			expect(spawned).toMatchObject({ child: { status: "stopped" }, queued: false });
+			expect((await settled).child.status).toBe("stopped");
+			await waitUntil(() => fake.rows.get("desk")!.leaseKind === null, "late lease released");
+			await r.runtime.shutdown();
+			expect(settlements).toBe(1);
+			expect(r.engine.get(id)?.status).toBe("stopped");
+			expect(r.model.calls()).toBe(0);
+			expect(r.store.history(id)).toEqual([]);
+			expect(r.recorded).toEqual([]);
+		});
+
+		test(`${route} keeps a child that waits for a slot from running`, async () => {
+			const r = rig({ maxRunning: 1 });
+			const gate = gated("FIRST DONE");
+			r.queue.push(gate.calls, reply("MUST NOT RUN"));
+			const first = await spawn(r, "hold slot");
+			const waiting = await spawn(r, "wait");
+			expect(waiting.queued).toBe(true);
+			const id = waiting.child.conversationId;
+			const settled = r.engine.awaitSettlement(id);
+			stop(r, id);
+			expect(r.engine.get(id)?.status).toBe("stopped");
+			expect((await settled).child.status).toBe("stopped");
+			gate.release();
+			expect((await r.engine.awaitSettlement(first.child.conversationId)).child.status).toBe("done");
+			await r.runtime.shutdown();
+			expect(r.engine.get(id)?.status).toBe("stopped");
+			expect(r.model.calls()).toBe(1);
+		});
+	}
+
+	test("deleting a child during its desktop claim releases its waiter and the late lease", async () => {
+		const fake = fakeDesktops();
+		const held = heldClaims(fake);
+		const r = rig({ desktops: fake.desktops });
+		r.queue.push(reply("MUST NOT RUN"));
+		const spawning = spawnComputer(r);
+		await held.entered;
+		const id = claimingChild(r).conversationId;
+		const settled = r.engine.awaitSettlement(id);
+		r.store.deleteConversation(id);
+		held.land();
+		expect((await spawning).child.status).toBe("stopped");
+		expect((await settled).child.status).toBe("stopped");
+		await waitUntil(() => fake.rows.get("desk")!.leaseKind === null, "late lease released");
+		await r.runtime.shutdown();
+		expect(r.model.calls()).toBe(0);
+	});
+
+	test("a slot freed during the desktop claim does not start the child early or twice", async () => {
+		const fake = fakeDesktops();
+		const held = heldClaims(fake);
+		const r = rig({ maxRunning: 2, desktops: fake.desktops });
+		const gate = gated("FIRST DONE");
+		r.queue.push(gate.calls, reply("ONCE"), reply("TWICE"));
+		const first = await spawn(r, "other work");
+		const spawning = spawnComputer(r, "the only task");
+		await held.entered;
+		const id = claimingChild(r).conversationId;
+		gate.release();
+		await r.engine.awaitSettlement(first.child.conversationId);
+		await waitUntil(() => !r.runtime.busy(first.child.conversationId), "first child idle");
+		expect(r.engine.get(id)?.status).toBe("queued");
+		held.land();
+		expect((await spawning).child.status).toBe("running");
+		expect((await r.engine.awaitSettlement(id)).result).toBe("ONCE");
+		await r.runtime.shutdown();
+		expect(userTexts(r, id).filter((text) => text.includes("the only task"))).toHaveLength(1);
+		expect(r.model.calls()).toBe(2);
+	});
+
+	test("a claim refused after another child settled leaves the child failed and never run", async () => {
+		const fake = fakeDesktops();
+		const held = heldClaims(fake);
+		const r = rig({ maxRunning: 2, desktops: fake.desktops });
+		r.queue.push(reply("FIRST DONE"), reply("MUST NOT RUN"));
+		const spawning = spawnComputer(r);
+		await held.entered;
+		const first = await spawn(r, "other work");
+		await r.engine.awaitSettlement(first.child.conversationId);
+		held.refuse("desktop desk is held");
+		expect(await spawning).toMatchObject({ child: { status: "failed" }, spawnError: "desktop desk is held" });
+		await r.runtime.shutdown();
+		expect(r.model.calls()).toBe(1);
+	});
+
+	test("a spawn from a turn that was already stopped starts nothing", async () => {
+		const r = rig();
+		r.queue.push(reply("MUST NOT RUN"));
+		r.runtime.stop(r.parent.id);
+		await expect(spawn(r, "too late")).rejects.toThrow("parent was stopped");
+		await r.runtime.shutdown();
+		expect(r.engine.list(r.parent.id)).toEqual([]);
+		expect(r.model.calls()).toBe(0);
+	});
+
+	test("the parent chat's Stop leaves a running child alone", async () => {
+		const r = rig();
+		const gate = gated("STILL DONE");
+		r.queue.push(gate.calls);
+		const { child } = await spawn(r, "keep going");
+		r.runtime.stop(r.parent.id);
+		gate.release();
+		expect(await r.engine.awaitSettlement(child.conversationId)).toMatchObject({
+			child: { status: "done" },
+			result: "STILL DONE",
+		});
+		await r.runtime.shutdown();
+	});
+
+	test("Stop in the newest roll reaches a waiting child an older roll started", async () => {
+		const r = rig({ maxRunning: 1 });
+		const defaults = { model: "fake/parent", thinking: "low" } as Config;
+		const old = r.store.rollApp(defaults);
+		const gate = gated("HELD");
+		r.queue.push(gate.calls, reply("MUST NOT RUN"));
+		const first = await spawn(r, "hold slot");
+		const waiting = await r.engine.spawn({
+			parent: old, type: GENERAL_AGENT_TYPE, task: "wait", tools: ["read_file"],
+		});
+		const newest = r.store.rollApp(defaults);
+		r.runtime.stop(old.id);
+		const id = waiting.child.conversationId;
+		expect(r.engine.get(id)?.status).toBe("stopped");
+		const again = await r.engine.spawn({
+			parent: r.store.get(old.id)!, type: GENERAL_AGENT_TYPE, task: "wait again", tools: ["read_file"],
+		});
+		expect(r.runtime.stop(newest.id).stopped).toBe(true);
+		expect(r.runtime.stop(newest.id).stopped).toBe(false);
+		expect(r.engine.get(again.child.conversationId)?.status).toBe("stopped");
+		gate.release();
+		await r.engine.awaitSettlement(first.child.conversationId);
+		await r.runtime.shutdown();
+		expect(r.model.calls()).toBe(1);
+	});
+
+	test("a graceful shutdown leaves a waiting child queued for the next boot", async () => {
+		const r = rig({ maxRunning: 1 });
+		const gate = gated("HELD");
+		r.queue.push(gate.calls);
+		await spawn(r, "hold slot");
+		const { child } = await spawn(r, "wait");
+		const shutdown = r.runtime.shutdown();
+		r.runtime.stop(r.parent.id);
+		gate.release();
+		await shutdown;
+		expect(r.engine.get(child.conversationId)?.status).toBe("queued");
+	});
+
+	test("boot fails a child the restart cut during its desktop claim, tells the parent and frees the desktop", async () => {
+		const fake = fakeDesktops();
+		const landing = Promise.withResolvers<void>();
+		const claim = fake.desktops.claim;
+		fake.desktops.claim = async (...args) => {
+			await claim(...args);
+			landing.resolve();
+			return await new Promise<never>(() => {});
+		};
+		const r = rig({ desktops: fake.desktops });
+		r.queue.push(reply("MUST NOT RUN"));
+		void spawnComputer(r);
+		await landing.promise;
+		const id = claimingChild(r).conversationId;
+		const recorded: DevelopmentInput[] = [];
+		const after = startAgentChildren({
+			store: r.store,
+			runtime: r.runtime,
+			record: (input) => {
+				recorded.push(input);
+				return { eventId: recorded.length, wakeId: 0, created: true };
+			},
+			bell: () => quietSink,
+			maxRunning: () => 3,
+			now: () => new Date("2026-11-16T00:00:00.000Z"),
+			desktops: () => fake.desktops,
+		});
+		after.recoverAtBoot();
+		after.recoverAtBoot();
+		expect(after.get(id)).toMatchObject({ status: "failed", startedAt: null });
+		expect(recorded).toHaveLength(1);
+		expect(recorded[0]!.conversationId).toBe(r.parent.id);
+		expect(recorded[0]!.text).toContain("[agent: computer · failed]");
+		expect(recorded[0]!.text).toContain("restart");
+		expect(recorded[0]!.text).not.toContain("send verb");
+		await waitUntil(() => fake.rows.get("desk")!.leaseKind === null, "lease released");
+		await r.runtime.shutdown();
+		expect(r.model.calls()).toBe(0);
+	});
+
 	test("spawnPublic runs one brief, revokes at settlement, and marks the parent before waking it", async () => {
 		let rigRef: Rig | null = null;
 		let parentOriginsAtRecord: string[] = [];

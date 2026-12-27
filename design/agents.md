@@ -133,10 +133,14 @@ second in-turn reader.
 - **`agents.maxRunning`** caps running children across all
   conversations. Above the cap, `spawn` queues the child and says so.
   Exhausted capacity is reported, never replaced by paid inference.
+- **Stop before the start.** A child that still waits for its desktop or a
+  free slot does not start when its parent chat, or the child itself, is
+  stopped. A child that already runs may outlive its parent's turn.
 - **Crashes follow goblin's own rule.** A child turn cut by a restart is
   an unlanded turn (design/runtime-turn.md → Unlanded-turn progress); the
   parent gets a `failed` notice that names it. No mid-tool resume and no
-  timeout-and-revive.
+  timeout-and-revive. A child cut while it waited for its desktop fails the
+  same way; a child that waited for a slot stays queued.
 
 ## `delegate`: external harness runs on hc
 
@@ -221,7 +225,8 @@ cua-driver).
   They are goblin tools in zod, ported from the retired Pi Durable tool set.
 - **Lease:** `spawn` claims the named desktop with the child
   conversation as the lease holder (`LeaseHolder` kind `conversation`).
-  Settlement releases it. Needs input releases it so the operator can
+  The child cannot start before the claim ends; if it was stopped by then,
+  the lease goes back. Settlement releases it. Needs input releases it so the operator can
   act, as before.
 - **Crash rule:** goblin's own rule. An `act` cut by a crash is
   reported, not replayed. Binding input to the latest observation (a

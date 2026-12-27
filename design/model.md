@@ -377,7 +377,9 @@
     even when it closes cleanly. The Responses parser (codex) ends such a
     stream with the finish reason `interrupted` and no error, so half an
     answer was saved as a whole one. The turn and codex's collected
-    generate calls now fail it. An openai-compatible stream that closes
+    generate calls now fail it. So does the claude-code engine, for turns
+    and compaction calls: a query that ends without a `result` event has
+    not finished. An openai-compatible stream that closes
     without a finish reason already failed; it is now retried too.
     **A silent connection is a dropped connection** (2026-12-24). Bun
     ends a request that sends nothing for about six minutes with a

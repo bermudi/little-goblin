@@ -206,7 +206,8 @@ export function MetaLine({ meta, now }: { meta: TurnMetadata; now?: number | und
 	if (meta.fallbackFrom !== undefined) {
 		bits.push(`fallback — ${meta.fallbackFrom.map((m) => `${m.ref}: ${m.reason}`).join("; ")}`);
 	}
-	if (meta.finishReason !== "" && meta.finishReason !== "stop") bits.push(meta.finishReason);
+	const cut = meta.finishReason === "length";
+	if (!cut && meta.finishReason !== "" && meta.finishReason !== "stop") bits.push(meta.finishReason);
 	// A forced answer is degraded goods — stamped, never passed off as
 	// natural. repeat: the deterministic detector; watchdog: system1
 	// judged the loop stuck twice; context: the window filled mid-turn.
@@ -232,15 +233,18 @@ export function MetaLine({ meta, now }: { meta: TurnMetadata; now?: number | und
 	}
 	if (meta.ttftMs !== undefined) bits.push(`TTFT ${(meta.ttftMs / 1000).toFixed(1)}s`);
 	return (
-		<div className="msg-meta">
-			{bits.join(" · ")}
-			{meta.createdAt !== undefined && (
-				<>
-					{" · "}
-					<Age at={meta.createdAt} now={now} />
-				</>
-			)}
-		</div>
+		<>
+			{cut && <p className="answer-cut">The answer was cut at the model's output limit.</p>}
+			<div className="msg-meta">
+				{bits.join(" · ")}
+				{meta.createdAt !== undefined && (
+					<>
+						{" · "}
+						<Age at={meta.createdAt} now={now} />
+					</>
+				)}
+			</div>
+		</>
 	);
 }
 

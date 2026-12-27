@@ -86,6 +86,7 @@ export type FakeStep =
 			until: Promise<void>;
 	  }
 	| { kind: "raw"; events: ClaudeEvent[] }
+	| { kind: "end-without-result" }
 	/** The CLI acks every drained, unacked steer (a `folded` frame). */
 	| { kind: "ack" }
 	/** A mid-script success result — the CLI turn ends, a follow-up may run. */
@@ -347,6 +348,8 @@ export function fakeClaude(initial: FakeStep[] = []): FakeClaudeHandle {
 					if (!(await waitForReleaseOrAbort(step.until, call.options.abortController.signal))) return;
 					break;
 				}
+				case "end-without-result":
+					return;
 				case "raw": {
 					yield* step.events;
 					break;

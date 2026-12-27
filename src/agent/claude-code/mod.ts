@@ -19,6 +19,7 @@ import type { StreamOutcome } from "../../turn/attempt-recorder.ts";
 import type { WireMember } from "../../turn/live-wire.ts";
 import type { MediaPosition } from "../attachments.ts";
 import type { ClaudeCodeThinking } from "../thinking.ts";
+import { ENDED_EARLY } from "../filter-stream.ts";
 import { claudeChildEnv } from "./auth.ts";
 import { claudeProviderError, driveClaude } from './engine.ts';
 import type { ClaudeEngineConfig, ClaudeRunDeps } from './engine.ts';
@@ -423,6 +424,7 @@ async function forkSummary(
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
 		let quotaResetsAt: number | null = null;
+		let finished = false;
 		for await (const ev of config.query({
 			prompt: { blocks: [{ kind: "text", text: input.prompt }] },
 			options: {
@@ -466,9 +468,13 @@ async function forkSummary(
 			}
 			if (ev.type === "api_retry") retryStatus = ev.status;
 			if (ev.type === "rate_limit") quotaResetsAt = ev.resetsAt;
-			if (ev.type === "result" && ev.isError) {
-				throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
+			if (ev.type === "result") {
+				if (ev.isError) throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
+				finished = true;
 			}
+		}
+		if (!finished && !input.signal.aborted) {
+			throw claudeProviderError(ENDED_EARLY, null, assistantError, retryStatus, quotaResetsAt);
 		}
 		log.info("model call usage", {
 			call: "compaction",
@@ -523,6 +529,7 @@ async function compactText(
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
 		let quotaResetsAt: number | null = null;
+		let finished = false;
 		for await (const ev of config.query({
 			prompt: { blocks: [{ kind: "text", text: input.prompt }] },
 			options: {
@@ -547,9 +554,13 @@ async function compactText(
 			}
 			if (ev.type === "api_retry") retryStatus = ev.status;
 			if (ev.type === "rate_limit") quotaResetsAt = ev.resetsAt;
-			if (ev.type === "result" && ev.isError) {
-				throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
+			if (ev.type === "result") {
+				if (ev.isError) throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
+				finished = true;
 			}
+		}
+		if (!finished && !input.signal.aborted) {
+			throw claudeProviderError(ENDED_EARLY, null, assistantError, retryStatus, quotaResetsAt);
 		}
 		log.info("model call usage", {
 			call: "compaction",
@@ -611,6 +622,7 @@ async function nativeCompactSession(
 		let assistantError: string | undefined;
 		let retryStatus: number | null = null;
 		let quotaResetsAt: number | null = null;
+		let finished = false;
 		for await (const ev of config.query({
 			prompt: { blocks: [{ kind: "text", text: "/compact" }] },
 			options: {
@@ -645,9 +657,13 @@ async function nativeCompactSession(
 					postTokens: ev.postTokens ?? null,
 				});
 			}
-			if (ev.type === "result" && ev.isError) {
-				throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
+			if (ev.type === "result") {
+				if (ev.isError) throw claudeProviderError(ev.result, ev, assistantError, retryStatus, quotaResetsAt);
+				finished = true;
 			}
+		}
+		if (!finished && !input.signal.aborted) {
+			throw claudeProviderError(ENDED_EARLY, null, assistantError, retryStatus, quotaResetsAt);
 		}
 		if (headUuid !== null) {
 			sessions.put({

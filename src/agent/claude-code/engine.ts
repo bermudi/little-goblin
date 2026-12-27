@@ -54,6 +54,7 @@ import type { WireMember } from '../../turn/live-wire.ts';
 import type { StreamDeps, SteerBatch } from '../../turn/stream.ts';
 import { serializeToolDefs } from '../../window-capture.ts';
 import type { WindowCapture } from '../../window-capture.ts';
+import { ENDED_EARLY } from '../filter-stream.ts';
 import { isContextOverflow, providerFailureMessage, ProviderError } from '../provider-errors.ts';
 import type { ProviderVerdict } from '../provider-errors.ts';
 import { cacheRouteFor, cacheRouteKey, callHashes, hashCacheSettings, stoppedByCaller } from '../providers.ts';
@@ -143,7 +144,8 @@ export function finishReasonOf(stopReason: string | null, sawToolUse: boolean): 
 			return "stop";
 		case "tool_use":
 			return "tool-calls";
-		case "max_output_tokens":
+		case "max_tokens":
+		case "model_context_window_exceeded":
 			return "length";
 		case "refusal":
 			return "content-filter";
@@ -440,6 +442,7 @@ export async function driveClaude<M extends WireMember>(
 			step.uncapped === true,
 		);
 		engineState.callOpen = true;
+		engineState.resultFrame = null;
 		engineState.stepMarked = false;
 		engineState.callStart = run.parts.length;
 		engineState.callId = randomUUID();
@@ -1024,6 +1027,17 @@ export async function driveClaude<M extends WireMember>(
 			engineState.rawError = engineState.rawError ?? new Error(engineState.streamError);
 			failCall("provider-error", engineState.rawError);
 			log.error("model stream error", engineState.rawError, { conversation: convId, model: label });
+		}
+
+		if (engineState.streamError === null && engineState.resultFrame === null && !deps.signal.aborted) {
+			deps.assertAuthority();
+			engineState.rawError = new Error(ENDED_EARLY);
+			engineState.streamError = ENDED_EARLY;
+			failCall("no-finish", engineState.rawError);
+			log.error("claude stream ended without its result event", engineState.rawError, {
+				conversation: convId,
+				model: label,
+			});
 		}
 
 		if (engineState.callOpen) failCall("no-finish");

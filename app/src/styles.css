@@ -2212,6 +2212,12 @@ h6.md-h {
 	font-variant-numeric: tabular-nums;
 }
 
+.answer-cut {
+	margin: 0.4rem 0 0;
+	font-size: 13px;
+	color: var(--app-fg-muted);
+}
+
 .turn-failure {
 	color: var(--app-danger);
 	margin-top: 0.4rem;

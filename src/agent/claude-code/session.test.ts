@@ -677,6 +677,25 @@ describe("claude summaries and compaction when they fail or are stopped", () => 
 		}
 	});
 
+	test("a query that closes without a result is a failure, not a summary", async () => {
+		const cut = [{ kind: "text" as const, text: "half a summ" }, { kind: "end-without-result" as const }];
+		const fake = fakeClaude();
+		fake.scriptSequence([cut, cut, cut]);
+		const { store, sessions, engine, record } = fixture(fake.query);
+		try {
+			record(modelRef);
+			const signal = new AbortController().signal;
+			await expect(
+				engine.compact({ modelId: "m", auth: "claude-code", system: "s", prompt: "p", signal }),
+			).rejects.toThrow("closed before");
+			await expect(engine.forkSummarize?.({ ...summary, signal })).rejects.toThrow("closed before");
+			await expect(engine.nativeCompact({ conversationId: "c", modelRef, signal })).rejects.toThrow("closed before");
+			expect(sessions.get("c", modelRef)).toBeNull();
+		} finally {
+			store.close();
+		}
+	});
+
 	test("stopping reaches the summary query, and a stopped fork never starts", async () => {
 		const controller = new AbortController();
 		const reached: boolean[] = [];

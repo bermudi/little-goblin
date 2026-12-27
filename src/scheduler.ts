@@ -4,6 +4,7 @@ import type { System1Client } from "./system1.ts";
 import { log } from "./log.ts";
 import { isObject } from "./narrow.ts";
 import type { MailHit } from "./mail.ts";
+import { programBotId } from "./program-owner.ts";
 import { programFireTag } from "./tags.ts";
 import { appConversationOf, telegramAddressOf } from "./targets.ts";
 import { wakeFreshRun, wakeTarget } from "./wake.ts";
@@ -505,8 +506,8 @@ function freshRunChat(
 				: { model: pinned.model, thinking: pinned.thinking, persona: pinned.persona }),
 		});
 		if (pinned !== null) {
-			const membership = deps.store.bots.membership(pinned.id);
-			if (membership !== null) deps.store.bots.attachSideChat(conv.id, membership.botId);
+			const botId = programBotId(deps.store, program.target);
+			if (botId !== null) deps.store.bots.attachSideChat(conv.id, botId);
 		}
 		return conv;
 	})();

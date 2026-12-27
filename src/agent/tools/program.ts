@@ -11,6 +11,7 @@ import type {
 	ProgramStaged,
 } from "../../program-ops.ts";
 import { appConversationOf } from "../../targets.ts";
+import type { ConversationTarget } from "../../targets.ts";
 import type { ProgramRun } from "../../program-runs.ts";
 import type { Program, ProgramsStore } from "../../programs.ts";
 import { localTime } from "../../local-time.ts";
@@ -57,6 +58,7 @@ function proposalView(proposal: ProgramProposal): Record<string, unknown> {
 
 export type ProgramToolDeps = {
 	programs: ProgramsStore;
+	owns?: (target: ConversationTarget) => boolean;
 	ownsScheduledRun?: (id: number) => boolean;
 	target?: string;
 	programRunId?: number | null;
@@ -192,6 +194,7 @@ export const programInputSchema = z
 export const programTool = (deps: ProgramToolDeps) => {
 	const ops = startProgramOps({
 		programs: deps.programs,
+		...(deps.owns === undefined ? {} : { owns: deps.owns }),
 		publicUrl: deps.publicUrl,
 		requestApproval: async (proposal, signal) => {
 			if (deps.requestApproval === undefined) {
@@ -211,7 +214,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 			}
 			if (parsed.data.action === "create") return { approvalOnly: true };
 			if (parsed.data.action !== "update") return {};
-			const current = deps.programs.get(parsed.data.id);
+			const current = ops.get(parsed.data.id);
 			if (current === null) return {};
 			const patch: EditableProgramPatch = {
 				...(parsed.data.name === undefined ? {} : { name: parsed.data.name }),
@@ -272,7 +275,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 				}
 				case "list":
 					if (input.id !== undefined) {
-						const program = deps.programs.get(input.id);
+						const program = ops.get(input.id);
 						if (program === null) return { error: "program not found" };
 						return {
 							program: programView(program),
@@ -280,7 +283,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 						};
 					}
 					return {
-						programs: deps.programs.list().map((program) => {
+						programs: ops.list().map((program) => {
 							const run = deps.programs.runs.latest(program.id);
 							if (run === null) return programView(program);
 							return {
@@ -288,7 +291,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 								last_scheduled_execution: executionView(run),
 							};
 						}),
-						proposals: deps.programs.proposals.pending().map(proposalView),
+						proposals: ops.pendingProposals().map(proposalView),
 					};
 				case "create": {
 					if (deps.programRunId != null) {
@@ -347,7 +350,7 @@ export const programTool = (deps: ProgramToolDeps) => {
 				case "toggle":
 					return opResult(ops.toggle(input.id));
 				case "hook": {
-					const before = deps.programs.get(input.id);
+					const before = ops.get(input.id);
 					if (
 						before !== null &&
 						before.hookHash !== null &&

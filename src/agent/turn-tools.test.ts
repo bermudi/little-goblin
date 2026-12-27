@@ -137,6 +137,7 @@ describe("hosted web_search remains unmounted", () => {
 			filterGuests?: TurnToolsDeps["filterGuests"];
 			memory?: TurnToolsDeps["memory"];
 			childAllow?: string[];
+			requestApproval?: ProgramApproval["requestApproval"];
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -174,7 +175,7 @@ describe("hosted web_search remains unmounted", () => {
 			mail: ({}) as never,
 			...(options?.mailbox === undefined ? {} : { mailbox: options.mailbox }),
 			...(options?.handovers === undefined ? {} : { handovers: options.handovers }),
-			programApproval: ({}) as Pick<ProgramApproval, "requestApproval">,
+			programApproval: { requestApproval: options?.requestApproval ?? (async () => {}) },
 			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
 			desktops: null,
@@ -789,6 +790,168 @@ describe("hosted web_search remains unmounted", () => {
 		expect(await watch.execute({ action: "cancel", id: own.id }, { toolCallId: "cancel-own" })).toEqual({ cancelled: own.id });
 		programs.close();
 		store.close();
+	});
+
+	const programOwnersRig = (requestApproval?: ProgramApproval["requestApproval"]) => {
+		useHome("goblin-program-owners-");
+		const { store, dbPath } = openTestStore("goblin-program-owners-");
+		const programs = openPrograms(dbPath);
+		const clock = () => new Date("2026-12-23T08:00:00.000Z");
+		const watches = makeWatches(store.db, clock);
+		const reminders = makeReminders(store.db, watches, clock);
+		const config = cfgFor("off");
+		const roll = store.rollApp({ ...config, model: "zai/glm-5", thinking: "off" });
+		const makeBot = (id: string, name: string) => store.bots.create(
+			{ id, name, instructions: "", folder: "/tmp", model: null, thinking: null, createdAt: clock() },
+			{ model: "zai/glm-5", thinking: "medium" },
+		);
+		const gardener = makeBot("33333333-3333-4333-8333-333333333333", "Gardener");
+		const clerk = makeBot("44444444-4444-4444-8444-444444444444", "Clerk");
+		const sideChat = (name: string, botId: string) => {
+			const chat = store.resolve(appAddress(name), "/tmp");
+			store.bots.attachSideChat(chat.id, botId);
+			return chat.id;
+		};
+		const program = (name: string, target: string) =>
+			programs.create({ name, charter: `${name} charter`, cron: "0 9 * * *", hookHash: `hash-${name}`, address: { target } }, clock());
+		const toolOf = (id: string) => {
+			const chat = { ...store.get(id)!, model: "zai/glm-5" };
+			const tool = rigTools(config, chat, null, undefined, {
+				store,
+				scheduled: { programs, watches, reminders },
+				...(requestApproval === undefined ? {} : { requestApproval }),
+			})(chat).program;
+			if (tool === undefined || isHosted(tool)) throw new Error("program tool missing");
+			return { tool, call: (input: JSONObject) => tool.execute(input, { toolCallId: "program" }) };
+		};
+		const close = () => {
+			programs.close();
+			store.close();
+		};
+		return { store, programs, clock, roll, gardener, clerk, sideChat, program, toolOf, close };
+	};
+
+	const programIds = z.object({
+		programs: z.array(z.object({ id: z.number() })),
+		proposals: z.array(z.object({ id: z.number() })),
+	}).transform(({ programs, proposals }) => ({
+		programs: programs.map(({ id }) => id),
+		proposals: proposals.map(({ id }) => id),
+	}));
+
+	test.each(["main chat", "side chat", "fresh run chat"])("a bot's %s reaches only that bot's programs and requests", async (kind) => {
+		const r = programOwnersRig();
+		const own = r.program("Watering", r.gardener.mainConversationId);
+		const ownSide = r.program("Pruning", r.sideChat("gardener-side", r.gardener.id));
+		const others = [
+			r.program("Post", r.clerk.mainConversationId),
+			r.program("Filing", r.sideChat("clerk-side", r.clerk.id)),
+			r.program("Clinic", r.roll.id),
+			r.program("Telegram", "dm:42"),
+		];
+		const draft = (name: string) => ({
+			name, charter: `${name} charter`, cron: "0 9 * * *", maxLatenessMinutes: null, hook: false, mailFilter: null, runMode: "fresh" as const,
+		});
+		const ownAsk = r.programs.proposals.proposeCreate(draft("Compost"), { target: r.gardener.mainConversationId });
+		const otherAsks = [
+			r.programs.proposals.proposeCreate(draft("Stamps"), { target: r.clerk.mainConversationId }),
+			r.programs.proposals.proposeUpdate(others[0]!.id, { charter: "secret" }, { target: r.clerk.mainConversationId }),
+			r.programs.proposals.proposeUpdate(others[1]!.id, { charter: "secret" }, { target: r.gardener.mainConversationId }),
+		];
+		let caller = r.gardener.mainConversationId;
+		if (kind === "side chat") caller = r.sideChat("gardener-other", r.gardener.id);
+		if (kind === "fresh run chat") {
+			caller = r.sideChat("gardener-run", r.gardener.id);
+			r.programs.runs.attachConversation(r.programs.runs.start(own.id, r.clock(), r.clock()), caller);
+		}
+		const { tool, call } = r.toolOf(caller);
+		const before = JSON.stringify([r.programs.list(), r.programs.proposals.list()]);
+
+		expect(programIds.parse(await call({ action: "list" }))).toEqual({ programs: [own.id, ownSide.id], proposals: [ownAsk.id] });
+
+		const inputs = (id: number): JSONObject[] => [
+			{ action: "list", id },
+			{ action: "update", id, name: "Taken" },
+			{ action: "update", id, charter: "Taken" },
+			{ action: "toggle", id },
+			{ action: "delete", id },
+			{ action: "hook", id, op: "enable" },
+			{ action: "hook", id, op: "rotate" },
+			{ action: "hook", id, op: "disable" },
+		];
+		const requests = (id: number): JSONObject[] => [
+			{ action: "review", id },
+			{ action: "withdraw", id },
+			...(kind === "fresh run chat" ? [] : [{ action: "create", name: "New", charter: "New", cron: "0 9 * * *", replaces: id }]),
+		];
+		const answers = async (make: (id: number) => JSONObject[], id: number) => {
+			const out: unknown[] = [];
+			for (const input of make(id)) {
+				const answer = await call(input);
+				expect(answer).toHaveProperty("error");
+				out.push([JSON.stringify(answer).replaceAll(String(id), "ID"), tool.policyContext?.(input)]);
+			}
+			return out;
+		};
+		const missing = await answers(inputs, 987_654);
+		for (const { id } of others) expect(await answers(inputs, id)).toEqual(missing);
+		const missingAsk = await answers(requests, 987_654);
+		for (const { id } of otherAsks) expect(await answers(requests, id)).toEqual(missingAsk);
+		expect(JSON.stringify([r.programs.list(), r.programs.proposals.list()])).toBe(before);
+
+		expect(await call({ action: "list", id: ownSide.id })).toMatchObject({ program: { name: "Pruning" } });
+		expect(await call({ action: "toggle", id: ownSide.id })).toMatchObject({ program: { enabled: false } });
+		expect(await call({ action: "hook", id: ownSide.id, op: "disable" })).toMatchObject({ program: { has_hook: false } });
+		expect(await call({ action: "delete", id: ownSide.id })).toEqual({ deleted: ownSide.id });
+		expect(await call({ action: "withdraw", id: ownAsk.id })).toMatchObject({ withdrawn: ownAsk.id });
+		r.close();
+	});
+
+	test("Little Goblin sees and changes every bot's programs and requests", async () => {
+		const r = programOwnersRig();
+		const theirs = r.program("Post", r.clerk.mainConversationId);
+		const mine = r.program("Clinic", r.roll.id);
+		const ask = r.programs.proposals.proposeUpdate(theirs.id, { charter: "new" }, { target: r.clerk.mainConversationId });
+		const { call } = r.toolOf(r.roll.id);
+		expect(programIds.parse(await call({ action: "list" }))).toEqual({ programs: [theirs.id, mine.id], proposals: [ask.id] });
+		expect(await call({ action: "withdraw", id: ask.id })).toMatchObject({ withdrawn: ask.id });
+		expect(await call({ action: "toggle", id: theirs.id })).toMatchObject({ program: { enabled: false } });
+		expect(await call({ action: "delete", id: theirs.id })).toEqual({ deleted: theirs.id });
+		r.close();
+	});
+
+	test("a bot loses a program that moves to Little Goblin while its call waits", async () => {
+		const posting = deferred();
+		const posted = deferred();
+		const r = programOwnersRig(async () => {
+			posting.resolve();
+			await posted.promise;
+		});
+		const side = r.sideChat("gardener-side", r.gardener.id);
+		const program = r.program("Watering", side);
+		const { call } = r.toolOf(r.gardener.mainConversationId);
+		const update = call({ action: "update", id: program.id, charter: "Water twice" });
+		await posting.promise;
+		r.store.deleteConversation(side);
+		expect(r.programs.get(program.id)?.target).toBe(r.roll.id);
+		posted.resolve();
+		expect(await update).toMatchObject({ proposal: { request: { charter: "Water twice" } } });
+		expect(programIds.parse(await call({ action: "list" }))).toEqual({ programs: [], proposals: [] });
+		expect(await call({ action: "toggle", id: program.id })).toEqual({ error: `no program ${program.id}` });
+		expect(await call({ action: "delete", id: program.id })).toEqual({ error: `no program ${program.id}` });
+		expect(r.programs.get(program.id)).toMatchObject({ enabled: true, charter: "Watering charter" });
+		r.close();
+	});
+
+	test("a bot's chat deleted during its turn does not gain Little Goblin's reach", async () => {
+		const r = programOwnersRig();
+		const side = r.sideChat("gardener-side", r.gardener.id);
+		const mine = r.program("Clinic", r.roll.id);
+		const { call } = r.toolOf(side);
+		r.store.deleteConversation(side);
+		expect(programIds.parse(await call({ action: "list" }))).toEqual({ programs: [], proposals: [] });
+		expect(await call({ action: "delete", id: mine.id })).toEqual({ error: `no program ${mine.id}` });
+		r.close();
 	});
 
 	test("a bot's fresh program run can cancel the mailbox watch it just made", async () => {

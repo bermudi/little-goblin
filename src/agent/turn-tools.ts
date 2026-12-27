@@ -58,6 +58,7 @@ import type { BrowserSignins } from "../browser-signins.ts";
 import type { Handovers } from "../handovers.ts";
 import { handoverTool } from "./tools/handover.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
+import { programBotId } from "../program-owner.ts";
 import type { GitHub } from "../github.ts";
 import type { SourceStore } from "../sources.ts";
 import { isHosted } from "../tool.ts";
@@ -195,6 +196,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		const reminderOwner = (): string => conv.programRunId == null
 			? conv.id
 			: programRunChat({ store, config: () => configRef.current }, conv.programRunId);
+		const startedAs = store.bots.membership(conv.id)?.botId ?? LITTLE_GOBLIN_BOT_ID;
 		const botOf = (id: string): string | null => {
 			const direct = store.bots.membership(id);
 			const parent = direct === null ? store.get(id)?.parentId ?? null : null;
@@ -277,6 +279,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				channel === "app" || channel === "telegram"
 					? {
 							programs,
+							owns: (target) => {
+								const caller = store.bots.membership(conv.id)?.botId ?? startedAs;
+								return caller === LITTLE_GOBLIN_BOT_ID || programBotId(store, target) === caller;
+							},
 							target: targetOf(conv),
 							programRunId: conv.programRunId,
 							...(context?.ownsScheduledRun ? { ownsScheduledRun: context.ownsScheduledRun } : {}),

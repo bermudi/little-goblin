@@ -6,13 +6,15 @@
 
 import { log } from "./log.ts";
 import { hookTokenHash, hookUrl, newHookToken } from "./program-hook.ts";
-import { ProgramProposalError } from "./program-proposals.ts";
+import { notReplaceable, ProgramProposalError } from "./program-proposals.ts";
 import type { ProgramDraft, ProgramPatchRequest, ProgramProposal } from "./program-proposals.ts";
 import { checkNewCron, nextFire, ProgramRuleError } from './programs.ts';
 import type { Program, ProgramAddress, ProgramPatch, ProgramsStore } from './programs.ts';
+import type { ConversationTarget } from './targets.ts';
 
 export interface ProgramOpsDeps {
-	programs: Pick<ProgramsStore, "get" | "proposals" | "remove" | "setHook" | "update">;
+	programs: Pick<ProgramsStore, "get" | "list" | "proposals" | "remove" | "setHook" | "update">;
+	owns?(target: ConversationTarget): boolean;
 	publicUrl(): string | undefined;
 	requestApproval(proposal: ProgramProposal, signal?: AbortSignal): Promise<void>;
 }
@@ -33,6 +35,8 @@ export type ProgramOpResult =
 
 export interface ProgramOps {
 	get(id: number): Program | null;
+	list(): Program[];
+	pendingProposals(): ProgramProposal[];
 	create(
 		draft: ProgramDraft,
 		address: ProgramAddress,
@@ -66,15 +70,36 @@ export type EditableProgramPatch = Pick<
 >;
 
 export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
+	const owns = (target: ConversationTarget): boolean => deps.owns?.(target) ?? true;
+	const get = (id: number): Program | null => {
+		const program = deps.programs.get(id);
+		return program !== null && owns(program.target) ? program : null;
+	};
+	const ownsProposal = (proposal: ProgramProposal): boolean =>
+		deps.owns === undefined ||
+		(owns(proposal.target) && (proposal.targetId === null || get(proposal.targetId) !== null));
+	const getProposal = (id: number): ProgramProposal | null => {
+		const proposal = deps.programs.proposals.get(id);
+		return proposal !== null && ownsProposal(proposal) ? proposal : null;
+	};
 	return {
-		get(id) {
-			return deps.programs.get(id);
+		get,
+
+		list() {
+			return deps.programs.list().filter((program) => owns(program.target));
+		},
+
+		pendingProposals() {
+			return deps.programs.proposals.pending().filter(ownsProposal);
 		},
 
 		async create(draft, address, signal, replaces) {
 			if (draft.cron !== null) {
 				const invalid = invalidCron(draft.cron);
 				if (invalid !== null) return { kind: "error", message: invalid };
+			}
+			if (replaces !== undefined && getProposal(replaces) === null) {
+				return { kind: "error", message: notReplaceable(replaces) };
 			}
 			try {
 				return await stage(deps, deps.programs.proposals.proposeCreate(draft, address, undefined, replaces), signal);
@@ -89,7 +114,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 				const invalid = invalidCron(patch.cron, nextFire);
 				if (invalid !== null) return { kind: "error", message: invalid };
 			}
-			const current = deps.programs.get(id);
+			const current = get(id);
 			if (current === null) return { kind: "error", message: `no program ${id}` };
 			if (typeof patch.cron === "string" && patch.cron !== current.cron) {
 				const invalid = invalidCron(patch.cron);
@@ -128,13 +153,13 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 		},
 
 		remove(id) {
-			const ok = deps.programs.remove(id);
+			const ok = get(id) !== null && deps.programs.remove(id);
 			log.info("program deleted", { program: id, existed: ok });
 			return ok ? { kind: "deleted", id } : { kind: "error", message: `no program ${id}` };
 		},
 
 		toggle(id) {
-			const current = deps.programs.get(id);
+			const current = get(id);
 			if (current === null) return { kind: "error", message: `no program ${id}` };
 			const program = deps.programs.update(id, { enabled: !current.enabled });
 			if (program === null) return { kind: "error", message: `no program ${id}` };
@@ -143,7 +168,7 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 		},
 
 		async hook(id, op, address, signal) {
-			const current = deps.programs.get(id);
+			const current = get(id);
 			if (current === null) return { kind: "error", message: `no program ${id}` };
 			if (op !== "disable" && address === undefined) {
 				return {
@@ -188,13 +213,14 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 		},
 
 		async review(id, signal) {
-			const proposal = deps.programs.proposals.get(id);
+			const proposal = getProposal(id);
 			if (proposal === null) return { kind: "error", message: `no proposal ${id}` };
 			if (proposal.state !== "pending") return { kind: "proposal", proposal, posted: true };
 			return stage(deps, proposal, signal);
 		},
 
 		withdraw(id) {
+			if (getProposal(id) === null) return { kind: "error", message: `no proposal ${id}` };
 			const outcome = deps.programs.proposals.reject(id, "goblin");
 			if (outcome.kind === "rejected") return { kind: "withdrawn", id };
 			return {

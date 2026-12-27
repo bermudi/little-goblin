@@ -127,6 +127,11 @@ Rulings:
   transaction, and `withdraw` cancels a waiting proposal. Both leave
   one card or none, so "make it 6:30 instead" cannot leave two
   approvable schedules.
+  A custom bot's
+  tool reaches only programs whose chat belongs to that bot, and only its
+  own waiting proposals for them; any other id answers as if it did not
+  exist. Little Goblin reaches all of them
+  ([decision](decisions/bots-and-side-chats.md)).
 - **The scheduler is an in-process ticker** — systemd covers crashes;
   one owner per store, stop terminal, a restarted owner gets a fresh
   retry generation (late completions from a dead one cannot arm retries

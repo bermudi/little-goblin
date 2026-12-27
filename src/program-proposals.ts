@@ -62,6 +62,10 @@ export interface ProgramPatchRequest {
 
 export class ProgramProposalError extends Error {}
 
+export function notReplaceable(id: number): string {
+	return `proposal ${id} is not a waiting request for a new program — nothing was changed; list shows what is waiting`;
+}
+
 export type ProposalState = "pending" | "approved" | "rejected" | "superseded";
 
 /** The immutable base configuration an update proposal was shown against —
@@ -421,9 +425,7 @@ export function openProgramProposals(db: Database, deps: ProgramProposalsDeps): 
 		replaces: number | undefined,
 	): number => {
 		if (replaces !== undefined && qSupersedeCreate.run(now.toISOString(), replaces).changes !== 1) {
-			throw new ProgramProposalError(
-				`proposal ${replaces} is not a waiting request for a new program — nothing was changed; list shows what is waiting`,
-			);
+			throw new ProgramProposalError(notReplaceable(replaces));
 		}
 		const telegram = telegramAddressOf(destination);
 		return Number(qInsert.run(

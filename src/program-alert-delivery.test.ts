@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { LITTLE_GOBLIN_BOT_ID } from "./bots.ts";
 import { appAddress } from "./conversation-address.ts";
-import { deliverProgramAlerts } from "./program-alert-delivery.ts";
+import { deliverProgramAlerts, postProgramNotice } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { openSources } from "./sources.ts";
 import { openStore } from "./conversation.ts";
@@ -113,6 +113,62 @@ function rig() {
 		texts,
 	};
 }
+
+describe("a notice about a program, posted outside any run", () => {
+	const post = (r: ReturnType<typeof rig>, programId: number) =>
+		postProgramNotice(
+			{ store: r.store, config: () => config, emitHistory: (id) => r.emitted.push(id) },
+			programId,
+			(label) => `check for ${label} fails`,
+		);
+
+	test("it lands in the program's own chat and names the program", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const chat = r.sideChat("own");
+		const program = r.createProgram(chat.id, "bank watch");
+		post(r, program.id);
+		expect(r.texts(chat.id)).toEqual([`check for program "bank watch" (#${program.id}) fails`]);
+		expect(r.texts(roll.id)).toEqual([]);
+		expect(r.emitted).toEqual([chat.id]);
+	});
+
+	test("a program made in an older roll posts in the newest one", () => {
+		const r = rig();
+		const first = r.store.rollApp(config);
+		const program = r.createProgram(first.id, "bank watch");
+		const second = r.store.rollApp(config);
+		post(r, program.id);
+		expect(r.texts(first.id)).toEqual([]);
+		expect(r.texts(second.id)).toHaveLength(1);
+	});
+
+	test("a custom bot's, archived or deleted chat sends it to the Rolling chat", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		const archived = r.sideChat("archived");
+		const inArchived = r.createProgram(archived.id, "bank watch");
+		r.store.setMeta(archived.id, { archived: true });
+		const inDeleted = r.createProgram(r.sideChat("live").id, "bills");
+		r.store.db.run("UPDATE programs SET target = 'app/gone' WHERE id = ?", [inDeleted.id]);
+		for (const id of [r.program.id, inArchived.id, inDeleted.id]) post(r, id);
+		expect(r.texts(roll.id)).toEqual([
+			`check for Gardener's program "watering" (#${r.program.id}) fails`,
+			`check for program "bank watch" (#${inArchived.id}) fails`,
+			`check for program #${inDeleted.id} fails`,
+		]);
+	});
+
+	test("a program in a chat kept off the record is not named, and a deleted one says nothing", () => {
+		const r = rig();
+		const roll = r.store.rollApp(config);
+		r.store.setMeta(r.program.target, { memoryExcluded: true });
+		post(r, r.program.id);
+		r.programs.remove(r.program.id);
+		post(r, r.program.id);
+		expect(r.texts(roll.id)).toEqual([`check for program #${r.program.id} fails`]);
+	});
+});
 
 describe("bot report delivery", () => {
 	test("the report lands in the newest Rolling chat, even if it rolled after the run", () => {

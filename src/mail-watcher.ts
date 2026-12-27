@@ -7,6 +7,7 @@ import { compareHistoryIds, HistoryExpiredError, mailCheckpoint, readMailCheckpo
 import type { MailHistory, MailHit, MailPoller } from './mail.ts';
 import type { Program, ProgramsStore } from "./programs.ts";
 import { log } from "./log.ts";
+import { appConversationOf } from "./targets.ts";
 import { every } from "./timing.ts";
 
 export interface MailWatcherDeps {
@@ -17,7 +18,7 @@ export interface MailWatcherDeps {
 	 *  owns the fire and the checkpoint policy. Async: the injection
 	 *  check scores the event before the turn lands. */
 	fire(program: Program, hits: MailHit[], checkpoint: string, now: Date): Promise<void>;
-	notify(program: Program, text: string): Promise<void>;
+	notify(program: Program, cause: string): Promise<void>;
 	/** Test door for the poll clock. */
 	now?(): Date;
 }
@@ -34,16 +35,28 @@ export interface MailWatcher {
 export interface MailNoticeRouting {
 	/** The Telegram send for chat-pinned programs. */
 	sendTelegram(address: { chatId: number; threadId: number | null }, text: string): Promise<void>;
+	postApp(programId: number, say: (label: string) => string): void;
 }
 
 export function makeMailNoticeRouter(
 	routing: MailNoticeRouting,
-): (program: Program, text: string) => Promise<void> {
-	return (program, text) =>
-		routing.sendTelegram({ chatId: program.chatId, threadId: program.threadId }, text);
+): (program: Program, cause: string) => Promise<void> {
+	return async (program, cause) => {
+		const say = (label: string) =>
+			`⚠️ mail check for ${label} is failing (${cause}) — new matching mail won't wake it until this clears.`;
+		if (appConversationOf(program.target) !== null) return routing.postApp(program.id, say);
+		await routing.sendTelegram({ chatId: program.chatId, threadId: program.threadId }, say(`"${program.name}"`));
+	};
 }
 
 const TICK_MS = 5 * 60_000;
+const NOTICE_AFTER_MS = 10 * 60_000;
+
+interface Outage {
+	since: number;
+	message: string;
+	told: boolean;
+}
 
 const activeWatchers = new WeakSet<object>();
 
@@ -60,11 +73,7 @@ export function startMailWatcher(deps: MailWatcherDeps, tickMs = TICK_MS): MailW
 	activeWatchers.add(deps.programs);
 	let stopped = false;
 	let stopping: Promise<void> | null = null;
-	// Per-program outage episodes: the last error message, present while
-	// failing. A new message re-warns; equality stays silent; success
-	// clears. Map identity is the program id, and the map lives in
-	// memory — a restart re-warns, which is the honest state.
-	const failing = new Map<number, string>();
+	const failing = new Map<number, Outage>();
 	// Ticks must not overlap — Gmail calls are async, so a slow pass
 	// would stack another scan on top.
 	let current: Promise<void> | null = null;
@@ -88,6 +97,9 @@ export function startMailWatcher(deps: MailWatcherDeps, tickMs = TICK_MS): MailW
 			} catch (err) {
 				log.error("mail scan failed", err, {});
 				return;
+			}
+			for (const id of failing.keys()) {
+				if (!programs.some((program) => program.id === id)) failing.delete(id);
 			}
 			if (gmail === null) {
 				log.debug("mail watcher idle — mail is not configured");
@@ -179,7 +191,7 @@ async function planPolls(
 
 async function check(
 	deps: MailWatcherDeps,
-	failing: Map<number, string>,
+	failing: Map<number, Outage>,
 	gmail: MailPoller,
 	program: Program,
 	poll: Poll,
@@ -223,7 +235,7 @@ async function check(
 			return;
 		}
 		if (poll.kind === "failed") {
-			await failed(deps, failing, program, poll.error);
+			await failed(deps, failing, program, poll.error, now);
 			return;
 		}
 		// oxlint-disable-next-line typescript/no-non-null-assertion -- a history poll is only planned when mailHistoryId is a valid numeric cursor (planPolls)
@@ -261,47 +273,41 @@ async function check(
 		}
 		recovered(deps, failing, program);
 	} catch (err) {
-		await failed(deps, failing, program, err);
+		await failed(deps, failing, program, err, now);
 	}
 }
 
-function recovered(deps: MailWatcherDeps, failing: Map<number, string>, program: Program): void {
+function recovered(deps: MailWatcherDeps, failing: Map<number, Outage>, program: Program): void {
 	if (!failing.has(program.id)) return;
 	failing.delete(program.id);
 	log.info("mail check recovered", { program: program.id, name: program.name });
 }
 
-// Warn once per episode: the first failure (or a changed error) warns
-// and notices the pinned conversation; repeats stay debug-silent until
-// a success clears the episode. A notice that fails to deliver leaves
-// the episode unmarked, so it retries next tick.
 async function failed(
 	deps: MailWatcherDeps,
-	failing: Map<number, string>,
+	failing: Map<number, Outage>,
 	program: Program,
 	err: unknown,
+	now: Date,
 ): Promise<void> {
 	const message = err instanceof Error ? err.message : String(err);
 	const prior = failing.get(program.id);
-	if (prior === message) {
+	const outage = prior ?? { since: now.getTime(), message, told: false };
+	failing.set(program.id, outage);
+	if (prior === undefined || prior.message !== message) {
+		outage.message = message;
+		log.warn("mail check failing", err, { program: program.id, name: program.name });
+	} else {
 		log.debug("mail check still failing", { program: program.id, name: program.name });
-		return;
 	}
-	failing.set(program.id, message);
-	log.warn("mail check failing", err, {
-		program: program.id,
-		name: program.name,
-	});
+	if (outage.told || now.getTime() - outage.since < NOTICE_AFTER_MS) return;
 	try {
-		await deps.notify(
-			program,
-			`⚠️ mail check for "${program.name}" is failing (${message.slice(0, 150)}) — new matching mail won't wake it until this clears.`,
-		);
+		const fresh = deps.programs.get(program.id);
+		if (fresh?.enabled !== true || fresh.mailFilter === null) return;
+		await deps.notify(fresh, message.replace(/\s+/g, " ").slice(0, 150));
+		outage.told = true;
+		log.info("mail outage notice sent", { program: program.id, target: fresh.target });
 	} catch (notifyErr) {
-		// Delivery failed — unmark so the next tick retries the notice.
-		if (failing.get(program.id) === message) failing.delete(program.id);
-		log.warn("mail outage notice failed — retrying next tick", notifyErr, {
-			program: program.id,
-		});
+		log.warn("mail outage notice failed — retrying next tick", notifyErr, { program: program.id });
 	}
 }

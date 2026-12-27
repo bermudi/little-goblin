@@ -168,6 +168,13 @@ per program per day and is now 288 a day in total. The filter's list call
 stays per program, about 288 a day in a busy mailbox, so the day quota
 is still reached at about 16 programs.
 
+A program whose check still fails 10 minutes after the outage began gets one
+notice per outage, like the dedicated mailbox below, on the first check past
+that point. The notice goes to the program's own chat: its Telegram chat, or
+its app chat under the [alert rules](programs.md) that send some notices to
+the Rolling chat. A notice that cannot be delivered, for example while
+Telegram is detached, stays owed until the check works again.
+
 Push watch was rejected because Pub/Sub resources and recurring watch
 renewals introduce a second system to operate.
 

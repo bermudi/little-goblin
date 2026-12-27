@@ -7,7 +7,10 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import type { Api } from "grammy";
 import type { DeliveryApi } from "./tg/delivery.ts";
+import { sendMailNotice } from "./tg/mail-approval.ts";
+import { appAddress, formatAddress } from "./conversation-address.ts";
 import type { Message } from "./message.ts";
 import { HistoryExpiredError, type MailHistory, type MailHit, type MailPoller } from "./mail.ts";
 import { BoundaryError } from "./boundary-error.ts";
@@ -73,6 +76,7 @@ interface Harness {
 	fired: Array<{ program: number; matches: string[] }>;
 	submitted: Array<{ conv: string; text: string; sink: TurnSink }>;
 	notices: Array<{ program: number; chatId: number; text: string }>;
+	now: Date;
 	polls: Array<{ filter: string; cursor: string }>;
 	profiles: number;
 	/** What the fake runtime does: true → submit throws, no turn lands. */
@@ -94,6 +98,7 @@ function harness(): Harness {
 		fired: [],
 		submitted: [],
 		notices: [],
+		now: NOW,
 		polls: [],
 		profiles: 0,
 		failSubmit: false,
@@ -180,15 +185,25 @@ function start(h: Harness): MailWatcher {
 				h.fired.push({ program: program.id, matches: hits.map((x) => x.id) });
 				await h.fireMail(program, hits, checkpoint, now);
 			},
-			notify: async (program, text) => {
-				h.notices.push({ program: program.id, chatId: program.chatId, text });
-			},
-			now: () => NOW,
+			notify: (program, cause) => makeMailNoticeRouter({
+				sendTelegram: async ({ chatId }, text) => {
+					h.notices.push({ program: program.id, chatId, text });
+				},
+				postApp: () => {
+					throw new Error("unexpected app notice");
+				},
+			})(program, cause),
+			now: () => h.now,
 		},
 		60_000,
 	);
 	watchers.push(w);
 	return w;
+}
+
+async function tickAfterOutageGrace(h: Harness, w: MailWatcher): Promise<void> {
+	h.now = new Date(h.now.getTime() + 10 * 60_000);
+	await w.tick();
 }
 
 // Close every sink the fake runtime captured — they run typing
@@ -491,39 +506,75 @@ describe("mail watcher", () => {
 		await w.tick();
 		expect(h.programs.get(p.id)!.mailHistoryId).toBe("100");
 		expect(h.fired).toHaveLength(0);
-		expect(h.notices).toHaveLength(1);
 	});
 
-	test("a failing check notices once per episode, then recovers silently", async () => {
+	test("an outage is told once, after 10 minutes, whatever the error, and recovery is silent", async () => {
 		const h = harness();
 		const p = mailProgram(h);
 		h.programs.setMailHistory(p.id, "100", 0);
-		h.pollImpl = async () => {
-			throw new Error("gmail: HTTP 500");
+		const fail = (code: number) => {
+			h.pollImpl = async () => {
+				throw new Error(`gmail: HTTP ${code}`);
+			};
 		};
+		const tickAt = async (minutes: number) => {
+			h.now = new Date(NOW.getTime() + minutes * 60_000);
+			await w.tick();
+		};
+		fail(500);
+		const w = start(h);
+		await tickAt(0);
+		await tickAt(5);
+		expect(h.notices).toHaveLength(0);
+		fail(403);
+		await tickAt(10);
+		expect(h.notices).toHaveLength(1);
+		expect(h.notices[0]!.text).toContain('"bank watch" is failing (gmail: HTTP 403)');
+		fail(500);
+		await tickAt(15);
+		await tickAt(60);
+		expect(h.notices).toHaveLength(1);
+		h.pollImpl = async () => ({ hits: [], historyId: "130" });
+		await tickAt(65);
+		expect(h.notices).toHaveLength(1);
+		fail(500);
+		await tickAt(70);
+		await tickAt(75);
+		expect(h.notices).toHaveLength(1);
+		await tickAt(80);
+		expect(h.notices).toHaveLength(2);
+		expect(h.programs.get(p.id)!.mailHistoryId).toBe("130");
+	});
+
+	test("a short outage is not told", async () => {
+		const h = harness();
+		const p = mailProgram(h);
+		h.programs.setMailHistory(p.id, "100", 0);
+		h.historyImpl = async () => { throw new Error("gmail: HTTP 500"); };
 		const w = start(h);
 		await w.tick();
+		h.historyImpl = async () => ({ records: [], historyId: "120" });
+		await tickAfterOutageGrace(h, w);
+		expect(h.notices).toHaveLength(0);
+	});
+
+	test("a program paused during an outage starts a new outage when it is enabled again", async () => {
+		const h = harness();
+		const p = mailProgram(h);
+		h.programs.setMailHistory(p.id, "100", 0);
+		h.historyImpl = async () => { throw new Error("gmail: HTTP 500"); };
+		h.reader!.profileHistoryId = async () => { throw new Error("gmail: HTTP 500"); };
+		const w = start(h);
+		await w.tick();
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices).toHaveLength(1);
-		expect(h.notices[0]!.text).toContain('"bank watch" is failing');
-		// Second tick, same error — silent.
-		await w.tick();
+		h.programs.update(p.id, { enabled: false });
+		await tickAfterOutageGrace(h, w);
+		h.programs.update(p.id, { enabled: true });
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices).toHaveLength(1);
-		// A changed error re-warns.
-		h.pollImpl = async () => {
-			throw new Error("gmail: HTTP 403");
-		};
-		await w.tick();
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices).toHaveLength(2);
-		// Success clears the episode — the next failure warns again.
-		h.pollImpl = async () => ({ hits: [], historyId: "130" });
-		await w.tick();
-		expect(h.notices).toHaveLength(2);
-		h.pollImpl = async () => {
-			throw new Error("gmail: HTTP 500");
-		};
-		await w.tick();
-		expect(h.notices).toHaveLength(3);
-		expect(h.programs.get(p.id)!.mailHistoryId).toBe("130");
 	});
 
 	test("one failing program doesn't stop the others", async () => {
@@ -540,7 +591,8 @@ describe("mail watcher", () => {
 		await w.tick();
 		expect(h.fired.map((f) => f.program)).toEqual([good.id]);
 		expect(h.submitted).toHaveLength(1);
-		expect(h.notices).toHaveLength(1);
+		await tickAfterOutageGrace(h, w);
+		expect(h.notices.map((notice) => notice.program)).toEqual([bad.id]);
 		await closeSinks(h);
 	});
 
@@ -886,10 +938,9 @@ describe("mail watcher at the gws boundary", () => {
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("100");
 		expect(h.programs.get(b.id)!.mailHistoryId).toBe("100");
 		expect(h.programs.get(c.id)!.mailHistoryId).toBe("200");
-		expect(h.notices).toHaveLength(2);
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices.map((notice) => notice.program).sort()).toEqual([a.id, b.id].sort());
 		expect(h.notices.every((notice) => notice.text.includes("is failing"))).toBe(true);
-		await w.tick();
 		expect(historyStarts(calls)).toEqual(["100", "120", "100", "200"]);
 		expect(h.notices).toHaveLength(2);
 		failing.clear();
@@ -1043,6 +1094,7 @@ describe("mail watcher at the gws boundary", () => {
 		expect(historyStarts(calls)).toEqual(["100"]);
 		expect(h.programs.get(a.id)!.mailHistoryId).toBe("old");
 		expect(h.programs.get(b.id)!.mailHistoryId).toBe("200");
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices).toHaveLength(1);
 		expect(h.notices[0]!.program).toBe(a.id);
 		expect(h.notices[0]!.text).toContain("is not a Gmail history id");
@@ -1078,56 +1130,81 @@ test("mail watcher rejects duplicate owners and never scans through a stopped ha
 	}
 });
 
-describe("mail outage notice routing", () => {
-	test("a chat-pinned program's outage notice goes to its Telegram chat", async () => {
-		const h = harness();
-		const chatProgram = h.programs.create({
-			name: "bank watch",
-			charter: "c",
-			mailFilter: "from:bank",
-			address: ADDRESS,
-		});
-		const telegram: { address: { chatId: number; threadId: number | null }; text: string }[] = [];
-		const route = makeMailNoticeRouter({
-			sendTelegram: async (address, text) => {
-				telegram.push({ address, text });
-			},
-		});
-		await route(chatProgram, "failing");
-		expect(telegram).toEqual([
-			{ address: { chatId: ADDRESS.chatId, threadId: ADDRESS.threadId }, text: "failing" },
-		]);
-	});
-});
-
 describe("mail outage notices", () => {
-	test("a notice that did not arrive is sent again, and a long error is cut short", async () => {
-		const h = harness();
-		const p = mailProgram(h);
-		h.programs.setMailHistory(p.id, "100", 0);
-		h.historyImpl = async () => { throw new Error("x".repeat(400)); };
-		const sent: string[] = [];
-		let delivers = false;
+	function outage(h: Harness, address: Parameters<ProgramsStore["create"]>[0]["address"]) {
+		const program = h.programs.create({ name: "bank watch", charter: "c", mailFilter: "from:bank", address });
+		h.programs.setMailHistory(program.id, "100", 0);
+		h.historyImpl = async () => { throw new Error("gmail: HTTP 401"); };
+		return program;
+	}
+
+	function startWith(h: Harness, doors: Parameters<typeof makeMailNoticeRouter>[0]): MailWatcher {
 		const w = startMailWatcher({
 			programs: h.programs,
 			reader: () => h.reader,
 			fire: async () => {},
-			notify: async (_program, text) => {
-				if (!delivers) throw new Error("chat unreachable");
-				sent.push(text);
-			},
-			now: () => NOW,
+			notify: makeMailNoticeRouter(doors),
+			now: () => h.now,
 		}, 60_000);
 		watchers.push(w);
+		return w;
+	}
+
+	test("an app program's outage is told in the app, never on Telegram", async () => {
+		const h = harness();
+		const program = outage(h, { target: formatAddress(appAddress("bank")) });
+		const app: { program: number; text: string }[] = [];
+		const telegram: unknown[] = [];
+		const w = startWith(h, {
+			sendTelegram: async (address) => { telegram.push(address); },
+			postApp: (id, say) => { app.push({ program: id, text: say("THE PROGRAM") }); },
+		});
 		await w.tick();
-		delivers = true;
-		await w.tick();
-		await w.tick();
-		expect(sent).toHaveLength(1);
-		expect(sent[0]).toContain(`(${"x".repeat(150)})`);
+		await tickAfterOutageGrace(h, w);
+		await tickAfterOutageGrace(h, w);
+		expect(telegram).toEqual([]);
+		expect(app).toEqual([{ program: program.id, text: expect.stringContaining("THE PROGRAM is failing (gmail: HTTP 401)") }]);
 	});
 
-	test("a failure after a good first baseline is told again", async () => {
+	test("a Telegram program whose outage meets a detached channel is told once Telegram is back", async () => {
+		const h = harness();
+		outage(h, ADDRESS);
+		const sent: unknown[] = [];
+		let api: Api | null = null;
+		const w = startWith(h, {
+			sendTelegram: (address, text) => sendMailNotice(api, address, text),
+			postApp: () => { throw new Error("unexpected app notice"); },
+		});
+		await w.tick();
+		await tickAfterOutageGrace(h, w);
+		await w.tick();
+		expect(sent).toEqual([]);
+		api = {
+			sendMessage: async (chatId: number, text: string, opts: unknown) => {
+				sent.push({ chatId, text, opts });
+				return { message_id: 1 };
+			},
+		} as unknown as Api;
+		await w.tick();
+		await w.tick();
+		expect(sent).toEqual([{
+			chatId: ADDRESS.chatId,
+			text: expect.stringContaining('"bank watch" is failing'),
+			opts: { message_thread_id: ADDRESS.threadId },
+		}]);
+	});
+
+	test("a long error is one line and cut short", async () => {
+		const h = harness();
+		outage(h, ADDRESS);
+		h.historyImpl = async () => { throw new Error(`a\nb ${"x".repeat(400)}`); };
+		const w = start(h);
+		await w.tick();
+		await tickAfterOutageGrace(h, w);
+		expect(h.notices[0]!.text).toContain(`(a b ${"x".repeat(146)})`);
+	});
+
+	test("a failure after a good first baseline is a new outage", async () => {
 		const h = harness();
 		mailProgram(h);
 		let broken = true;
@@ -1138,9 +1215,12 @@ describe("mail outage notices", () => {
 		h.historyImpl = async () => { throw new Error("gmail: HTTP 500"); };
 		const w = start(h);
 		await w.tick();
+		await tickAfterOutageGrace(h, w);
+		expect(h.notices).toHaveLength(1);
 		broken = false;
 		await w.tick();
 		await w.tick();
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices).toHaveLength(2);
 	});
 
@@ -1148,11 +1228,14 @@ describe("mail outage notices", () => {
 		const h = harness();
 		const p = mailProgram(h);
 		h.programs.setMailHistory(p.id, "100", 0);
-		h.pollImpl = async () => {
+		h.historyImpl = async () => { throw new Error("gmail: HTTP 500"); };
+		const w = start(h);
+		await w.tick();
+		h.historyImpl = async () => {
 			h.programs.remove(p.id);
-			return { hits: [hit("m1")], historyId: "120" };
+			throw new Error("gmail: HTTP 500");
 		};
-		await start(h).tick();
+		await tickAfterOutageGrace(h, w);
 		expect(h.notices).toEqual([]);
 		expect(h.fired).toEqual([]);
 	});

@@ -76,7 +76,7 @@ import { openNotes } from "./notes.ts";
 import { makePodman } from "./podman.ts";
 import { startProgramApproval } from "./program-approval.ts";
 import { startProgramOps } from "./program-ops.ts";
-import { deliverProgramAlerts } from "./program-alert-delivery.ts";
+import { deliverProgramAlerts, postProgramNotice } from "./program-alert-delivery.ts";
 import { openPrograms } from "./programs.ts";
 import { startAgentChildren } from "./agent-children.ts";
 import { requireRetiredProjects } from "./project-retirement.ts";
@@ -899,19 +899,12 @@ async function boot() {
 		fire: (program, hits, checkpoint, now) =>
 			fireMail(delivery.firingDeps, program, hits, checkpoint, now),
 		notify: makeMailNoticeRouter({
-			sendTelegram: (address, text) => {
-				const api = attach.api();
-				if (api === null) {
-					log.warn(
-						telegramEnabled
-							? "mail outage notice skipped — telegram channel unavailable"
-							: "mail outage notice skipped — telegram channel disabled",
-						{ chat: address.chatId, thread: address.threadId },
-					);
-					return Promise.resolve();
-				}
-				return sendMailNotice(api, address, text);
-			},
+			sendTelegram: (address, text) => sendMailNotice(attach.api(), address, text),
+			postApp: (programId, say) => postProgramNotice({
+				store,
+				config: () => configRef.current,
+				emitHistory: (id) => runtime.emitConversationHistory(id),
+			}, programId, say),
 		}),
 	});
 

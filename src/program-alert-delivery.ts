@@ -3,7 +3,7 @@ import type { AppPush } from "./app-push.ts";
 import type { Config } from "./config-schema.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { log } from "./log.ts";
-import { flushProgramAlerts } from "./program-alerts.ts";
+import { flushProgramAlerts, programNoticeRoute } from "./program-alerts.ts";
 import type { AlertBell } from "./program-alerts.ts";
 import type { SourceStore } from "./sources.ts";
 
@@ -17,6 +17,22 @@ export interface AlertDelivery {
 
 export function mainChatId(store: Pick<ConversationStore, "currentAppRoll" | "rollApp">, config: Config): string {
 	return (store.currentAppRoll() ?? store.rollApp(config)).id;
+}
+
+export function postProgramNotice(
+	deps: Pick<AlertDelivery, "store" | "config" | "emitHistory">,
+	programId: number,
+	say: (label: string) => string,
+): void {
+	const route = programNoticeRoute(deps.store.db, programId);
+	if (route === null) {
+		log.info("program notice dropped — program deleted", { program: programId });
+		return;
+	}
+	const conversation = route.home ?? mainChatId(deps.store, deps.config());
+	deps.store.append(conversation, [noticeMessage(say(route.label))]);
+	log.info("program notice written", { program: programId, conversation, ownChat: route.home !== null });
+	deps.emitHistory(conversation);
 }
 
 export function deliverProgramAlerts(deps: AlertDelivery): void {

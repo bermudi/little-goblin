@@ -329,6 +329,32 @@ export function fireWebhook(
 	return landed;
 }
 
+interface UnsavedMailCheckpoint {
+	from: string | null;
+	revision: number;
+	checkpoint: string;
+	at: Date;
+}
+
+const unsavedMailCheckpoints = new WeakMap<ProgramsStore, Map<number, UnsavedMailCheckpoint>>();
+
+function retryUnsavedCheckpoint(deps: SchedulerDeps, program: Program): boolean {
+	const pending = unsavedMailCheckpoints.get(deps.programs);
+	const unsaved = pending?.get(program.id);
+	if (pending === undefined || unsaved === undefined) return false;
+	const about = { program: program.id, name: program.name };
+	const moved = unsaved.revision !== program.mailRevision || unsaved.from !== program.mailHistoryId;
+	if (moved || !deps.programs.setMailHistory(program.id, unsaved.checkpoint, unsaved.revision)) {
+		pending.delete(program.id);
+		log.info("unsaved mail checkpoint dropped — the program changed", about);
+		return !moved;
+	}
+	pending.delete(program.id);
+	deps.programs.markFired(program.id, unsaved.at);
+	log.info("mail checkpoint saved on retry — nothing fired again", about);
+	return true;
+}
+
 // Mail: the checkpoint follows fired records. A fire that does not
 // land holds the checkpoint — matches are real events that cannot be
 // regenerated, so they retry next poll. The checkpoint write follows
@@ -349,6 +375,7 @@ export async function fireMail(
 		});
 		return;
 	}
+	if (retryUnsavedCheckpoint(deps, program)) return;
 	if (hits.length === 0 || !program.enabled) {
 		// CAS: a mid-poll edit re-baselines — the empty poll's cursor
 		// must not resurrect the old filter's checkpoint over it.
@@ -414,7 +441,20 @@ export async function fireMail(
 		});
 		return;
 	}
-	if (!deps.programs.setMailHistory(program.id, checkpoint, program.mailRevision)) {
+	let saved: boolean;
+	try {
+		saved = deps.programs.setMailHistory(program.id, checkpoint, program.mailRevision);
+	} catch (err) {
+		const pending = unsavedMailCheckpoints.get(deps.programs) ?? new Map<number, UnsavedMailCheckpoint>();
+		unsavedMailCheckpoints.set(deps.programs, pending);
+		pending.set(program.id, { from: program.mailHistoryId, revision: program.mailRevision, checkpoint, at: now });
+		log.error("mail fired but its checkpoint was not saved — the save is retried next poll, the mail is not fired again", err, {
+			program: program.id,
+			name: program.name,
+		});
+		throw err;
+	}
+	if (!saved) {
 		// The fire landed under the old filter, but a filter edit raced
 		// it to the row — the edit's re-baseline (mail_history_id NULL,
 		// revision bumped) wins over this checkpoint, or backlog matching

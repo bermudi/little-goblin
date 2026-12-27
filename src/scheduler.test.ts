@@ -1291,6 +1291,56 @@ describe("post-submit accounting (trigger-owned)", () => {
 		await closeSinks(h);
 	});
 
+	describe("a mail checkpoint that cannot be saved after the turn landed", () => {
+		function landedUnsaved() {
+			const h = harness();
+			const { programs } = h.deps;
+			const program = programs.create({
+				name: "bank watch",
+				mailFilter: "from:bank",
+				charter: "c",
+				address: { chatId: 1, threadId: null },
+			});
+			programs.setMailHistory(program.id, "100", program.mailRevision);
+			const save = programs.setMailHistory.bind(programs);
+			programs.setMailHistory = () => {
+				throw new Error("database is locked");
+			};
+			const poll = (checkpoint: string, ...ids: string[]) =>
+				fireMail(h.deps, programs.get(program.id)!, ids.map(hit), checkpoint, new Date());
+			return { h, program, poll, heal: () => { programs.setMailHistory = save; } };
+		}
+
+		test("does not fire the same mail again; only the save is retried, then new mail fires", async () => {
+			const { h, program, poll, heal } = landedUnsaved();
+			await expect(poll("120", "m1")).rejects.toThrow("database is locked");
+			await expect(poll("130", "m1", "m2")).rejects.toThrow("database is locked");
+			expect(h.submitted).toHaveLength(1);
+			heal();
+			await poll("130", "m1", "m2");
+			expect(h.submitted).toHaveLength(1);
+			expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("120");
+			expect(h.deps.programs.get(program.id)?.lastRun).not.toBeNull();
+			await poll("130", "m2");
+			expect(h.submitted).toHaveLength(2);
+			expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("130");
+			await closeSinks(h);
+		});
+
+		test("an edited filter wins over the unsaved checkpoint, and its mail fires", async () => {
+			const { h, program, poll, heal } = landedUnsaved();
+			await expect(poll("120", "m1")).rejects.toThrow("database is locked");
+			heal();
+			h.deps.programs.setMailFilter(program.id, "from:shop");
+			const edited = h.deps.programs.get(program.id)!;
+			h.deps.programs.setMailHistory(program.id, "115", edited.mailRevision);
+			await poll("140", "s1");
+			expect(h.submitted).toHaveLength(2);
+			expect(h.deps.programs.get(program.id)?.mailHistoryId).toBe("140");
+			await closeSinks(h);
+		});
+	});
+
 	test("a failed mail fire holds the checkpoint and marks nothing ran", async () => {
 		const h = harness();
 		h.deps.runtime = deadRuntime();

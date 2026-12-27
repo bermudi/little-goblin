@@ -136,7 +136,9 @@ for in-flight sends, but power loss and forced termination remain possible.
 A new, changed or expired filter starts at the current head: backlog is not
 new mail, and mail in the gap may be late or missed. Delivery is at least
 once across a crash between firing and checkpointing; consumers must
-tolerate repeats. Disabling or deleting a program during scoring prevents
+tolerate repeats. If the checkpoint write fails while Goblin keeps running,
+the next poll retries only that write, and new mail waits for it.
+Disabling or deleting a program during scoring prevents
 the pending submit.
 
 Gmail search indexing can lag history. The watcher holds an unconfirmed

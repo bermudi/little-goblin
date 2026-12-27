@@ -185,7 +185,8 @@ chat. The program setting `runMode` is `chat` or `fresh`; app programs
 switched to `fresh` at deploy, new app programs default to it unless they
 are reminders, and Telegram targets stay on `chat`. A fresh run's chat is
 hidden from the chat list, copies model, thinking and persona from the
-pinned chat (or app defaults), joins the pinned chat's bot as a side chat,
+pinned chat (or app defaults), starts off the record when the program's chat
+is off the record or gone, joins the pinned chat's bot as a side chat,
 and is titled `<program name> · <scheduled minute>`. Its fire text carries
 the charter, the previous run's outcome (or none), and says the run has its
 own chat. Webhook and mail fires still land in the pinned chat. A retry of

@@ -1798,6 +1798,7 @@ describe("fresh program runs", () => {
 			runMode: "chat" | "fresh";
 			mailFilter: string | null;
 			hookHash: string | null;
+			charter: string;
 		}> = {},
 	) {
 		const pinned = h.store.resolve(appAddress("pinned"), "/w");
@@ -2017,6 +2018,40 @@ describe("fresh program runs", () => {
 		const text = submittedText(h, 0);
 		expect(text).toContain("blocked — (reason withheld: that run's chat can't be checked)");
 		expect(text).not.toContain("Missing access");
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+	});
+
+	test("a fresh run of an off-the-record chat's program stays off the record", async () => {
+		const h = harness();
+		const { pinned, program } = freshProgram(h, { charter: "Check the zanzibar budget." });
+		h.store.setMeta(pinned.id, { memoryExcluded: true });
+		fireScheduled(h.deps, program, new Date());
+		const chat = h.deps.programs.runs.latest(program.id)?.conversationId;
+		if (chat == null) throw new Error("fresh run has no chat");
+		expect(h.store.get(chat)?.memoryExcluded).toBe(true);
+		h.store.append(chat, [userMessage([{ type: "text", text: submittedText(h, 0) }])]);
+		expect(h.store.searchHistory("zanzibar", 10)).toEqual([]);
+		h.store.setMeta(chat, { memoryExcluded: false });
+		expect(h.store.searchHistory("zanzibar", 10)).toHaveLength(1);
+		await submittedSink(h, 0).onDone({ kind: "completed" });
+	});
+
+	test.each([
+		["the pinned chat", true],
+		["only the newer roll", false],
+	] as const)("after a roll, a fresh run follows the chat its program is pinned to: %s is off the record", async (which, excluded) => {
+		const h = harness();
+		const pinned = h.store.rollApp(config);
+		const program = h.deps.programs.create(
+			{ name: "rolled", cron: "* * * * *", charter: "Check it.", address: { target: pinned.id }, runMode: "fresh" },
+			new Date(Date.now() - 5 * 60_000),
+		);
+		const newer = h.store.rollApp(config);
+		h.store.setMeta(which === "the pinned chat" ? pinned.id : newer.id, { memoryExcluded: true });
+		fireScheduled(h.deps, program, new Date());
+		const chat = h.deps.programs.runs.latest(program.id)?.conversationId;
+		if (chat == null) throw new Error("fresh run has no chat");
+		expect(h.store.get(chat)?.memoryExcluded).toBe(excluded);
 		await submittedSink(h, 0).onDone({ kind: "completed" });
 	});
 

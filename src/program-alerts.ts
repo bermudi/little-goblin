@@ -84,6 +84,15 @@ export function programRunHomeChat(db: Database, runId: number): string | null {
 	return row?.home ?? null;
 }
 
+function onRecordSql(target: string): string {
+	return `((SELECT MAX(c.memory_excluded) FROM conversations c
+		WHERE c.id = ${target} OR c.id GLOB ${target} || ':*') IS 0)`;
+}
+
+export function programChatOnRecord(db: Database, target: string): boolean {
+	return db.query<{ on_record: number }, [string]>(`SELECT ${onRecordSql("?1")} AS on_record`).get(target)?.on_record === 1;
+}
+
 const ALERT_DETAIL = `WITH ran AS (
 		SELECT a.*, p.name, p.target, p.id IS NOT NULL AS program_exists,
 			COALESCE(r.chat_id, p.target) AS ran_in,
@@ -95,8 +104,7 @@ const ALERT_DETAIL = `WITH ran AS (
 		WHERE a.run_id = ?
 	), alert AS (
 		SELECT ran.*,
-			(SELECT MAX(c.memory_excluded) FROM conversations c
-			 WHERE c.id = ran.ran_in OR c.id GLOB ran.ran_in || ':*') IS 0 AS on_record,
+			${onRecordSql("ran.ran_in")} AS on_record,
 			(SELECT b.name FROM bot_chats bc JOIN bots b ON b.id = bc.bot_id
 			 WHERE bc.conversation_id = ran.ran_in AND bc.bot_id <> '${LITTLE_GOBLIN_BOT_ID}') AS bot_name,
 			${homeChatSql("ran.home_candidate")} AS home

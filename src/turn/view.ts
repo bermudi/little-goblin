@@ -297,7 +297,7 @@ function resultToolsFor(
 ): ToolSet {
 	const out = { ...tools };
 	if (ctx.tools.screenshot === undefined) {
-		const madeByModel = (message.metadata as { model?: unknown } | undefined)?.model;
+		const madeByModel = isObject(message.metadata) ? message.metadata.model : undefined;
 		const seesImages =
 			ctx.carries("image/png", "tool-result") &&
 			(isPartial || madeByModel === ctx.modelRef || ctx.modalities?.has("image") === true);

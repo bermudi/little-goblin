@@ -1951,6 +1951,83 @@ describe("network off survives a restart", () => {
 	});
 });
 
+describe("a desktop whose creation was cut", () => {
+	const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+	async function cut(at: "create" | "networkDisconnect", max = 1) {
+		const engine = fakeEngine();
+		const { desktops, store } = rig(engine, { max });
+		const real = { create: engine.podman.create, networkDisconnect: engine.podman.networkDisconnect };
+		const reached = new Promise<void>((resolve) => {
+			engine.podman[at] = () => {
+				resolve();
+				return never();
+			};
+		});
+		void desktops.allocate("d1");
+		await reached;
+		Object.assign(engine.podman, real);
+		const next = makeDesktops({
+			podman: engine.podman,
+			store,
+			config: () => ({ ...desktopsConfigSchema.parse({}), image: IMAGE, max }),
+			shotsRoot: mkdtempSync(join(tmpdir(), "goblin-desk-shots-")),
+			networkName: NETWORK,
+		});
+		return { engine, store, desktops: next, guest: () => engine.containers.get(containerNameForDesktop("d1")) };
+	}
+
+	for (const call of ["allocate", "claim"] as const) {
+		test(`comes back with its network off on ${call}`, async () => {
+			const { desktops, guest } = await cut("networkDisconnect");
+			expect(guest()!.networks.has(NETWORK)).toBe(true);
+
+			if (call === "allocate") await desktops.allocate("d1");
+			else await desktops.claim("d1", RUN_A);
+
+			expect(guest()!.networks.has(NETWORK)).toBe(false);
+			expect(desktops.get("d1")!.network).toBe(false);
+			expect(desktops.list().map((row) => row.name)).toEqual(["d1"]);
+			await expect(desktops.allocate("d1")).rejects.toThrow(/already exists/);
+		});
+	}
+
+	test("holds its place in the pool while its container exists, and can be destroyed", async () => {
+		const { desktops, guest } = await cut("networkDisconnect");
+
+		await expect(desktops.allocate("d2")).rejects.toThrow(/pool is full.*d1/s);
+		await desktops.destroy("d1", RUN_A);
+		expect(guest()).toBeUndefined();
+		await desktops.allocate("d2");
+
+		expect(desktops.list().map((row) => row.name)).toEqual(["d2"]);
+	});
+
+	test("is no desktop when its container never appeared", async () => {
+		const { desktops } = await cut("create");
+
+		expect(desktops.list()).toEqual([]);
+		expect(desktops.get("d1")).toBeNull();
+		await expect(desktops.claim("d1", RUN_A)).rejects.toThrow(/no desktop named d1/);
+		await expect(desktops.reserve("d1", true)).rejects.toThrow(/no desktop named d1/);
+		await expect(desktops.destroy("d1", RUN_A)).rejects.toThrow(/no desktop named d1/);
+		await desktops.allocate("d2");
+
+		expect(desktops.list().map((row) => row.name)).toEqual(["d2"]);
+		await expect(desktops.allocate("d1")).rejects.toThrow(/pool is full/);
+	});
+
+	test("is made as new by the next allocate when its container never appeared", async () => {
+		const { desktops, guest } = await cut("create");
+
+		const { note } = await desktops.allocate("d1");
+
+		expect(note).toBe("created a new desktop (network off)");
+		expect(guest()!.networks.has(NETWORK)).toBe(false);
+		expect(desktops.list().map((row) => row.name)).toEqual(["d1"]);
+	});
+});
+
 describe("observation id persistence", () => {
 	test("lastObsId survives a store reopen — act still binds after a restart", async () => {
 		const engine = fakeEngine({ varyFrames: true });

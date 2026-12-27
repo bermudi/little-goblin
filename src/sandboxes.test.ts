@@ -3,6 +3,7 @@
 // intent, podman is truth — plus fail-closed network and the
 // idle-reap sweep. No real podman runs here.
 
+import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { sandboxConfigSchema, type SandboxConfig } from "./config-schema.ts";
 import { makePodman, type Podman, type PodmanExecOpts } from "./podman.ts";
@@ -1728,5 +1729,117 @@ describe("an asked-for network off outlives whatever goes wrong", () => {
 		await expect(sandboxes.setNetwork(conv, false)).rejects.toThrow(
 			"the next call recreates it with the network off",
 		);
+	});
+});
+
+describe("a sandbox whose creation was cut", () => {
+	const conv = "dm:cut";
+	const name = containerNameFor(conv, PREFIX);
+	const never = <T>(): Promise<T> => new Promise<T>(() => {});
+
+	function restarted(
+		engine: ReturnType<typeof fakeEngine>,
+		store: ReturnType<typeof openSandboxes>,
+		config?: Partial<SandboxConfig>,
+	) {
+		return makeSandboxes({
+			podman: engine.podman,
+			store,
+			config: () => ({ ...sandboxConfigSchema.parse({}), ...config }),
+			containerPrefix: PREFIX,
+			networkName: NETWORK,
+		});
+	}
+
+	async function cutAtDisconnect(
+		engine: ReturnType<typeof fakeEngine>,
+		start: (sandboxes: ReturnType<typeof makeSandboxes>) => Promise<unknown>,
+	) {
+		const { sandboxes, store } = rig(engine);
+		const disconnect = engine.podman.networkDisconnect.bind(engine.podman);
+		const cut = new Promise<void>((resolve) => {
+			engine.podman.networkDisconnect = () => {
+				resolve();
+				return never();
+			};
+		});
+		void start(sandboxes);
+		await cut;
+		engine.podman.networkDisconnect = disconnect;
+		expect(engine.containers.get(name)!.networks.has(NETWORK)).toBe(true);
+		return store;
+	}
+
+	for (const running of [true, false]) {
+		test(`comes back with its network off (${running ? "still running" : "stopped"})`, async () => {
+			const engine = fakeEngine();
+			const store = await cutAtDisconnect(engine, (s) => s.exec(conv, "true", execOpts));
+			engine.containers.get(name)!.running = running;
+
+			const next = restarted(engine, store);
+			const out = await next.exec(conv, "true", execOpts);
+
+			expect(engine.containers.get(name)!.networks.size).toBe(0);
+			expect(store.get(conv)!.network).toBe(false);
+			expect(out.note).toBe("created a new sandbox (network off)");
+			expect((await next.exec(conv, "true", execOpts)).note).toBeUndefined();
+		});
+	}
+
+	test("comes back with its network off when a reset made it", async () => {
+		const engine = fakeEngine();
+		const store = await cutAtDisconnect(engine, (s) => s.reset(conv));
+
+		await restarted(engine, store).exec(conv, "true", execOpts);
+
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+		expect(store.get(conv)!.network).toBe(false);
+	});
+
+	test("is made as new when its container never appeared", async () => {
+		const other = "docker.io/library/debian:stable-slim";
+		const engine = fakeEngine({ images: [other] });
+		const { sandboxes, store } = rig(engine);
+		const create = engine.podman.create.bind(engine.podman);
+		const cut = new Promise<void>((resolve) => {
+			engine.podman.create = () => {
+				resolve();
+				return never();
+			};
+		});
+		void sandboxes.exec(conv, "true", execOpts);
+		await cut;
+		engine.podman.create = create;
+
+		const out = await restarted(engine, store, { image: other }).exec(conv, "true", execOpts);
+
+		expect(out.note).toBe("created a new sandbox (network off)");
+		expect(engine.containers.get(name)!.image).toBe(other);
+		expect(engine.containers.get(name)!.networks.size).toBe(0);
+		expect(store.get(conv)!.image).toBe(other);
+	});
+
+	test("a store from before creation was recorded opens with its rows finished", () => {
+		const path = tmpDb("goblin-sbx-old-");
+		const old = new Database(path);
+		old.run(`CREATE TABLE sandboxes (conversation_id TEXT PRIMARY KEY, container TEXT NOT NULL, image TEXT NOT NULL,
+			network INTEGER NOT NULL, created_at INTEGER NOT NULL, last_used_at INTEGER NOT NULL)`);
+		old.run("INSERT INTO sandboxes VALUES (?, ?, ?, 1, 1, 1)", [conv, name, IMAGE]);
+		old.close();
+
+		const row = openSandboxes(path).get(conv)!;
+
+		expect(row.creating).toBe(false);
+		expect(row.network).toBe(true);
+	});
+
+	test("can still be given its network", async () => {
+		const engine = fakeEngine();
+		const store = await cutAtDisconnect(engine, (s) => s.exec(conv, "true", execOpts));
+
+		await restarted(engine, store).setNetwork(conv, true);
+
+		expect(engine.containers.get(name)!.networks.has(NETWORK)).toBe(true);
+		expect(store.get(conv)!.network).toBe(true);
 	});
 });

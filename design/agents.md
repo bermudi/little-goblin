@@ -270,9 +270,12 @@ release.**
   dead holder can't block `destroy`). A failed rm or the next call
   then never re-applies a stale "on". The row keeps its image, reserve
   pin, `createdAt` and `shotSeq`; the next call recreates the desktop
-  offline from it, with its screen contents gone. A drop during
-  `allocate` has no row to keep. Only `destroy` and idle reaping
-  delete a row.
+  offline from it, with its screen contents gone. `allocate` records the
+  desktop as unfinished, network off, before it creates the container; a
+  cut creation comes back offline. An unfinished desktop is not listed and
+  counts against the pool only while its container exists. A drop during
+  `allocate` deletes that record. Otherwise only `destroy` and idle
+  reaping delete a row.
 - **Claim** — one controller lease; holders are an agent child
   conversation, a goblin conversation, the operator. **One controller at
   a time** (Cua's and Eliza's single-controller rule): two input sources

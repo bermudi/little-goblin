@@ -156,7 +156,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		return run;
 	}
 
-	const { requireOurs, freshRow, applyNetwork, createContainer, ensureLocked } = makeReconciler({
+	const { requireOurs, neverMade, heldNames, freshRow, applyNetwork, createContainer, ensureLocked } = makeReconciler({
 		podman,
 		store,
 		networkName,
@@ -194,13 +194,13 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 					`invalid desktop image ${JSON.stringify(opts.image)} — not a valid image ref`,
 				);
 			}
+			const absent = store.unfinished().length === 0 ? new Set<string>() : await neverMade();
 			// Synchronous check-and-add — no interleave between has
 			// and add.
 			if (pendingAllocs.has(name)) {
 				throw refuse(name, "allocate", `desktop ${name} is already being allocated`);
 			}
-			const held = new Set(store.list().map((r) => r.name));
-			for (const pending of pendingAllocs) held.add(pending);
+			const held = heldNames(absent);
 			const max = cfg().max;
 			if (!held.has(name) && held.size >= max) {
 				throw refuse(
@@ -212,11 +212,17 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			pendingAllocs.add(name);
 			try {
 				return await lane(name, async () => {
-					if (store.get(name) !== null) {
+					const known = store.get(name);
+					if (known !== null && known.creating !== true) {
 						throw refuse(name, "allocate", `desktop ${name} already exists`);
 					}
 					const container = containerNameForDesktop(name);
 					const ins = await podman.inspect(container);
+					if (ins.state !== "missing" && known !== null) {
+						const { row } = await ensureLocked(name);
+						log.info("desktop creation finished", { desktop: name, container });
+						return { row, note: "finished creating the desktop (network off)" };
+					}
 					if (ins.state !== "missing") {
 						requireOurs(name, ins);
 						const adopted = freshRow(name, {
@@ -232,8 +238,9 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 						};
 					}
 					const image = opts?.image ?? cfg().image;
-					await createContainer(name, image, false);
 					const row = freshRow(name, { image, network: false });
+					store.put({ ...row, creating: true });
+					await createContainer(name, image, false);
 					store.put(row);
 					log.info("desktop created", { desktop: name, container, image });
 					return { row, note: "created a new desktop (network off)" };
@@ -248,7 +255,8 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 		},
 
 		get(name) {
-			return store.get(name);
+			const row = store.get(name);
+			return row?.creating === true ? null : row;
 		},
 
 		async claim(name, holder) {
@@ -424,7 +432,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 			sweepOnce(name, "reserve");
 			await lane(name, async () => {
 				const row = store.get(name);
-				if (row === null) {
+				if (row === null || row.creating === true) {
 					throw refuse(name, "reserve", `no desktop named ${name}`);
 				}
 				row.reserved = reserved;
@@ -479,7 +487,7 @@ export function makeDesktops(deps: DesktopsDeps): Desktops {
 				// Both absent = never a desktop — a false success on
 				// the destructive verb is worse than a refusal. A
 				// row/container skew is what destroy reconciles.
-				if (row === null && ins.state === "missing") {
+				if ((row === null || row.creating === true) && ins.state === "missing") {
 					throw refuse(name, "destroy", `no desktop named ${name}`, by);
 				}
 				if (ins.state !== "missing") {

@@ -16,6 +16,7 @@ export interface ContainerLifecycleDeps {
 	cfg: () => SandboxConfig;
 	/** rm/create invalidates any in-flight generation check. */
 	bumpGeneration: (conv: string) => void;
+	forgetUnfinished: (conv: string) => void;
 }
 
 export interface ContainerLifecycle {
@@ -34,7 +35,7 @@ export interface ContainerLifecycle {
 }
 
 export function makeContainerLifecycle(deps: ContainerLifecycleDeps): ContainerLifecycle {
-	const { podman, networkName, cfg, bumpGeneration } = deps;
+	const { podman, networkName, cfg, bumpGeneration, forgetUnfinished } = deps;
 
 	function requireOurs(name: string, ins: ContainerInspect): void {
 		if (ins.labels["goblin.sandbox"] !== "1") {
@@ -68,6 +69,7 @@ export function makeContainerLifecycle(deps: ContainerLifecycleDeps): ContainerL
 				);
 			}
 			bumpGeneration(conv);
+			forgetUnfinished(conv);
 			log.warn("sandbox removed — network off could not be confirmed", {
 				conversation: conv,
 				container: name,

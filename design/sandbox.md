@@ -48,7 +48,10 @@ directory swaps to redirect a host write outside the workspace.
 If network-off cannot be confirmed, the container is removed rather than
 used. Off is recorded as soon as it is asked for, so a failure or a crash
 part way leaves the next container offline, as desktops do (ruling
-2026-12-24). A reset asks for off too. Reset must establish that its replacement is available before
+2026-12-24). A reset asks for off too. A new sandbox is recorded, network
+off, before its container is created, so one whose creation was cut comes
+back offline. Only a container with no record keeps the network it had.
+Reset must establish that its replacement is available before
 destroying the existing container. A dispatched mutation must reconcile
 even after cancellation. A timed-out or aborted execution restarts the
 container because stopping the client alone does not stop its command;

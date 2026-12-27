@@ -17,6 +17,7 @@ export interface DesktopRow {
 	/** The row is intent, podman is truth. */
 	network: boolean;
 	reserved: boolean;
+	creating?: boolean;
 	leaseKind: "run" | "conversation" | "operator" | null;
 	leaseId: string | null;
 	leaseExpiresAt: number | null;
@@ -42,6 +43,7 @@ export interface DesktopRow {
 export interface DesktopStore {
 	get(name: string): DesktopRow | null;
 	list(): DesktopRow[];
+	unfinished(): DesktopRow[];
 	put(row: DesktopRow): void;
 	delete(name: string): void;
 	staleBefore(cutoffMs: number, excludeName: string): DesktopRow[];
@@ -54,6 +56,7 @@ const rowSchema = z.object({
 	image: z.string(),
 	network: z.number(),
 	reserved: z.number(),
+	creating: z.number(),
 	lease_kind: z.enum(["run", "conversation", "operator"]).nullable(),
 	lease_id: z.string().nullable(),
 	lease_expires_at: z.number().nullable(),
@@ -76,6 +79,7 @@ function toRow(row: unknown): DesktopRow {
 		image: r.image,
 		network: r.network !== 0,
 		reserved: r.reserved !== 0,
+		creating: r.creating !== 0,
 		leaseKind: r.lease_kind,
 		leaseId: r.lease_id,
 		leaseExpiresAt: r.lease_expires_at,
@@ -101,6 +105,7 @@ export function openDesktops(dbPath: string): DesktopStore {
 		image TEXT NOT NULL,
 		network INTEGER NOT NULL,
 		reserved INTEGER NOT NULL DEFAULT 0,
+		creating INTEGER NOT NULL DEFAULT 0,
 		lease_kind TEXT,
 		lease_id TEXT,
 		lease_expires_at INTEGER,
@@ -123,18 +128,21 @@ export function openDesktops(dbPath: string): DesktopStore {
 			.map((c) => c.name),
 	);
 	if (!cols.has("boot_gen")) db.run("ALTER TABLE desktops ADD COLUMN boot_gen TEXT");
+	if (!cols.has("creating")) db.run("ALTER TABLE desktops ADD COLUMN creating INTEGER NOT NULL DEFAULT 0");
 	const qGet = db.query("SELECT * FROM desktops WHERE name = ?");
-	const qList = db.query("SELECT * FROM desktops ORDER BY name");
+	const qList = db.query("SELECT * FROM desktops WHERE creating = 0 ORDER BY name");
+	const qUnfinished = db.query("SELECT * FROM desktops WHERE creating = 1 ORDER BY name");
 	const qPut = db.query(
-		`INSERT INTO desktops (name, container, image, network, reserved,
+		`INSERT INTO desktops (name, container, image, network, reserved, creating,
 			lease_kind, lease_id, lease_expires_at,
 			last_obs_id, last_obs_used, last_obs_hash,
 			last_act_sig, last_act_frame_hash, boot_gen, shot_seq,
 			created_at, last_used_at)
-		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(name) DO UPDATE SET
 			container = excluded.container, image = excluded.image,
 			network = excluded.network, reserved = excluded.reserved,
+			creating = excluded.creating,
 			lease_kind = excluded.lease_kind, lease_id = excluded.lease_id,
 			lease_expires_at = excluded.lease_expires_at,
 			last_obs_id = excluded.last_obs_id,
@@ -155,6 +163,7 @@ export function openDesktops(dbPath: string): DesktopStore {
 			return row === null ? null : toRow(row);
 		},
 		list: () => qList.all().map(toRow),
+		unfinished: () => qUnfinished.all().map(toRow),
 		put: (row) =>
 			void qPut.run(
 				row.name,
@@ -162,6 +171,7 @@ export function openDesktops(dbPath: string): DesktopStore {
 				row.image,
 				row.network ? 1 : 0,
 				row.reserved ? 1 : 0,
+				row.creating === true ? 1 : 0,
 				row.leaseKind,
 				row.leaseId,
 				row.leaseExpiresAt,

@@ -31,6 +31,7 @@ export interface SandboxRow {
 	image: string;
 	/** Intended network state — the row is intent, podman is truth. */
 	network: boolean;
+	creating?: boolean;
 	createdAt: number;
 	lastUsedAt: number;
 }
@@ -52,6 +53,7 @@ const rowSchema = z.object({
 	container: z.string(),
 	image: z.string(),
 	network: z.number(),
+	creating: z.number(),
 	created_at: z.number(),
 	last_used_at: z.number(),
 });
@@ -63,6 +65,7 @@ function toRow(row: unknown): SandboxRow {
 		container: r.container,
 		image: r.image,
 		network: r.network !== 0,
+		creating: r.creating !== 0,
 		createdAt: r.created_at,
 		lastUsedAt: r.last_used_at,
 	};
@@ -77,17 +80,22 @@ export function openSandboxes(dbPath: string): SandboxStore {
 		container TEXT NOT NULL,
 		image TEXT NOT NULL,
 		network INTEGER NOT NULL,
+		creating INTEGER NOT NULL DEFAULT 0,
 		created_at INTEGER NOT NULL,
 		last_used_at INTEGER NOT NULL
 	)`);
+	const cols = db.query<{ name: string }, []>("PRAGMA table_info(sandboxes)").all();
+	if (!cols.some((c) => c.name === "creating")) {
+		db.run("ALTER TABLE sandboxes ADD COLUMN creating INTEGER NOT NULL DEFAULT 0");
+	}
 	const qGet = db.query("SELECT * FROM sandboxes WHERE conversation_id = ?");
 	const qAll = db.query("SELECT * FROM sandboxes");
 	const qPut = db.query(
-		`INSERT INTO sandboxes (conversation_id, container, image, network, created_at, last_used_at)
-		 VALUES (?, ?, ?, ?, ?, ?)
+		`INSERT INTO sandboxes (conversation_id, container, image, network, creating, created_at, last_used_at)
+		 VALUES (?, ?, ?, ?, ?, ?, ?)
 		 ON CONFLICT(conversation_id) DO UPDATE SET
 			container = excluded.container, image = excluded.image,
-			network = excluded.network, created_at = excluded.created_at,
+			network = excluded.network, creating = excluded.creating, created_at = excluded.created_at,
 			last_used_at = excluded.last_used_at`,
 	);
 	const qNetwork = db.query("UPDATE sandboxes SET network = ? WHERE conversation_id = ?");
@@ -108,6 +116,7 @@ export function openSandboxes(dbPath: string): SandboxStore {
 				row.container,
 				row.image,
 				row.network ? 1 : 0,
+				row.creating === true ? 1 : 0,
 				row.createdAt,
 				row.lastUsedAt,
 			),
@@ -248,8 +257,17 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 		networkName,
 		cfg,
 		bumpGeneration,
+		forgetUnfinished: (conv) => {
+			if (store.get(conv)?.creating === true) store.delete(conv);
+		},
 	});
 	const { requireOurs, applyNetwork, prepareContainer, requireImage, createContainer } = lifecycle;
+
+	function created(row: SandboxRow, at: number): { container: string; note: string } {
+		store.put({ ...row, creating: false, lastUsedAt: at });
+		log.info("sandbox created", { conversation: row.conversationId, container: row.container, image: row.image });
+		return { container: row.container, note: "created a new sandbox (network off)" };
+	}
 
 	async function ensureLocked(
 		conv: string,
@@ -304,6 +322,7 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				await podman.start(name, conv);
 				// Startup already dispatched: finish the safety reconciliation even on cancellation.
 				await applyNetwork(name, row.network, conv);
+				if (row.creating === true) return created(row, at);
 				store.touch(conv, at);
 				const note =
 					"sandbox was stopped (e.g. host reboot) — restarted it; files and network state restored, but any background processes have died";
@@ -316,10 +335,11 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			// Running: the row's network intent wins over a drifted actual
 			// (a crash between connect and row update fails closed).
 			await applyNetwork(name, row.network, conv, signal);
+			if (row.creating === true) return created(row, at);
 			store.touch(conv, at);
 			return { container: name };
 		}
-		if (row !== null) {
+		if (row !== null && row.creating !== true) {
 			// Recreate from the row's image and intended network — the
 			// prior filesystem is gone.
 			await createContainer(name, row.image, row.network, conv, undefined, signal);
@@ -332,17 +352,20 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 			};
 		}
 		const image = cfg().image;
-		await createContainer(name, image, false, conv, undefined, signal);
-		store.put({
+		const prepared = await prepareContainer(image, conv, signal);
+		signal?.throwIfAborted();
+		const intent: SandboxRow = {
 			conversationId: conv,
 			container: name,
 			image,
 			network: false,
+			creating: true,
 			createdAt: at,
 			lastUsedAt: at,
-		});
-		log.info("sandbox created", { conversation: conv, container: name, image });
-		return { container: name, note: "created a new sandbox (network off)" };
+		};
+		store.put(intent);
+		await createContainer(name, image, false, conv, prepared);
+		return created(intent, at);
 	}
 
 	// podman exec does not propagate the client kill — a killed exec
@@ -673,7 +696,18 @@ export function makeSandboxes(deps: SandboxesDeps): Sandboxes {
 				// incumbent survives.
 				const prepared = await prepareContainer(target, conv, opts?.abortSignal);
 				opts?.abortSignal?.throwIfAborted();
-				store.setNetwork(conv, false);
+				if (store.get(conv) === null) {
+					store.put({
+						conversationId: conv,
+						container: name,
+						image: target,
+						network: false,
+						createdAt: now(),
+						lastUsedAt: now(),
+					});
+				} else {
+					store.setNetwork(conv, false);
+				}
 				if (ins.state !== "missing") {
 					await podman.rm(name, conv);
 					bumpGeneration(conv);

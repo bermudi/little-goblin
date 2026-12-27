@@ -762,7 +762,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   turn claims it. The client that pressed Stop puts every returned message
   in its input box, in send order and ahead of newer text, and deletes the
   rows only after the box holds them: a lost response can leave a
-  duplicate, never a loss. When no box can take it, the row waits under
+  duplicate, never a loss. An edit keeps the text on the device until the
+  box holds it, so a lost answer or a reload brings it back; a message a
+  turn already took does not come back. When no box can take it, the row waits under
   the chat on every device until the operator taps it back or removes it.
   A steer the running turn already claimed stays in history; the model may
   have read it. A Not sent row stays with the roll it was typed in.

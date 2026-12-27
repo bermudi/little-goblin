@@ -4211,6 +4211,143 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     expect(deletes).toEqual([]);
   });
 
+  const editFixture = () => {
+    const row = {
+      id: "p1",
+      mode: "steer",
+      message: userMsg("m1", "edit me"),
+      createdAt: "2026-01-01T00:00:00.000Z",
+      status: "notSent",
+    };
+    const server = {
+      rows: [row],
+      stored: [] as UIMessage[],
+      online: true,
+      remove: async (): Promise<Response> => {
+        if (server.rows.length === 0) return jsonResponse({ error: "already taken" }, 409);
+        server.rows = [];
+        return jsonResponse({ message: row.message });
+      },
+    };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (!server.online) throw new TypeError("network");
+        if (url.endsWith("/messages"))
+          return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start: (controller) =>
+                controller.enqueue(new TextEncoder().encode('data: {"type":"state","live":false}\n\n')),
+            }),
+            { headers: { "content-type": "text/event-stream" } },
+          );
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url.endsWith("/pending")) return jsonResponse({ items: server.rows });
+        if (url.includes("/pending/") && init?.method === "DELETE") return server.remove();
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    const editButton = () => dom.container.querySelector<HTMLButtonElement>(".pending-input-edit");
+    const tapEdit = async () => {
+      await waitFor(() => editButton() !== null);
+      await act(async () => editButton()!.click());
+    };
+    const reload = async () => {
+      await act(async () => dom.root?.unmount());
+      await mountChat();
+    };
+    const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
+    return { server, row, editButton, tapEdit, reload, settle };
+  };
+
+  test("an edit whose answer is lost still puts the text in the box, once", async () => {
+    const { server, tapEdit, reload, settle } = editFixture();
+    server.remove = async () => {
+      server.rows = [];
+      throw new TypeError("network");
+    };
+    await mountChat();
+    await tapEdit();
+    await waitFor(() => boxText() === "edit me");
+    await settle();
+    await reload();
+    await settle();
+    expect(boxText()).toBe("edit me");
+  });
+
+  test("an edit still waiting for its answer survives a reload", async () => {
+    const { server, tapEdit, reload } = editFixture();
+    const answer = deferredResponse();
+    server.remove = () => answer.promise;
+    await mountChat();
+    await tapEdit();
+    server.rows = [];
+    await reload();
+    await waitFor(() => boxText() === "edit me");
+  });
+
+  test("an edit lost with the connection comes back when the app can read again", async () => {
+    const { server, tapEdit, reload } = editFixture();
+    server.remove = async () => {
+      server.rows = [];
+      server.online = false;
+      throw new TypeError("network");
+    };
+    await mountChat();
+    await tapEdit();
+    expect(boxText()).toBe("");
+    server.online = true;
+    await reload();
+    await waitFor(() => boxText() === "edit me");
+  });
+
+  test("an edit that never reached goblin leaves the message waiting only", async () => {
+    const { server, editButton, tapEdit, reload, settle } = editFixture();
+    const remove = server.remove;
+    server.remove = async () => { throw new TypeError("network"); };
+    await mountChat();
+    await tapEdit();
+    await settle();
+    expect(editButton()).not.toBeNull();
+    expect(boxText()).toBe("");
+    await reload();
+    await settle();
+    expect(boxText()).toBe("");
+    server.remove = remove;
+    await tapEdit();
+    await waitFor(() => boxText() === "edit me");
+  });
+
+  test("a message a turn already took does not also land in the box", async () => {
+    const { server, row, editButton, tapEdit, reload, settle } = editFixture();
+    await mountChat();
+    await waitFor(() => editButton() !== null);
+    server.rows = [];
+    server.stored = [row.message];
+    await tapEdit();
+    await waitFor(() => editButton() === null);
+    await reload();
+    await settle();
+    expect(boxText()).toBe("");
+  });
+
+  test("a message removed after a failed edit does not come back", async () => {
+    const { server, tapEdit, reload, settle } = editFixture();
+    const remove = server.remove;
+    server.remove = async () => { throw new TypeError("network"); };
+    await mountChat();
+    await tapEdit();
+    server.remove = remove;
+    await act(async () => dom.container.querySelector<HTMLButtonElement>(".pending-input-remove")!.click());
+    await waitFor(() => server.rows.length === 0);
+    await reload();
+    await settle();
+    expect(boxText()).toBe("");
+  });
+
   test("a row removed with × while stop answers does not come back", async () => {
     const encoder = new TextEncoder();
     const firstMessage = userMsg("m1", "first");

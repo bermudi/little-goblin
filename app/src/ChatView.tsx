@@ -18,6 +18,7 @@ import {
   UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
+import { forgetPendingEdits, isUiParts, keepPendingEdit, pendingEdits } from "./pendingEdits.ts";
 import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
@@ -117,13 +118,6 @@ export function parsePendingItems(value: unknown): AppPendingInput[] {
   });
 }
 
-function isUiParts(value: unknown): value is UIMessage["parts"] {
-  return (
-    Array.isArray(value) &&
-    value.every((part: unknown) => isObject(part) && typeof part.type === "string")
-  );
-}
-
 export function parseDequeueParts(value: unknown): UIMessage["parts"] {
   const parsed = z.looseObject({ message: pendingMessageSchema }).safeParse(value);
   if (!parsed.success) throw new Error(UNREADABLE_AFTER_CHANGE, { cause: parsed.error });
@@ -149,6 +143,8 @@ export function parseConversationEvent(data: string): AppConversationEvent {
 }
 
 export const DELIVERY_UNCONFIRMED = "Couldn’t confirm delivery. Check the chat before sending again.";
+const EDIT_UNCONFIRMED = "The connection dropped. Your message is still waiting, or it comes back to the box.";
+const OPTIMISTIC_PENDING = "optimistic-";
 const deliveryWarnings = new Map<string, (() => void) | null>();
 const EVENTS_RETRY_MS = 250;
 const EVENTS_RETRY_MAX_MS = 3_000;
@@ -959,7 +955,9 @@ function Chat({
     messages: UIMessage["parts"][];
     source?: "pending-edit";
     ids?: string[];
+    messageIds?: string[];
   } | null>(null);
+  const restoredMessageIds = useRef(new Set<string>());
   const takenPendingIds = useRef(new Set<string>());
   const alive = useRef(true);
   useEffect(() => {
@@ -971,8 +969,10 @@ function Chat({
   const refreshPending = () => {
     void getPendingInputs(token, conversationId)
       .then((value) => {
-        setPendingItems(parsePendingItems(value));
+        const items = parsePendingItems(value);
+        setPendingItems(items);
         setPendingReadFailed(null);
+        void returnLostEdits(items);
       })
       .catch((err: unknown) => {
         console.warn("pending input read failed", err);
@@ -1271,7 +1271,7 @@ function Chat({
     const wasBusy = busy;
     if (wasBusy) follow.jumpToEnd();
     else follow.followReply(optimistic.id);
-    const optimisticPendingId = `optimistic-${optimistic.id}`;
+    const optimisticPendingId = `${OPTIMISTIC_PENDING}${optimistic.id}`;
     if (wasBusy) {
       setPendingItems((current) => [
         ...current,
@@ -1323,15 +1323,48 @@ function Chat({
   const openNoteStable = useCallback((id: string) => openNoteLatest.current?.(id), []);
   const rowOpenNote = onOpenNote === undefined ? undefined : openNoteStable;
 
-  const mergeDraftRestore = (parts: UIMessage["parts"], ids: string[]) => {
+  const mergeDraftRestore = (parts: UIMessage["parts"], ids: string[], messageId?: string) => {
+    if (messageId !== undefined) {
+      if (restoredMessageIds.current.has(messageId)) return;
+      restoredMessageIds.current.add(messageId);
+    }
     setDraftRestore((current) => ({
       messages: [...(current?.messages ?? []), parts],
       source: "pending-edit",
       ids: [...(current?.ids ?? []), ...ids],
+      messageIds: [...(current?.messageIds ?? []), ...(messageId === undefined ? [] : [messageId])],
     }));
   };
 
+  const returnLostEdits = async (waiting: AppPendingInput[]) => {
+    const isGone = (messageId: string) => !waiting.some((item) => item.message.id === messageId);
+    if (!pendingEdits(conversationId).some((edit) => isGone(edit.messageId))) return;
+    const history = await reloadTranscript("merge");
+    if (!alive.current) return;
+    if (history === null) {
+      setPendingReadFailed("the chat could not be read");
+      return;
+    }
+    const gone = pendingEdits(conversationId).filter((edit) => isGone(edit.messageId));
+    const sent = gone.filter((edit) => history.some((message) => message.id === edit.messageId));
+    forgetPendingEdits(conversationId, sent.map((edit) => edit.messageId));
+    for (const edit of gone) if (!sent.includes(edit)) mergeDraftRestore(edit.parts, [], edit.messageId);
+    setSendFailure((current) => (current === EDIT_UNCONFIRMED ? null : current));
+  };
+
   const dequeuePending = async (item: AppPendingInput, edit: boolean) => {
+    const messageId = item.message.id;
+    restoredMessageIds.current.delete(messageId);
+    if (!edit) forgetPendingEdits(conversationId, [messageId]);
+    else if (!item.id.startsWith(OPTIMISTIC_PENDING)) {
+      try {
+        keepPendingEdit(conversationId, { messageId, parts: item.message.parts });
+      } catch (err) {
+        console.warn("Couldn't keep a pending edit", err);
+        setSendFailure("This device couldn't store the message, so it was not moved to the box.");
+        return;
+      }
+    }
     takenPendingIds.current.add(item.id);
     try {
       const response = await fetch(
@@ -1346,14 +1379,22 @@ function Chat({
         refreshTranscript();
         return;
       }
-      if (!response.ok) throw new Error(statusFailure("Couldn't update the queued message", response.status));
+      if (!response.ok) {
+        if (response.status < 500) forgetPendingEdits(conversationId, [messageId]);
+        throw new Error(statusFailure("Couldn't update the queued message", response.status));
+      }
       const raw: unknown = await response.json();
       const parts = parseDequeueParts(raw);
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
-      if (edit) mergeDraftRestore(parts, []);
+      if (edit) mergeDraftRestore(parts, [], messageId);
       refreshPending();
     } catch (err) {
       takenPendingIds.current.delete(item.id);
+      if (edit) refreshPending();
+      if (edit && isConnectionDrop(err)) {
+        setSendFailure(EDIT_UNCONFIRMED);
+        return;
+      }
       setSendFailure(err instanceof Error ? err.message : "Couldn't update the queued message. Try again.");
     }
   };
@@ -2073,9 +2114,12 @@ function Chat({
           draftRestore={draftRestore}
           onDraftRestored={() => {
             const ids = draftRestore?.ids ?? [];
+            const messageIds = draftRestore?.messageIds ?? [];
             setDraftRestore(null);
-            if (ids.length === 0) return;
+            if (ids.length === 0 && messageIds.length === 0) return;
             setTimeout(() => {
+              forgetPendingEdits(conversationId, messageIds);
+              if (ids.length === 0) return;
               void Promise.allSettled(ids.map((id) => returnPendingRow(id))).then(() => {
                 if (alive.current) refreshPending();
               });
@@ -2109,6 +2153,7 @@ function Chat({
                   mergeDraftRestore(
                     entry.message.parts,
                     [entry.id],
+                    entry.message.id,
                   );
               })
               .catch((err: unknown) => {

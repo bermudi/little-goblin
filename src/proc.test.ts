@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { boundedRun, boundedRunBinary, spawnProc } from "./proc.ts";
 
 const OPTS = { timeoutMs: 30_000, maxOutput: 64 * 1024 };
+const FLOOD = "while printf %01024d 0; do :; done";
 
 describe("bounded subprocess", () => {
 	test("returns output and exit code", async () => {
@@ -27,16 +28,18 @@ describe("bounded subprocess", () => {
 	});
 
 	test("a flooded stream is killed and flagged truncated", async () => {
-		const p = await boundedRun(spawnProc(["/bin/sh", "-c", "seq 1 500000"]), {
+		const p = await boundedRun(spawnProc(["/bin/sh", "-c", FLOOD]), {
 			...OPTS,
 			maxOutput: 10 * 1024,
 		});
+		expect(p.killed).toBe(true);
+		expect<(number | null)[]>([137, 143]).toContain(p.exitCode);
 		expect(p.truncated).toBe(true);
 		expect(p.stdout.length).toBeLessThanOrEqual(10 * 1024);
 	});
 
 	test("a flooded stdout is flagged outputCapped — not timedOut", async () => {
-		const p = await boundedRun(spawnProc(["/bin/sh", "-c", "seq 1 500000"]), {
+		const p = await boundedRun(spawnProc(["/bin/sh", "-c", FLOOD]), {
 			...OPTS,
 			maxOutput: 10 * 1024,
 		});
@@ -46,7 +49,7 @@ describe("bounded subprocess", () => {
 	});
 
 	test("a flooded stderr is flagged outputCapped too", async () => {
-		const p = await boundedRun(spawnProc(["/bin/sh", "-c", "seq 1 500000 >&2"]), {
+		const p = await boundedRun(spawnProc(["/bin/sh", "-c", `${FLOOD} >&2`]), {
 			...OPTS,
 			maxOutput: 10 * 1024,
 		});
@@ -57,7 +60,7 @@ describe("bounded subprocess", () => {
 	});
 
 	test("the binary collector reports the same outputCapped verdict", async () => {
-		const p = await boundedRunBinary(spawnProc(["/bin/sh", "-c", "seq 1 500000"]), {
+		const p = await boundedRunBinary(spawnProc(["/bin/sh", "-c", FLOOD]), {
 			...OPTS,
 			maxOutput: 10 * 1024,
 		});

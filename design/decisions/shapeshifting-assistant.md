@@ -24,6 +24,10 @@ scheduled tasks.
   whole screen. The chat, menus and settings under it do not change shape,
   and one control always returns to them. A broken shape must not break the
   assistant.
+- **One main chat stays.** The operator wants to bring everything to one
+  chat, as they do in Muse today. Their Goblin messages go mostly to side
+  chats because Goblin is not ready to be the main assistant, so that count
+  is not a reason to drop the rule.
 - **A shape has no authority of its own.** Spending money and sending mail
   still ask the operator, whatever the screen looks like.
 - **The feed is the first shape.** Short posts with pictures, links and a way

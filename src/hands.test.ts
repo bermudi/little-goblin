@@ -216,30 +216,35 @@ function spawnHandRun(
 	return { proc, stderr: () => stderrText };
 }
 
-async function pairCliRun(
+async function pairCliArgs(
 	rig: ReturnType<typeof makeRig>,
-	name: string,
-	code: string,
-	stateName = name,
+	args: string[],
+	stateName: string,
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
-	const proc = Bun.spawn(
-		[
-			process.execPath,
-			HAND_MAIN,
-			"pair",
-			`http://127.0.0.1:${rig.server.port}`,
-			code,
-			"--name",
-			name,
-		],
-		{ env: handEnv(rig, stateName), stdout: "pipe", stderr: "pipe" },
-	);
+	const proc = Bun.spawn([process.execPath, HAND_MAIN, "pair", ...args], {
+		env: handEnv(rig, stateName),
+		stdout: "pipe",
+		stderr: "pipe",
+	});
 	const [exitCode, stdout, stderr] = await Promise.all([
 		proc.exited,
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
 	]);
 	return { exitCode, stdout, stderr };
+}
+
+async function pairCliRun(
+	rig: ReturnType<typeof makeRig>,
+	name: string,
+	code: string,
+	stateName = name,
+): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
+	return await pairCliArgs(
+		rig,
+		[`http://127.0.0.1:${rig.server.port}`, code, "--name", name],
+		stateName,
+	);
 }
 
 async function pairViaCli(rig: ReturnType<typeof makeRig>, name: string): Promise<string> {
@@ -352,6 +357,57 @@ describe("hand pairing HTTP", () => {
 		]);
 		expect([a.status, b.status].sort()).toEqual([200, 401]);
 		expect(rig.store.list()).toHaveLength(1);
+	});
+
+	test("replaces updates in place, returns the final name, closes old-key sockets with 4001 and logs no keys", async () => {
+		const rig = makeRig();
+		const lines: string[] = [];
+		setLogFile(join(rig.home, "capture.log"));
+		setLogWriter((_path, line) => lines.push(line));
+		try {
+			const first = await pairHttp(rig, {
+				code: rig.store.mintPairingCode(),
+				name: "desk",
+				os: "windows",
+			});
+			expect(first.status).toBe(200);
+			const initial = (await first.json()) as { id: string; key: string; name: string };
+			expect(initial.name).toBe("desk");
+			const url = `ws://127.0.0.1:${rig.server.port}/hand/connect`;
+			const live = connectFake(url, { Authorization: `Bearer ${initial.key}` });
+			await waitUntil(() => live.ws.readyState === WebSocket.OPEN, "old live open");
+			live.ws.send(JSON.stringify(FAKE_HELLO));
+			await onlineHand(rig, rig.server, "desk");
+			const preHello = connectFake(url, { Authorization: `Bearer ${initial.key}` });
+			await waitUntil(() => preHello.ws.readyState === WebSocket.OPEN, "old pre-hello open");
+			const code = rig.store.mintPairingCode();
+			const resumed = await pairHttp(rig, {
+				code,
+				name: "desk",
+				os: "windows",
+				replaces: initial.key,
+			});
+			expect(resumed.status).toBe(200);
+			const updated = (await resumed.json()) as { id: string; key: string; name: string };
+			expect(updated.id).toBe(initial.id);
+			expect(updated.name).toBe("desk");
+			expect(updated.key).not.toBe(initial.key);
+			expect(rig.store.verifyKey(initial.key)).toBeNull();
+			expect(rig.store.verifyKey(updated.key)?.id).toBe(initial.id);
+			expect(rig.store.list()).toHaveLength(1);
+			await waitUntil(() => live.close() !== null, "old live closed", 3000);
+			await waitUntil(() => preHello.close() !== null, "old pre-hello closed", 3000);
+			expect(live.close()?.code).toBe(4001);
+			expect(preHello.close()?.code).toBe(4001);
+			expect(rig.store.codeValid(code)).toBe(false);
+			const text = lines.join("\n");
+			expect(text).not.toContain(initial.key);
+			expect(text).not.toContain(updated.key);
+			expect(text).not.toContain(code);
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
 	});
 
 	test("duplicate name is 409 and body errors are 400/413, leaving the code usable", async () => {
@@ -495,11 +551,99 @@ describe("hand install door", () => {
 		const bad = await pairCliRun(rig, "other", "WRONGCODE");
 		expect(bad.exitCode).toBe(2);
 		const duplicateCode = rig.store.mintPairingCode();
-		const duplicate = await pairCliRun(rig, "taken", duplicateCode);
+		const duplicate = await pairCliRun(rig, "taken", duplicateCode, "other-client");
 		expect(duplicate.exitCode).toBe(3);
 		const retried = await pairCliRun(rig, "taken-2", duplicateCode);
 		expect(retried.exitCode).toBe(0);
 		expect(retried.stdout).toContain("paired as taken-2");
+	});
+
+	test("pair CLI reinstalls in place without --name and keeps the old custom name", async () => {
+		const rig = makeRig();
+		const base = `http://127.0.0.1:${rig.server.port}`;
+		await pairViaCli(rig, "custom-name");
+		const stateFile = handStateFile(rig, "custom-name");
+		const before = JSON.parse(readFileSync(stateFile, "utf8")) as {
+			id: string;
+			key: string;
+			name: string;
+		};
+		const code = rig.store.mintPairingCode();
+		const again = await pairCliArgs(rig, [base, code], "custom-name");
+		expect(again.exitCode).toBe(0);
+		expect(again.stdout).toContain("paired as custom-name");
+		expect(again.stderr).not.toContain(code);
+		const after = JSON.parse(readFileSync(stateFile, "utf8")) as {
+			id: string;
+			key: string;
+			name: string;
+		};
+		expect(after.id).toBe(before.id);
+		expect(after.name).toBe("custom-name");
+		expect(after.key).not.toBe(before.key);
+		expect(rig.store.list()).toHaveLength(1);
+		expect(rig.store.list()[0]?.id).toBe(before.id);
+		expect(rig.store.verifyKey(before.key)).toBeNull();
+		expect(rig.store.verifyKey(after.key)?.name).toBe("custom-name");
+
+		const renamedCode = rig.store.mintPairingCode();
+		const renamed = await pairCliRun(rig, "renamed", renamedCode, "custom-name");
+		expect(renamed.exitCode).toBe(0);
+		expect(renamed.stdout).toContain("paired as renamed");
+		const final = JSON.parse(readFileSync(stateFile, "utf8")) as {
+			id: string;
+			key: string;
+			name: string;
+		};
+		expect(final.id).toBe(before.id);
+		expect(final.name).toBe("renamed");
+		expect(rig.store.list()).toHaveLength(1);
+	});
+
+	test("pair CLI sends replaces only when hand.json names the same server URL", async () => {
+		const rig = makeRig();
+		const bodies: Array<{ name: string; replaces?: string }> = [];
+		const fake = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			async fetch(req) {
+				const body = (await req.json()) as { name: string; replaces?: string };
+				bodies.push(body);
+				return Response.json({ id: "fake-id", key: "fake-key", name: body.name });
+			},
+		});
+		try {
+			const base = `http://127.0.0.1:${fake.port}`;
+			const state = handStateFile(rig, "switch");
+			mkdirSync(join(state, ".."), { recursive: true });
+			writeFileSync(
+				state,
+				JSON.stringify({ url: `${base}/`, key: "old-key", id: "old-id", name: "old-name" }),
+			);
+			const first = await pairCliArgs(rig, [base, "CODE1"], "switch");
+			expect(first.exitCode).toBe(0);
+			expect(first.stdout).toContain("paired as old-name");
+			expect(bodies[0]?.replaces).toBe("old-key");
+			expect(bodies[0]?.name).toBe("old-name");
+			writeFileSync(
+				state,
+				JSON.stringify({
+					url: "http://127.0.0.1:1/",
+					key: "other-key",
+					id: "other-id",
+					name: "other-name",
+				}),
+			);
+			const second = await pairCliArgs(rig, [base, "CODE2"], "switch");
+			expect(second.exitCode).toBe(0);
+			expect(bodies[1]?.replaces).toBeUndefined();
+			const saved = JSON.parse(readFileSync(state, "utf8")) as { name: string; id: string };
+			expect(saved.id).toBe("fake-id");
+			expect(bodies[1]).toBeDefined();
+			expect(saved.name).toBe(bodies[1]!.name);
+		} finally {
+			await fake.stop(true);
+		}
 	});
 });
 

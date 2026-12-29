@@ -10,11 +10,13 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
+import { hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { startHandsServer } from "../src/hands.ts";
 import type { HandsServer } from "../src/hands.ts";
 import { HandCallError } from "../src/hands.ts";
 import type { HandRecord, HandStore } from "../src/hands-store.ts";
+import { defaultHandName } from "./state.ts";
 import { peSubsystemOffset } from "../scripts/build-hand.ts";
 import { tmpDir, waitUntil } from "../src/testkit.ts";
 
@@ -65,26 +67,46 @@ function memoryStore() {
 			const expires = codes.get(digest(code));
 			return expires !== undefined && expires > clock;
 		},
-		pair(input: { code: string; name: string; os: string }) {
+		pair(input: { code: string; name: string; os: string; replaces?: string }) {
 			const hash = digest(input.code);
 			const expires = codes.get(hash);
 			if (expires === undefined || expires <= clock) {
 				codes.delete(hash);
 				return { ok: false as const, reason: "invalid-code" as const };
 			}
-			if (records.some((record) => record.name === input.name)) {
+			const replacement =
+				input.replaces === undefined
+					? null
+					: (records.find((record) => record.keyHash === digest(input.replaces ?? "")) ?? null);
+			if (
+				records.some(
+					(record) => record.name === input.name && record.id !== replacement?.id,
+				)
+			) {
 				return { ok: false as const, reason: "name-taken" as const };
 			}
 			codes.delete(hash);
 			const key = randomBytes(32).toString("base64url");
-			const record: HandRecord = {
-				id: randomUUID(),
-				name: input.name,
-				keyHash: digest(key),
-				os: input.os,
-				createdAt: new Date(clock).toISOString(),
-			};
-			records.push(record);
+			let record: HandRecord;
+			if (replacement !== null) {
+				record = {
+					id: replacement.id,
+					name: input.name,
+					keyHash: digest(key),
+					os: input.os,
+					createdAt: replacement.createdAt,
+				};
+				records[records.findIndex((item) => item.id === replacement.id)] = record;
+			} else {
+				record = {
+					id: randomUUID(),
+					name: input.name,
+					keyHash: digest(key),
+					os: input.os,
+					createdAt: new Date(clock).toISOString(),
+				};
+				records.push(record);
+			}
 			return { ok: true as const, hand: { ...record }, key };
 		},
 		revoke(id: string): boolean {
@@ -122,6 +144,16 @@ function memoryStore() {
 	return store;
 }
 
+interface PsResult {
+	stdout: string;
+	stderr: string;
+	exitCode: number;
+}
+
+function psFailure(label: string, result: PsResult): string {
+	return `${label}\nexit code: ${result.exitCode}\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`;
+}
+
 function psQuote(value: string): string {
 	return `'${value.replaceAll("'", "''")}'`;
 }
@@ -130,7 +162,7 @@ async function runPowerShell(
 	script: string,
 	env: NodeJS.ProcessEnv = {},
 	stdin?: string,
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+): Promise<PsResult> {
 	const proc = Bun.spawn(
 		["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script],
 		{
@@ -153,10 +185,20 @@ async function runPowerShell(
 	return { stdout, stderr, exitCode: exitCode ?? 1 };
 }
 
+async function checkedPowerShell(
+	label: string,
+	script: string,
+	env: NodeJS.ProcessEnv = {},
+): Promise<PsResult> {
+	const result = await runPowerShell(script, env);
+	expect(result.exitCode, psFailure(label, result)).toBe(0);
+	return result;
+}
+
 async function runPowerShellFile(
 	file: string,
 	env: NodeJS.ProcessEnv = {},
-): Promise<{ stdout: string; stderr: string; exitCode: number }> {
+): Promise<PsResult> {
 	const proc = Bun.spawn(
 		["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", file],
 		{
@@ -172,6 +214,16 @@ async function runPowerShellFile(
 		proc.exited,
 	]);
 	return { stdout, stderr, exitCode: exitCode ?? 1 };
+}
+
+async function checkedPowerShellFile(
+	label: string,
+	file: string,
+	env: NodeJS.ProcessEnv = {},
+): Promise<PsResult> {
+	const result = await runPowerShellFile(file, env);
+	expect(result.exitCode, psFailure(label, result)).toBe(0);
+	return result;
 }
 
 function alive(pid: number): boolean {
@@ -207,10 +259,12 @@ async function sha256File(path: string): Promise<string> {
 	return hasher.digest("hex");
 }
 
-function processCount(exe: string): Promise<number> {
-	return runPowerShell(
+async function processCount(exe: string): Promise<number> {
+	const result = await runPowerShell(
 		`@(Get-Process -Name 'goblin-hand' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq [IO.Path]::GetFullPath(${psQuote(exe)})) }).Count`,
-	).then((r) => Number(r.stdout.trim() || "0"));
+	);
+	expect(result.exitCode, psFailure("count installed hand processes", result)).toBe(0);
+	return Number(result.stdout.trim() || "0");
 }
 
 async function cleanupInstalled(root: string): Promise<void> {
@@ -286,26 +340,40 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 			const uninstall = join(root, "uninstall.ps1");
 			try {
 				const code = store.mintPairingCode();
-				const first = await runPowerShell(`irm '${base}/hand/install/${code}' | iex`, env);
-				expect(first.exitCode).toBe(0);
+				const first = await checkedPowerShell(
+					"first install",
+					`irm '${base}/hand/install/${code}' | iex`,
+					env,
+				);
 				const lines = first.stdout
 					.trim()
 					.split(/\r?\n/)
 					.filter((line) => line.trim() !== "");
-				expect(lines).toHaveLength(1);
+				expect(lines, psFailure("first install lines", first)).toHaveLength(3);
+				expect(lines[0], psFailure("first install lines", first)).toBe("Downloading");
+				expect(lines[1], psFailure("first install lines", first)).toBe("Pairing");
 				expect(existsSync(exe)).toBe(true);
 				expect(existsSync(stateFile)).toBe(true);
 				expect(existsSync(uninstall)).toBe(true);
 				const paired = store.list();
 				expect(paired).toHaveLength(1);
 				const name = paired[0]!.name;
-				expect(lines[0]).toContain(`Paired as ${name}`);
-				const run = await runPowerShell(
+				const firstId = paired[0]!.id;
+				const createdAt = paired[0]!.createdAt;
+				expect(lines[2], psFailure("first install lines", first)).toContain(
+					`Paired as ${name}. Goblin can now use this computer.`,
+				);
+				expect(lines[2], psFailure("first install lines", first)).toContain(
+					`To uninstall, run: powershell -NoProfile -ExecutionPolicy Bypass -File "${uninstall}"`,
+				);
+				const run = await checkedPowerShell(
+					"read autostart Run value",
 					"(Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'GoblinHand').GoblinHand",
 					env,
 				);
-				expect(run.exitCode).toBe(0);
-				expect(run.stdout.trim()).toBe(`"${exe}" run`);
+				expect(run.stdout.trim(), psFailure("read autostart Run value", run)).toBe(
+					`"${exe}" run`,
+				);
 				await waitUntil(
 					() => server.list().some((hand) => hand.name === name && hand.online),
 					"installed hand online",
@@ -313,17 +381,34 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 				);
 				await waitUntil(async () => (await processCount(exe)) === 1, "one process", 5000);
 
-				store.revoke(paired[0]!.id);
 				const code2 = store.mintPairingCode();
-				const second = await runPowerShell(`irm '${base}/hand/install/${code2}' | iex`, env);
-				expect(second.exitCode).toBe(0);
+				const second = await checkedPowerShell(
+					"reinstall over running hand",
+					`irm '${base}/hand/install/${code2}' | iex`,
+					env,
+				);
 				expect(store.list()).toHaveLength(1);
-				const name2 = store.list()[0]!.name;
-				expect(second.stdout).toContain(`Paired as ${name2}`);
+				expect(store.list()[0]!.id).toBe(firstId);
+				expect(store.list()[0]!.name).toBe(name);
+				expect(store.list()[0]!.createdAt).toBe(createdAt);
+				expect(second.stdout, psFailure("reinstall over running hand", second)).toContain(
+					`Paired as ${name}.`,
+				);
+				const reinstalledState = JSON.parse(readFileSync(stateFile, "utf8")) as {
+					id: string;
+					name: string;
+				};
+				expect(reinstalledState.id).toBe(firstId);
+				expect(reinstalledState.name).toBe(name);
 				await waitUntil(
-					() => server.list().some((hand) => hand.name === name2 && hand.online),
+					() => server.list().some((hand) => hand.name === name && hand.online),
 					"second hand online",
 					20_000,
+				);
+				await waitUntil(
+					() => server.list().filter((hand) => hand.online).length === 1,
+					"one online hand after reinstall",
+					5000,
 				);
 				await waitUntil(async () => (await processCount(exe)) === 1, "one process after reinstall", 5000);
 
@@ -335,21 +420,112 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 				const failedFile = join(localAppData, "failed-install.ps1");
 				writeFileSync(failedFile, script, "utf8");
 				const failed = await runPowerShellFile(failedFile, env);
-				expect(failed.exitCode).not.toBe(0);
+				expect(failed.exitCode, psFailure("failed install with expired code", failed)).not.toBe(0);
 				expect(await sha256File(exe)).toBe(digestBefore);
 				expect((JSON.parse(readFileSync(stateFile, "utf8")) as { key: string }).key).toBe(keyBefore);
 				expect(store.list()).toHaveLength(1);
 				expect(await processCount(exe)).toBe(1);
 
-				const removed = await runPowerShellFile(uninstall, env);
-				expect(removed.exitCode).toBe(0);
+				const removed = await checkedPowerShellFile("uninstall script", uninstall, env);
+				expect(removed.exitCode, psFailure("uninstall script", removed)).toBe(0);
 				await waitUntil(() => !existsSync(root), "folder removed", 10_000);
 				await waitUntil(async () => (await processCount(exe)) === 0, "process stopped", 5000);
-				const gone = await runPowerShell(
+				const gone = await checkedPowerShell(
+					"read cleared Run value",
 					"Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'GoblinHand' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty GoblinHand",
 					env,
 				);
-				expect(gone.stdout.trim()).toBe("");
+				expect(gone.stdout.trim(), psFailure("read cleared Run value", gone)).toBe("");
+			} finally {
+				await cleanupInstalled(root);
+			}
+		},
+		120_000,
+	);
+
+	test(
+		"a failed install in a -Command session leaves the session and its ErrorActionPreference intact",
+		async () => {
+			const store = memoryStore();
+			const server = startHandsServer({
+				store: store as unknown as HandStore,
+				port: 0,
+				exePath: HAND_EXE,
+			});
+			servers.push(server);
+			const base = `http://127.0.0.1:${server.port}`;
+			const localAppData = tmpDir("goblin-hand-session-");
+			const env = { ...process.env, LOCALAPPDATA: localAppData };
+			const root = join(localAppData, "GoblinHand");
+			const code = store.mintPairingCode();
+			const script = await (await fetch(`${base}/hand/install/${code}`)).text();
+			store.expireCodes();
+			try {
+				const session = await runPowerShell(
+					"$ErrorActionPreference = 'Continue'; try { Invoke-Expression $env:GOBLIN_TEST_SCRIPT } catch { Write-Output ('CAUGHT: ' + $_.Exception.Message) }; Write-Output ('EAP=' + $ErrorActionPreference); Write-Output 'SESSION-ALIVE'",
+					{ ...env, GOBLIN_TEST_SCRIPT: script },
+				);
+				expect(session.exitCode, psFailure("failed install session", session)).toBe(0);
+				expect(session.stdout, psFailure("failed install session", session)).toContain(
+					"SESSION-ALIVE",
+				);
+				expect(session.stdout, psFailure("failed install session", session)).toContain(
+					"EAP=Continue",
+				);
+				expect(session.stdout, psFailure("failed install session", session)).toContain(
+					"CAUGHT: Download failed.",
+				);
+				expect(existsSync(root)).toBe(false);
+			} finally {
+				await cleanupInstalled(root);
+			}
+		},
+		90_000,
+	);
+
+	test(
+		"a name-taken retry rejects an invalid name then accepts a valid one",
+		async () => {
+			const store = memoryStore();
+			const server = startHandsServer({
+				store: store as unknown as HandStore,
+				port: 0,
+				exePath: HAND_EXE,
+			});
+			servers.push(server);
+			const base = `http://127.0.0.1:${server.port}`;
+			const localAppData = tmpDir("goblin-hand-retry-");
+			const root = join(localAppData, "GoblinHand");
+			const env = { ...process.env, LOCALAPPDATA: localAppData };
+			const takenName = defaultHandName(hostname());
+			const existing = store.pair({
+				code: store.mintPairingCode(),
+				name: takenName,
+				os: "windows",
+			});
+			expect(existing.ok).toBe(true);
+			const code = store.mintPairingCode();
+			const script = await (await fetch(`${base}/hand/install/${code}`)).text();
+			try {
+				const retry = await runPowerShell(
+					"$global:goTestAnswers = @('Bad Name', 'good-name'); $global:goTestIndex = 0; function Read-Host { param($Prompt) $value = $global:goTestAnswers[$global:goTestIndex]; $global:goTestIndex += 1; return $value }; Invoke-Expression $env:GOBLIN_TEST_SCRIPT",
+					{ ...env, GOBLIN_TEST_SCRIPT: script },
+				);
+				expect(retry.exitCode, psFailure("name-taken retry", retry)).toBe(0);
+				expect(retry.stdout, psFailure("name-taken retry", retry)).toContain(
+					"Names use 1-31 lowercase letters, numbers or dashes",
+				);
+				expect(retry.stdout, psFailure("name-taken retry", retry)).toContain(
+					"Paired as good-name. Goblin can now use this computer.",
+				);
+				expect(store.list().map((hand) => hand.name).sort()).toEqual(
+					["good-name", takenName].sort(),
+				);
+				await waitUntil(
+					() => server.list().some((hand) => hand.name === "good-name" && hand.online),
+					"retried hand online",
+					20_000,
+				);
 			} finally {
 				await cleanupInstalled(root);
 			}

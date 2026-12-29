@@ -9,6 +9,7 @@ import {
 	handClientFrameSchema,
 	handHelloSchema,
 	handPairRequestSchema,
+	handPairResponseSchema,
 	handReplySchema,
 	handServerFrameSchema,
 } from "./hand-protocol.ts";
@@ -35,6 +36,36 @@ describe("hand protocol", () => {
 		expect(
 			handPairRequestSchema.safeParse({ code: "ABC", name: "desk", os: "linux", extra: true })
 				.success,
+		).toBe(false);
+		expect(
+			handPairRequestSchema.safeParse({
+				code: "ABC",
+				name: "desk",
+				os: "linux",
+				replaces: "old-key",
+			}).success,
+		).toBe(true);
+		expect(
+			handPairRequestSchema.safeParse({
+				code: "ABC",
+				name: "desk",
+				os: "linux",
+				replaces: "x".repeat(257),
+			}).success,
+		).toBe(false);
+		expect(
+			handPairRequestSchema.safeParse({ code: "ABC", name: "desk", os: "linux", replaces: "" })
+				.success,
+		).toBe(false);
+	});
+
+	test("pair response carries the final name", () => {
+		expect(handPairResponseSchema.safeParse({ id: "h1", key: "k", name: "desk" }).success).toBe(
+			true,
+		);
+		expect(handPairResponseSchema.safeParse({ id: "h1", key: "k" }).success).toBe(false);
+		expect(
+			handPairResponseSchema.safeParse({ id: "h1", key: "k", name: "Bad Name" }).success,
 		).toBe(false);
 	});
 

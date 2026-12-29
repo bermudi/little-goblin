@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { HandStore, openHandsStore } from "./hands-store.ts";
 import { tmpDir } from "./testkit.ts";
@@ -132,5 +132,117 @@ describe("HandStore", () => {
 		if (!outcome.ok) throw new Error("pair failed");
 		expect(openHandsStore(file).list()).toEqual([outcome.hand]);
 		expect(existsSync(file)).toBe(true);
+	});
+
+	test("a verifying replaces key updates the record in place and consumes the new code", () => {
+		const { store, file, advance } = fixture();
+		const first = store.pair({
+			code: store.mintPairingCode(),
+			name: "desk",
+			os: "windows",
+		});
+		if (!first.ok) throw new Error("pair failed");
+		const createdAt = first.hand.createdAt;
+		const firstKey = first.key;
+		advance(60_000);
+		const code = store.mintPairingCode();
+		const resumed = store.pair({
+			code,
+			name: "desk",
+			os: "linux",
+			replaces: firstKey,
+		});
+		expect(resumed.ok).toBe(true);
+		if (!resumed.ok) throw new Error("replacement failed");
+		expect(resumed.hand.id).toBe(first.hand.id);
+		expect(resumed.hand.createdAt).toBe(createdAt);
+		expect(resumed.hand.name).toBe("desk");
+		expect(resumed.hand.os).toBe("linux");
+		expect(resumed.hand.keyHash).toBe(sha256(resumed.key));
+		expect(resumed.key).not.toBe(firstKey);
+		expect(store.verifyKey(firstKey)).toBeNull();
+		expect(store.verifyKey(resumed.key)).toEqual(resumed.hand);
+		expect(store.list()).toEqual([resumed.hand]);
+		expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ hands: [resumed.hand] });
+		expect(
+			store.pair({ code, name: "again", os: "linux", replaces: resumed.key }).ok,
+		).toBe(false);
+	});
+
+	test("replacement can change the name, but an unknown replaces key falls back to a new pair", () => {
+		const { store } = fixture();
+		const first = store.pair({ code: store.mintPairingCode(), name: "desk", os: "windows" });
+		if (!first.ok) throw new Error("pair failed");
+		const renamed = store.pair({
+			code: store.mintPairingCode(),
+			name: "desk-two",
+			os: "windows",
+			replaces: first.key,
+		});
+		expect(renamed.ok).toBe(true);
+		if (!renamed.ok) throw new Error("rename failed");
+		expect(renamed.hand.id).toBe(first.hand.id);
+		expect(renamed.hand.name).toBe("desk-two");
+
+		const second = store.pair({
+			code: store.mintPairingCode(),
+			name: "fresh",
+			os: "linux",
+			replaces: "unknown-replaces-key",
+		});
+		expect(second.ok).toBe(true);
+		if (!second.ok) throw new Error("unknown replaces failed");
+		expect(second.hand.id).not.toBe(renamed.hand.id);
+		expect(store.verifyKey(renamed.key)).toEqual(renamed.hand);
+		expect(store.list()).toHaveLength(2);
+	});
+
+	test("a replacement name clash with a different record leaves the code and old key valid", () => {
+		const { store } = fixture();
+		const first = store.pair({ code: store.mintPairingCode(), name: "one", os: "windows" });
+		const second = store.pair({ code: store.mintPairingCode(), name: "two", os: "linux" });
+		if (!first.ok || !second.ok) throw new Error("pair failed");
+		const code = store.mintPairingCode();
+		expect(
+			store.pair({ code, name: "two", os: "windows", replaces: first.key }),
+		).toEqual({ ok: false, reason: "name-taken" });
+		expect(store.codeValid(code)).toBe(true);
+		expect(store.verifyKey(first.key)).toEqual(first.hand);
+		expect(store.verifyKey(second.key)).toEqual(second.hand);
+		const wrongKeyCode = store.mintPairingCode();
+		expect(
+			store.pair({ code: wrongKeyCode, name: "one", os: "linux", replaces: "wrong-key" }),
+		).toEqual({ ok: false, reason: "name-taken" });
+		expect(store.codeValid(wrongKeyCode)).toBe(true);
+		const retried = store.pair({
+			code: wrongKeyCode,
+			name: "three",
+			os: "linux",
+			replaces: "wrong-key",
+		});
+		expect(retried.ok).toBe(true);
+		if (retried.ok) expect(retried.hand.id).not.toBe(first.hand.id);
+		expect(store.list()).toHaveLength(3);
+	});
+
+	test("a failed save keeps the old key and the code valid", () => {
+		const { store, file } = fixture();
+		const first = store.pair({ code: store.mintPairingCode(), name: "keep", os: "windows" });
+		if (!first.ok) throw new Error("pair failed");
+		rmSync(file);
+		mkdirSync(file);
+		const code = store.mintPairingCode();
+		expect(() =>
+			store.pair({ code, name: "keep", os: "linux", replaces: first.key }),
+		).toThrow();
+		expect(store.verifyKey(first.key)).toEqual(first.hand);
+		expect(store.list()).toEqual([first.hand]);
+		expect(store.codeValid(code)).toBe(true);
+		rmSync(file, { recursive: true });
+		const saved = store.pair({ code, name: "keep", os: "linux", replaces: first.key });
+		expect(saved.ok).toBe(true);
+		if (!saved.ok) throw new Error("retry failed");
+		expect(store.verifyKey(first.key)).toBeNull();
+		expect(store.verifyKey(saved.key)).toEqual(saved.hand);
 	});
 });

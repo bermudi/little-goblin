@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { AppHand, AppHandCodeResponse, AppHandsResponse } from "../../src/http/app-wire.ts";
 import { ApiError, createHandCode, listHands, removeHand } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
@@ -6,7 +6,8 @@ import { SectionHead } from "./settingsKit.tsx";
 import type { SettingsCtx } from "./settingsKit.tsx";
 import { useCopy } from "./useCopy.ts";
 
-const POLL_MS = 1000;
+const POLL_VISIBLE_MS = 5000;
+const POLL_PANEL_MS = 2000;
 
 function expiryCountdown(expiresAt: string, nowMs: number): string | null {
 	const ms = Date.parse(expiresAt) - nowMs;
@@ -26,66 +27,106 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	const [attempt, setAttempt] = useState(0);
 	const [add, setAdd] = useState<AppHandCodeResponse | null>(null);
 	const [addErr, setAddErr] = useState<string | null>(null);
+	const [connected, setConnected] = useState<string | null>(null);
 	const [busy, setBusy] = useState(false);
 	const [actionErr, setActionErr] = useState<string | null>(null);
 	const [nowMs, setNowMs] = useState(Date.now);
 	const tick = useCallback((now = Date.now()) => setNowMs(now), []);
 	const { copy, copied } = useCopy();
 	const confirm = useConfirm();
+	const addRef = useRef(add);
+	addRef.current = add;
+	const dataRef = useRef(data);
+	dataRef.current = data;
+	const baselineRef = useRef<Set<string> | null>(null);
+	const offlineSeenRef = useRef<Set<string>>(new Set());
+	const rescheduleRef = useRef<() => void>(() => {});
 
-	const refresh = useCallback(async () => {
-		try {
-			const next = await listHands(token);
-			setData(next);
-			setLoadErr(null);
-		} catch (err) {
-			setLoadErr(failureText(err));
+	const applyList = useCallback((next: AppHandsResponse) => {
+		setData(next);
+		setLoadErr(null);
+		if (addRef.current === null) return;
+		const baseline = baselineRef.current;
+		if (baseline === null) return;
+		for (const id of baseline) {
+			const hand = next.hands.find((item) => item.id === id);
+			if (hand === undefined || !hand.online) offlineSeenRef.current.add(id);
 		}
-	}, [token]);
+		const joined = next.hands.find((hand) => {
+			if (!hand.online) return false;
+			if (!baseline.has(hand.id)) return true;
+			return offlineSeenRef.current.has(hand.id);
+		});
+		if (joined === undefined) return;
+		baselineRef.current = null;
+		offlineSeenRef.current = new Set();
+		setAdd(null);
+		setAddErr(null);
+		setConnected(joined.name);
+	}, []);
 
 	useEffect(() => {
 		let live = true;
-		listHands(token).then(
-			(next) => {
+		let inFlight = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const clear = () => {
+			if (timer !== null) {
+				clearTimeout(timer);
+				timer = null;
+			}
+		};
+		const delay = () => (addRef.current !== null ? POLL_PANEL_MS : POLL_VISIBLE_MS);
+		const schedule = (ms = delay()) => {
+			clear();
+			if (!live || document.visibilityState !== "visible") return;
+			timer = setTimeout(() => {
+				timer = null;
+				void load();
+			}, ms);
+		};
+		const load = async () => {
+			if (!live || inFlight) return;
+			if (document.visibilityState !== "visible") return;
+			inFlight = true;
+			try {
+				const next = await listHands(token);
 				if (!live) return;
-				setData(next);
-				setLoadErr(null);
-			},
-			(err: unknown) => {
+				applyList(next);
+			} catch (err) {
 				if (!live) return;
 				setLoadErr(failureText(err));
-			},
-		);
+			} finally {
+				inFlight = false;
+				if (live) schedule();
+			}
+		};
+		rescheduleRef.current = () => {
+			if (!inFlight) schedule();
+		};
+		const onVisibility = () => {
+			if (document.visibilityState === "visible") {
+				if (!inFlight) {
+					clear();
+					void load();
+				}
+			} else {
+				clear();
+			}
+		};
+		document.addEventListener("visibilitychange", onVisibility);
+		void load();
 		return () => {
 			live = false;
+			clear();
+			document.removeEventListener("visibilitychange", onVisibility);
+			rescheduleRef.current = () => {};
 		};
-	}, [token, attempt]);
+	}, [token, attempt, applyList]);
 
+	const addOpen = add !== null;
 	useEffect(() => {
-		if (add === null) return;
-		let live = true;
-		const poll = listHands(token).then(
-			(next) => {
-				if (!live) return;
-				setData(next);
-			},
-			() => {},
-		);
-		void poll;
-		const timer = setInterval(() => {
-			void listHands(token).then(
-				(next) => {
-					if (!live) return;
-					setData(next);
-				},
-				() => {},
-			);
-		}, POLL_MS);
-		return () => {
-			live = false;
-			clearInterval(timer);
-		};
-	}, [add, token]);
+		rescheduleRef.current();
+	}, [addOpen]);
 
 	useEffect(() => {
 		if (add === null) return;
@@ -94,11 +135,19 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 		return () => clearInterval(timer);
 	}, [add, tick]);
 
-	const startAdd = async () => {
+	const requestCode = async () => {
 		setBusy(true);
 		setAddErr(null);
+		setConnected(null);
 		try {
 			const code = await createHandCode(token);
+			const current = dataRef.current;
+			baselineRef.current = new Set(
+				(current?.configured === true ? current.hands : [])
+					.filter((hand) => hand.online)
+					.map((hand) => hand.id),
+			);
+			offlineSeenRef.current = new Set();
 			setAdd(code);
 			tick();
 		} catch (err) {
@@ -126,7 +175,7 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 			);
 		} catch (err) {
 			setActionErr(failureText(err));
-			await refresh();
+			setAttempt((n) => n + 1);
 		} finally {
 			setBusy(false);
 		}
@@ -212,12 +261,17 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 					</div>
 				)}
 				<div className="hand-add">
+					{connected !== null && (
+						<div className="cap hand-connected" role="status">
+							{connected} is connected.
+						</div>
+					)}
 					{add === null ? (
 						<button
 							type="button"
 							className="addbtn"
 							disabled={busy}
-							onClick={() => void startAdd()}
+							onClick={() => void requestCode()}
 						>
 							Add a computer
 						</button>
@@ -226,32 +280,57 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 							<div className="rstack">
 								<div className="rlabel">Add a computer</div>
 								<div className="cap">
-									Paste this line into PowerShell on the other computer.
+									Paste this line into PowerShell on the other computer. You do not need to
+									run it as administrator.
 								</div>
 							</div>
-							<code className="mono hand-command">{add.command}</code>
-							<div className="addrow hand-actions">
-								<button
-									type="button"
-									className="addbtn"
-									onClick={() => copy(add.command)}
-								>
-									{copied ? "Copied" : "Copy"}
-								</button>
-								<button
-									type="button"
-									className="ghost"
-									onClick={() => {
-										setAdd(null);
-										setAddErr(null);
-									}}
-								>
-									Close
-								</button>
-							</div>
-							<div className="cap">
-								{countdown === null ? "Code expired." : `Expires in ${countdown}`}
-							</div>
+							{countdown === null ? (
+								<div className="hand-actions">
+									<span className="cap">Code expired.</span>
+									<button
+										type="button"
+										className="addbtn"
+										disabled={busy}
+										onClick={() => void requestCode()}
+									>
+										New code
+									</button>
+									<button
+										type="button"
+										className="ghost"
+										onClick={() => {
+											setAdd(null);
+											setAddErr(null);
+										}}
+									>
+										Close
+									</button>
+								</div>
+							) : (
+								<>
+									<code className="mono hand-command">{add.command}</code>
+									<div className="addrow hand-actions">
+										<button
+											type="button"
+											className="addbtn"
+											onClick={() => copy(add.command)}
+										>
+											{copied ? "Copied" : "Copy"}
+										</button>
+										<button
+											type="button"
+											className="ghost"
+											onClick={() => {
+												setAdd(null);
+												setAddErr(null);
+											}}
+										>
+											Close
+										</button>
+									</div>
+									<div className="cap">Expires in {countdown}</div>
+								</>
+							)}
 						</div>
 					)}
 					{addErr !== null && (

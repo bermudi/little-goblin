@@ -1,4 +1,6 @@
+import { statSync } from "node:fs";
 import type { HandsServer } from "../hands.ts";
+import { isErrno } from "../errno.ts";
 import { log } from "../log.ts";
 import { NO_STORE } from "./app-shared.ts";
 import type { AppHand, AppHandCodeResponse, AppHandsResponse } from "./app-wire.ts";
@@ -17,6 +19,15 @@ function view(hand: AppHand): AppHand {
 	};
 }
 
+function hasHandProgram(hands: HandsServer): boolean {
+	try {
+		return statSync(hands.exePath).isFile();
+	} catch (err) {
+		if (isErrno(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return false;
+		throw err;
+	}
+}
+
 export async function handleHandsRoute(
 	req: Request,
 	url: URL,
@@ -30,6 +41,9 @@ export async function handleHandsRoute(
 	if (isCode) {
 		if (req.method !== "POST") return json({ error: "method" }, 405);
 		if (hands === undefined) return json({ error: "hands are not configured" }, 503);
+		if (!hasHandProgram(hands)) {
+			return json({ error: "This Goblin release has no Windows hand program." }, 503);
+		}
 		const { code, expiresAt } = hands.createPairingCode();
 		const base = hands.publicUrl.replaceAll("'", "''");
 		const command = `irm '${base}/hand/install/${code}' | iex`;

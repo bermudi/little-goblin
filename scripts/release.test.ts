@@ -181,7 +181,12 @@ case "\${1:-}" in
         exit 0 ;;
       *) exit 0 ;;
     esac ;;
-  --no-install) exit 0 ;;
+  --no-install)
+    if [ "\${3:-}" = "scripts/build-hand.ts" ] && [ -n "\${FAKE_HAND_FAIL:-}" ]; then
+      echo "fake build-hand failed" >&2
+      exit 1
+    fi
+    exit 0 ;;
   */check-startup.ts)
     if [ -n "\${FAKE_ACCEPT_FAIL:-}" ]; then echo "fake: no startup evidence" >&2; exit 4; fi
     echo "startup accepted (fake)" >&2; exit 0 ;;
@@ -317,6 +322,23 @@ describe("release build", () => {
 			expect(second.status).toBe(0);
 			expect(second.stderr).toContain("already built");
 			expect(calls(box).filter((line) => line.startsWith("bun install")).length).toBe(builds);
+		},
+		RELEASE_TEST_TIMEOUT_MS,
+	);
+
+	test(
+		"a failed hand build warns and still builds the complete release",
+		() => {
+			const box = makeBox();
+			const rev = headRev(box);
+			const result = release(box, ["--build-only"], { FAKE_HAND_FAIL: "1" });
+			expect(result.status, `${result.stdout}\n${result.stderr}`).toBe(0);
+			expect(result.stdout.trim()).toContain(`built ${rev} at`);
+			expect(result.stderr).toContain("warning:");
+			expect(result.stderr).toContain("continuing without a Windows hand program");
+			const dir = join(box.releases, rev);
+			expect(readFileSync(join(dir, ".release-complete"), "utf8").trim()).toBe(rev);
+			expect(existsSync(join(dir, "app", "dist", "index.html"))).toBe(true);
 		},
 		RELEASE_TEST_TIMEOUT_MS,
 	);

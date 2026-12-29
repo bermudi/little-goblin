@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 import { spawnSync } from "node:child_process";
-import { closeSync, openSync, readSync, writeSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { closeSync, openSync, readSync, renameSync, rmSync, writeSync } from "node:fs";
+import { resolve } from "node:path";
 
 const PE_HEADER_READ = 4096;
 const OPTIONAL_SUBSYSTEM_OFFSET = 68;
@@ -89,12 +89,33 @@ function outputPath(argv: string[]): string {
 
 if (import.meta.main) {
 	const out = outputPath(process.argv.slice(2));
-	const result = spawnSync(
-		process.execPath,
-		["build", "--compile", "--target=bun-windows-x64", "hand/main.ts", "--outfile", out],
-		{ cwd: process.cwd(), stdio: "inherit" },
-	);
-	if (result.status !== 0) process.exit(result.status ?? 1);
-	setGuiSubsystem(out);
-	process.stdout.write(`built hand exe at ${out}\n`);
+	const temp = `${out}.${process.pid}.tmp.exe`;
+	let built = false;
+	try {
+		const result = spawnSync(
+			process.execPath,
+			["build", "--compile", "--target=bun-windows-x64", "hand/main.ts", "--outfile", temp],
+			{ cwd: process.cwd(), stdio: "inherit" },
+		);
+		if (result.error !== undefined) throw result.error;
+		if (result.status !== 0) {
+			process.exitCode = result.status ?? 1;
+		} else {
+			setGuiSubsystem(temp);
+			renameSync(temp, out);
+			built = true;
+			process.stdout.write(`built hand exe at ${out}\n`);
+		}
+	} catch (err) {
+		process.stderr.write(`build-hand: ${err instanceof Error ? err.message : String(err)}\n`);
+		process.exitCode = 1;
+	} finally {
+		if (!built) {
+			try {
+				rmSync(temp, { force: true });
+			} catch (err) {
+				void err;
+			}
+		}
+	}
 }

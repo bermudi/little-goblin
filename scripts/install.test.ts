@@ -245,6 +245,16 @@ describe("fresh installer", () => {
 		expect(result.status, result.stderr).toBe(0);
 		expect(result.calls).toContain("scripts/check-startup.ts 0");
 	});
+	test("a failed hand build warns and continues setup", () => {
+		const result = fixture("hand");
+		expect(result.status, result.stderr).toBe(0);
+		expect(result.calls).toContain("scripts/build-hand.ts");
+		expect(result.calls).toContain("scripts/check-app-assets.ts");
+		expect(result.stderr).toContain("warning:");
+		expect(result.stderr).toContain("continuing without a Windows hand program");
+		expect(result.stderr).not.toContain("FIXTURE_SECRET");
+		expect(result.units).toContain("WorkingDirectory=");
+	});
 	test("orders auth gate, frozen sync, preflight, build, asset check, units, current startup, installed checks", () => {
 		const result = fixture();
 		expect(result.status, result.stderr).toBe(0);

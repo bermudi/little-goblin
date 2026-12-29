@@ -89,6 +89,19 @@ function silentMsFromEnv(): number | undefined {
 	return Number.isFinite(value) && value > 0 ? Math.floor(value) : undefined;
 }
 
+function normalizedServer(url: URL): string {
+	return `${url.origin}${url.pathname.replace(/\/+$/, "")}`;
+}
+
+function existingPairState(): ReturnType<typeof loadHandState> {
+	try {
+		return loadHandState();
+	} catch (err) {
+		void err;
+		return null;
+	}
+}
+
 async function pairCommand(args: string[]): Promise<void> {
 	const positionals: string[] = [];
 	let name: string | undefined;
@@ -114,14 +127,29 @@ async function pairCommand(args: string[]): Promise<void> {
 		throw new Error("usage: goblin-hand pair <url> <code> [--name <name>]");
 	}
 	const base = validateHandUrl(rawUrl);
-	const handName = name ?? defaultHandName(currentHostname());
+	const existing = existingPairState();
+	let sameServer = false;
+	if (existing !== null) {
+		try {
+			sameServer = normalizedServer(new URL(existing.url)) === normalizedServer(base);
+		} catch (err) {
+			void err;
+		}
+	}
+	const replaces = sameServer ? existing?.key : undefined;
+	const handName = name ?? (sameServer ? existing?.name : undefined) ?? defaultHandName(currentHostname());
 	if (!HAND_NAME_PATTERN.test(handName)) {
 		throw new Error("hand name must be [a-z0-9-], 1-31 chars");
 	}
 	const res = await fetch(pairUrl(base), {
 		method: "POST",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ code: code.trim(), name: handName, os: handOsName() }),
+		body: JSON.stringify({
+			code: code.trim(),
+			name: handName,
+			os: handOsName(),
+			...(replaces === undefined ? {} : { replaces }),
+		}),
 	});
 	if (res.status === 401) {
 		throw new ExitError(2, "pairing code is wrong, expired, or already used");
@@ -142,9 +170,9 @@ async function pairCommand(args: string[]): Promise<void> {
 		url: base.toString(),
 		key: parsed.data.key,
 		id: parsed.data.id,
-		name: handName,
+		name: parsed.data.name,
 	});
-	writeStdout(`paired as ${handName}\n`);
+	writeStdout(`paired as ${parsed.data.name}\n`);
 }
 
 function runCommand(args: string[]): void {

@@ -1,4 +1,5 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { handleHandsRoute } from "./app-hands.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
@@ -22,14 +23,17 @@ afterEach(async () => {
 
 function rig() {
 	const dir = tmpDir("goblin-app-hands-");
+	const exePath = join(dir, "goblin-hand.exe");
+	writeFileSync(exePath, "exe");
 	const store = openHandsStore(join(dir, "hands.json"));
 	const server = startHandsServer({
 		store,
 		port: 0,
 		publicUrl: "https://goblin.example",
+		exePath,
 	});
 	servers.push(server);
-	return { dir, store, server };
+	return { dir, store, server, exePath };
 }
 
 async function call(
@@ -135,6 +139,19 @@ describe("app hands routes", () => {
 		expect(after.hands).toEqual([]);
 		expect((await call(server, "DELETE", `/api/app/hands/${outcome.hand.id}`)).status).toBe(404);
 		ws.close();
+	});
+
+	test("POST code refuses with 503 and mints no code when the exe is missing", async () => {
+		const { server, exePath } = rig();
+		const minted = spyOn(server, "createPairingCode");
+		rmSync(exePath);
+		const res = await call(server, "POST", "/api/app/hands/code");
+		expect(res.status).toBe(503);
+		expect(await res.json()).toEqual({
+			error: "This Goblin release has no Windows hand program.",
+		});
+		expect(minted).not.toHaveBeenCalled();
+		minted.mockRestore();
 	});
 
 	test("requires app auth and refuses trust-mode foreign origins", async () => {

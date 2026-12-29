@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { peSubsystemOffset, patchPeSubsystem } from "../scripts/build-hand.ts";
 import { tmpDir } from "../src/testkit.ts";
@@ -78,6 +79,20 @@ describe("hand state paths and URLs", () => {
 	test("default hand name sanitizes hostnames", () => {
 		expect(defaultHandName("DESKTOP_ABC.local")).toBe("desktop-abc-local");
 		expect(defaultHandName("---")).toBe("hand");
+	});
+
+	test("build-hand leaves an existing exe untouched and no temp file on a failed build", () => {
+		const dir = tmpDir("goblin-hand-build-");
+		const out = join(dir, "goblin-hand.exe");
+		writeFileSync(out, "old-exe");
+		const script = join(import.meta.dir, "..", "scripts", "build-hand.ts");
+		const result = spawnSync(process.execPath, [script, "--out", out], {
+			cwd: dir,
+			encoding: "utf8",
+		});
+		expect(result.status).not.toBe(0);
+		expect(readFileSync(out, "utf8")).toBe("old-exe");
+		expect(readdirSync(dir)).toEqual(["goblin-hand.exe"]);
 	});
 
 	test("PE subsystem patch checks the signature and writes 2", () => {

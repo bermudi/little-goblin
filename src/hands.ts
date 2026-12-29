@@ -496,7 +496,14 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			log.warn("hand refused", { reason: "bad-request" });
 			return json({ error: "invalid request" }, 400);
 		}
-		const outcome = store.pair(parsed.data);
+		const replaced =
+			parsed.data.replaces === undefined ? null : store.verifyKey(parsed.data.replaces);
+		const outcome = store.pair({
+			code: parsed.data.code,
+			name: parsed.data.name,
+			os: parsed.data.os,
+			...(parsed.data.replaces === undefined ? {} : { replaces: parsed.data.replaces }),
+		});
 		if (!outcome.ok) {
 			log.warn("hand refused", { reason: outcome.reason });
 			return outcome.reason === "name-taken"
@@ -508,7 +515,12 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			id: outcome.hand.id,
 			os: outcome.hand.os,
 		});
-		return json({ id: outcome.hand.id, key: outcome.key });
+		if (replaced !== null && replaced.id === outcome.hand.id) {
+			for (const conn of [...conns.values()]) {
+				if (conn.handId === outcome.hand.id) closeConn(conn, 4001, "paired again", "paired-again");
+			}
+		}
+		return json({ id: outcome.hand.id, key: outcome.key, name: outcome.hand.name });
 	}
 
 	function handleConnect(req: Request, server: Server<WsData>): Response | undefined {

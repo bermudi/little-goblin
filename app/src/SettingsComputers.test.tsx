@@ -20,6 +20,8 @@ let failCode = false;
 let holdList: Promise<void> | null = null;
 let releaseHold: () => void = () => {};
 let clipboardWrites: string[] = [];
+let codeTtlMs = 600_000;
+let visibility: "visible" | "hidden" = "visible";
 const realFetch = globalThis.fetch;
 
 const json = (body: unknown, status = 200) =>
@@ -43,6 +45,12 @@ beforeEach(() => {
 	holdList = null;
 	releaseHold = () => {};
 	clipboardWrites = [];
+	codeTtlMs = 600_000;
+	visibility = "visible";
+	Object.defineProperty(win.document, "visibilityState", {
+		get: () => visibility,
+		configurable: true,
+	});
 	Object.defineProperty(win.navigator, "clipboard", {
 		value: {
 			writeText: (text: string) => {
@@ -67,7 +75,10 @@ beforeEach(() => {
 		const method = init?.method ?? "GET";
 		if (url === "/api/app/hands" && method === "GET") {
 			listCalls += 1;
-			if (holdList !== null) return holdList.then(() => json(failList ? { error: "nope" } : handsState, failList ? 500 : 200));
+			if (holdList !== null)
+				return holdList.then(() =>
+					json(failList ? { error: "nope" } : handsState, failList ? 500 : 200),
+				);
 			if (failList) return Promise.resolve(json({ error: "nope" }, 500));
 			return Promise.resolve(json(handsState));
 		}
@@ -77,7 +88,7 @@ beforeEach(() => {
 			return Promise.resolve(
 				json({
 					command: "irm 'https://goblin.example/hand/install/CODE12345678901234' | iex",
-					expiresAt: new Date(Date.now() + 600_000).toISOString(),
+					expiresAt: new Date(Date.now() + codeTtlMs).toISOString(),
 				}),
 			);
 		}
@@ -106,7 +117,7 @@ const settle = async (ms = 30) => {
 	});
 };
 
-const waitFor = async (pred: () => boolean, label: string, tries = 120) => {
+const waitFor = async (pred: () => boolean, label: string, tries = 200) => {
 	for (let i = 0; i < tries; i++) {
 		if (pred()) return;
 		await settle();
@@ -120,6 +131,14 @@ const click = async (el: Element | null | undefined) => {
 		el?.dispatchEvent(
 			new win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event,
 		);
+	});
+	await settle();
+};
+
+const setVisibility = async (next: "visible" | "hidden") => {
+	visibility = next;
+	await act(async () => {
+		win.document.dispatchEvent(new win.Event("visibilitychange"));
 	});
 	await settle();
 };
@@ -173,6 +192,9 @@ describe("SettingsComputers", () => {
 		await click(buttonByText("Add a computer"));
 		await waitFor(() => container.textContent?.includes("irm 'https://goblin.example") === true, "command");
 		expect(codeCalls).toBe(1);
+		expect(container.textContent).toContain(
+			"Paste this line into PowerShell on the other computer. You do not need to run it as administrator.",
+		);
 		expect(container.textContent).toMatch(/Expires in \d+:\d{2}/);
 		await click(buttonByText("Copy"));
 		expect(clipboardWrites).toEqual([
@@ -181,6 +203,23 @@ describe("SettingsComputers", () => {
 		expect(buttonByText("Copied")).toBeTruthy();
 		await click(buttonByText("Close"));
 		expect(container.textContent).not.toContain("irm 'https://goblin.example");
+	});
+
+	test("code expiry hides the command and Copy and offers New code", async () => {
+		codeTtlMs = -1000;
+		await mount();
+		await waitFor(() => container.textContent?.includes("No computers yet.") === true, "empty");
+		await click(buttonByText("Add a computer"));
+		await waitFor(() => container.textContent?.includes("Code expired.") === true, "expired");
+		expect(container.querySelector(".hand-command")).toBeNull();
+		expect(buttonByText("Copy")).toBeUndefined();
+		expect(buttonByText("New code")).toBeTruthy();
+		codeTtlMs = 600_000;
+		await click(buttonByText("New code"));
+		await waitFor(() => container.querySelector(".hand-command") !== null, "new command");
+		expect(codeCalls).toBe(2);
+		expect(buttonByText("Copy")).toBeTruthy();
+		expect(container.textContent).toContain("Expires in");
 	});
 
 	test("load failure offers retry and then shows the list", async () => {
@@ -215,7 +254,7 @@ describe("SettingsComputers", () => {
 		await waitFor(() => container.textContent?.includes("desk") !== true, "row removed");
 	});
 
-	test("a new computer appears while the panel is open, polling stops when it closes", async () => {
+	test("a new computer appearing while the panel is open closes it and shows connected", async () => {
 		handsState = {
 			configured: true,
 			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op" }],
@@ -232,11 +271,79 @@ describe("SettingsComputers", () => {
 				{ id: "h2", name: "newpc", os: "windows", online: true, user: "op2" },
 			],
 		};
-		await waitFor(() => container.textContent?.includes("newpc") === true, "new hand appears", 150);
+		await waitFor(() => container.textContent?.includes("newpc is connected.") === true, "connected", 150);
+		expect(container.textContent).toContain("newpc");
+		expect(container.textContent).not.toContain("irm 'https://goblin.example");
+		expect(container.textContent).not.toContain("Expires in");
+		expect(buttonByText("Copy")).toBeUndefined();
+		expect(buttonByText("Add a computer")).toBeTruthy();
 		expect(listCalls).toBeGreaterThan(before);
-		await click(buttonByText("Close"));
-		const afterClose = listCalls;
-		await settle(1200);
-		expect(listCalls).toBe(afterClose);
 	}, 10_000);
+
+	test("a re-paired hand that goes offline then online closes the panel with connected", async () => {
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op" }],
+		};
+		await mount();
+		await waitFor(() => container.textContent?.includes("desk") === true, "list");
+		await click(buttonByText("Add a computer"));
+		await waitFor(() => container.textContent?.includes("irm 'https://goblin.example") === true, "panel");
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: false, user: "op" }],
+		};
+		await waitFor(() => container.textContent?.includes("Offline") === true, "offline seen", 120);
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op" }],
+		};
+		await waitFor(() => container.textContent?.includes("desk is connected.") === true, "re-paired connected", 150);
+		expect(container.textContent).not.toContain("Expires in");
+		expect(buttonByText("Copy")).toBeUndefined();
+	}, 15_000);
+
+	test("polls every 5s while visible, every 2s with the panel open, and pauses when hidden", async () => {
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op" }],
+		};
+		await mount();
+		await waitFor(() => container.textContent?.includes("desk") === true, "list");
+		const initial = listCalls;
+		await settle(5300);
+		expect(listCalls).toBe(initial + 1);
+		await click(buttonByText("Add a computer"));
+		const beforeOpen = listCalls;
+		await settle(2300);
+		expect(listCalls).toBe(beforeOpen + 1);
+		await setVisibility("hidden");
+		const beforeHidden = listCalls;
+		await settle(5300);
+		expect(listCalls).toBe(beforeHidden);
+		await setVisibility("visible");
+		expect(listCalls).toBe(beforeHidden + 1);
+	}, 30_000);
+
+	test("held poll request does not overlap the next interval", async () => {
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op" }],
+		};
+		await mount();
+		await waitFor(() => container.textContent?.includes("desk") === true, "list");
+		await click(buttonByText("Add a computer"));
+		await waitFor(() => container.textContent?.includes("irm 'https://goblin.example") === true, "panel");
+		const before = listCalls;
+		let release = () => {};
+		holdList = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await waitFor(() => listCalls === before + 1, "held poll started", 120);
+		await settle(2300);
+		expect(listCalls).toBe(before + 1);
+		release();
+		holdList = null;
+		await waitFor(() => listCalls === before + 2, "next poll after release", 120);
+	}, 15_000);
 });

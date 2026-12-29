@@ -4338,7 +4338,16 @@ button.pathchip:hover svg {
 	color: var(--app-fg);
 }
 .hand-actions {
+	align-items: center;
 	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.hand-actions .ghost {
+	margin-top: 0;
+	align-self: center;
+}
+.hand-connected {
+	margin-bottom: 0.5rem;
 }
 .del-harness {
 	border-top: 1px solid var(--app-border);

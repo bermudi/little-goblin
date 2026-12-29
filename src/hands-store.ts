@@ -108,7 +108,19 @@ export class HandStore {
 		return expiresAt !== undefined && expiresAt > now;
 	}
 
-	pair(input: { code: string; name: string; os: string }): HandPairOutcome {
+	private recordForKey(key: string): HandRecord | null {
+		const actual = createHash("sha256").update(key).digest();
+		let matched: HandRecord | null = null;
+		for (const record of this.records) {
+			const expected = Buffer.from(record.keyHash, "hex");
+			if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
+				matched = record;
+			}
+		}
+		return matched;
+	}
+
+	pair(input: { code: string; name: string; os: string; replaces?: string }): HandPairOutcome {
 		const now = this.clock();
 		this.purgeExpired(now);
 		const codeHash = sha256Hex(input.code);
@@ -117,19 +129,40 @@ export class HandStore {
 			this.codes.delete(codeHash);
 			return { ok: false, reason: "invalid-code" };
 		}
-		if (this.records.some((record) => record.name === input.name)) {
+		const replacement = input.replaces === undefined ? null : this.recordForKey(input.replaces);
+		if (
+			this.records.some(
+				(record) => record.name === input.name && record.id !== replacement?.id,
+			)
+		) {
 			return { ok: false, reason: "name-taken" };
 		}
-		this.codes.delete(codeHash);
 		const key = randomBytes(32).toString("base64url");
-		const record: HandRecord = {
-			id: randomUUID(),
-			name: input.name,
-			keyHash: sha256Hex(key),
-			os: input.os,
-			createdAt: new Date(now).toISOString(),
-		};
-		this.save([...this.records, record]);
+		let record: HandRecord;
+		let records: HandRecord[];
+		if (replacement !== null) {
+			record = {
+				id: replacement.id,
+				name: input.name,
+				keyHash: sha256Hex(key),
+				os: input.os,
+				createdAt: replacement.createdAt,
+			};
+			records = this.records.map((existing) =>
+				existing.id === replacement.id ? record : existing,
+			);
+		} else {
+			record = {
+				id: randomUUID(),
+				name: input.name,
+				keyHash: sha256Hex(key),
+				os: input.os,
+				createdAt: new Date(now).toISOString(),
+			};
+			records = [...this.records, record];
+		}
+		this.save(records);
+		this.codes.delete(codeHash);
 		return { ok: true, hand: copyRecord(record), key };
 	}
 
@@ -155,15 +188,8 @@ export class HandStore {
 	}
 
 	verifyKey(key: string): HandRecord | null {
-		const actual = createHash("sha256").update(key).digest();
-		let matched: HandRecord | null = null;
-		for (const record of this.records) {
-			const expected = Buffer.from(record.keyHash, "hex");
-			if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
-				matched = record;
-			}
-		}
-		return matched === null ? null : copyRecord(matched);
+		const record = this.recordForKey(key);
+		return record === null ? null : copyRecord(record);
 	}
 }
 

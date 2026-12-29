@@ -30,12 +30,17 @@ export const handPairRequestSchema = z
 		code: z.string().min(1).max(128),
 		name: handNameSchema,
 		os: z.string().trim().min(1).max(64),
+		replaces: z.string().min(1).max(256).optional(),
 	})
 	.strict();
 export type HandPairRequest = z.infer<typeof handPairRequestSchema>;
 
 export const handPairResponseSchema = z
-	.object({ id: z.string().min(1).max(128), key: z.string().min(1).max(256) })
+	.object({
+		id: z.string().min(1).max(128),
+		key: z.string().min(1).max(256),
+		name: handNameSchema,
+	})
 	.strict();
 export type HandPairResponse = z.infer<typeof handPairResponseSchema>;
 

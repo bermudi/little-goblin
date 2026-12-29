@@ -22,7 +22,7 @@ function rig(options: { bot?: string; marked?: string[]; trustedFiles?: boolean 
 			lookup: () => options.trustedFiles === false ? { trust: "untrusted", origins: ["unknown"] } : { trust: "trusted", origins: [] },
 		},
 	});
-	const run = (input: unknown, bot = options.bot ?? "little-goblin") => {
+	const run = async (input: unknown, bot = options.bot ?? "little-goblin") => {
 		const tool = toolFor(bot);
 		const parsed = tool.input.safeParse(input);
 		if (!parsed.success) return { invalid: parsed.error.issues[0]?.message };
@@ -31,22 +31,22 @@ function rig(options: { bot?: string; marked?: string[]; trustedFiles?: boolean 
 	return { workspace, shapes, run, reads };
 }
 
-test("Goblin makes a shape from files and gets back only what the card needs", () => {
+test("Goblin makes a shape from files and gets back only what the card needs", async () => {
 	const { workspace, shapes, run } = rig();
 	writeFileSync(join(workspace, "feed.html"), "<p>hi</p>");
 	writeFileSync(join(workspace, "sky.png"), PNG);
-	const output = run({ action: "create", id: "feed", name: "Feed", page_path: "feed.html", images: { sky: "sky.png" }, data: { posts: [] } });
+	const output = await run({ action: "create", id: "feed", name: "Feed", page_path: "feed.html", images: { sky: "sky.png" }, data: { posts: [] } });
 	expect(shapeOf(output)).toEqual({ id: "feed", name: "Feed" });
 	expect(shapes.get("feed")?.page).toBe("<p>hi</p>");
 	expect(shapes.images("feed")).toEqual({ sky: { mediaType: "image/png", data: PNG } });
 	shapes.save("feed", { "less:1": true });
-	const read = run({ action: "read", id: "feed" });
+	const read = await run({ action: "read", id: "feed" });
 	expect(read).toMatchObject({ data: { posts: [] }, saved: { "less:1": true }, images: ["sky"] });
 	expect(read).not.toHaveProperty("page");
-	expect(run({ action: "read", id: "feed", include_page: true })).toMatchObject({ page: "<p>hi</p>" });
+	expect(await run({ action: "read", id: "feed", include_page: true })).toMatchObject({ page: "<p>hi</p>" });
 });
 
-test("a file outside the working directory, a secret file, or a non-picture is refused and changes nothing", () => {
+test("a file outside the working directory, a secret file, or a non-picture is refused and changes nothing", async () => {
 	const { workspace, shapes, run } = rig();
 	const outside = mkdtempSync(join(tmpdir(), "goblin-shape-out-"));
 	writeFileSync(join(outside, "page.html"), "secret");
@@ -61,33 +61,33 @@ test("a file outside the working directory, a secret file, or a non-picture is r
 		{ page: "<p>x</p>", images: { a: "note.txt" } },
 		{ page: "<p>x</p>", page_path: "note.txt" },
 		{},
-	]) expect(run({ action: "create", id: "feed", name: "Feed", ...input }), JSON.stringify(input)).toHaveProperty("error");
+	]) expect(await run({ action: "create", id: "feed", name: "Feed", ...input }), JSON.stringify(input)).toHaveProperty("error");
 	expect(shapes.list()).toEqual([]);
 });
 
-test("a bot reaches only its own shapes, and Goblin reaches all", () => {
+test("a bot reaches only its own shapes, and Goblin reaches all", async () => {
 	const { shapes, run } = rig();
-	run({ action: "create", id: "feed", name: "Feed", page: "<p>x</p>" });
-	run({ action: "create", id: "stock", name: "Stock", page: "<p>x</p>" }, "bot-1");
-	expect(run({ action: "list" }, "bot-1")).toMatchObject({ shapes: [{ id: "stock" }] });
-	expect(run({ action: "read", id: "feed" }, "bot-1")).toHaveProperty("error");
-	expect(run({ action: "update", id: "feed", name: "Taken" }, "bot-1")).toHaveProperty("error");
+	await run({ action: "create", id: "feed", name: "Feed", page: "<p>x</p>" });
+	await run({ action: "create", id: "stock", name: "Stock", page: "<p>x</p>" }, "bot-1");
+	expect(await run({ action: "list" }, "bot-1")).toMatchObject({ shapes: [{ id: "stock" }] });
+	expect(await run({ action: "read", id: "feed" }, "bot-1")).toHaveProperty("error");
+	expect(await run({ action: "update", id: "feed", name: "Taken" }, "bot-1")).toHaveProperty("error");
 	expect(shapes.get("feed")?.name).toBe("Feed");
-	expect(run({ action: "update", id: "stock", name: "Stockroom" })).toMatchObject({ shown: { name: "Stockroom" } });
+	expect(await run({ action: "update", id: "stock", name: "Stockroom" })).toMatchObject({ shown: { name: "Stockroom" } });
 	expect(shapes.get("stock")?.owner).toBe("bot-1");
 });
 
-test("a read reports where the shape's words came from", () => {
+test("a read reports where the shape's words came from", async () => {
 	const clean = rig();
-	clean.run({ action: "create", id: "feed", name: "Feed", page: "<p>x</p>" });
-	clean.run({ action: "read", id: "feed" });
-	clean.run({ action: "list" });
+	await clean.run({ action: "create", id: "feed", name: "Feed", page: "<p>x</p>" });
+	await clean.run({ action: "read", id: "feed" });
+	await clean.run({ action: "list" });
 	expect(clean.reads.map((r) => r.trust)).toEqual(["trusted", "trusted"]);
 
 	const marked = rig({ marked: ["tool:fetch"] });
-	marked.run({ action: "create", id: "feed", name: "Feed", page: "<p>x</p>" });
-	marked.run({ action: "read", id: "feed" });
-	marked.run({ action: "list" });
+	await marked.run({ action: "create", id: "feed", name: "Feed", page: "<p>x</p>" });
+	await marked.run({ action: "read", id: "feed" });
+	await marked.run({ action: "list" });
 	expect(marked.reads).toEqual([
 		{ trust: "untrusted", origins: ["tool:fetch"] },
 		{ trust: "untrusted", origins: ["tool:fetch"] },
@@ -95,14 +95,14 @@ test("a read reports where the shape's words came from", () => {
 
 	const file = rig({ trustedFiles: false });
 	writeFileSync(join(file.workspace, "p.html"), "<p>x</p>");
-	file.run({ action: "create", id: "feed", name: "Feed", page_path: "p.html" });
-	file.run({ action: "read", id: "feed" });
+	await file.run({ action: "create", id: "feed", name: "Feed", page_path: "p.html" });
+	await file.run({ action: "read", id: "feed" });
 	expect(file.reads).toEqual([{ trust: "untrusted", origins: ["unknown"] }]);
 });
 
-test("a wrong call says what is wrong", () => {
+test("a wrong call says what is wrong", async () => {
 	const { run } = rig();
-	expect(run({ action: "create", id: "My Feed", name: "Feed", page: "x" })).toEqual({ invalid: "use 1 to 40 lowercase letters, digits and dashes" });
-	expect(run({ action: "read" })).toHaveProperty("invalid");
-	expect(run({ action: "delete", id: "feed" })).toHaveProperty("invalid");
+	expect(await run({ action: "create", id: "My Feed", name: "Feed", page: "x" })).toEqual({ invalid: "use 1 to 40 lowercase letters, digits and dashes" });
+	expect(await run({ action: "read" })).toHaveProperty("invalid");
+	expect(await run({ action: "delete", id: "feed" })).toHaveProperty("invalid");
 });

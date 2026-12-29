@@ -33,6 +33,7 @@ test("descriptors pin the tool policy lists", () => {
 			"desktop",
 			"generate_image",
 			"hand",
+			"hand_screen",
 			"handover",
 			"history_search",
 			"mail",
@@ -47,7 +48,7 @@ test("descriptors pin the tool policy lists", () => {
 			"speak",
 		].sort(),
 	);
-	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "hand", "mailbox", "search", "web_search"]);
+	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "hand", "hand_screen", "mailbox", "search", "web_search"]);
 	expect(names((p) => p.composes)).toEqual(["bash", "script"]);
 	expect(names((p) => p.command)).toEqual([
 		"history_search",
@@ -121,6 +122,16 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 		acts: true,
 	});
 	expect(policyOf("note").rule({ action: "unknown" })).toEqual({
+		read: "untrusted",
+		acts: true,
+	});
+	expect(policyOf("hand_screen").rule({ action: "look" })).toEqual({
+		read: "untrusted",
+		acts: false,
+	});
+	expect(policyOf("hand_screen").rule({ action: "start" })).toEqual({ read: "none", acts: true });
+	expect(policyOf("hand_screen").rule({ action: "act" })).toEqual({ read: "none", acts: true });
+	expect(policyOf("hand_screen").rule({ action: "unknown" })).toEqual({
 		read: "untrusted",
 		acts: true,
 	});
@@ -305,7 +316,7 @@ test("these calls can not be filed for approval once the chat is marked", () => 
 		...Object.keys(EXTRA_POLICY).filter((n) => policyOf(n).approvable === false),
 	].sort();
 	expect(unfiled).toEqual(
-		["act", "agent", "ask", "bash", "bot", "generate_image", "hand", "handover", "launch", "mail", "program", "request_secret", "send_file", "speak", "ui"],
+		["act", "agent", "ask", "bash", "bot", "generate_image", "hand", "hand_screen", "handover", "launch", "mail", "program", "request_secret", "send_file", "speak", "ui"],
 	);
 });
 

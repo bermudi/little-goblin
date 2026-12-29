@@ -274,7 +274,7 @@ async function cleanupInstalled(root: string): Promise<void> {
 	).catch(() => undefined);
 }
 
-async function exeRig(name: string) {
+async function exeRig(name: string, extraEnv: Record<string, string> = {}) {
 	const dir = tmpDir("goblin-hand-win-");
 	const local = join(dir, "local");
 	const home = join(dir, "home");
@@ -288,7 +288,7 @@ async function exeRig(name: string) {
 	});
 	servers.push(server);
 	const base = `http://127.0.0.1:${server.port}`;
-	const env = { ...process.env, LOCALAPPDATA: local, USERPROFILE: home, HOME: home };
+	const env = { ...process.env, LOCALAPPDATA: local, USERPROFILE: home, HOME: home, ...extraEnv };
 	const code = store.mintPairingCode();
 	const pair = Bun.spawn([HAND_EXE, "pair", base, code, "--name", name], {
 		env,
@@ -304,7 +304,144 @@ async function exeRig(name: string) {
 		`${name} online`,
 		20_000,
 	);
-	return { dir, local, home, store, server, base, env, proc, name };
+	return { dir, local, home, store, server, base, env, proc, name, handId: store.list()[0]!.id };
+}
+
+function pngDimensions(bytes: Uint8Array): { width: number; height: number } {
+	expect([...bytes.slice(0, 8)]).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+	const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+	return { width: view.getUint32(16), height: view.getUint32(20) };
+}
+
+function toImagePoint(
+	observation: { monitors: Array<{ left: number; top: number; width: number; height: number; primary: boolean }>; scale: number },
+	screenX: number,
+	screenY: number,
+): { x: number; y: number } {
+	const primary = observation.monitors.find((monitor) => monitor.primary) ?? observation.monitors[0]!;
+	return {
+		x: Math.round((screenX - primary.left) * observation.scale),
+		y: Math.round((screenY - primary.top) * observation.scale),
+	};
+}
+
+async function pngIsNonBlank(path: string): Promise<boolean> {
+	const result = await runPowerShell(
+		`Add-Type -AssemblyName System.Drawing; $bmp = New-Object System.Drawing.Bitmap -ArgumentList ${psQuote(path)}; $colors = @{}; for ($y = 0; $y -lt $bmp.Height; $y += 40) { for ($x = 0; $x -lt $bmp.Width; $x += 40) { $colors[$bmp.GetPixel($x, $y).ToArgb()] = $true } }; $bmp.Dispose(); Write-Output $colors.Count`,
+	);
+	expect(result.exitCode, psFailure("inspect PNG pixels", result)).toBe(0);
+	return Number(result.stdout.trim()) > 1;
+}
+
+async function screenHelperCount(): Promise<number> {
+	const result = await runPowerShell(
+		`@(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'goblin-screen-.*\\.ps1' }).Count`,
+	);
+	expect(result.exitCode, psFailure("count screen helpers", result)).toBe(0);
+	return Number(result.stdout.trim() || "0");
+}
+
+async function waitHelperGone(label: string, timeoutMs = 3000): Promise<void> {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if ((await screenHelperCount()) === 0) return;
+		await Bun.sleep(200);
+	}
+	expect(await screenHelperCount(), `${label}: screen helper still running`).toBe(0);
+}
+
+const TEST_WINDOW_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class WinFocus {
+    [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int n);
+}
+'@
+$readyFile = $args[0]
+$textFile = $args[1]
+$clickFile = $args[2]
+$form = New-Object System.Windows.Forms.Form
+$form.Text = 'Goblin screen test'
+$form.StartPosition = 'Manual'
+$form.Location = New-Object System.Drawing.Point(140, 160)
+$form.ClientSize = New-Object System.Drawing.Size(420, 240)
+$form.TopMost = $true
+$box = New-Object System.Windows.Forms.TextBox
+$box.Multiline = $true
+$box.Location = New-Object System.Drawing.Point(16, 16)
+$box.Size = New-Object System.Drawing.Size(380, 90)
+$button = New-Object System.Windows.Forms.Button
+$button.Text = 'Click target'
+$button.Location = New-Object System.Drawing.Point(16, 130)
+$button.Size = New-Object System.Drawing.Size(120, 36)
+$button.Add_Click({ [System.IO.File]::WriteAllText($clickFile, 'clicked') })
+$box.Add_TextChanged({ [System.IO.File]::WriteAllText($textFile, $box.Text) })
+$form.Controls.Add($box)
+$form.Controls.Add($button)
+$form.Add_Shown({
+    $form.Activate()
+    $box.Focus()
+    $p1 = $box.PointToScreen((New-Object System.Drawing.Point(30, 30)))
+    $p2 = $button.PointToScreen((New-Object System.Drawing.Point(60, 18)))
+    $json = '{"textX":' + $p1.X + ',"textY":' + $p1.Y + ',"buttonX":' + $p2.X + ',"buttonY":' + $p2.Y + '}'
+    [System.IO.File]::WriteAllText($readyFile, $json)
+})
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 150
+$timer.Add_Tick({
+    if ($form.Visible -and -not $form.ContainsFocus) {
+        [WinFocus]::ShowWindow($form.Handle, 5) | Out-Null
+        [WinFocus]::SetForegroundWindow($form.Handle) | Out-Null
+        $box.Focus()
+    }
+})
+$timer.Start()
+[System.Windows.Forms.Application]::Run($form)
+`;
+
+async function startTestWindow(dir: string) {
+	const script = join(dir, "test-window.ps1");
+	const ready = join(dir, "window-ready.json");
+	const textFile = join(dir, "window-text.txt");
+	const clickFile = join(dir, "window-click.txt");
+	writeFileSync(script, TEST_WINDOW_SCRIPT, "utf8");
+	const proc = Bun.spawn(
+		["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script, ready, textFile, clickFile],
+		{ stdout: "pipe", stderr: "pipe" },
+	);
+	procs.push(proc);
+	await waitUntil(() => existsSync(ready), "test window ready", 15_000);
+	const points = JSON.parse(readFileSync(ready, "utf8")) as {
+		textX: number;
+		textY: number;
+		buttonX: number;
+		buttonY: number;
+	};
+	return { proc, points, textFile, clickFile };
+}
+
+async function startScreen(r: Awaited<ReturnType<typeof exeRig>>, conversation = "app/screen-test", reason = "test screen access") {
+	const started = r.server.screenStart(r.name, conversation, reason);
+	await waitUntil(
+		() => r.server.screenAttention().some((item) => item.state === "asking"),
+		"screen asking",
+		15_000,
+	);
+	const asking = r.server.screenAttention().find((item) => item.state === "asking");
+	expect(asking).toBeDefined();
+	const decision = r.server.screenDecision(r.handId, asking!.sessionId, "allow");
+	expect(decision).toEqual({ ok: true, state: "active" });
+	const result = await started;
+	await waitUntil(
+		() => r.server.screenAttention().some((item) => item.sessionId === result.sessionId && item.state === "active"),
+		"screen active",
+		15_000,
+	);
+	return { sessionId: result.sessionId, conversation };
 }
 
 describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
@@ -634,6 +771,182 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 			await rig.server.put(rig.name, existing, new Uint8Array([1, 2, 3]));
 			expect(readFileSync(existing)).toEqual(Buffer.from([1, 2, 3]));
 			expect(statSync(existing).size).toBe(3);
+		},
+		120_000,
+	);
+
+	test(
+		"screen helper compiles, allows, looks, types unicode, clicks a test button, refuses its banner and ignores injected input",
+		async () => {
+			const r = await exeRig("win-screen");
+			const testWindow = await startTestWindow(r.dir);
+			const { sessionId, conversation } = await startScreen(r);
+			try {
+				const first = await r.server.screenLook(r.name, conversation);
+				const dims = pngDimensions(first.png);
+				expect(dims).toEqual(first.size);
+				expect(Math.max(dims.width, dims.height)).toBeLessThanOrEqual(1568);
+				const primary = first.monitors.find((monitor) => monitor.primary) ?? first.monitors[0]!;
+				expect(dims.width).toBe(Math.round(primary.width * first.scale));
+				expect(dims.height).toBe(Math.round(primary.height * first.scale));
+				const pngPath = join(r.dir, "look.png");
+				writeFileSync(pngPath, first.png);
+				expect(await pngIsNonBlank(pngPath)).toBe(true);
+				expect(
+					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
+				).toBe("active");
+
+				const textPoint = toImagePoint(first, testWindow.points.textX, testWindow.points.textY);
+				const afterType = await r.server.screenAct(r.name, conversation, first.observationId, {
+					action: "type",
+					text: "héllo 世界",
+				});
+				await waitUntil(
+					() =>
+						existsSync(testWindow.textFile) &&
+						readFileSync(testWindow.textFile, "utf8").includes("héllo 世界"),
+					"unicode text arrived",
+					10_000,
+				);
+				expect(textPoint.x).toBeGreaterThanOrEqual(0);
+				expect(
+					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
+				).toBe("active");
+
+				const buttonPoint = toImagePoint(afterType, testWindow.points.buttonX, testWindow.points.buttonY);
+				const afterClick = await r.server.screenAct(r.name, conversation, afterType.observationId, {
+					action: "click",
+					x: buttonPoint.x,
+					y: buttonPoint.y,
+					button: "left",
+				});
+				await waitUntil(
+					() => existsSync(testWindow.clickFile) && readFileSync(testWindow.clickFile, "utf8") === "clicked",
+					"button clicked",
+					10_000,
+				);
+				expect(
+					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
+				).toBe("active");
+
+				const bannerPrimary = afterClick.monitors.find((monitor) => monitor.primary) ?? afterClick.monitors[0]!;
+				const bannerX = bannerPrimary.left + Math.round((bannerPrimary.width - 430) / 2) + 388;
+				const bannerY = bannerPrimary.top + 17;
+				const bannerPoint = toImagePoint(afterClick, bannerX, bannerY);
+				await expect(
+					r.server.screenAct(r.name, conversation, afterClick.observationId, {
+						action: "click",
+						x: bannerPoint.x,
+						y: bannerPoint.y,
+						button: "left",
+					}),
+				).rejects.toThrow(/own screen|refusing/i);
+				expect(
+					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
+				).toBe("active");
+			} finally {
+				const still = r.server.screenAttention().find((item) => item.sessionId === sessionId);
+				if (still?.state === "active" || still?.state === "paused" || still?.state === "asking") {
+					r.server.screenDecision(r.handId, sessionId, "stop");
+				}
+				await waitHelperGone("main screen test");
+			}
+		},
+		120_000,
+	);
+
+	test(
+		"screen deny path ends the session and removes the helper",
+		async () => {
+			const r = await exeRig("win-screen-deny");
+			const started = r.server.screenStart(r.name, "app/screen-deny", "deny me");
+			await waitUntil(
+				() => r.server.screenAttention().some((item) => item.state === "asking"),
+				"asking for deny",
+				15_000,
+			);
+			const asking = r.server.screenAttention().find((item) => item.state === "asking")!;
+			expect(r.server.screenDecision(r.handId, asking.sessionId, "deny")).toEqual({
+				ok: true,
+				state: "ended",
+			});
+			await expect(started).rejects.toThrow(/denied/);
+			expect(r.server.screenAttention().find((item) => item.sessionId === asking.sessionId)).toMatchObject({
+				state: "ended",
+				cause: "denied",
+			});
+			await waitHelperGone("denied screen");
+		},
+		90_000,
+	);
+
+	test(
+		"test-only pause flag pauses the session, refuses look and resumes with app continue",
+		async () => {
+			const r = await exeRig("win-screen-pause", { GOBLIN_HAND_SCREEN_TEST_PAUSE: "1" });
+			const { sessionId, conversation } = await startScreen(r, "app/screen-pause");
+			try {
+				await waitUntil(
+					() => r.server.screenAttention().some((item) => item.sessionId === sessionId && item.state === "paused"),
+					"auto pause",
+					10_000,
+				);
+				await expect(r.server.screenLook(r.name, conversation)).rejects.toThrow(/paused/);
+				expect(r.server.screenDecision(r.handId, sessionId, "continue")).toEqual({
+					ok: true,
+					state: "active",
+				});
+				await waitUntil(
+					() =>
+						r.server.screenAttention().some(
+							(item) => item.sessionId === sessionId && item.state === "active",
+						),
+					"resumed active",
+					10_000,
+				);
+				const looked = await r.server.screenLook(r.name, conversation);
+				expect(looked.png.byteLength).toBeGreaterThan(0);
+				expect(r.server.screenDecision(r.handId, sessionId, "stop")).toEqual({
+					ok: true,
+					state: "ended",
+				});
+				await waitHelperGone("paused screen");
+			} finally {
+				const still = r.server.screenAttention().find((item) => item.sessionId === sessionId);
+				if (still?.state === "active" || still?.state === "paused" || still?.state === "asking") {
+					r.server.screenDecision(r.handId, sessionId, "stop");
+				}
+			}
+		},
+		120_000,
+	);
+
+	test(
+		"screen stop and a dropped connection remove the helper process within 3 s",
+		async () => {
+			const stopped = await exeRig("win-screen-stop");
+			const first = await startScreen(stopped, "app/screen-stop");
+			await waitUntil(async () => (await screenHelperCount()) >= 1, "helper running", 5000);
+			expect(stopped.server.screenDecision(stopped.handId, first.sessionId, "stop")).toEqual({
+				ok: true,
+				state: "ended",
+			});
+			await waitHelperGone("stopped screen", 3000);
+
+			const dropped = await exeRig("win-screen-drop");
+			const second = await startScreen(dropped, "app/screen-drop");
+			await waitUntil(async () => (await screenHelperCount()) >= 1, "second helper running", 5000);
+			dropped.server.stop();
+			await dropped.server.stopped;
+			await waitUntil(
+				() =>
+					dropped.server
+						.screenAttention()
+						.some((item) => item.sessionId === second.sessionId && item.state === "ended"),
+				"dropped session ended",
+				5000,
+			);
+			await waitHelperGone("dropped screen", 3000);
 		},
 		120_000,
 	);

@@ -150,6 +150,55 @@ describe("hand client behavior", () => {
 		expect(fake.connections).toHaveLength(1);
 	});
 
+	test("a screen-capable hand sends screen:true and answers an unsupported screen start", async () => {
+		let hello: Record<string, unknown> | null = null;
+		let state: Record<string, unknown> | null = null;
+		const server = Bun.serve({
+			hostname: "127.0.0.1",
+			port: 0,
+			fetch(req, srv) {
+				if (srv.upgrade(req)) return undefined;
+				return new Response("bad", { status: 400 });
+			},
+			websocket: {
+				open() {},
+				message(ws, message) {
+					if (typeof message !== "string") return;
+					const frame = JSON.parse(message) as Record<string, unknown>;
+					if (frame.type === "hello") {
+						hello = frame;
+						ws.send(JSON.stringify({ type: "screen_start", sessionId: "s1", reason: "look" }));
+					}
+					if (frame.type === "screen_state") state = frame;
+				},
+				close() {},
+			},
+		});
+		servers.push(server);
+		const lines: string[] = [];
+		const client = startHandClient({
+			url: new URL(`ws://127.0.0.1:${server.port}/hand/connect`),
+			key: "test-key",
+			home: tmpDir("goblin-hand-client-"),
+			os: "linux",
+			user: "tester",
+			hostname: "fake",
+			name: "desk",
+			screen: true,
+			log: (line) => lines.push(line),
+		});
+		clients.push(client);
+		await waitUntil(() => state !== null, "unsupported screen state", 3000);
+		expect(hello).toMatchObject({ type: "hello", screen: true });
+		expect(state as Record<string, unknown> | null).toEqual({
+			type: "screen_state",
+			sessionId: "s1",
+			state: "ended",
+			cause: "screen control is not available on this computer",
+		});
+		await client.stop();
+	});
+
 	test("a 401 handshake error stops with exit code 1", async () => {
 		let attempts = 0;
 		const server = Bun.serve({

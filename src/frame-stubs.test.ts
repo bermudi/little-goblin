@@ -95,6 +95,40 @@ describe("sweepScreenshotFrames", () => {
 		store.close();
 	});
 
+	test("hand_screen frames on a normal conversation stub with the right tool name", () => {
+		const { store, parent } = fixture();
+		const screenMsg = (toolCallId: string, obs: string) =>
+			({
+				id: `a-${toolCallId}`,
+				role: "assistant",
+				parts: [
+					{
+						type: "tool-hand_screen",
+						toolCallId,
+						state: "output-available",
+						input: { action: "look", hand: "desk" },
+						output: JSON.stringify({
+							v: 1,
+							observation_id: obs,
+							path: `/shots/${obs}.png`,
+							bytes: 1234,
+							tool: "hand_screen",
+						}),
+					},
+				],
+			}) as unknown as Message;
+		store.append(parent.id, [screenMsg("s1", "obs-1"), screenMsg("s2", "obs-2")]);
+		expect(sweepScreenshotFrames(store, parent.id)).toBe(1);
+		const view = store.modelEntries(parent.id);
+		const first = (view[0]?.message.parts[0] as { output?: unknown } | undefined)?.output as string;
+		expect(first).toContain("hand_screen observation_id: obs-1");
+		expect(first).toContain("call hand_screen for a fresh view");
+		expect(first).not.toContain("screenshot");
+		const second = (view[1]?.message.parts[0] as { output?: unknown } | undefined)?.output as string;
+		expect(second).toContain('"observation_id":"obs-2"');
+		store.close();
+	});
+
 	test("a single frame is never stubbed", () => {
 		const { store, child } = fixture();
 		store.append(child.id, [shotMsg("s1", descriptor("obs-1"))]);

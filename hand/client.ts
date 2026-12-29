@@ -7,6 +7,7 @@ import type {
 	HandServerFrame,
 } from "../src/hand-protocol.ts";
 import { startRunCommand } from "./runner.ts";
+import { createHandScreen } from "./screen.ts";
 import { HandTransfers } from "./transfer.ts";
 
 export function isUnauthorizedMessage(message: string): boolean {
@@ -20,6 +21,8 @@ export interface HandClientOptions {
 	os: string;
 	user: string;
 	hostname: string;
+	name?: string | undefined;
+	screen?: boolean | undefined;
 	silentMs?: number | undefined;
 	log: (line: string) => void;
 }
@@ -54,6 +57,16 @@ export function startHandClient(options: HandClientOptions): HandClient {
 	const transfers = new HandTransfers((kind, id, startedAt) => {
 		options.log(`call id=${id} kind=${kind} ms=${Math.max(0, Date.now() - startedAt)} exit=-`);
 	}, options.home);
+	const makeScreen = () =>
+		createHandScreen({
+			supported: options.screen === true,
+			name: options.name ?? options.hostname,
+			send: (frame) => {
+				const target = socket;
+				if (target !== null) sendClient(target, frame);
+			},
+		});
+	let screen = makeScreen();
 	let socket: WebSocket | null = null;
 	let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
 	let silenceTimer: ReturnType<typeof setInterval> | null = null;
@@ -101,6 +114,7 @@ export function startHandClient(options: HandClientOptions): HandClient {
 		}
 		finished = true;
 		clearTimers();
+		screen.close();
 		const cancels = cancelActive();
 		const current = socket;
 		socket = null;
@@ -152,6 +166,13 @@ export function startHandClient(options: HandClientOptions): HandClient {
 		switch (frame.type) {
 			case "ping":
 				sendReply(target, { type: "pong" });
+				return;
+			case "screen_start":
+			case "screen_decide":
+			case "screen_stop":
+			case "screen_look":
+			case "screen_act":
+				screen.handle(frame);
 				return;
 			case "run": {
 				const startedAt = Date.now();
@@ -235,6 +256,8 @@ export function startHandClient(options: HandClientOptions): HandClient {
 			}
 			rejected = false;
 			options.log(`connect ${options.url.origin}${options.url.pathname}`);
+			screen.close();
+			screen = makeScreen();
 			sendClient(next, {
 				type: "hello",
 				protocol: HAND_PROTOCOL_VERSION,
@@ -242,6 +265,7 @@ export function startHandClient(options: HandClientOptions): HandClient {
 				user: options.user,
 				hostname: options.hostname,
 				home: options.home,
+				...(options.screen === true ? { screen: true } : {}),
 			});
 			startSilenceWatch(next);
 		});
@@ -304,6 +328,7 @@ export function startHandClient(options: HandClientOptions): HandClient {
 			stopSilence();
 			if (finished) return;
 			options.log(`disconnect code=${event.code}`);
+			screen.close();
 			for (const entry of active.values()) void entry.cancel();
 			transfers.closeAll();
 			if (event.code === 4002) {

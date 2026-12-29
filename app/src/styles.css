@@ -4349,6 +4349,45 @@ button.pathchip:hover svg {
 .hand-connected {
 	margin-bottom: 0.5rem;
 }
+.hand-screen-in-use {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.35rem;
+}
+.hand-screen-in-use .ghost {
+	margin-top: 0;
+	align-self: center;
+}
+.hand-screen-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+}
+.hand-screen-card .ask-context {
+	margin-top: 0;
+}
+.hand-screen-status {
+	font-weight: 600;
+	color: var(--app-fg);
+}
+.hand-screen-paused {
+	color: var(--app-fg-muted);
+	font-size: 12.5px;
+}
+.hand-screen-card .ask-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.hand-screen-card .ask-actions .ui-choice,
+.hand-screen-card .ask-actions .ask-dismiss {
+	margin-top: 0;
+	align-self: center;
+	min-height: 2rem;
+}
 .del-harness {
 	border-top: 1px solid var(--app-border);
 	padding-block: 0.7rem;

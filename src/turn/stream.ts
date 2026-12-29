@@ -116,11 +116,12 @@ export function stubSupersededFrames(messages: PromptMessage[]): PromptMessage[]
 			const texts = out
 				.filter((v): v is Extract<typeof v, { type: "text" }> => v.type === "text")
 				.map((v) => String(v.text ?? ""));
+			const tool = texts.some((text) => text.startsWith("hand_screen ")) ? "hand_screen" : "screenshot";
 			return {
 				...part,
 				output: {
 					type: "text",
-					value: stubbedFrameText(texts),
+					value: stubbedFrameText(texts, tool),
 				},
 			};
 		});

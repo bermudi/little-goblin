@@ -191,6 +191,8 @@ function runCommand(args: string[]): void {
 		os: handOsName(),
 		user: currentUser(),
 		hostname: currentHostname(),
+		name: state.name ?? currentHostname(),
+		screen: process.platform === "win32",
 		...(silentMs === undefined ? {} : { silentMs }),
 		log: logLine,
 	});

@@ -944,6 +944,19 @@ export function removeHand(token: string | null, id: string): Promise<{ ok: true
 	return request(token, `/api/app/hands/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
+export function decideHandScreen(
+	token: string | null,
+	id: string,
+	sessionId: string,
+	action: "allow" | "deny" | "continue" | "stop",
+): Promise<{ ok: true; state: "asking" | "active" | "paused" | "ended" }> {
+	return request(token, `/api/app/hands/${encodeURIComponent(id)}/screen`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ sessionId, action }),
+	});
+}
+
 // /stop rides the runtime's own stop — abort the turn server-side, not
 // just this client's stream (history keeps whatever the turn wrote).
 export function stopConversation(token: string | null, id: string): Promise<AppStopResponse> {

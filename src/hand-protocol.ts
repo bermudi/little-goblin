@@ -1,4 +1,12 @@
 import { z } from "zod";
+import {
+	HAND_SCREEN_PNG_BASE64_MAX,
+	HAND_SCREEN_REASON_MAX,
+	HAND_SCREEN_TYPE_MAX,
+	HAND_SCREEN_WAIT_MAX_MS,
+	parseKeyCombination,
+	SCREEN_MODIFIER_NAMES,
+} from "./hand-screens.ts";
 
 export const HAND_PROTOCOL_VERSION = 1;
 export const HAND_CHUNK_BYTES = 1024 * 1024;
@@ -52,9 +60,210 @@ export const handHelloSchema = z
 		user: z.string().min(1).max(255),
 		hostname: z.string().min(1).max(255),
 		home: z.string().min(1).max(4096),
+		screen: z.boolean().optional(),
 	})
 	.strict();
 export type HandHello = z.infer<typeof handHelloSchema>;
+
+export const HAND_SCREEN_SESSION_ID_MAX = 128;
+export const HAND_SCREEN_OBSERVATION_ID_MAX = 128;
+export const HAND_SCREEN_MONITORS_MAX = 16;
+export const HAND_SCREEN_DIMENSION_MAX = 16_384;
+
+const screenSessionIdSchema = z.string().min(1).max(HAND_SCREEN_SESSION_ID_MAX);
+const screenObservationIdSchema = z.string().min(1).max(HAND_SCREEN_OBSERVATION_ID_MAX);
+const screenReasonSchema = z
+	.string()
+	.min(1)
+	.max(HAND_SCREEN_REASON_MAX)
+	.refine((value) => value.trim().length > 0, "reason must not be blank");
+const screenModifierSchema = z.enum(SCREEN_MODIFIER_NAMES);
+const screenModifiersSchema = z
+	.array(screenModifierSchema)
+	.max(4)
+	.refine((items) => new Set(items).size === items.length, "duplicate modifier");
+const screenButtonSchema = z.enum(["left", "right", "middle"]);
+const screenCoordinateSchema = z.number().int().min(0).max(1_000_000);
+const screenCauseSchema = z.string().min(1).max(HAND_SCREEN_REASON_MAX);
+
+export const handScreenActInputSchema = z.discriminatedUnion("action", [
+	z
+		.object({
+			action: z.literal("click"),
+			x: screenCoordinateSchema,
+			y: screenCoordinateSchema,
+			button: screenButtonSchema.optional(),
+			count: z.number().int().min(1).max(3).optional(),
+			modifiers: screenModifiersSchema.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("move"),
+			x: screenCoordinateSchema,
+			y: screenCoordinateSchema,
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("drag"),
+			from_x: screenCoordinateSchema,
+			from_y: screenCoordinateSchema,
+			to_x: screenCoordinateSchema,
+			to_y: screenCoordinateSchema,
+			button: screenButtonSchema.optional(),
+			modifiers: screenModifiersSchema.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("scroll"),
+			x: screenCoordinateSchema,
+			y: screenCoordinateSchema,
+			dx: z.number().int().min(-100).max(100),
+			dy: z.number().int().min(-100).max(100),
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("type"),
+			text: z.string().max(HAND_SCREEN_TYPE_MAX),
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("key"),
+			keys: z
+				.string()
+				.min(1)
+				.max(128)
+				.refine((value) => parseKeyCombination(value).ok, "invalid key combination"),
+		})
+		.strict(),
+	z
+		.object({
+			action: z.literal("wait"),
+			ms: z.number().int().min(1).max(HAND_SCREEN_WAIT_MAX_MS),
+		})
+		.strict(),
+]);
+export type HandScreenActWire = z.infer<typeof handScreenActInputSchema>;
+
+const screenSizeSchema = z
+	.object({
+		width: z.number().int().min(1).max(HAND_SCREEN_DIMENSION_MAX),
+		height: z.number().int().min(1).max(HAND_SCREEN_DIMENSION_MAX),
+	})
+	.strict();
+export type HandScreenSizeWire = z.infer<typeof screenSizeSchema>;
+
+const screenMonitorSchema = z
+	.object({
+		index: z.number().int().min(0).max(HAND_SCREEN_MONITORS_MAX - 1),
+		left: z.number().int().min(-100_000).max(100_000),
+		top: z.number().int().min(-100_000).max(100_000),
+		width: z.number().int().min(1).max(HAND_SCREEN_DIMENSION_MAX),
+		height: z.number().int().min(1).max(HAND_SCREEN_DIMENSION_MAX),
+		primary: z.boolean(),
+	})
+	.strict();
+export type HandScreenMonitorWire = z.infer<typeof screenMonitorSchema>;
+
+const screenMonitorsSchema = z.array(screenMonitorSchema).min(1).max(HAND_SCREEN_MONITORS_MAX);
+const screenPngSchema = z
+	.string()
+	.min(4)
+	.max(HAND_SCREEN_PNG_BASE64_MAX)
+	.regex(/^[A-Za-z0-9+/]+={0,2}$/, "invalid base64")
+	.refine((value) => value.length % 4 === 0, "invalid base64 length");
+const screenScaleSchema = z.number().positive().max(10);
+
+export const handScreenStartSchema = z
+	.object({
+		type: z.literal("screen_start"),
+		sessionId: screenSessionIdSchema,
+		reason: screenReasonSchema,
+	})
+	.strict();
+export type HandScreenStart = z.infer<typeof handScreenStartSchema>;
+
+export const handScreenDecideSchema = z
+	.object({
+		type: z.literal("screen_decide"),
+		sessionId: screenSessionIdSchema,
+		action: z.enum(["allow", "deny", "continue"]),
+	})
+	.strict();
+export type HandScreenDecide = z.infer<typeof handScreenDecideSchema>;
+
+export const handScreenStopSchema = z
+	.object({
+		type: z.literal("screen_stop"),
+		sessionId: screenSessionIdSchema,
+	})
+	.strict();
+export type HandScreenStop = z.infer<typeof handScreenStopSchema>;
+
+export const handScreenLookSchema = z
+	.object({
+		type: z.literal("screen_look"),
+		sessionId: screenSessionIdSchema,
+		monitor: z.number().int().min(0).max(HAND_SCREEN_MONITORS_MAX - 1).optional(),
+	})
+	.strict();
+export type HandScreenLook = z.infer<typeof handScreenLookSchema>;
+
+export const handScreenActSchema = z
+	.object({
+		type: z.literal("screen_act"),
+		sessionId: screenSessionIdSchema,
+		observationId: screenObservationIdSchema,
+		act: handScreenActInputSchema,
+	})
+	.strict();
+export type HandScreenActFrame = z.infer<typeof handScreenActSchema>;
+
+export const handScreenStateSchema = z
+	.object({
+		type: z.literal("screen_state"),
+		sessionId: screenSessionIdSchema,
+		state: z.enum(["asking", "active", "paused", "ended"]),
+		cause: screenCauseSchema.optional(),
+	})
+	.strict()
+	.superRefine((value, ctx) => {
+		if (value.state === "ended" && value.cause === undefined) {
+			ctx.addIssue({ code: "custom", path: ["cause"], message: "ended needs a cause" });
+		}
+		if (value.state !== "ended" && value.cause !== undefined) {
+			ctx.addIssue({ code: "custom", path: ["cause"], message: "only ended carries a cause" });
+		}
+	});
+export type HandScreenStateFrame = z.infer<typeof handScreenStateSchema>;
+
+const screenResultFields = {
+	sessionId: screenSessionIdSchema,
+	png: screenPngSchema,
+	size: screenSizeSchema,
+	monitors: screenMonitorsSchema,
+	scale: screenScaleSchema,
+};
+
+export const handScreenLookResultSchema = z
+	.object({
+		type: z.literal("screen_look_result"),
+		...screenResultFields,
+	})
+	.strict();
+export type HandScreenLookResult = z.infer<typeof handScreenLookResultSchema>;
+
+export const handScreenActResultSchema = z
+	.object({
+		type: z.literal("screen_act_result"),
+		...screenResultFields,
+	})
+	.strict();
+export type HandScreenActResult = z.infer<typeof handScreenActResultSchema>;
 
 export const handRunSchema = z
 	.object({
@@ -180,6 +389,11 @@ export const handServerFrameSchema = z.discriminatedUnion("type", [
 	handGetSchema,
 	handGetAckSchema,
 	handPingSchema,
+	handScreenStartSchema,
+	handScreenDecideSchema,
+	handScreenStopSchema,
+	handScreenLookSchema,
+	handScreenActSchema,
 ]);
 export type HandServerFrame = z.infer<typeof handServerFrameSchema>;
 
@@ -191,6 +405,9 @@ export const handReplySchema = z.discriminatedUnion("type", [
 	handGetChunkSchema,
 	handGetDoneSchema,
 	handPongSchema,
+	handScreenStateSchema,
+	handScreenLookResultSchema,
+	handScreenActResultSchema,
 ]);
 export type HandReply = z.infer<typeof handReplySchema>;
 
@@ -203,6 +420,9 @@ export const handClientFrameSchema = z.discriminatedUnion("type", [
 	handGetChunkSchema,
 	handGetDoneSchema,
 	handPongSchema,
+	handScreenStateSchema,
+	handScreenLookResultSchema,
+	handScreenActResultSchema,
 ]);
 export type HandClientFrame = z.infer<typeof handClientFrameSchema>;
 

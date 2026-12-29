@@ -30,7 +30,7 @@ import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-wor
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
-import type { Hands } from "../hands.ts";
+import type { Hands, HandScreens } from "../hands.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
@@ -101,7 +101,7 @@ export interface TurnToolsDeps {
 	visionDepsFor: (conv: Conversation) => VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
-	hands?: Hands | null;
+	hands?: (Hands & Partial<HandScreens>) | null;
 	t3: T3;
 	watches: Watches;
 	reminders: Reminders;
@@ -426,6 +426,29 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 				conv.agentType === null &&
 				conv.parentId == null
 					? { workspace: workdir, hands }
+					: undefined,
+			handScreen:
+				hands !== null &&
+				typeof hands.screenStart === "function" &&
+				typeof hands.screenLook === "function" &&
+				typeof hands.screenAct === "function" &&
+				typeof hands.screenEnd === "function" &&
+				screenshotCapable(conv, configRef.current) &&
+				(frozen.handScreen === "kept" || frozen.handScreen === "open") &&
+				conv.persona !== "guest" &&
+				channel !== "guest" &&
+				conv.agentType === null &&
+				conv.parentId == null
+					? {
+							workspace: workdir,
+							conversation: conv.id,
+							hands: {
+								screenStart: hands.screenStart,
+								screenLook: hands.screenLook,
+								screenAct: hands.screenAct,
+								screenEnd: hands.screenEnd,
+							},
+						}
 					: undefined,
 			// Agent-type children only (design/agents.md → Computer use):
 			// the desktop tools and ask_operator mount into the pool a

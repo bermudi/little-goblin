@@ -23,6 +23,8 @@ import { desktopTool } from "./desktop.ts";
 import type { DesktopToolDeps } from "./desktop.ts";
 import { handTool } from "./hand.ts";
 import type { HandToolDeps } from "./hand.ts";
+import { handScreenTool } from "./hand-screen.ts";
+import type { HandScreenToolDeps } from "./hand-screen.ts";
 import { editFileTool } from "./edit.ts";
 import { fetchTool } from "./fetch.ts";
 import { historySearchTool } from "./history.ts";
@@ -96,6 +98,7 @@ export type {
 	ComputerToolDeps,
 	DelegateToolDeps,
 	DesktopToolDeps,
+	HandScreenToolDeps,
 	HandToolDeps,
 	HistorySearchDeps,
 	ImageToolDeps,
@@ -138,6 +141,7 @@ export interface MakeToolsOptions {
 	sandbox?: SandboxToolDeps | undefined;
 	desktop?: DesktopToolDeps | undefined;
 	hand?: HandToolDeps | undefined;
+	handScreen?: HandScreenToolDeps | undefined;
 	// Agent-type children only (design/agents.md → Computer use): the
 	// desktop tools and ask_operator mount for a child conversation and
 	// reach the model only through its spawn-time allowlist — a parent
@@ -191,6 +195,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		sandbox,
 		desktop,
 		hand,
+		handScreen,
 		computer,
 		askOperator,
 		ui,
@@ -294,6 +299,7 @@ export function makeTools(options: MakeToolsOptions): Tools {
 		...(sandbox ? { sandbox: sandboxTool(sandbox) } : {}),
 		...(desktop ? { desktop: desktopTool(desktop) } : {}),
 		...(hand ? { hand: handTool(hand) } : {}),
+		...(handScreen ? { hand_screen: handScreenTool(handScreen) } : {}),
 		...(computer ? computerTools(computer) : {}),
 		...(askOperator ? { ask_operator: askOperatorTool(askOperator) } : {}),
 		...(ui === true ? { ui: uiTool() } : {}),

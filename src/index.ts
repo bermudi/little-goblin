@@ -610,8 +610,15 @@ async function boot() {
 					store: openHandsStore(paths.hands()),
 					port: handsBoot.port,
 					publicUrl: handsBoot.publicUrl,
+					conversationArchived: (conversationId) => {
+						const conv = store.get(conversationId);
+						return conv === null || conv.archivedAt !== null;
+					},
 				})
 			: null;
+	if (hands !== null) {
+		runtime.onStop((convId) => hands.screenConversationStopped(convId));
+	}
 
 	// Native subagents (design/agents.md → agent): the child engine
 	// rides the shared runtime and settles through the dispatcher's

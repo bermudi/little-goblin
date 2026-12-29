@@ -66,7 +66,7 @@ export const handInputSchema = z
 	});
 
 const HAND_TOOL_DESCRIPTION =
-	"Run commands and move files on the operator's other computers through an installed hand. Use PowerShell on Windows hands: commands run as the operator's normal user with no administrator rights, and file work is done with commands (put copies a workspace file to a path on the hand, get copies a hand file into the workspace, and run executes a command in the user's home directory). list shows each hand, whether it is online, and its user and home. A run whose connection drops may have run and must not be blindly repeated.";
+	"Run commands and move files on the operator's other computers through an installed hand. Use PowerShell on Windows hands: commands run as the operator's normal user with no administrator rights, and file work is done with commands (put copies a workspace file to a path on the hand, get copies a hand file into the workspace, and run executes a command in the user's home directory). list shows each hand, whether it is online, and its user and home. A run whose connection drops may have run and must not be blindly repeated. To see or control the screen use hand_screen, never a command.";
 
 function splitRemoteBase(path: string): string | null {
 	const parts = path.split(/[\\/]+/).filter((part) => part.length > 0);

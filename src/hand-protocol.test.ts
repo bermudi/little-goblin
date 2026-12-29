@@ -11,6 +11,14 @@ import {
 	handPairRequestSchema,
 	handPairResponseSchema,
 	handReplySchema,
+	handScreenActInputSchema,
+	handScreenActSchema,
+	handScreenDecideSchema,
+	handScreenLookResultSchema,
+	handScreenLookSchema,
+	handScreenStartSchema,
+	handScreenStateSchema,
+	handScreenStopSchema,
 	handServerFrameSchema,
 } from "./hand-protocol.ts";
 
@@ -79,9 +87,106 @@ describe("hand protocol", () => {
 			home: "/home/dan",
 		};
 		expect(handHelloSchema.safeParse(hello).success).toBe(true);
+		expect(handHelloSchema.safeParse({ ...hello, screen: true }).success).toBe(true);
+		expect(handHelloSchema.safeParse({ ...hello, screen: "yes" }).success).toBe(false);
 		expect(handHelloSchema.safeParse({ ...hello, protocol: 2 }).success).toBe(false);
 		const { home: _home, ...missing } = hello;
 		expect(handHelloSchema.safeParse(missing).success).toBe(false);
+	});
+
+	test("screen frames are strict and bounded", () => {
+		expect(
+			handScreenStartSchema.safeParse({
+				type: "screen_start",
+				sessionId: "s1",
+				reason: "x".repeat(200),
+			}).success,
+		).toBe(true);
+		expect(
+			handScreenStartSchema.safeParse({
+				type: "screen_start",
+				sessionId: "s1",
+				reason: "x".repeat(201),
+			}).success,
+		).toBe(false);
+		expect(
+			handScreenStartSchema.safeParse({
+				type: "screen_start",
+				sessionId: "s1",
+				reason: "look",
+				extra: 1,
+			}).success,
+		).toBe(false);
+		expect(handScreenDecideSchema.safeParse({ type: "screen_decide", sessionId: "s1", action: "allow" }).success).toBe(true);
+		expect(handScreenDecideSchema.safeParse({ type: "screen_decide", sessionId: "s1", action: "stop" }).success).toBe(false);
+		expect(handScreenStopSchema.safeParse({ type: "screen_stop", sessionId: "s1" }).success).toBe(true);
+		expect(handScreenLookSchema.safeParse({ type: "screen_look", sessionId: "s1", monitor: 0 }).success).toBe(true);
+		expect(handScreenLookSchema.safeParse({ type: "screen_look", sessionId: "s1", monitor: 16 }).success).toBe(false);
+		expect(handScreenStateSchema.safeParse({ type: "screen_state", sessionId: "s1", state: "asking" }).success).toBe(true);
+		expect(handScreenStateSchema.safeParse({ type: "screen_state", sessionId: "s1", state: "ended" }).success).toBe(false);
+		expect(
+			handScreenStateSchema.safeParse({
+				type: "screen_state",
+				sessionId: "s1",
+				state: "ended",
+				cause: "stopped",
+			}).success,
+		).toBe(true);
+		expect(
+			handScreenStateSchema.safeParse({
+				type: "screen_state",
+				sessionId: "s1",
+				state: "active",
+				cause: "stopped",
+			}).success,
+		).toBe(false);
+		expect(handScreenActInputSchema.safeParse({ action: "click", x: 1, y: 2, count: 3 }).success).toBe(true);
+		expect(handScreenActInputSchema.safeParse({ action: "click", x: 1, y: 2, count: 4 }).success).toBe(false);
+		expect(handScreenActInputSchema.safeParse({ action: "type", text: "x".repeat(10_001) }).success).toBe(false);
+		expect(handScreenActInputSchema.safeParse({ action: "key", keys: "ctrl+s" }).success).toBe(true);
+		expect(handScreenActInputSchema.safeParse({ action: "key", keys: "ctrl+nope" }).success).toBe(false);
+		expect(handScreenActInputSchema.safeParse({ action: "wait", ms: 10_001 }).success).toBe(false);
+		expect(
+			handScreenActSchema.safeParse({
+				type: "screen_act",
+				sessionId: "s1",
+				observationId: "o1",
+				act: { action: "move", x: 1, y: 2 },
+			}).success,
+		).toBe(true);
+		expect(
+			handScreenLookResultSchema.safeParse({
+				type: "screen_look_result",
+				sessionId: "s1",
+				png: Buffer.from("png").toString("base64"),
+				size: { width: 100, height: 50 },
+				monitors: [{ index: 0, left: 0, top: 0, width: 100, height: 50, primary: true }],
+				scale: 1,
+			}).success,
+		).toBe(true);
+		expect(
+			handScreenLookResultSchema.safeParse({
+				type: "screen_look_result",
+				sessionId: "s1",
+				png: "not base64!!",
+				size: { width: 100, height: 50 },
+				monitors: [],
+				scale: 1,
+			}).success,
+		).toBe(false);
+		expect(
+			handServerFrameSchema.safeParse({ type: "screen_start", sessionId: "s1", reason: "ok" }).success,
+		).toBe(true);
+		expect(
+			handReplySchema.safeParse({
+				type: "screen_act_result",
+				sessionId: "s1",
+				png: Buffer.from("png").toString("base64"),
+				size: { width: 100, height: 50 },
+				monitors: [{ index: 0, left: 0, top: 0, width: 100, height: 50, primary: true }],
+				scale: 0.5,
+			}).success,
+		).toBe(true);
 	});
 
 	test("frames validate direction, shape, and extra keys", () => {

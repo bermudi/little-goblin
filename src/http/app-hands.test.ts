@@ -41,12 +41,16 @@ async function call(
 	method: string,
 	path: string,
 ): Promise<Response> {
+	return await callWith(hands, path, { method });
+}
+
+async function callWith(
+	hands: HandsServer | undefined,
+	path: string,
+	init: RequestInit,
+): Promise<Response> {
 	const url = new URL(`http://goblin.test${path}`);
-	const res = await handleHandsRoute(
-		new Request(url.toString(), { method }),
-		url,
-		hands,
-	);
+	const res = await handleHandsRoute(new Request(url.toString(), init), url, hands);
 	if (res === null) throw new Error(`no route for ${path}`);
 	return res;
 }
@@ -70,6 +74,15 @@ describe("app hands routes", () => {
 		} satisfies AppHandsResponse);
 		expect((await call(undefined, "POST", "/api/app/hands/code")).status).toBe(503);
 		expect((await call(undefined, "DELETE", "/api/app/hands/abc")).status).toBe(503);
+		expect(
+			(
+				await callWith(undefined, "/api/app/hands/abc/screen", {
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ sessionId: "s1", action: "allow" }),
+				})
+			).status,
+		).toBe(503);
 		const url = new URL("http://goblin.test/api/app/other");
 		expect(await handleHandsRoute(new Request(url.toString()), url, undefined)).toBeNull();
 	});
@@ -81,7 +94,14 @@ describe("app hands routes", () => {
 		expect(listed).toEqual({
 			configured: true,
 			hands: [
-				{ id: outcome.hand.id, name: "desk", os: "windows", online: false, user: null },
+				{
+					id: outcome.hand.id,
+					name: "desk",
+					os: "windows",
+					online: false,
+					user: null,
+					connectedAt: null,
+				},
 			],
 		});
 		const codeRes = await call(server, "POST", "/api/app/hands/code");
@@ -141,6 +161,69 @@ describe("app hands routes", () => {
 		ws.close();
 	});
 
+	test("screen decisions validate the hand and session, and only the first racing decision wins", async () => {
+		const dir = tmpDir("goblin-app-hands-screen-");
+		const store = openHandsStore(join(dir, "hands.json"));
+		const paired = store.pair({ code: store.mintPairingCode(), name: "desk", os: "windows" });
+		if (!paired.ok) throw new Error("pair failed");
+		let current: string | null = "s1";
+		let calls = 0;
+		const fake = {
+			store: { get: (id: string) => (id === paired.hand.id ? paired.hand : null) },
+			screenDecision: (id: string, sessionId: string, action: string) => {
+				calls += 1;
+				if (id !== paired.hand.id || sessionId !== current) {
+					return { ok: false as const, reason: "stale" as const };
+				}
+				current = null;
+				return { ok: true as const, state: action === "deny" ? ("ended" as const) : ("active" as const) };
+			},
+		} as unknown as HandsServer;
+		const path = `/api/app/hands/${paired.hand.id}/screen`;
+		const init = (body: unknown): RequestInit => ({
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+		expect((await callWith(fake, "/api/app/hands/nope/screen", init({ sessionId: "s1", action: "allow" }))).status).toBe(404);
+		expect((await callWith(fake, path, init({ sessionId: "old", action: "allow" }))).status).toBe(409);
+		expect((await callWith(fake, path, init({ sessionId: "s1", action: "bogus" }))).status).toBe(422);
+		current = "s1";
+		const allow = await callWith(fake, path, init({ sessionId: "s1", action: "allow" }));
+		expect(allow.status).toBe(200);
+		expect(await allow.json()).toEqual({ ok: true, state: "active" });
+		expect((await callWith(fake, path, init({ sessionId: "s1", action: "deny" }))).status).toBe(409);
+
+		current = "s2";
+		calls = 0;
+		let release = () => {};
+		const gate = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		const stream = new ReadableStream<Uint8Array>({
+			async start(controller) {
+				await gate;
+				controller.enqueue(
+					new TextEncoder().encode(JSON.stringify({ sessionId: "s2", action: "allow" })),
+				);
+				controller.close();
+			},
+		});
+		const held = callWith(fake, path, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: stream,
+		});
+		await Bun.sleep(10);
+		const winner = await callWith(fake, path, init({ sessionId: "s2", action: "deny" }));
+		expect(winner.status).toBe(200);
+		expect(await winner.json()).toEqual({ ok: true, state: "ended" });
+		release();
+		const late = await held;
+		expect(late.status).toBe(409);
+		expect(calls).toBe(2);
+	});
+
 	test("POST code refuses with 503 and mints no code when the exe is missing", async () => {
 		const { server, exePath } = rig();
 		const minted = spyOn(server, "createPairingCode");
@@ -184,7 +267,45 @@ describe("app hands routes", () => {
 				)
 			).status,
 		).toBe(403);
+		expect(
+			(
+				await trust.call(
+					"/api/app/hands/whatever/screen",
+					{
+						method: "POST",
+						headers: { origin: "https://evil.example", "content-type": "application/json" },
+						body: JSON.stringify({ sessionId: "s1", action: "allow" }),
+					},
+					null,
+				)
+			).status,
+		).toBe(403);
 		expect((await trust.call("/api/app/hands", {}, null)).status).toBe(200);
+		expect(
+			(
+				await authed.call(
+					"/api/app/hands/whatever/screen",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ sessionId: "s1", action: "allow" }),
+					},
+					null,
+				)
+			).status,
+		).toBe(401);
+		expect(
+			(
+				await authed.call(
+					"/api/app/hands/whatever/screen",
+					{
+						method: "POST",
+						headers: { "content-type": "application/json" },
+						body: JSON.stringify({ sessionId: "s1", action: "allow" }),
+					},
+				)
+			).status,
+		).toBe(404);
 		trust.store.close();
 	});
 });

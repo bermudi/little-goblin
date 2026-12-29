@@ -1,10 +1,16 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { AppHand, AppHandCodeResponse, AppHandsResponse } from "../../src/http/app-wire.ts";
-import { ApiError, createHandCode, listHands, removeHand } from "./api.ts";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type {
+	AppHand,
+	AppHandCodeResponse,
+	AppHandScreen,
+	AppHandsResponse,
+} from "../../src/http/app-wire.ts";
+import { ApiError, createHandCode, decideHandScreen, listHands, removeHand } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { SectionHead } from "./settingsKit.tsx";
 import type { SettingsCtx } from "./settingsKit.tsx";
 import { useCopy } from "./useCopy.ts";
+import { noSubscribe, useLiveStoreOrNull } from "./useLive.tsx";
 
 const POLL_VISIBLE_MS = 5000;
 const POLL_PANEL_MS = 2000;
@@ -38,9 +44,18 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	addRef.current = add;
 	const dataRef = useRef(data);
 	dataRef.current = data;
-	const baselineRef = useRef<Set<string> | null>(null);
-	const offlineSeenRef = useRef<Set<string>>(new Set());
+	const baselineRef = useRef<Map<string, string | null> | null>(null);
 	const rescheduleRef = useRef<() => void>(() => {});
+	const liveStore = useLiveStoreOrNull();
+	const attention = useSyncExternalStore(
+		liveStore?.subscribe ?? noSubscribe,
+		() => liveStore?.topic("attention").data ?? null,
+		() => null,
+	);
+	useEffect(() => {
+		if (liveStore === null) return;
+		return liveStore.retain("attention");
+	}, [liveStore]);
 
 	const applyList = useCallback((next: AppHandsResponse) => {
 		setData(next);
@@ -48,18 +63,14 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 		if (addRef.current === null) return;
 		const baseline = baselineRef.current;
 		if (baseline === null) return;
-		for (const id of baseline) {
-			const hand = next.hands.find((item) => item.id === id);
-			if (hand === undefined || !hand.online) offlineSeenRef.current.add(id);
-		}
-		const joined = next.hands.find((hand) => {
-			if (!hand.online) return false;
-			if (!baseline.has(hand.id)) return true;
-			return offlineSeenRef.current.has(hand.id);
-		});
+		const joined = next.hands.find(
+			(hand) =>
+				hand.online &&
+				hand.connectedAt !== null &&
+				baseline.get(hand.id) !== hand.connectedAt,
+		);
 		if (joined === undefined) return;
 		baselineRef.current = null;
-		offlineSeenRef.current = new Set();
 		setAdd(null);
 		setAddErr(null);
 		setConnected(joined.name);
@@ -142,12 +153,12 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 		try {
 			const code = await createHandCode(token);
 			const current = dataRef.current;
-			baselineRef.current = new Set(
-				(current?.configured === true ? current.hands : [])
-					.filter((hand) => hand.online)
-					.map((hand) => hand.id),
+			baselineRef.current = new Map(
+				(current?.configured === true ? current.hands : []).map((hand) => [
+					hand.id,
+					hand.connectedAt,
+				]),
 			);
-			offlineSeenRef.current = new Set();
 			setAdd(code);
 			tick();
 		} catch (err) {
@@ -172,6 +183,29 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 				current === null
 					? current
 					: { ...current, hands: current.hands.filter((item) => item.id !== hand.id) },
+			);
+		} catch (err) {
+			setActionErr(failureText(err));
+			setAttempt((n) => n + 1);
+		} finally {
+			setBusy(false);
+		}
+	};
+
+	const stopScreen = async (hand: AppHand, sessionId: string) => {
+		setBusy(true);
+		setActionErr(null);
+		try {
+			await decideHandScreen(token, hand.id, sessionId, "stop");
+			setData((current) =>
+				current === null
+					? current
+					: {
+							...current,
+							hands: current.hands.map((item) =>
+								item.id === hand.id ? { ...item, screen: null } : item,
+							),
+						},
 			);
 		} catch (err) {
 			setActionErr(failureText(err));
@@ -225,6 +259,24 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	}
 
 	const countdown = add === null ? null : expiryCountdown(add.expiresAt, nowMs);
+	const liveScreens: AppHandScreen[] | null =
+		attention === null ? null : (attention.screens ?? []);
+	const screenSessionOf = (hand: AppHand): string | null => {
+		if (liveScreens !== null) {
+			const active = liveScreens
+				.filter(
+					(screen) =>
+						screen.handId === hand.id &&
+						(screen.state === "active" || screen.state === "paused"),
+				)
+				.at(-1);
+			return active === undefined ? null : active.sessionId;
+		}
+		if (hand.screen !== undefined && hand.screen !== null && (hand.screen.state === "active" || hand.screen.state === "paused")) {
+			return hand.screen.sessionId;
+		}
+		return null;
+	};
 
 	return (
 		<>
@@ -233,27 +285,44 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 				{data.hands.length === 0 ? (
 					<div className="cap ops-cap">No computers yet.</div>
 				) : (
-					data.hands.map((hand) => (
-						<div className="hand-row" key={hand.id}>
-							<div className="rstack">
-								<div className="rlabel">{hand.name}</div>
-								<div className="cap hand-meta">
-									{hand.online ? "Online" : "Offline"}
-									{" · Windows user "}
-									{hand.user ?? "unknown"}
+					data.hands.map((hand) => {
+						const screenSession = screenSessionOf(hand);
+						return (
+							<div className="hand-row" key={hand.id}>
+								<div className="rstack">
+									<div className="rlabel">{hand.name}</div>
+									<div className="cap hand-meta">
+										{hand.online ? "Online" : "Offline"}
+										{" · Windows user "}
+										{hand.user ?? "unknown"}
+									</div>
+									{screenSession !== null && (
+										<div className="hand-screen-in-use">
+											<span className="cap">Goblin is using the screen</span>
+											<button
+												type="button"
+												className="ghost"
+												aria-label={`Stop using the screen on ${hand.name}`}
+												disabled={busy}
+												onClick={() => void stopScreen(hand, screenSession)}
+											>
+												Stop
+											</button>
+										</div>
+									)}
 								</div>
+								<button
+									type="button"
+									className="ghost"
+									aria-label={`Remove ${hand.name}`}
+									disabled={busy}
+									onClick={() => void remove(hand)}
+								>
+									Remove
+								</button>
 							</div>
-							<button
-								type="button"
-								className="ghost"
-								aria-label={`Remove ${hand.name}`}
-								disabled={busy}
-								onClick={() => void remove(hand)}
-							>
-								Remove
-							</button>
-						</div>
-					))
+						);
+					})
 				)}
 				{actionErr !== null && (
 					<div className="cap err-inline" role="alert">

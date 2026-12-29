@@ -679,6 +679,7 @@ export interface AppAttentionItem {
 		| "delegation-input"
 		| "task-secret"
 		| "browser-signin"
+		| "hand-screen"
 		| "ask";
 	title: string;
 	detail: string;
@@ -694,6 +695,7 @@ export interface AppAttentionItem {
 export interface AppAttentionResponse {
 	items: AppAttentionItem[];
 	unavailable: string[];
+	screens?: AppHandScreen[];
 }
 
 export interface AppBusyConversation {
@@ -887,17 +889,41 @@ export interface AppDesktopTicket {
 	ticket: string;
 }
 
+export interface AppHandScreenSummary {
+	sessionId: string;
+	state: "asking" | "active" | "paused";
+	cause: null;
+}
+
+export interface AppHandScreen {
+	sessionId: string;
+	handId: string;
+	handName: string;
+	conversationId: string;
+	state: "asking" | "active" | "paused" | "ended";
+	reason: string;
+	cause: string | null;
+	createdAt: string;
+}
+
 export interface AppHand {
 	id: string;
 	name: string;
 	os: string;
 	online: boolean;
 	user: string | null;
+	connectedAt: string | null;
+	screen?: AppHandScreenSummary | null;
 }
 
 export interface AppHandsResponse {
 	configured: boolean;
 	hands: AppHand[];
+}
+
+export interface AppHandScreenDecisionResponse {
+	ok: true;
+	state: "asking" | "active" | "paused" | "ended";
 }
 
 export interface AppHandCodeResponse {

@@ -79,6 +79,43 @@ async function mount(onPage: (p: string) => void = () => {}) {
 const noSkills: SkillsResponse = { skills: [], proposed: [] } as unknown as SkillsResponse;
 const noApprovals: AppApprovalsResponse = { programs: [], bots: [], mail: [], actions: [], workingActions: [], serverTimeZone: "UTC" };
 
+test("an asking hand screen appears with its title, reason and screen kind", async () => {
+	stubFetch({
+		"/api/app/attention": {
+			items: [
+				{
+					id: "hand-screen:s1",
+					kind: "hand-screen",
+					title: "Goblin wants to use the screen of office-pc",
+					detail: "Check the invoice",
+					createdAt: "2026-12-29T10:00:00.000Z",
+					conversationId: "app/chat",
+					target: { kind: "conversation", conversationId: "app/chat" },
+				},
+			],
+			unavailable: [],
+			screens: [
+				{
+					sessionId: "s1",
+					handId: "h1",
+					handName: "office-pc",
+					conversationId: "app/chat",
+					state: "asking",
+					reason: "Check the invoice",
+					cause: null,
+					createdAt: "2026-12-29T10:00:00.000Z",
+				},
+			],
+		} satisfies AppAttentionResponse,
+		"/api/app/skills": noSkills,
+		"/api/app/approvals": noApprovals,
+	});
+	await mount();
+	expect(container.textContent).toContain("Goblin wants to use the screen of office-pc");
+	expect(container.textContent).toContain("Check the invoice");
+	expect(container.textContent).toContain("screen");
+});
+
 test("Attention has no work feed", async () => {
 	const seen = stubFetch({
 		"/api/app/attention": { items: [], unavailable: [] } satisfies AppAttentionResponse,

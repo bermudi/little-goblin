@@ -8,7 +8,7 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE, HAND_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
+import { BOT_TOOL_SOURCE, HAND_SCREEN_TOOL_SOURCE, HAND_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
 import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
@@ -1126,6 +1126,70 @@ describe("hosted web_search remains unmounted", () => {
 			approvable: false,
 			output: "untrusted",
 		});
+	});
+
+	test("hand_screen mounts only with hands, an image-capable model, conversation rules and its frozen marker", () => {
+		const baseConfig = cfgFor("off");
+		const config = {
+			...baseConfig,
+			providers: {
+				...baseConfig.providers,
+				or: { kind: "openrouter", auth: "x" },
+			},
+		} as unknown as Config;
+		const hands = {
+			list: () => [],
+			run: async () => ({ exitCode: 0, output: "", timedOut: false, truncated: null }),
+			put: async () => {},
+			get: async () => new Uint8Array(),
+			revoke: () => false,
+			stop: () => {},
+		};
+		const screenHands = {
+			...hands,
+			screenStart: async () => ({ sessionId: "s1", hand: "desk" }),
+			screenLook: async () => ({
+				observationId: "o1",
+				png: new Uint8Array(),
+				size: { width: 1, height: 1 },
+				monitors: [],
+				scale: 1,
+			}),
+			screenAct: async () => ({
+				observationId: "o2",
+				png: new Uint8Array(),
+				size: { width: 1, height: 1 },
+				monitors: [],
+				scale: 1,
+			}),
+			screenEnd: async () => {},
+		};
+		_primeModelsDevForTest({
+			or: { models: { seer: { modalities: { input: ["text", "image"] } } } },
+		});
+		try {
+			const capable = { ...conv("or/seer"), id: "app/main", parentId: null } as unknown as Conversation;
+			const plain = conv("zai/glm-5");
+			const guest = { ...capable, persona: "guest" } as unknown as Conversation;
+			const child = { ...capable, agentType: "general", parentId: "app/main" } as unknown as Conversation;
+			expect("hand_screen" in rigTools(config, capable, null, undefined, { hands: screenHands })(capable)).toBe(true);
+			expect("hand_screen" in rigTools(config, capable, null, undefined, { hands })(capable)).toBe(false);
+			expect("hand_screen" in rigTools(config, plain, null, undefined, { hands: screenHands })(plain)).toBe(false);
+			expect("hand_screen" in rigTools(config, guest, null, undefined, { hands: screenHands })(guest)).toBe(false);
+			expect("hand_screen" in rigTools(config, child, null, undefined, { hands: screenHands })(child)).toBe(false);
+			const oldSnapshot = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
+			expect("hand_screen" in rigTools(config, capable, oldSnapshot, undefined, { hands: screenHands })(capable)).toBe(false);
+			const keptSnapshot = { text: "frozen", sources: ["SOUL.md", HAND_SCREEN_TOOL_SOURCE], toolsJson: null };
+			expect("hand_screen" in rigTools(config, capable, keptSnapshot, undefined, { hands: screenHands })(capable)).toBe(true);
+			expect(policyOf("hand_screen")).toMatchObject({
+				guestChannel: false,
+				guestSandbox: false,
+				approvable: false,
+				output: "untrusted",
+			});
+		} finally {
+			_resetModelsDevForTest();
+		}
 	});
 
 	test("ask mounts only on app parent turns", () => {

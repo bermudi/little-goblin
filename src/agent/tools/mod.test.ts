@@ -256,6 +256,10 @@ describe("toolNames ↔ makeTools", () => {
 				workspace: "/tmp",
 				hands: {} as never,
 			},
+			handScreen: {
+				conversation: "app/chat",
+				hands: {} as never,
+			},
 			image: {} as unknown as ImageToolDeps,
 			// The policy guard below is only as good as the fixture —
 			// every remaining optional dependency is mounted so the

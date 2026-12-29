@@ -1,9 +1,21 @@
 import { statSync } from "node:fs";
+import { z } from "zod";
 import type { HandsServer } from "../hands.ts";
 import { isErrno } from "../errno.ts";
 import { log } from "../log.ts";
-import { NO_STORE } from "./app-shared.ts";
-import type { AppHand, AppHandCodeResponse, AppHandsResponse } from "./app-wire.ts";
+import { jsonBodyRefusal, NO_STORE } from "./app-shared.ts";
+import type {
+	AppHand,
+	AppHandCodeResponse,
+	AppHandScreenDecisionResponse,
+	AppHandsResponse,
+} from "./app-wire.ts";
+import { readBodyCapped } from "./check.ts";
+
+const screenDecisionBody = z.strictObject({
+	sessionId: z.string().min(1).max(128),
+	action: z.enum(["allow", "deny", "continue", "stop"]),
+});
 
 function json(body: unknown, status = 200): Response {
 	return Response.json(body, { status, headers: NO_STORE });
@@ -16,6 +28,8 @@ function view(hand: AppHand): AppHand {
 		os: hand.os,
 		online: hand.online,
 		user: hand.user,
+		connectedAt: hand.connectedAt,
+		...(hand.screen === undefined ? {} : { screen: hand.screen }),
 	};
 }
 
@@ -35,6 +49,46 @@ export async function handleHandsRoute(
 ): Promise<Response | null> {
 	const path = url.pathname;
 	const isCode = path === "/api/app/hands/code";
+	const screenMatch = /^\/api\/app\/hands\/([^/]+)\/screen$/.exec(path);
+	if (screenMatch !== null) {
+		if (req.method !== "POST") return json({ error: "method" }, 405);
+		if (hands === undefined) return json({ error: "hands are not configured" }, 503);
+		let handId: string;
+		try {
+			handId = decodeURIComponent(screenMatch[1] ?? "");
+		} catch {
+			return json({ error: "no such hand" }, 404);
+		}
+		if (hands.store.get(handId) === null) return json({ error: "no such hand" }, 404);
+		const refused = jsonBodyRefusal(req);
+		if (refused !== null) return refused;
+		let raw: string;
+		try {
+			const body = await readBodyCapped(req, 16 * 1024);
+			if (body.oversize) return json({ error: "request body too large" }, 413);
+			raw = body.text;
+		} catch {
+			return json({ error: "bad json" }, 400);
+		}
+		let decoded: unknown;
+		try {
+			decoded = JSON.parse(raw);
+		} catch {
+			return json({ error: "bad json" }, 400);
+		}
+		const parsed = screenDecisionBody.safeParse(decoded);
+		if (!parsed.success) return json({ error: "invalid screen decision" }, 422);
+		const result = hands.screenDecision(
+			handId,
+			parsed.data.sessionId,
+			parsed.data.action,
+		);
+		if (!result.ok) {
+			return json({ error: "This screen session has ended." }, 409);
+		}
+		const body: AppHandScreenDecisionResponse = { ok: true, state: result.state };
+		return json(body);
+	}
 	const wouldRemove = path.startsWith("/api/app/hands/") && path.length > "/api/app/hands/".length;
 	if (path !== "/api/app/hands" && !isCode && !wouldRemove) return null;
 

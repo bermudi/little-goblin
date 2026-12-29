@@ -10,6 +10,7 @@ import {
 } from "../../shapes.ts";
 import type { Shape, ShapeImage, Shapes } from "../../shapes.ts";
 import type { BotId } from "../../bots.ts";
+import type { SourceStore } from "../../sources.ts";
 import { defineTool } from "../../tool.ts";
 import { sniffImageBytes } from "../sniff.ts";
 
@@ -55,6 +56,8 @@ const schema = z.object({
 
 export interface ShapeToolDeps {
 	shapes: Pick<Shapes, "list" | "get" | "images" | "create" | "update">;
+	sources: Pick<SourceStore, "isMarked" | "originsOf" | "lookup">;
+	conversationId: string;
 	workspace: string;
 	owner: BotId;
 	reaches: (owner: string) => boolean;
@@ -73,13 +76,15 @@ const DESCRIPTION = `Take a shape: a full screen in the operator's Goblin app th
 - The operator deletes shapes in the app; you cannot.`;
 
 function loadPage(deps: ShapeToolDeps, input: { page?: string | undefined; page_path?: string | undefined }):
-	{ page: string | undefined } | { error: string } {
+	{ page: string | undefined; origins: string[] } | { error: string } {
 	if (input.page !== undefined && input.page_path !== undefined) return { error: "give page or page_path, not both" };
-	if (input.page_path === undefined) return { page: input.page };
+	if (input.page_path === undefined) return { page: input.page, origins: [] };
 	const file = readWorkspaceFile(deps.workspace, input.page_path, SHAPE_PAGE_MAX_BYTES);
 	if ("error" in file) return { error: file.error };
 	const text = new TextDecoder().decode(file.data);
-	return text.trim() === "" ? { error: `${input.page_path} is empty` } : { page: text };
+	if (text.trim() === "") return { error: `${input.page_path} is empty` };
+	const source = deps.sources.lookup("file", file.path, file.data);
+	return { page: text, origins: source.trust === "trusted" ? [] : source.origins };
 }
 
 function loadImages(deps: ShapeToolDeps, input: Record<string, string | null> | undefined):
@@ -104,21 +109,29 @@ export function shapeTool(deps: ShapeToolDeps) {
 		const shape = deps.shapes.get(shapeId);
 		return shape !== null && deps.reaches(shape.owner) ? shape : null;
 	};
+	const writerOrigins = (): string[] => {
+		if (!deps.sources.isMarked(deps.conversationId)) return [];
+		const origins = deps.sources.originsOf(deps.conversationId);
+		return origins.length === 0 ? ["unknown"] : origins;
+	};
+	const sourceOf = (origins: string[]) =>
+		({ trust: origins.length === 0 ? "trusted" as const : "untrusted" as const, origins });
 	const missing = (shapeId: string) => ({ error: `there is no shape "${shapeId}"` });
 	return defineTool({
 		description: DESCRIPTION,
 		input: schema,
-		execute(raw) {
+		execute(raw, context) {
 			const input = actionSchema.parse(raw);
 			if (input.action === "list") {
+				const listed = deps.shapes.list().filter((shape) => deps.reaches(shape.owner));
+				context?.noteRead?.(sourceOf([...new Set(listed.flatMap((shape) => reachable(shape.id)?.origins ?? []))]));
 				return {
-					shapes: deps.shapes.list().filter((shape) => deps.reaches(shape.owner)).map((shape) => ({
-						id: shape.id, name: shape.name, updatedAt: localTime(shape.updatedAt),
-					})),
+					shapes: listed.map((shape) => ({ id: shape.id, name: shape.name, updatedAt: localTime(shape.updatedAt) })),
 				};
 			}
 			if (input.action === "read") {
 				const shape = reachable(input.id);
+				context?.noteRead?.(sourceOf(shape?.origins ?? []));
 				if (shape === null) return missing(input.id);
 				return {
 					id: shape.id,
@@ -135,17 +148,18 @@ export function shapeTool(deps: ShapeToolDeps) {
 			if ("error" in loadedPage) return loadedPage;
 			const loadedImages = loadImages(deps, input.images);
 			if ("error" in loadedImages) return loadedImages;
+			const origins = [...writerOrigins(), ...loadedPage.origins];
 			let result;
 			if (input.action === "create") {
 				if (loadedPage.page === undefined) return { error: "a new shape needs page or page_path" };
 				result = deps.shapes.create({
 					id: input.id, owner: deps.owner, name: input.name, page: loadedPage.page,
-					data: input.data, images: loadedImages.images,
+					data: input.data, images: loadedImages.images, origins,
 				});
 			} else {
 				result = deps.shapes.update(input.id, {
 					name: input.name, page: loadedPage.page, data: input.data,
-					images: loadedImages.images, forget: input.forget_saved,
+					images: loadedImages.images, forget: input.forget_saved, origins,
 				});
 			}
 			return "error" in result

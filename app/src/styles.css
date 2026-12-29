@@ -11037,7 +11037,8 @@ button.goblin-panel-row:hover {
 		opacity: 1;
 	}
 }
-.shape-card {
+a.shape-card,
+a.shape-card:hover {
 	color: inherit;
 	text-decoration: none;
 }

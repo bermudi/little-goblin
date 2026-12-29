@@ -12,6 +12,7 @@ import {
 	BASH_ONLY_SOURCE,
 	BOT_TOOL_SOURCE,
 	HANDOVER_TOOL_SOURCE,
+	SHAPE_TOOL_SOURCE,
 	NOTE_HISTORY_SOURCE,
 	NOTE_PROJECT_RETIREMENT_SOURCE,
 	REQUEST_SECRET_TOOL_SOURCE,
@@ -35,7 +36,7 @@ describe("frozenTools", () => {
 				engine: "zai",
 				saved: null,
 				last: null,
-				expected: { bot: "open", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "open", requestSecret: "open", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
@@ -43,7 +44,7 @@ describe("frozenTools", () => {
 				engine: "codex",
 				saved: null,
 				last: null,
-				expected: { bot: "open", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "open", requestSecret: "open", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
@@ -51,7 +52,7 @@ describe("frozenTools", () => {
 				engine: "zai",
 				saved: ["SOUL.md"],
 				last: null,
-				expected: { bot: "withheld", requestSecret: "withheld", handover: false, noteHistory: false, noteLegacy: true, askLegacy: true, fileToolsLegacy: true },
+				expected: { bot: "withheld", requestSecret: "withheld", handover: false, shape: false, noteHistory: false, noteLegacy: true, askLegacy: true, fileToolsLegacy: true },
 				calls: 1,
 			},
 			{
@@ -59,7 +60,7 @@ describe("frozenTools", () => {
 				engine: "openai-compatible",
 				saved: ["SOUL.md"],
 				last: null,
-				expected: { bot: "withheld", requestSecret: "withheld", handover: false, noteHistory: false, noteLegacy: true, askLegacy: true, fileToolsLegacy: true },
+				expected: { bot: "withheld", requestSecret: "withheld", handover: false, shape: false, noteHistory: false, noteLegacy: true, askLegacy: true, fileToolsLegacy: true },
 				calls: 1,
 			},
 			{
@@ -67,7 +68,7 @@ describe("frozenTools", () => {
 				engine: "codex",
 				saved: ["SOUL.md"],
 				last: null,
-				expected: { bot: "withheld", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "withheld", requestSecret: "open", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
@@ -75,7 +76,7 @@ describe("frozenTools", () => {
 				engine: "claude-code",
 				saved: ["SOUL.md"],
 				last: null,
-				expected: { bot: "withheld", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "withheld", requestSecret: "open", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
@@ -83,15 +84,15 @@ describe("frozenTools", () => {
 				engine: undefined,
 				saved: ["SOUL.md"],
 				last: null,
-				expected: { bot: "withheld", requestSecret: "withheld", handover: false, noteHistory: false, noteLegacy: true, askLegacy: true, fileToolsLegacy: false },
+				expected: { bot: "withheld", requestSecret: "withheld", handover: false, shape: false, noteHistory: false, noteLegacy: true, askLegacy: true, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
 				name: "all frozen markers",
 				engine: "zai",
-				saved: [BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, HANDOVER_TOOL_SOURCE, BASH_ONLY_SOURCE, ASK_CARD_SOURCE],
+				saved: [BOT_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, HANDOVER_TOOL_SOURCE, SHAPE_TOOL_SOURCE, BASH_ONLY_SOURCE, ASK_CARD_SOURCE],
 				last: null,
-				expected: { bot: "kept", requestSecret: "kept", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "kept", requestSecret: "kept", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
@@ -99,7 +100,7 @@ describe("frozenTools", () => {
 				engine: "codex",
 				saved: [BOT_TOOL_SOURCE],
 				last: null,
-				expected: { bot: "kept", requestSecret: "open", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "kept", requestSecret: "open", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 			{
@@ -107,7 +108,7 @@ describe("frozenTools", () => {
 				engine: "codex",
 				saved: [REQUEST_SECRET_TOOL_SOURCE],
 				last: null,
-				expected: { bot: "withheld", requestSecret: "kept", handover: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
+				expected: { bot: "withheld", requestSecret: "kept", handover: true, shape: true, noteHistory: true, noteLegacy: false, askLegacy: false, fileToolsLegacy: false },
 				calls: 0,
 			},
 		] as const;
@@ -118,6 +119,7 @@ describe("frozenTools", () => {
 				bot: resolved.bot,
 				requestSecret: resolved.requestSecret,
 				handover: resolved.handover,
+				shape: resolved.shape,
 				noteHistory: resolved.noteHistory,
 				noteLegacy: resolved.noteLegacy,
 				askLegacy: resolved.askLegacy,
@@ -180,6 +182,7 @@ describe("frozenTools", () => {
 			"note-edit-history",
 			"note-project-retirement",
 			"handover-tool",
+			"shape-tool",
 			"bash-only-file-tools",
 			"ask-card-context",
 		]);
@@ -190,6 +193,7 @@ describe("frozenTools", () => {
 			"note-edit-history",
 			"note-project-retirement",
 			"handover-tool",
+			"shape-tool",
 			"bash-only-file-tools",
 			"ask-card-context",
 		]);
@@ -201,6 +205,7 @@ describe("frozenTools", () => {
 			bot: tools.bot,
 			requestSecret: tools.requestSecret,
 			handover: tools.handover,
+			shape: tools.shape,
 			noteHistory: tools.noteHistory,
 			noteLegacy: tools.noteLegacy,
 			askLegacy: tools.askLegacy,
@@ -208,7 +213,7 @@ describe("frozenTools", () => {
 		}).toEqual({
 			bot: "kept",
 			requestSecret: "withheld",
-			handover: true,
+			handover: true, shape: true,
 			noteHistory: true,
 			noteLegacy: false,
 			askLegacy: false,

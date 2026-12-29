@@ -470,6 +470,8 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			const caller = () => store.bots.membership(conv.id)?.botId ?? startedAs;
 			tools.shape = shapeTool({
 				shapes: deps.shapes,
+				sources,
+				conversationId: conv.id,
 				workspace: workdir,
 				owner: startedAs,
 				reaches: (owner) => caller() === LITTLE_GOBLIN_BOT_ID || caller() === owner,

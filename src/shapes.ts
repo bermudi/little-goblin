@@ -29,6 +29,7 @@ export interface Shape extends ShapeSummary {
 	pageVersion: number;
 	data: ShapeValues;
 	saved: ShapeValues;
+	origins: string[];
 }
 
 export interface ShapeImage {
@@ -42,6 +43,7 @@ export interface ShapeChange {
 	data?: ShapeValues | undefined;
 	images?: Record<string, ShapeImage | null> | undefined;
 	forget?: readonly string[] | undefined;
+	origins?: readonly string[] | undefined;
 }
 
 export type ShapeResult = { shape: ShapeSummary } | { error: string; code: "exists" | "missing" | "refused" };
@@ -61,7 +63,9 @@ const rowSchema = summarySchema.extend({
 	page_version: z.number(),
 	data: z.string(),
 	saved: z.string(),
+	outside_origins: z.string(),
 });
+const originsSchema = z.array(z.string());
 const imageSchema = z.object({ key: z.string(), media_type: z.string(), data: z.instanceof(Uint8Array) });
 
 const SUMMARY_COLUMNS = "id, name, owner, version, saved_version, created_at, updated_at";
@@ -87,6 +91,7 @@ function parseShape(row: unknown): Shape {
 		pageVersion: r.page_version,
 		data: valuesSchema.parse(JSON.parse(r.data)),
 		saved: valuesSchema.parse(JSON.parse(r.saved)),
+		origins: originsSchema.parse(JSON.parse(r.outside_origins)),
 	};
 }
 
@@ -110,7 +115,7 @@ export interface Shapes {
 	list(): ShapeSummary[];
 	get(id: string): Shape | null;
 	images(id: string): Record<string, ShapeImage>;
-	create(input: { id: string; owner: BotId; name: string; page: string } & Pick<ShapeChange, "data" | "images">): ShapeResult;
+	create(input: { id: string; owner: BotId; name: string; page: string } & Pick<ShapeChange, "data" | "images" | "origins">): ShapeResult;
 	update(id: string, change: ShapeChange): ShapeResult;
 	save(id: string, patch: ShapeValues): ShapeResult;
 	remove(id: string): boolean;
@@ -127,6 +132,7 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		version INTEGER NOT NULL DEFAULT 1,
 		saved TEXT NOT NULL DEFAULT '{}',
 		saved_version INTEGER NOT NULL DEFAULT 0,
+		outside_origins TEXT NOT NULL DEFAULT '[]',
 		created_at TEXT NOT NULL,
 		updated_at TEXT NOT NULL
 	)`);
@@ -142,11 +148,11 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 	const qCount = db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM shapes");
 	const qImages = db.query<unknown, [string]>("SELECT key, media_type, data FROM shape_images WHERE shape_id = ? ORDER BY key");
 	const qImageBytes = db.query<{ n: number }, [string]>("SELECT COALESCE(SUM(LENGTH(data)), 0) AS n FROM shape_images WHERE shape_id = ?");
-	const qInsert = db.query<null, [string, string, string, string, string, string, string]>(
-		"INSERT INTO shapes (id, owner, name, page, data, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+	const qInsert = db.query<null, [string, string, string, string, string, string, string, string]>(
+		"INSERT INTO shapes (id, owner, name, page, data, outside_origins, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
 	);
-	const qUpdate = db.query<null, [string, string, number, string, string, number, string, string]>(
-		`UPDATE shapes SET name = ?, page = ?, page_version = ?, data = ?, saved = ?, saved_version = ?,
+	const qUpdate = db.query<null, [string, string, number, string, string, number, string, string, string]>(
+		`UPDATE shapes SET name = ?, page = ?, page_version = ?, data = ?, saved = ?, saved_version = ?, outside_origins = ?,
 			version = version + 1, updated_at = ? WHERE id = ?`,
 	);
 	const qSave = db.query<null, [string, string]>("UPDATE shapes SET saved = ?, saved_version = saved_version + 1 WHERE id = ?");
@@ -217,7 +223,7 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 			tooBig("data", data, SHAPE_DATA_MAX_BYTES) ?? imageRefusal(input.id, input.images);
 		if (refusal !== null) return { error: refusal, code: "refused" };
 		const at = now().toISOString();
-		qInsert.run(input.id, input.owner, input.name, input.page, data, at, at);
+		qInsert.run(input.id, input.owner, input.name, input.page, data, JSON.stringify(input.origins ?? []), at, at);
 		writeImages(input.id, input.images);
 		return { shape: summaryOf(mustGet(input.id)) };
 	});
@@ -239,6 +245,7 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 			data,
 			JSON.stringify(saved),
 			before.savedVersion + (forget.length === 0 ? 0 : 1),
+			JSON.stringify([...new Set([...before.origins, ...(change.origins ?? [])])].slice(0, 50)),
 			now().toISOString(),
 			id,
 		);

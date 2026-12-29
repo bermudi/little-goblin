@@ -67,9 +67,9 @@ Put them in `data.posts`, the most useful first, at most 8:
 
 ## Make it, then keep it fresh
 
-First time: copy `feed.html` from this skill's folder into your working
-directory, then `shape` create with id `feed`, name `Feed`, and `page_path`.
-You may restyle that page when the operator asks.
+First time: `shape` create with id `feed`, name `Feed`, and `page_path`
+`skills/feed/feed.html`. If that path is not in your working directory, copy the
+file there first. You may restyle that page when the operator asks.
 
 After that, send only `data` and new `images` with `shape` update. Set old
 picture keys to null, and pass the `saved` keys you handled in `forget_saved`

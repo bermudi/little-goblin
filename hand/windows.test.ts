@@ -300,6 +300,12 @@ async function exeRig(name: string, extraEnv: Record<string, string> = {}) {
 	expect(pairExit).toBe(0);
 	const proc = Bun.spawn([HAND_EXE, "run"], { env, stdout: "pipe", stderr: "pipe" });
 	procs.push(proc);
+	void proc.exited.then(async (code) => {
+		if (!procs.includes(proc)) return;
+		const stderr = await new Response(proc.stderr).text();
+		const handLog = readFileSyncOrEmpty(join(local, "GoblinHand", "hand.log"));
+		process.stderr.write(`UNEXPECTED_EXIT ${name} code=${code}\n${stderr}\n${handLog}\n`);
+	});
 	await waitUntil(
 		() => server.list().some((hand) => hand.name === name && hand.online),
 		`${name} online`,
@@ -448,7 +454,7 @@ async function startTestWindow(dir: string) {
 		{ stdout: "pipe", stderr: "pipe" },
 	);
 	procs.push(proc);
-	await waitUntil(() => existsSync(ready), "test window ready", 15_000);
+	await waitUntil(() => readFileSyncOrEmpty(ready).endsWith("}"), "test window ready", 15_000);
 	const points = JSON.parse(readFileSync(ready, "utf8")) as {
 		textX: number;
 		textY: number;
@@ -636,7 +642,7 @@ $script:pointX = $screen.Left + [int]($screen.Width / 2)
 $script:pointY = $screen.Top + 10
 $script:raised = $false
 $form.Add_Shown({
-    [System.IO.File]::WriteAllText($readyFile, "$($PID),$($script:pointX),$($script:pointY)")
+    [System.IO.File]::WriteAllText($readyFile, "$($PID),$($script:pointX),$($script:pointY);")
 })
 $timer = New-Object System.Windows.Forms.Timer
 $timer.Interval = 50
@@ -648,7 +654,7 @@ $timer.Add_Tick({
     if ($script:raised) {
         $owner = [OverlayTop]::PidAt($script:pointX, $script:pointY)
         $fg = [OverlayTop]::GetForegroundWindow()
-        [System.IO.File]::WriteAllText($statusFile, "$owner,$($fg.ToInt64()),$($PID)")
+        [System.IO.File]::WriteAllText($statusFile, "$owner,$($fg.ToInt64()),$($PID);")
     }
 })
 $timer.Start()
@@ -666,8 +672,8 @@ async function startOverlay(dir: string) {
 		{ stdout: "pipe", stderr: "pipe" },
 	);
 	procs.push(proc);
-	await waitUntil(() => existsSync(ready), "overlay ready", 15_000);
-	const [pidText, xText, yText] = readFileSync(ready, "utf8").trim().split(",");
+	await waitUntil(() => /^\d+,-?\d+,-?\d+;$/.test(readFileSyncOrEmpty(ready)), "overlay ready", 15_000);
+	const [pidText, xText, yText] = readFileSync(ready, "utf8").replace(";", "").split(",");
 	return {
 		proc,
 		pid: Number(pidText),
@@ -679,8 +685,9 @@ async function startOverlay(dir: string) {
 }
 
 function overlayStatus(file: string): { owner: number; foreground: number; overlay: number } | null {
-	if (!existsSync(file)) return null;
-	const parts = readFileSync(file, "utf8").trim().split(",");
+	const text = readFileSyncOrEmpty(file);
+	if (!text.endsWith(";")) return null;
+	const parts = text.slice(0, -1).split(",");
 	if (parts.length !== 3) return null;
 	const [owner, foreground, overlay] = parts.map(Number);
 	if (![owner, foreground, overlay].every((value) => Number.isFinite(value))) return null;
@@ -1450,14 +1457,18 @@ try {
 			const overlay = await startOverlay(r.dir);
 			try {
 				writeFileSync(overlay.coverFile, "cover");
+				let coveredForeground: number | null = null;
 				await waitWithLog(
 					"overlay covers banner",
 					r,
-					() => overlayStatus(overlay.statusFile)?.owner === overlay.pid,
+					() => {
+						const status = overlayStatus(overlay.statusFile);
+						if (status === null || status.owner !== overlay.pid) return false;
+						coveredForeground = status.foreground;
+						return true;
+					},
 					5000,
 				);
-				const covered = overlayStatus(overlay.statusFile);
-				expect(covered).not.toBeNull();
 				let afterForeground: number | null = null;
 				await waitWithLog(
 					"banner reasserts above topmost window",
@@ -1471,7 +1482,7 @@ try {
 					6000,
 				);
 				expect(afterForeground as number | null).not.toBeNull();
-				expect(afterForeground as number | null).toBe(covered?.foreground ?? -1);
+				expect(afterForeground as number | null).toBe(coveredForeground);
 			} finally {
 				r.server.screenDecision(r.handId, sessionId, "stop");
 				await waitHelperGone("banner topmost");

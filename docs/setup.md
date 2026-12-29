@@ -506,7 +506,7 @@ Keep raw logs private; old deployed code/logs may still contain parser fragments
 ## Updating
 
 Do **not** re-run the fresh installer on an existing target. Reinstall/repair
-is a separately authorized operator procedure. On prod (g7), use the approved
+is a separately authorized operator procedure. On prod (bermudi-desktop), use the approved
 [`bun scripts/release.ts` rollout](operations.md#deploying).
 
 The client is built into the release that runs it: a fresh install serves

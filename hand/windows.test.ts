@@ -477,6 +477,26 @@ function screenFailure(label: string, r: Awaited<ReturnType<typeof exeRig>>, err
 	return new Error(`${label}\nend cause: ${cause}\nhand log:\n${handLogText(r)}\n${String(error)}`);
 }
 
+async function expectScreenRefusal(
+	label: string,
+	r: Awaited<ReturnType<typeof exeRig>>,
+	call: Promise<unknown>,
+	pattern: RegExp,
+): Promise<void> {
+	const err = await call.then(
+		() => null,
+		(error: unknown) => error,
+	);
+	if (err !== null && pattern.test(String(err))) return;
+	const exitCode = await Promise.race([r.proc.exited, Bun.sleep(3000).then(() => "running" as const)]);
+	const stderr = exitCode === "running" ? "<still running>" : await new Response(r.proc.stderr).text();
+	throw screenFailure(
+		`${label}: expected ${pattern}\nhand exit: ${exitCode}\nhand stderr:\n${stderr}`,
+		r,
+		err,
+	);
+}
+
 async function waitWithLog(
 	label: string,
 	r: Awaited<ReturnType<typeof exeRig>>,
@@ -1102,14 +1122,17 @@ try {
 				const bannerX = bannerPrimary.left + Math.round((bannerPrimary.width - 430) / 2) + 388;
 				const bannerY = bannerPrimary.top + 17;
 				const bannerPoint = toImagePoint(afterClick, bannerX, bannerY);
-				await expect(
+				await expectScreenRefusal(
+					"banner click",
+					r,
 					r.server.screenAct(r.name, conversation, afterClick.observationId, {
 						action: "click",
 						x: bannerPoint.x,
 						y: bannerPoint.y,
 						button: "left",
 					}),
-				).rejects.toThrow(/own screen|refusing/i);
+					/own screen|refusing/i,
+				);
 				expect(
 					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
 				).toBe("active");
@@ -1124,6 +1147,28 @@ try {
 			}
 		},
 		120_000,
+	);
+
+	test(
+		"a refused look keeps the screen session and the connection",
+		async () => {
+			const r = await exeRig("win-screen-refused-look");
+			const { sessionId, conversation } = await startScreen(r, "app/refused-look");
+			try {
+				await expectScreenRefusal(
+					"missing monitor",
+					r,
+					r.server.screenLook(r.name, conversation, 15),
+					/monitor index is out of range/i,
+				);
+				const looked = await r.server.screenLook(r.name, conversation);
+				expect(looked.png.byteLength).toBeGreaterThan(0);
+			} finally {
+				r.server.screenDecision(r.handId, sessionId, "stop");
+			}
+			await waitHelperGone("refused look");
+		},
+		90_000,
 	);
 
 	test(

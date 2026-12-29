@@ -1,6 +1,10 @@
 import { createHash, randomBytes } from "node:crypto";
+import { statSync } from "node:fs";
+import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { ownedReader } from "./dispose.ts";
+import { isErrno } from "./errno.ts";
+import { buildHandInstallScript } from "./hand-installer.ts";
 import {
 	clampHandTimeout,
 	decodeHandChunk,
@@ -55,6 +59,14 @@ export interface HandInfo {
 	home: string | null;
 }
 
+export interface HandAppInfo {
+	id: string;
+	name: string;
+	os: string;
+	online: boolean;
+	user: string | null;
+}
+
 export interface HandRunResult {
 	exitCode: number | null;
 	output: string;
@@ -87,8 +99,12 @@ export interface Hands {
 
 export interface HandsServer extends Hands {
 	readonly port: number;
+	readonly publicUrl: string;
+	readonly exePath: string;
 	readonly store: HandStore;
 	readonly stopped: Promise<void>;
+	listForApp(): HandAppInfo[];
+	createPairingCode(): { code: string; expiresAt: string };
 }
 
 export interface HandsTiming {
@@ -113,8 +129,13 @@ export interface HandsServerDeps {
 	store: HandStore;
 	port: number;
 	publicUrl?: string | undefined;
+	exePath?: string | undefined;
 	timing?: Partial<HandsTiming> | undefined;
 	now?: (() => number) | undefined;
+}
+
+export function redactHandPath(pathname: string): string {
+	return /^\/hand\/install\/[^/]+$/.test(pathname) ? "/hand/install/<code>" : pathname;
 }
 
 interface WsData {
@@ -220,9 +241,10 @@ function bindAbort(call: PendingCall, signal: AbortSignal | undefined): void {
 export function startHandsServer(deps: HandsServerDeps): HandsServer {
 	const store = deps.store;
 	const timing: HandsTiming = { ...HANDS_DEFAULT_TIMING, ...deps.timing };
-	const now = deps.now ?? (() => Date.now());
+	const now = deps.now ?? Date.now;
 	const conns = new Map<ServerWebSocket<WsData>, ConnState>();
 	const active = new Map<string, ConnState>();
+	const lastUser = new Map<string, string>();
 
 	function sendFrame(conn: ConnState, frame: HandServerFrame): boolean {
 		if (conn.closed) return false;
@@ -384,6 +406,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			hostname: parsed.data.hostname,
 			home: parsed.data.home,
 		};
+		lastUser.set(conn.handId, conn.hello.user);
 		conn.lastSeen = now();
 		const previous = active.get(conn.handId);
 		if (previous !== undefined && previous !== conn) {
@@ -507,6 +530,8 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 		return undefined;
 	}
 
+	const exePath = deps.exePath ?? join(import.meta.dir, "..", "goblin-hand.exe");
+	let publicUrl = deps.publicUrl?.replace(/\/+$/, "") ?? "";
 	const server = Bun.serve<WsData>({
 		hostname: "127.0.0.1",
 		port: deps.port,
@@ -548,8 +573,57 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			const url = new URL(req.url);
 			try {
 				if (req.headers.get("origin") !== null) {
-					log.warn("hand refused", { reason: "origin", path: url.pathname });
+					log.warn("hand refused", {
+						reason: "origin",
+						path: redactHandPath(url.pathname),
+					});
 					return json({ error: "origin not allowed" }, 403);
+				}
+				const install = /^\/hand\/install\/([^/]+)$/.exec(url.pathname);
+				if (install !== null) {
+					if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+					let code = "";
+					try {
+						code = decodeURIComponent(install[1] ?? "");
+					} catch (err) {
+						void err;
+					}
+					if (!store.codeValid(code)) {
+						log.warn("hand refused", { reason: "install-code" });
+						return new Response("not found", { status: 404, headers: NO_STORE });
+					}
+					return new Response(buildHandInstallScript(publicUrl, code), {
+						status: 200,
+						headers: { ...NO_STORE, "content-type": "text/plain; charset=utf-8" },
+					});
+				}
+				if (url.pathname === "/hand/goblin-hand.exe") {
+					if (req.method !== "GET") return json({ error: "method not allowed" }, 405);
+					const header = (req.headers.get("authorization") ?? "").trim();
+					const match = /^Bearer\s+(\S+)$/i.exec(header);
+					if (match === null || !store.codeValid(match[1] ?? "")) {
+						log.warn("hand refused", { reason: "install-code" });
+						return json({ error: "unauthorized" }, 401);
+					}
+					let size: number;
+					try {
+						const stat = statSync(exePath);
+						if (!stat.isFile()) return json({ error: "not found" }, 404);
+						size = stat.size;
+					} catch (err) {
+						if (isErrno(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) {
+							return json({ error: "not found" }, 404);
+						}
+						throw err;
+					}
+					return new Response(Bun.file(exePath), {
+						status: 200,
+						headers: {
+							...NO_STORE,
+							"content-type": "application/octet-stream",
+							"content-length": String(size),
+						},
+					});
 				}
 				if (url.pathname === "/hand/pair") {
 					if (req.method !== "POST") return json({ error: "method not allowed" }, 405);
@@ -561,18 +635,24 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 				}
 				return new Response("not found", { status: 404 });
 			} catch (err) {
-				log.error("hand request failed", err, { method: req.method, path: url.pathname });
+				log.error("hand request failed", err, {
+					method: req.method,
+					path: redactHandPath(url.pathname),
+				});
 				return json({ error: "internal" }, 500);
 			}
 		},
 	});
 
 	const port = server.port ?? deps.port;
+	if (publicUrl === "") publicUrl = `http://127.0.0.1:${port}`;
 	log.info("hand listener listening", { port });
 	let stopped: Promise<void> = Promise.resolve();
 
 	const hands: HandsServer = {
 		port,
+		publicUrl,
+		exePath,
 		store,
 
 		list() {
@@ -588,6 +668,24 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 					home: hello?.home ?? null,
 				};
 			});
+		},
+
+		listForApp() {
+			return store.list().map((record) => {
+				const conn = active.get(record.id);
+				const hello = conn !== undefined && !conn.closed ? conn.hello : null;
+				return {
+					id: record.id,
+					name: record.name,
+					os: hello?.os ?? record.os,
+					online: hello !== null,
+					user: hello?.user ?? lastUser.get(record.id) ?? null,
+				};
+			});
+		},
+
+		createPairingCode() {
+			return store.mintPairingCodeWithExpiry();
 		},
 
 		async run(hand, command, timeoutMs, options = {}) {
@@ -847,6 +945,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			if (record === null) return false;
 			const removed = store.revoke(record.id);
 			if (!removed) return false;
+			lastUser.delete(record.id);
 			log.info("hand revoke", { hand: record.name, id: record.id });
 			for (const conn of [...conns.values()]) {
 				if (conn.handId !== record.id) continue;

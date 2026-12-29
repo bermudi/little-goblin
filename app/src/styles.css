@@ -4285,6 +4285,61 @@ button.pathchip:hover svg {
 	min-height: 2.8rem;
 	line-height: 1.35;
 }
+.hand-card {
+	display: flex;
+	flex-direction: column;
+}
+.hand-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+	padding: 0.8rem 0.9rem;
+	border-top: 1px solid var(--app-border);
+	min-width: 0;
+}
+.hand-row:first-child {
+	border-top: 0;
+}
+.hand-row .rstack {
+	min-width: 0;
+	flex: 1 1 11rem;
+}
+.hand-row .rlabel,
+.hand-meta {
+	overflow-wrap: anywhere;
+}
+.hand-add {
+	padding: 0.8rem 0.9rem;
+	border-top: 1px solid var(--app-border);
+	min-width: 0;
+}
+.hand-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	min-width: 0;
+}
+.hand-command {
+	display: block;
+	max-width: 100%;
+	width: 100%;
+	box-sizing: border-box;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+	font-size: 12px;
+	line-height: 1.4;
+	background: var(--app-control-bg);
+	border: 1px solid var(--app-control-border);
+	border-radius: 8px;
+	padding: 0.5rem 0.6rem;
+	color: var(--app-fg);
+}
+.hand-actions {
+	flex-wrap: wrap;
+}
 .del-harness {
 	border-top: 1px solid var(--app-border);
 	padding-block: 0.7rem;

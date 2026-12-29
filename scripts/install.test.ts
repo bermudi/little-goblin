@@ -118,6 +118,7 @@ function fixture(
 '--no-install run scripts/install-options.ts') printf '${mode === "badoptions" ? "invalid FIXTURE_SECRET" : JSON.stringify({ keys: mode === "optional", port: mode === "port-zero" ? 0 : 8787, profiles: mode === "optional" ? ["goblin-main", "alpha-one"] : [] })}' ;;
 'run app:build') ${mode === "build" ? "exit 1" : "mkdir -p app/dist; printf fixture > app/dist/index.html"} ;;
 '--no-install run scripts/check-auth.ts') ${mode.startsWith("real-") ? `exec '${realBun}' --no-install run '${join(repo, "scripts", "check-auth.ts")}'` : mode === "poisoned-auth" ? "printf 'telegram\\n'; exit 2" : ":"} ;;
+'--no-install run scripts/build-hand.ts') ${mode === "hand" ? "exit 1" : ":"} ;;
 '--no-install run scripts/check-app-assets.ts '*) ${mode === "assets" ? "exit 1" : ":"} ;;
 '--no-install run scripts/check-startup.ts '*) ${mode === "startup-descendant" ? `exec '${realBun}' --no-install run '${join(repo, "scripts", "startup-runner.ts")}'` : mode === "startup" ? "echo 'install: startup ready port mismatch' >&2; echo FIXTURE_SECRET >&2; exit 1" : "systemctl --user enable goblin.service && systemctl --user start --no-block goblin.service"} ;;
 '--no-install run src/doctor.ts --phase installed --json') ${mode === "installed" ? "exit 1" : ":"} ;;
@@ -252,6 +253,7 @@ describe("fresh installer", () => {
 			"install --frozen-lockfile",
 			"--phase preflight --json",
 			"run app:build",
+			"scripts/build-hand.ts",
 			"scripts/check-app-assets.ts",
 			"systemd-analyze --user verify",
 			"systemctl --user daemon-reload",

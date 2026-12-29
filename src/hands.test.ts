@@ -17,9 +17,16 @@ import {
 } from "./hand-protocol.ts";
 import type { HandServerFrame } from "./hand-protocol.ts";
 import { handTool } from "./agent/tools/hand.ts";
-import { HANDS_DEFAULT_TIMING, HandCallError, startHandsServer } from "./hands.ts";
+import {
+	HANDS_DEFAULT_TIMING,
+	HandCallError,
+	redactHandPath,
+	startHandsServer,
+} from "./hands.ts";
 import type { HandsServer, HandsTiming } from "./hands.ts";
 import { openHandsStore } from "./hands-store.ts";
+import { buildHandInstallScript } from "./hand-installer.ts";
+import { setLogFile, setLogWriter } from "./log.ts";
 import { tmpDir, useHome, waitUntil } from "./testkit.ts";
 
 const HAND_MAIN = join(import.meta.dir, "..", "hand", "main.ts");
@@ -102,7 +109,14 @@ function readPid(file: string): number | null {
 	}
 }
 
-function makeRig(opts: { timing?: Partial<HandsTiming>; clock?: () => number } = {}) {
+function makeRig(
+	opts: {
+		timing?: Partial<HandsTiming>;
+		clock?: () => number;
+		publicUrl?: string;
+		exePath?: string;
+	} = {},
+) {
 	const home = useHome("goblin-hands-");
 	const stateDir = join(home, "state");
 	mkdirSync(stateDir, { recursive: true });
@@ -116,6 +130,8 @@ function makeRig(opts: { timing?: Partial<HandsTiming>; clock?: () => number } =
 		store,
 		port: 0,
 		...(opts.timing === undefined ? {} : { timing: opts.timing }),
+		...(opts.publicUrl === undefined ? {} : { publicUrl: opts.publicUrl }),
+		...(opts.exePath === undefined ? {} : { exePath: opts.exePath }),
 	});
 	servers.push(server);
 	const tool = handTool({ workspace, hands: server });
@@ -200,8 +216,12 @@ function spawnHandRun(
 	return { proc, stderr: () => stderrText };
 }
 
-async function pairViaCli(rig: ReturnType<typeof makeRig>, name: string): Promise<string> {
-	const code = rig.store.mintPairingCode();
+async function pairCliRun(
+	rig: ReturnType<typeof makeRig>,
+	name: string,
+	code: string,
+	stateName = name,
+): Promise<{ exitCode: number | null; stdout: string; stderr: string }> {
 	const proc = Bun.spawn(
 		[
 			process.execPath,
@@ -212,17 +232,23 @@ async function pairViaCli(rig: ReturnType<typeof makeRig>, name: string): Promis
 			"--name",
 			name,
 		],
-		{ env: handEnv(rig, name), stdout: "pipe", stderr: "pipe" },
+		{ env: handEnv(rig, stateName), stdout: "pipe", stderr: "pipe" },
 	);
 	const [exitCode, stdout, stderr] = await Promise.all([
 		proc.exited,
 		new Response(proc.stdout).text(),
 		new Response(proc.stderr).text(),
 	]);
-	expect(exitCode).toBe(0);
-	expect(stdout).toContain(`paired as ${name}`);
-	expect(stdout).not.toContain(code);
-	expect(stderr).not.toContain(code);
+	return { exitCode, stdout, stderr };
+}
+
+async function pairViaCli(rig: ReturnType<typeof makeRig>, name: string): Promise<string> {
+	const code = rig.store.mintPairingCode();
+	const result = await pairCliRun(rig, name, code);
+	expect(result.exitCode).toBe(0);
+	expect(result.stdout).toContain(`paired as ${name}`);
+	expect(result.stdout).not.toContain(code);
+	expect(result.stderr).not.toContain(code);
 	return code;
 }
 
@@ -343,6 +369,140 @@ describe("hand pairing HTTP", () => {
 	});
 });
 
+describe("hand install door", () => {
+	test("serves the script and exe with a valid code without consuming it, and refuses bad codes", async () => {
+		const rig = makeRig({ publicUrl: "https://goblin.example" });
+		const exePath = join(rig.home, "fake-hand.exe");
+		const exeBytes = new Uint8Array([0x4d, 0x5a, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+		writeFileSync(exePath, exeBytes);
+		await rig.server.stop();
+		await rig.server.stopped;
+		const store = rig.store;
+		const server = startHandsServer({
+			store,
+			port: 0,
+			publicUrl: "https://goblin.example",
+			exePath,
+		});
+		servers.push(server);
+		const base = `http://127.0.0.1:${server.port}`;
+		const minted = store.mintPairingCodeWithExpiry();
+		const code = minted.code;
+		const install = await fetch(`${base}/hand/install/${code}`);
+		expect(install.status).toBe(200);
+		expect(install.headers.get("content-type")).toContain("text/plain");
+		expect(await install.text()).toBe(buildHandInstallScript("https://goblin.example", code));
+		expect(store.codeValid(code)).toBe(true);
+		const exe = await fetch(`${base}/hand/goblin-hand.exe`, {
+			headers: { Authorization: `Bearer ${code}` },
+		});
+		expect(exe.status).toBe(200);
+		expect(exe.headers.get("content-length")).toBe(String(exeBytes.byteLength));
+		expect(new Uint8Array(await exe.arrayBuffer())).toEqual(exeBytes);
+		expect(store.codeValid(code)).toBe(true);
+		expect((await fetch(`${base}/hand/install/WRONG`)).status).toBe(404);
+		expect(
+			(await fetch(`${base}/hand/goblin-hand.exe`)).status,
+		).toBe(401);
+		expect(
+			(
+				await fetch(`${base}/hand/goblin-hand.exe`, {
+					headers: { Authorization: "Bearer WRONG" },
+				})
+			).status,
+		).toBe(401);
+		const paired = await pairHttp({ ...rig, server }, { code, name: "desk", os: "windows" });
+		expect(paired.status).toBe(200);
+		expect((await fetch(`${base}/hand/install/${code}`)).status).toBe(404);
+		expect(
+			(
+				await fetch(`${base}/hand/goblin-hand.exe`, {
+					headers: { Authorization: `Bearer ${code}` },
+				})
+			).status,
+		).toBe(401);
+		const missing = startHandsServer({
+			store,
+			port: 0,
+			publicUrl: "https://goblin.example",
+			exePath: join(rig.home, "missing.exe"),
+		});
+		servers.push(missing);
+		const freshCode = store.mintPairingCode();
+		expect(
+			(
+				await fetch(`http://127.0.0.1:${missing.port}/hand/goblin-hand.exe`, {
+					headers: { Authorization: `Bearer ${freshCode}` },
+				})
+			).status,
+		).toBe(404);
+		expect((await fetch(`http://127.0.0.1:${missing.port}/hand/install/${freshCode}`)).status).toBe(200);
+	});
+
+	test("expired codes refuse the script and exe", async () => {
+		let clock = Date.parse("2026-12-29T10:00:00.000Z");
+		const rig = makeRig({
+			clock: () => clock,
+			publicUrl: "https://goblin.example",
+			exePath: join(tmpDir("goblin-hand-exe-"), "goblin-hand.exe"),
+		});
+		writeFileSync(rig.server.exePath, "exe");
+		const code = rig.store.mintPairingCode();
+		const base = `http://127.0.0.1:${rig.server.port}`;
+		expect((await fetch(`${base}/hand/install/${code}`)).status).toBe(200);
+		clock += 10 * 60_000;
+		expect((await fetch(`${base}/hand/install/${code}`)).status).toBe(404);
+		expect(
+			(
+				await fetch(`${base}/hand/goblin-hand.exe`, {
+					headers: { Authorization: `Bearer ${code}` },
+				})
+			).status,
+		).toBe(401);
+	});
+
+	test("the code never reaches a log and install paths are redacted", async () => {
+		const rig = makeRig({ publicUrl: "https://goblin.example" });
+		const lines: string[] = [];
+		setLogFile(join(rig.home, "capture.log"));
+		setLogWriter((_path, line) => lines.push(line));
+		const code = rig.store.mintPairingCode();
+		try {
+			const base = `http://127.0.0.1:${rig.server.port}`;
+			await fetch(`${base}/hand/install/${code}`);
+			await fetch(`${base}/hand/install/${code}`, {
+				headers: { Origin: "https://evil.example" },
+			});
+			await fetch(`${base}/hand/install/WRONGCODE`);
+			await fetch(`${base}/hand/goblin-hand.exe`, {
+				headers: { Authorization: "Bearer WRONGCODE" },
+			});
+		} finally {
+			setLogFile(null);
+			setLogWriter(null);
+		}
+		const text = lines.join("\n");
+		expect(text).not.toContain(code);
+		expect(text).not.toContain("WRONGCODE");
+		expect(text).toContain("/hand/install/<code>");
+		expect(redactHandPath("/hand/install/SECRET")).toBe("/hand/install/<code>");
+		expect(redactHandPath("/hand/pair")).toBe("/hand/pair");
+	});
+
+	test("pair CLI exits 2 on a bad code and 3 on a duplicate name, leaving the code valid", async () => {
+		const rig = makeRig();
+		await pairViaCli(rig, "taken");
+		const bad = await pairCliRun(rig, "other", "WRONGCODE");
+		expect(bad.exitCode).toBe(2);
+		const duplicateCode = rig.store.mintPairingCode();
+		const duplicate = await pairCliRun(rig, "taken", duplicateCode);
+		expect(duplicate.exitCode).toBe(3);
+		const retried = await pairCliRun(rig, "taken-2", duplicateCode);
+		expect(retried.exitCode).toBe(0);
+		expect(retried.stdout).toContain("paired as taken-2");
+	});
+});
+
 describe("hand connection and HTTP surface", () => {
 	test("wrong key 401, Origin refused, unknown paths and app config 404 on the hands port", async () => {
 		const rig = makeRig();
@@ -367,6 +527,7 @@ describe("hand connection and HTTP surface", () => {
 		});
 		expect(pairOrigin.status).toBe(403);
 		expect((await fetch(`${base}/api/app/config`)).status).toBe(404);
+		expect((await fetch(`${base}/api/app/hands`)).status).toBe(404);
 		expect((await fetch(`${base}/anything`)).status).toBe(404);
 	});
 
@@ -570,10 +731,9 @@ describe("hand calls with a real hand process", () => {
 		rig.server.stop();
 		await rig.server.stopped;
 		const result = await pending;
-		expect(result).toMatchObject({
-			error: expect.stringContaining("may have run"),
-		});
-		expect("error" in result && result.error).toContain("must not be blindly repeated");
+		if (!("error" in result)) throw new Error("expected an error result");
+		expect(result.error).toContain("may have run");
+		expect(result.error).toContain("must not be blindly repeated");
 		await waitDead(dropPid, "dropped grandchild dead");
 		expect(readFileSync(marker, "utf8")).toBe("once\n");
 		const restarted = startHandsServer({ store: rig.store, port });

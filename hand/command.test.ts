@@ -1,5 +1,10 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync, statSync } from "node:fs";
+import { join } from "node:path";
+import { peSubsystemOffset, patchPeSubsystem } from "../scripts/build-hand.ts";
+import { tmpDir } from "../src/testkit.ts";
 import { buildRunCommand, buildWindowsCommand } from "./command.ts";
+import { appendRotatingLog, handLogPath } from "./log.ts";
 import {
 	connectUrl,
 	defaultHandName,
@@ -73,6 +78,50 @@ describe("hand state paths and URLs", () => {
 	test("default hand name sanitizes hostnames", () => {
 		expect(defaultHandName("DESKTOP_ABC.local")).toBe("desktop-abc-local");
 		expect(defaultHandName("---")).toBe("hand");
+	});
+
+	test("PE subsystem patch checks the signature and writes 2", () => {
+		const bytes = new Uint8Array(0x200);
+		bytes[0] = 0x4d;
+		bytes[1] = 0x5a;
+		const pe = 0x80;
+		bytes[0x3c] = pe;
+		bytes[pe] = 0x50;
+		bytes[pe + 1] = 0x45;
+		const opt = pe + 24;
+		bytes[opt] = 0x0b;
+		bytes[opt + 1] = 0x02;
+		const sub = opt + 68;
+		bytes[sub] = 3;
+		expect(peSubsystemOffset(bytes)).toBe(sub);
+		expect(patchPeSubsystem(bytes)).toBe(sub);
+		expect(bytes[sub]).toBe(2);
+		expect(bytes[sub + 1]).toBe(0);
+		const bad = bytes.slice();
+		bad[pe] = 0;
+		expect(() => peSubsystemOffset(bad)).toThrow("PE signature");
+		const noMz = bytes.slice();
+		noMz[0] = 0;
+		expect(() => peSubsystemOffset(noMz)).toThrow("MZ");
+	});
+
+	test("Windows log keeps under 5 MiB with one old file", () => {
+		const dir = tmpDir("goblin-hand-log-");
+		const state = join(dir, "hand.json");
+		const file = handLogPath(state);
+		expect(file).toBe(join(dir, "hand.log"));
+		appendRotatingLog(file, "aaaa\n", 10);
+		appendRotatingLog(file, "bbbb\n", 10);
+		appendRotatingLog(file, "cccc\n", 10);
+		expect(readFileSync(file, "utf8")).toBe("cccc\n");
+		expect(readFileSync(`${file}.1`, "utf8")).toBe("aaaa\nbbbb\n");
+		expect(existsSync(`${file}.2`)).toBe(false);
+		appendRotatingLog(file, "dddd\n", 10);
+		expect(readFileSync(file, "utf8")).toBe("cccc\ndddd\n");
+		appendRotatingLog(file, "eeee\n", 10);
+		expect(readFileSync(file, "utf8")).toBe("eeee\n");
+		expect(readFileSync(`${file}.1`, "utf8")).toBe("cccc\ndddd\n");
+		expect(statSync(file).size).toBeLessThanOrEqual(10);
 	});
 
 	test("remote paths resolve relative and tilde paths against the hand user's home", () => {

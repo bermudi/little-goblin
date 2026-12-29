@@ -10,7 +10,7 @@ import {
 import { paths } from "./home-layout.ts";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
-const CODE_TTL_MS = 10 * 60_000;
+export const HAND_PAIRING_CODE_TTL_MS = 10 * 60_000;
 
 const handRecordSchema = z
 	.object({
@@ -43,7 +43,7 @@ export class HandStore {
 	private records: HandRecord[];
 	private readonly codes = new Map<string, number>();
 
-	constructor(file: string = paths.hands(), clock: () => number = () => Date.now()) {
+	constructor(file: string = paths.hands(), clock: () => number = Date.now) {
 		this.file = file;
 		this.clock = clock;
 		this.records = this.load();
@@ -81,7 +81,7 @@ export class HandStore {
 		}
 	}
 
-	mintPairingCode(): string {
+	mintPairingCodeWithExpiry(): { code: string; expiresAt: string } {
 		const now = this.clock();
 		this.purgeExpired(now);
 		for (;;) {
@@ -91,9 +91,21 @@ export class HandStore {
 			}
 			const hash = sha256Hex(code);
 			if (this.codes.has(hash)) continue;
-			this.codes.set(hash, now + CODE_TTL_MS);
-			return code;
+			const expiresAt = now + HAND_PAIRING_CODE_TTL_MS;
+			this.codes.set(hash, expiresAt);
+			return { code, expiresAt: new Date(expiresAt).toISOString() };
 		}
+	}
+
+	mintPairingCode(): string {
+		return this.mintPairingCodeWithExpiry().code;
+	}
+
+	codeValid(code: string): boolean {
+		const now = this.clock();
+		this.purgeExpired(now);
+		const expiresAt = this.codes.get(sha256Hex(code));
+		return expiresAt !== undefined && expiresAt > now;
 	}
 
 	pair(input: { code: string; name: string; os: string }): HandPairOutcome {
@@ -157,7 +169,7 @@ export class HandStore {
 
 export function openHandsStore(
 	file: string = paths.hands(),
-	clock: () => number = () => Date.now(),
+	clock: () => number = Date.now,
 ): HandStore {
 	return new HandStore(file, clock);
 }

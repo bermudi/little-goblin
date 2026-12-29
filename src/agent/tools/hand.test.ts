@@ -213,10 +213,9 @@ describe("handTool", () => {
 			}).hands,
 		});
 		const dropped = await lost.execute({ action: "run", hand: "desk", command: "x" }, opts);
-		expect(dropped).toMatchObject({
-			error: expect.stringContaining("may have run"),
-		});
-		expect("error" in dropped && dropped.error).toContain("must not be blindly repeated");
+		if (!("error" in dropped)) throw new Error("expected an error result");
+		expect(dropped.error).toContain("may have run");
+		expect(dropped.error).toContain("must not be blindly repeated");
 		const timedOut = handTool({
 			workspace,
 			hands: fakeHands({
@@ -319,7 +318,8 @@ describe("handTool", () => {
 			}).hands,
 		});
 		const result = await tool.execute({ action: "get", hand: "desk", from: "a.bin" }, opts);
-		expect(result).toMatchObject({ error: expect.stringContaining("connection to the hand was lost") });
-		expect("error" in result && result.error).toContain("check the hand before retrying");
+		if (!("error" in result)) throw new Error("expected an error result");
+		expect(result.error).toContain("connection to the hand was lost");
+		expect(result.error).toContain("check the hand before retrying");
 	});
 });

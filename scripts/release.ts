@@ -493,6 +493,10 @@ async function buildRelease(context: Context, rev: string): Promise<string> {
 			cwd: staging,
 			timeoutMs: BUILD_TIMEOUT_MS,
 		});
+		await run([context.bun, "--no-install", "run", "scripts/build-hand.ts"], "build hand", {
+			cwd: staging,
+			timeoutMs: BUILD_TIMEOUT_MS,
+		});
 		// vite writes app/dist directly now: the staging dance that kept a dev
 		// checkout's served bundle from being written in place went away with the
 		// in-place layout, and the atomic swap here is the whole-tree symlink

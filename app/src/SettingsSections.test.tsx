@@ -168,6 +168,12 @@ beforeEach(() => {
 					{ headers: { "content-type": "application/json" } },
 				),
 			);
+		if (url === "/api/app/hands")
+			return Promise.resolve(
+				new Response(JSON.stringify({ configured: false, hands: [] }), {
+					headers: { "content-type": "application/json" },
+				}),
+			);
 		return Promise.reject(new Error(`unexpected request: ${url}`));
 	}) as typeof fetch;
 });
@@ -488,6 +494,17 @@ describe("Web", () => {
 		await openSection("Web");
 		expect(container.querySelector('input[aria-label*="secret name"]')).toBeNull();
 		expect(container.textContent).not.toContain("auth.jsonl");
+	});
+});
+
+describe("Computers", () => {
+	test("the Computers section says hands need the config block when unconfigured", async () => {
+		await mountSettings();
+		await openSection("Computers");
+		await waitFor(
+			() => container.textContent?.includes("`hands` block in goblin.json5") === true,
+			"computers unconfigured note",
+		);
 	});
 });
 

@@ -840,6 +840,7 @@ async function boot() {
 		configRef,
 		gate: () => system1Gate ?? undefined,
 		onConfigWritten,
+		...(hands === null ? {} : { hands }),
 		// Same seams the mini-app door reads — app-channel mounts
 		// them under /api/app/* with the bearer/trust gate.
 		operator: operatorSeams,

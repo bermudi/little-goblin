@@ -13,6 +13,8 @@ import type {
 	AppDesktopTicket,
 	AppDesktopTicketRequest,
 	AppDesktopView,
+	AppHandCodeResponse,
+	AppHandsResponse,
 	AppActionRequest,
 	AppApprovalDecisionResponse,
 	AppActionDecisionResponse,
@@ -928,6 +930,18 @@ export function desktopTicket(
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ mode } satisfies AppDesktopTicketRequest),
 	});
+}
+
+export function listHands(token: string | null): Promise<AppHandsResponse> {
+	return request(token, "/api/app/hands");
+}
+
+export function createHandCode(token: string | null): Promise<AppHandCodeResponse> {
+	return request(token, "/api/app/hands/code", { method: "POST" });
+}
+
+export function removeHand(token: string | null, id: string): Promise<{ ok: true }> {
+	return request(token, `/api/app/hands/${encodeURIComponent(id)}`, { method: "DELETE" });
 }
 
 // /stop rides the runtime's own stop — abort the turn server-side, not

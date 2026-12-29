@@ -299,6 +299,7 @@ describe("release build", () => {
 			expect(existsSync(join(dir, ".git"))).toBe(false);
 			expect(existsSync(join(dir, "app", "dist", "index.html"))).toBe(true);
 			expect(existsSync(join(dir, "node_modules", ".installed"))).toBe(true);
+			expect(calls(box).some((line) => line.includes("scripts/build-hand.ts"))).toBe(true);
 			// Nothing addressable, nothing restarted.
 			expect(existsSync(box.live)).toBe(false);
 			expect(calls(box).some((line) => line.includes("restart"))).toBe(false);

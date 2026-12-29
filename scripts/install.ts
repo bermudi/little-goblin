@@ -293,6 +293,11 @@ async function install(): Promise<void> {
 	if (passKeys) safePath(passKeys);
 	await command([bun, "run", "app:build"], "build app assets", 300_000);
 	await command(
+		[bun, "--no-install", "run", "scripts/build-hand.ts"],
+		"build hand exe",
+		300_000,
+	);
+	await command(
 		[bun, "--no-install", "run", "scripts/check-app-assets.ts", repo],
 		"verify built assets",
 	);

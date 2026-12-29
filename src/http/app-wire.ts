@@ -887,6 +887,24 @@ export interface AppDesktopTicket {
 	ticket: string;
 }
 
+export interface AppHand {
+	id: string;
+	name: string;
+	os: string;
+	online: boolean;
+	user: string | null;
+}
+
+export interface AppHandsResponse {
+	configured: boolean;
+	hands: AppHand[];
+}
+
+export interface AppHandCodeResponse {
+	command: string;
+	expiresAt: string;
+}
+
 export interface AppActionRequest {
 	id: number;
 	conversationId: string;

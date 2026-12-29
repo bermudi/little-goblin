@@ -111,6 +111,20 @@ describe("HandStore", () => {
 		expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ hands: [] });
 	});
 
+	test("codeValid checks without consuming and respects expiry", () => {
+		const { store, advance, now } = fixture();
+		const minted = store.mintPairingCodeWithExpiry();
+		expect(minted.expiresAt).toBe(new Date(now() + 10 * 60_000).toISOString());
+		expect(store.codeValid(minted.code)).toBe(true);
+		expect(store.codeValid(minted.code)).toBe(true);
+		expect(store.pair({ code: minted.code, name: "valid-code", os: "linux" }).ok).toBe(true);
+		expect(store.codeValid(minted.code)).toBe(false);
+		const expiring = store.mintPairingCodeWithExpiry();
+		advance(10 * 60_000);
+		expect(store.codeValid(expiring.code)).toBe(false);
+		expect(store.codeValid("WRONG")).toBe(false);
+	});
+
 	test("a fresh store keeps paired hands and rejects corrupt files", () => {
 		const { store, file } = fixture();
 		const code = store.mintPairingCode();

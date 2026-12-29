@@ -4,10 +4,12 @@ import {
 	HAND_NAME_PATTERN,
 } from "../src/hand-protocol.ts";
 import { startHandClient } from "./client.ts";
+import { appendRotatingLog, handLogPath } from "./log.ts";
 import {
 	connectUrl,
 	defaultHandName,
 	handOsName,
+	handStatePath,
 	loadHandState,
 	pairUrl,
 	saveHandState,
@@ -17,8 +19,42 @@ import {
 const USAGE =
 	"usage: goblin-hand pair <url> <code> [--name <name>] | goblin-hand run";
 
+class ExitError extends Error {
+	readonly exitCode: number;
+
+	constructor(exitCode: number, message: string) {
+		super(message);
+		this.exitCode = exitCode;
+	}
+}
+
+function writeStdout(text: string): void {
+	try {
+		process.stdout.write(text);
+	} catch (err) {
+		void err;
+	}
+}
+
+function writeStderr(text: string): void {
+	try {
+		process.stderr.write(text);
+	} catch (err) {
+		void err;
+	}
+}
+
 function logLine(line: string): void {
-	process.stderr.write(`[goblin-hand] ${line}\n`);
+	const text = `[goblin-hand] ${line}\n`;
+	if (process.platform === "win32") {
+		try {
+			appendRotatingLog(handLogPath(handStatePath()), text);
+		} catch (err) {
+			void err;
+		}
+		return;
+	}
+	writeStderr(text);
 }
 
 function errorMessage(err: unknown): string {
@@ -88,10 +124,10 @@ async function pairCommand(args: string[]): Promise<void> {
 		body: JSON.stringify({ code: code.trim(), name: handName, os: handOsName() }),
 	});
 	if (res.status === 401) {
-		throw new Error("pairing code is wrong, expired, or already used");
+		throw new ExitError(2, "pairing code is wrong, expired, or already used");
 	}
 	if (res.status === 409) {
-		throw new Error("hand name already in use; pass --name <name>");
+		throw new ExitError(3, "hand name already in use; pass --name <name>");
 	}
 	if (!res.ok) throw new Error(`pairing failed (${res.status})`);
 	let body: unknown;
@@ -108,7 +144,7 @@ async function pairCommand(args: string[]): Promise<void> {
 		id: parsed.data.id,
 		name: handName,
 	});
-	process.stdout.write(`paired as ${handName}\n`);
+	writeStdout(`paired as ${handName}\n`);
 }
 
 function runCommand(args: string[]): void {
@@ -151,13 +187,13 @@ async function main(): Promise<void> {
 		return;
 	}
 	if (command === "--help" || command === "-h" || command === "help") {
-		process.stdout.write(`${USAGE}\n`);
+		writeStdout(`${USAGE}\n`);
 		return;
 	}
 	throw new Error(USAGE);
 }
 
 main().catch((err: unknown) => {
-	process.stderr.write(`goblin-hand: ${errorMessage(err)}\n`);
-	process.exit(1);
+	writeStderr(`goblin-hand: ${errorMessage(err)}\n`);
+	process.exit(err instanceof ExitError ? err.exitCode : 1);
 });

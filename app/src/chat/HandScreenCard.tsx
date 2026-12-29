@@ -9,6 +9,53 @@ function failureText(err: unknown): string {
 	return err instanceof ApiError ? err.message : "Couldn't reach goblin.";
 }
 
+const END_MESSAGES: Record<string, (name: string) => string> = {
+	ended: (name) => `Goblin finished with ${name}.`,
+	denied: () => "You didn't allow it.",
+	"nobody answered": (name) => `Nobody answered, so Goblin didn't use ${name}.`,
+	stopped: () => "Stopped.",
+	"turn stopped": () => "Stopped.",
+	"connection lost": (name) => `The connection to ${name} was lost.`,
+	"idle timeout": () => "Ended after 5 minutes without use.",
+	"time limit": () => "Ended after 60 minutes.",
+	"conversation archived": () => "The chat was archived.",
+	revoked: () => "This computer was removed from Goblin.",
+	"timed out": () => "The computer stopped answering.",
+};
+
+export function screenEndText(
+	name: string,
+	cause: string | null,
+): { main: string; detail: string | null } {
+	const key = cause?.trim() ?? "";
+	const mapped = END_MESSAGES[key];
+	if (mapped !== undefined) return { main: mapped(name), detail: null };
+	return {
+		main: `Screen use on ${name} ended.`,
+		detail: key === "" ? null : (cause ?? key),
+	};
+}
+
+function outputRecord(value: unknown): Record<string, unknown> | null {
+	if (isObject(value)) return value;
+	if (typeof value !== "string") return null;
+	try {
+		const parsed: unknown = JSON.parse(value);
+		return isObject(parsed) ? parsed : null;
+	} catch {
+		return null;
+	}
+}
+
+function toolErrorText(part: ToolUIPart | DynamicToolUIPart, output: Record<string, unknown> | null): string | null {
+	if (typeof output?.error === "string" && output.error.trim() !== "") return output.error;
+	if (part.state === "output-error") {
+		if (part.errorText.trim() !== "") return part.errorText;
+		return "The screen request failed.";
+	}
+	return null;
+}
+
 export function HandScreenCard({
 	part,
 	token,
@@ -26,8 +73,7 @@ export function HandScreenCard({
 	const input: Record<string, unknown> | null = isObject(part.input) ? part.input : null;
 	const hand = typeof input?.hand === "string" ? input.hand : "";
 	const reason = typeof input?.reason === "string" ? input.reason : null;
-	const output =
-		part.state === "output-available" && isObject(part.output) ? part.output : null;
+	const output = part.state === "output-available" ? outputRecord(part.output) : null;
 	const sessionId = typeof output?.session_id === "string" ? output.session_id : null;
 	const screens = live.data?.screens ?? [];
 	const screen = sessionId !== null
@@ -42,6 +88,20 @@ export function HandScreenCard({
 	if (screen === null) {
 		if (part.state === "input-streaming" || part.state === "input-available") {
 			return <div className="ask-card hand-screen-card ask-skeleton" aria-hidden="true" />;
+		}
+		const errorText = toolErrorText(part, output);
+		const storedHand = typeof output?.hand === "string" && output.hand !== "" ? output.hand : null;
+		const name = storedHand ?? (hand || "this computer");
+		if (errorText !== null) {
+			return (
+				<div className="hand-screen-note">
+					<div>Goblin asked to use the screen of {name}.</div>
+					<div className="hand-screen-detail">{errorText}</div>
+				</div>
+			);
+		}
+		if (part.state === "output-available" && output !== null) {
+			return <div className="hand-screen-note">Goblin used the screen of {name}.</div>;
 		}
 		return (
 			<ul className="ask-tool-error">
@@ -87,7 +147,7 @@ export function HandScreenCard({
 					</button>
 					<button
 						type="button"
-						className="ask-dismiss"
+						className="ui-choice"
 						disabled={busy !== null}
 						onClick={() => void decide("deny")}
 					>
@@ -109,12 +169,13 @@ export function HandScreenCard({
 				role="group"
 				aria-label={`Screen use on ${name}`}
 			>
-				<div className="hand-screen-status" role="status">
-					Goblin is using {name}
-				</div>
-				{screen.state === "paused" && (
-					<div className="hand-screen-paused" role="status">
-						Paused. You are using this computer.
+				{screen.state === "paused" ? (
+					<div className="hand-screen-status" role="status">
+						Paused. Someone is using {name}.
+					</div>
+				) : (
+					<div className="hand-screen-status" role="status">
+						Goblin is using {name}
 					</div>
 				)}
 				<div className="ask-actions">
@@ -145,11 +206,11 @@ export function HandScreenCard({
 			</div>
 		);
 	}
+	const ended = screenEndText(name, screen.cause);
 	return (
 		<div className="ask-card hand-screen-card closed" role="group" aria-label="Screen use ended">
-			<div className="ask-closed">
-				Screen use on {name} ended: {screen.cause ?? "ended"}.
-			</div>
+			<div className="ask-closed">{ended.main}</div>
+			{ended.detail !== null && <div className="hand-screen-detail">{ended.detail}</div>}
 		</div>
 	);
 }

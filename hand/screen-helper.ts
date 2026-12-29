@@ -52,6 +52,14 @@ public static class GoblinScreenHelper
     private const int WM_MOUSEACTIVATE = 0x0021;
     private const int MA_NOACTIVATE = 3;
     private const int UOI_NAME = 2;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    private const uint SWP_SHOWWINDOW = 0x0040;
+    private const uint SWP_NOOWNERZORDER = 0x0200;
+    private const int LOGPIXELSX = 88;
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private static readonly Stopwatch Clock = Stopwatch.StartNew();
 
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X; public int Y; public POINT(int x, int y) { X = x; Y = y; } }
@@ -88,8 +96,18 @@ public static class GoblinScreenHelper
     private static extern IntPtr GetModuleHandle(string lpModuleName);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern IntPtr SetThreadDpiAwarenessContext(IntPtr value);
     [DllImport("user32.dll")]
     private static extern bool SetProcessDPIAware();
+    [DllImport("user32.dll", SetLastError = true)]
+    private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetDC(IntPtr hWnd);
+    [DllImport("user32.dll")]
+    private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+    [DllImport("gdi32.dll")]
+    private static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
     [DllImport("user32.dll", SetLastError = true)]
     private static extern IntPtr SetWindowsHookEx(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
     [DllImport("user32.dll", SetLastError = true)]
@@ -132,13 +150,8 @@ public static class GoblinScreenHelper
     private static bool deciding = false;
     private static long lastMouseDownTick = 0;
     private static bool lastMouseDownInjected = true;
-    private static long lastKeyDownTick = 0;
-    private static bool lastKeyDownInjected = true;
     private static int moveStartX = 0;
     private static int moveStartY = 0;
-    private static long moveStartTick = 0;
-    private static int lastMoveX = 0;
-    private static int lastMoveY = 0;
     private static long lastMoveTick = 0;
     private static int lastCaptureLeft = 0;
     private static int lastCaptureTop = 0;
@@ -152,17 +165,95 @@ public static class GoblinScreenHelper
     private static int heldMouseButton = 0;
     private static readonly object inputLock = new object();
     private static readonly string testPauseEnv = Environment.GetEnvironmentVariable("GOBLIN_HAND_SCREEN_TEST_PAUSE") ?? "";
+    private static readonly bool testNoAutoPause = TestFlag("GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE");
+    private static readonly bool testFailHooks = TestFlag("GOBLIN_HAND_SCREEN_TEST_FAIL_HOOKS");
+    private static readonly bool testFailReinstall = TestFlag("GOBLIN_HAND_SCREEN_TEST_FAIL_REINSTALL");
+    private static readonly bool testPauseAfterCapture = TestFlag("GOBLIN_HAND_SCREEN_TEST_PAUSE_AFTER_CAPTURE");
+    private static readonly int testReinstallMs = TestInt("GOBLIN_HAND_SCREEN_TEST_REINSTALL_MS", 30000);
+    private static readonly int testFailReinstallAfter = TestInt("GOBLIN_HAND_SCREEN_TEST_FAIL_REINSTALL_AFTER", 0);
+    private static readonly int testLookDelayMs = TestInt("GOBLIN_HAND_SCREEN_TEST_LOOK_DELAY_MS", 0);
+    private static readonly int testDragStepMs = TestInt("GOBLIN_HAND_SCREEN_TEST_DRAG_STEP_MS", 20);
     private static bool testPauseDone = false;
+    private static bool testPauseAfterCaptureDone = false;
+    private static long lastHookReinstallMs = 0;
+    private static int reinstallCount = 0;
+    private static long lastBannerTopMs = 0;
+    private static volatile bool displayChanged = false;
+    private static int ownAskLeft = 0;
+    private static int ownAskTop = 0;
+    private static int ownAskWidth = 0;
+    private static int ownAskHeight = 0;
+    private static bool ownAskVisible = false;
+    private static int ownBannerLeft = 0;
+    private static int ownBannerTop = 0;
+    private static int ownBannerWidth = 0;
+    private static int ownBannerHeight = 0;
+    private static bool ownBannerVisible = false;
 
     static GoblinScreenHelper()
     {
         Json.MaxJsonLength = int.MaxValue;
     }
 
+    private static bool TestFlag(string name)
+    {
+        return testPauseEnv == "1" && Environment.GetEnvironmentVariable(name) == "1";
+    }
+
+    private static int TestInt(string name, int fallback)
+    {
+        if (testPauseEnv != "1") return fallback;
+        string raw = Environment.GetEnvironmentVariable(name);
+        int value;
+        if (raw != null && int.TryParse(raw, out value) && value > 0) return value;
+        return fallback;
+    }
+
+    private static long NowMs()
+    {
+        return Clock.ElapsedMilliseconds;
+    }
+
+    private static void SetupThreadDpi()
+    {
+        try { SetThreadDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { }
+    }
+
+    private static int ScalePx(float scale, int value)
+    {
+        return (int)Math.Round(value * scale);
+    }
+
+    private static float PrimaryDpiScale()
+    {
+        try
+        {
+            IntPtr dc = GetDC(IntPtr.Zero);
+            if (dc != IntPtr.Zero)
+            {
+                try
+                {
+                    int dpi = GetDeviceCaps(dc, LOGPIXELSX);
+                    if (dpi > 0) return dpi / 96f;
+                }
+                finally { ReleaseDC(IntPtr.Zero, dc); }
+            }
+        }
+        catch (Exception) { }
+        return 1f;
+    }
+
+    private static void OnDisplaySettingsChanged(object sender, EventArgs e)
+    {
+        displayChanged = true;
+    }
+
     public static void Run()
     {
+        SetupThreadDpi();
         try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch (Exception) { }
         try { SetProcessDPIAware(); } catch (Exception) { }
+        try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged += OnDisplaySettingsChanged; } catch (Exception) { }
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         appContext = new ApplicationContext();
@@ -190,20 +281,55 @@ public static class GoblinScreenHelper
         inputClosed = true;
     }
 
+    private static void ApplyPauseRequest()
+    {
+        if (!pauseRequested) return;
+        pauseRequested = false;
+        if (state == 2) EnterPause();
+    }
+
     private static void Pump()
     {
         if (exiting) return;
+        ApplyPauseRequest();
         string line;
         while (Lines.TryDequeue(out line))
         {
+            ApplyPauseRequest();
             try { Handle(line); }
             catch (Exception ex) { EmitError(null, ex.Message); }
         }
-        if (pauseRequested)
+        if (state >= 1 && state <= 3)
         {
-            pauseRequested = false;
-            EnterPause();
+            int interval = testPauseEnv == "1" ? testReinstallMs : 30000;
+            if (NowMs() - lastHookReinstallMs >= interval)
+            {
+                if (!ReinstallHooks()) EndSession("could not reinstall input hooks");
+            }
         }
+        if (displayChanged)
+        {
+            displayChanged = false;
+            if (bannerForm != null)
+            {
+                bannerForm.ApplyScale(PrimaryDpiScale());
+                bannerForm.PlaceTopCenter();
+                bannerForm.ReassertTopMost();
+                lastBannerTopMs = NowMs();
+                UpdateOwnBounds();
+            }
+            if (askForm != null && askForm.Visible)
+            {
+                askForm.PlaceOnPrimary();
+                UpdateOwnBounds();
+            }
+        }
+        if (bannerForm != null && bannerForm.Visible && (state == 2 || state == 3) && NowMs() - lastBannerTopMs >= 2000)
+        {
+            lastBannerTopMs = NowMs();
+            bannerForm.ReassertTopMost();
+        }
+        ApplyPauseRequest();
         if (pendingExit)
         {
             pendingExit = false;
@@ -322,7 +448,14 @@ public static class GoblinScreenHelper
             return;
         }
         state = 1;
-        InstallHooks();
+        if (!InstallHooks())
+        {
+            state = 0;
+            RemoveHooks();
+            EmitError(null, "could not install input hooks: screen control needs input hooks to pause");
+            pendingExit = true;
+            return;
+        }
         askForm = new AskForm(name, reason);
         askForm.AllowClicked += delegate { if (UserMouseClick()) Decide(true); };
         askForm.DenyClicked += delegate { if (UserMouseClick()) Decide(false); };
@@ -335,6 +468,7 @@ public static class GoblinScreenHelper
             }
         };
         askForm.Show();
+        UpdateOwnBounds();
         EmitState("asking", null);
     }
 
@@ -368,6 +502,7 @@ public static class GoblinScreenHelper
             try { old.Dispose(); } catch (Exception) { }
         }
         deciding = false;
+        UpdateOwnBounds();
         if (!allow)
         {
             state = 4;
@@ -379,7 +514,7 @@ public static class GoblinScreenHelper
         cancelAction = false;
         ShowBanner(false);
         EmitState("active", null);
-        if (testPauseEnv == "1" && !testPauseDone)
+        if (testPauseEnv == "1" && !testNoAutoPause && !testPauseDone)
         {
             testPauseDone = true;
             System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
@@ -397,6 +532,11 @@ public static class GoblinScreenHelper
     private static void Resume()
     {
         if (state != 3) return;
+        if (!ReinstallHooks())
+        {
+            EndSession("could not reinstall input hooks");
+            return;
+        }
         state = 2;
         pauseRequested = false;
         cancelAction = false;
@@ -410,6 +550,9 @@ public static class GoblinScreenHelper
         if (state != 2) return;
         state = 3;
         cancelAction = true;
+        lastImageWidth = 0;
+        lastImageHeight = 0;
+        lastScale = 0;
         ReleaseHeldInputs();
         ShowBanner(true);
         EmitState("paused", null);
@@ -429,23 +572,32 @@ public static class GoblinScreenHelper
         if (state != 2) return;
         cancelAction = true;
         pauseRequested = true;
-        ReleaseHeldInputs();
     }
 
     private static bool UserMouseClick()
     {
-        long diff = unchecked(Environment.TickCount - (int)lastMouseDownTick);
+        long diff = NowMs() - lastMouseDownTick;
         return lastMouseDownTick != 0 && diff >= 0 && diff < 1000 && !lastMouseDownInjected;
     }
 
-    private static void InstallHooks()
+    private static bool InstallHooks()
     {
-        if (mouseHook != IntPtr.Zero) return;
+        if (testFailHooks) return false;
         mouseProc = MouseHookProc;
         keyboardProc = KeyboardHookProc;
         IntPtr module = GetModuleHandle(null);
-        mouseHook = SetWindowsHookEx(WH_MOUSE_LL, mouseProc, module, 0);
-        keyboardHook = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardProc, module, 0);
+        IntPtr installedMouse = SetWindowsHookEx(WH_MOUSE_LL, mouseProc, module, 0);
+        if (installedMouse == IntPtr.Zero) return false;
+        IntPtr installedKeyboard = SetWindowsHookEx(WH_KEYBOARD_LL, keyboardProc, module, 0);
+        if (installedKeyboard == IntPtr.Zero)
+        {
+            try { UnhookWindowsHookEx(installedMouse); } catch (Exception) { }
+            return false;
+        }
+        mouseHook = installedMouse;
+        keyboardHook = installedKeyboard;
+        lastHookReinstallMs = NowMs();
+        return true;
     }
 
     private static void RemoveHooks()
@@ -454,11 +606,53 @@ public static class GoblinScreenHelper
         if (keyboardHook != IntPtr.Zero) { try { UnhookWindowsHookEx(keyboardHook); } catch (Exception) { } keyboardHook = IntPtr.Zero; }
     }
 
+    private static bool ReinstallHooks()
+    {
+        reinstallCount += 1;
+        RemoveHooks();
+        if (testFailReinstall) return false;
+        if (testFailReinstallAfter > 0 && reinstallCount >= testFailReinstallAfter) return false;
+        return InstallHooks();
+    }
+
     private static bool IsOwnPoint(int x, int y)
     {
-        if (askForm != null && askForm.Visible && askForm.Bounds.Contains(x, y)) return true;
-        if (bannerForm != null && bannerForm.Visible && bannerForm.Bounds.Contains(x, y)) return true;
+        if (ownAskVisible && x >= ownAskLeft && x < ownAskLeft + ownAskWidth && y >= ownAskTop && y < ownAskTop + ownAskHeight) return true;
+        if (ownBannerVisible && x >= ownBannerLeft && x < ownBannerLeft + ownBannerWidth && y >= ownBannerTop && y < ownBannerTop + ownBannerHeight) return true;
         return false;
+    }
+
+    private static void UpdateOwnBounds()
+    {
+        if (askForm != null && askForm.Visible)
+        {
+            Rectangle r = askForm.Bounds;
+            ownAskLeft = r.Left;
+            ownAskTop = r.Top;
+            ownAskWidth = r.Width;
+            ownAskHeight = r.Height;
+            ownAskVisible = true;
+        }
+        else ownAskVisible = false;
+        if (bannerForm != null && bannerForm.Visible)
+        {
+            Rectangle r = bannerForm.Bounds;
+            ownBannerLeft = r.Left;
+            ownBannerTop = r.Top;
+            ownBannerWidth = r.Width;
+            ownBannerHeight = r.Height;
+            ownBannerVisible = true;
+        }
+        else ownBannerVisible = false;
+    }
+
+    private static void MaybeTestPauseAfterCapture()
+    {
+        if (testPauseAfterCapture && !testPauseAfterCaptureDone)
+        {
+            testPauseAfterCaptureDone = true;
+            RequestPause();
+        }
     }
 
     private static IntPtr MouseHookProc(int nCode, IntPtr wParam, IntPtr lParam)
@@ -470,7 +664,7 @@ public static class GoblinScreenHelper
             bool injected = (info.flags & 0x03) != 0;
             if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN)
             {
-                lastMouseDownTick = Environment.TickCount;
+                lastMouseDownTick = NowMs();
                 lastMouseDownInjected = injected;
             }
             if (injected) return CallNextHookEx(IntPtr.Zero, nCode, wParam, lParam);
@@ -478,15 +672,12 @@ public static class GoblinScreenHelper
             {
                 if (msg == WM_MOUSEMOVE)
                 {
-                    long now = Environment.TickCount;
+                    long now = NowMs();
                     if (lastMoveTick == 0 || now - lastMoveTick > 500)
                     {
                         moveStartX = info.pt.X;
                         moveStartY = info.pt.Y;
-                        moveStartTick = now;
                     }
-                    lastMoveX = info.pt.X;
-                    lastMoveY = info.pt.Y;
                     lastMoveTick = now;
                     double dx = info.pt.X - moveStartX;
                     double dy = info.pt.Y - moveStartY;
@@ -508,11 +699,6 @@ public static class GoblinScreenHelper
             KBDLLHOOKSTRUCT info = (KBDLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(KBDLLHOOKSTRUCT));
             int msg = wParam.ToInt32();
             bool injected = (info.flags & 0x12) != 0;
-            if (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP)
-            {
-                lastKeyDownTick = Environment.TickCount;
-                lastKeyDownInjected = injected;
-            }
             if (!injected && state == 2 && (msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN || msg == WM_KEYUP || msg == WM_SYSKEYUP))
             {
                 RequestPause();
@@ -593,37 +779,52 @@ public static class GoblinScreenHelper
         if (button == "right") { flag = down ? MOUSEEVENTF_RIGHTDOWN : MOUSEEVENTF_RIGHTUP; held = 2; }
         else if (button == "middle") { flag = down ? MOUSEEVENTF_MIDDLEDOWN : MOUSEEVENTF_MIDDLEUP; held = 3; }
         else { flag = down ? MOUSEEVENTF_LEFTDOWN : MOUSEEVENTF_LEFTUP; held = 1; }
-        SendOne(MouseInput(flag, 0, 0, 0));
-        lock (inputLock) { heldMouseButton = down ? held : (heldMouseButton == held ? 0 : heldMouseButton); }
+        lock (inputLock)
+        {
+            if (down && (cancelAction || state != 2)) return;
+            SendOne(MouseInput(flag, 0, 0, 0));
+            heldMouseButton = down ? held : (heldMouseButton == held ? 0 : heldMouseButton);
+        }
     }
 
     private static void KeyDown(ushort vk)
     {
-        SendOne(KeyInput(vk, 0, 0));
-        lock (inputLock) { heldKeys.Add(vk); }
+        lock (inputLock)
+        {
+            if (cancelAction || state != 2) return;
+            SendOne(KeyInput(vk, 0, 0));
+            heldKeys.Add(vk);
+        }
     }
 
     private static void KeyUp(ushort vk)
     {
-        SendOne(KeyInput(vk, 0, KEYEVENTF_KEYUP));
-        lock (inputLock) { heldKeys.Remove(vk); }
+        lock (inputLock)
+        {
+            SendOne(KeyInput(vk, 0, KEYEVENTF_KEYUP));
+            heldKeys.Remove(vk);
+        }
     }
 
     private static void ReleaseHeldInputs()
     {
+        List<ushort> keys;
+        int mouse;
         lock (inputLock)
         {
-            for (int i = heldKeys.Count - 1; i >= 0; i--)
-            {
-                try { SendOne(KeyInput(heldKeys[i], 0, KEYEVENTF_KEYUP)); } catch (Exception) { }
-            }
+            keys = new List<ushort>(heldKeys);
             heldKeys.Clear();
-            if (heldMouseButton != 0)
-            {
-                uint up = heldMouseButton == 1 ? MOUSEEVENTF_LEFTUP : (heldMouseButton == 2 ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_MIDDLEUP);
-                try { SendOne(MouseInput(up, 0, 0, 0)); } catch (Exception) { }
-                heldMouseButton = 0;
-            }
+            mouse = heldMouseButton;
+            heldMouseButton = 0;
+        }
+        for (int i = keys.Count - 1; i >= 0; i--)
+        {
+            try { SendOne(KeyInput(keys[i], 0, KEYEVENTF_KEYUP)); } catch (Exception) { }
+        }
+        if (mouse != 0)
+        {
+            uint up = mouse == 1 ? MOUSEEVENTF_LEFTUP : (mouse == 2 ? MOUSEEVENTF_RIGHTUP : MOUSEEVENTF_MIDDLEUP);
+            try { SendOne(MouseInput(up, 0, 0, 0)); } catch (Exception) { }
         }
     }
 
@@ -726,21 +927,14 @@ public static class GoblinScreenHelper
         SendOne(KeyInput(0, code, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP));
     }
 
-    private static void SendKeyName(string name)
-    {
-        ushort vk = VkFor(name);
-        KeyDown(vk);
-        KeyUp(vk);
-    }
-
     private static void WaitCancellable(int ms)
     {
-        long end = Environment.TickCount + ms;
-        while (unchecked(Environment.TickCount - end) < 0)
+        long end = NowMs() + ms;
+        while (NowMs() < end)
         {
             if (cancelAction || state != 2) return;
-            int left = (int)(end - Environment.TickCount);
-            Thread.Sleep(left > 20 ? 20 : Math.Max(1, left));
+            long left = end - NowMs();
+            Thread.Sleep(left > 20 ? 20 : (int)Math.Max(1, left));
         }
     }
 
@@ -798,33 +992,41 @@ public static class GoblinScreenHelper
         }
     }
 
-    private static void CheckActiveForAction()
-    {
-        if (state == 3) throw new Exception("screen session is paused");
-        if (state != 2) throw new Exception("screen session is not active");
-        if (!CheckDesktop()) throw new Exception("the computer is locked or shows an administrator prompt");
-    }
-
     private static void HandleLook(string id, int monitor)
     {
-        Dictionary<string, object> result = null;
-        string error = null;
-        if (state == 3) error = "screen session is paused";
-        else if (state != 2) error = "screen session is not active";
-        else if (acting) error = "screen is busy";
-        else if (!CheckDesktop()) error = "the computer is locked or shows an administrator prompt";
-        else
+        if (state == 3) { EmitError(id, "screen session is paused"); return; }
+        if (state != 2) { EmitError(id, "screen session is not active"); return; }
+        if (acting) { EmitError(id, "screen is busy"); return; }
+        acting = true;
+        cancelAction = false;
+        Thread worker = new Thread(delegate() { RunLook(id, monitor); });
+        worker.IsBackground = true;
+        worker.Start();
+    }
+
+    private static void RunLook(string id, int monitor)
+    {
+        SetupThreadDpi();
+        try
         {
-            try
-            {
-                result = Capture(monitor);
-                result["type"] = "look_result";
-                result["id"] = id;
-            }
-            catch (Exception ex) { error = ex.Message; }
+            if (state == 3) throw new Exception("screen session is paused");
+            if (state != 2) throw new Exception("screen session is not active");
+            if (!CheckDesktop()) throw new Exception("the computer is locked or shows an administrator prompt");
+            Dictionary<string, object> result = Capture(monitor);
+            MaybeTestPauseAfterCapture();
+            if (cancelAction || state != 2) return;
+            result["type"] = "look_result";
+            result["id"] = id;
+            Emit(result);
         }
-        if (error != null) EmitError(id, error);
-        else Emit(result);
+        catch (Exception ex)
+        {
+            if (!cancelAction && state == 2) EmitError(id, ex.Message);
+        }
+        finally
+        {
+            acting = false;
+        }
     }
 
     private static void HandleAct(string id, Dictionary<string, object> act)
@@ -832,7 +1034,6 @@ public static class GoblinScreenHelper
         if (state == 3) { EmitError(id, "screen session is paused"); return; }
         if (state != 2) { EmitError(id, "screen session is not active"); return; }
         if (acting) { EmitError(id, "another input is in progress"); return; }
-        if (!CheckDesktop()) { EmitError(id, "the computer is locked or shows an administrator prompt"); return; }
         acting = true;
         cancelAction = false;
         Thread worker = new Thread(delegate() { RunAct(id, act); });
@@ -842,8 +1043,10 @@ public static class GoblinScreenHelper
 
     private static void RunAct(string id, Dictionary<string, object> act)
     {
+        SetupThreadDpi();
         try
         {
+            if (!CheckDesktop()) throw new Exception("the computer is locked or shows an administrator prompt");
             string action = GetString(act, "action");
             if (action == "click")
             {
@@ -889,13 +1092,21 @@ public static class GoblinScreenHelper
                 try
                 {
                     MoveMouseScreen(from.X, from.Y);
-                    MouseButton(button, true);
                     Thread.Sleep(40);
                     if (cancelAction || state != 2) return;
-                    MoveMouseScreen(to.X, to.Y);
-                    Thread.Sleep(40);
+                    MouseButton(button, true);
+                    int steps = 12;
+                    for (int i = 1; i <= steps; i++)
+                    {
+                        if (cancelAction || state != 2) return;
+                        int stepX = from.X + (int)Math.Round((to.X - from.X) * ((double)i / steps));
+                        int stepY = from.Y + (int)Math.Round((to.Y - from.Y) * ((double)i / steps));
+                        MoveMouseScreen(stepX, stepY);
+                        Thread.Sleep(testDragStepMs);
+                    }
                     if (cancelAction || state != 2) return;
                     MouseButton(button, false);
+                    Thread.Sleep(20);
                 }
                 finally { ReleaseModifiers(mods); }
             }
@@ -966,6 +1177,8 @@ public static class GoblinScreenHelper
             if (cancelAction || state != 2) return;
             if (!CheckDesktop()) throw new Exception("the computer is locked or shows an administrator prompt");
             Dictionary<string, object> result = Capture(lastMonitorIndex);
+            MaybeTestPauseAfterCapture();
+            if (cancelAction || state != 2) return;
             result["type"] = "act_result";
             result["id"] = id;
             Emit(result);
@@ -1001,6 +1214,7 @@ public static class GoblinScreenHelper
 
     private static Dictionary<string, object> Capture(int monitor)
     {
+        if (testLookDelayMs > 0) Thread.Sleep(testLookDelayMs);
         if (!CheckDesktop()) throw new Exception("the computer is locked or shows an administrator prompt");
         Screen[] screens = Screen.AllScreens;
         if (screens.Length == 0) throw new Exception("no screen is available");
@@ -1071,9 +1285,11 @@ public static class GoblinScreenHelper
         exiting = true;
         ReleaseHeldInputs();
         RemoveHooks();
+        try { Microsoft.Win32.SystemEvents.DisplaySettingsChanged -= OnDisplaySettingsChanged; } catch (Exception) { }
         if (askForm != null) { try { askForm.Dispose(); } catch (Exception) { } askForm = null; }
         if (bannerForm != null) { try { bannerForm.Hide(); bannerForm.Dispose(); } catch (Exception) { } bannerForm = null; }
         if (pumpTimer != null) { try { pumpTimer.Stop(); pumpTimer.Dispose(); } catch (Exception) { } pumpTimer = null; }
+        UpdateOwnBounds();
         state = 4;
     }
 
@@ -1082,12 +1298,16 @@ public static class GoblinScreenHelper
         if (bannerForm == null)
         {
             bannerForm = new BannerForm();
+            bannerForm.ApplyScale(PrimaryDpiScale());
             bannerForm.StopClicked += delegate { if (UserMouseClick()) { EndSession("stopped"); } };
             bannerForm.ContinueClicked += delegate { if (UserMouseClick()) Resume(); };
         }
         bannerForm.SetPaused(paused);
-        if (!bannerForm.Visible) bannerForm.Show();
         bannerForm.PlaceTopCenter();
+        if (!bannerForm.Visible) bannerForm.Show();
+        bannerForm.ReassertTopMost();
+        lastBannerTopMs = NowMs();
+        UpdateOwnBounds();
     }
 
     private class NoActivateForm : Form
@@ -1116,39 +1336,40 @@ public static class GoblinScreenHelper
         private Button allowButton;
         private Button denyButton;
         private System.Windows.Forms.Timer allowTimer;
-        private bool allowEnabled = false;
 
         public AskForm(string handName, string reason)
         {
+            float scale = PrimaryDpiScale();
+            AutoScaleMode = AutoScaleMode.None;
             Text = "Goblin wants to use your screen";
             FormBorderStyle = FormBorderStyle.FixedDialog;
-            StartPosition = FormStartPosition.CenterScreen;
+            StartPosition = FormStartPosition.Manual;
             TopMost = true;
             ShowInTaskbar = false;
             MaximizeBox = false;
             MinimizeBox = false;
             KeyPreview = true;
-            ClientSize = new Size(460, 180);
+            ClientSize = new Size(GoblinScreenHelper.ScalePx(scale, 460), GoblinScreenHelper.ScalePx(scale, 180));
             Label title = new Label();
             title.Text = "Goblin wants to use your screen";
             title.Font = new Font(title.Font, FontStyle.Bold);
-            title.SetBounds(16, 14, 428, 24);
+            title.SetBounds(GoblinScreenHelper.ScalePx(scale, 16), GoblinScreenHelper.ScalePx(scale, 14), GoblinScreenHelper.ScalePx(scale, 428), GoblinScreenHelper.ScalePx(scale, 24));
             Label hand = new Label();
             hand.Text = "Computer: " + handName;
-            hand.SetBounds(16, 44, 428, 22);
+            hand.SetBounds(GoblinScreenHelper.ScalePx(scale, 16), GoblinScreenHelper.ScalePx(scale, 44), GoblinScreenHelper.ScalePx(scale, 428), GoblinScreenHelper.ScalePx(scale, 22));
             Label reasonLabel = new Label();
             reasonLabel.Text = "Reason: \"" + reason + "\"";
-            reasonLabel.SetBounds(16, 70, 428, 44);
+            reasonLabel.SetBounds(GoblinScreenHelper.ScalePx(scale, 16), GoblinScreenHelper.ScalePx(scale, 70), GoblinScreenHelper.ScalePx(scale, 428), GoblinScreenHelper.ScalePx(scale, 44));
             reasonLabel.AutoEllipsis = true;
             allowButton = new Button();
             allowButton.Text = "Allow";
-            allowButton.SetBounds(260, 132, 88, 32);
+            allowButton.SetBounds(GoblinScreenHelper.ScalePx(scale, 260), GoblinScreenHelper.ScalePx(scale, 132), GoblinScreenHelper.ScalePx(scale, 88), GoblinScreenHelper.ScalePx(scale, 32));
             allowButton.Enabled = false;
             allowButton.TabStop = false;
             allowButton.Click += delegate { EventHandler h = AllowClicked; if (h != null) h(this, EventArgs.Empty); };
             denyButton = new Button();
             denyButton.Text = "Don't allow";
-            denyButton.SetBounds(356, 132, 88, 32);
+            denyButton.SetBounds(GoblinScreenHelper.ScalePx(scale, 356), GoblinScreenHelper.ScalePx(scale, 132), GoblinScreenHelper.ScalePx(scale, 88), GoblinScreenHelper.ScalePx(scale, 32));
             denyButton.TabStop = false;
             denyButton.Click += delegate { EventHandler h = DenyClicked; if (h != null) h(this, EventArgs.Empty); };
             Controls.Add(title);
@@ -1172,11 +1393,17 @@ public static class GoblinScreenHelper
                 allowTimer.Dispose();
                 if (state == 1 && allowButton != null)
                 {
-                    allowEnabled = true;
                     allowButton.Enabled = true;
                 }
             };
             allowTimer.Start();
+            PlaceOnPrimary();
+        }
+
+        public void PlaceOnPrimary()
+        {
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            Location = new Point(area.Left + (area.Width - Width) / 2, area.Top + (area.Height - Height) / 2);
         }
     }
 
@@ -1190,32 +1417,38 @@ public static class GoblinScreenHelper
 
         public BannerForm()
         {
+            AutoScaleMode = AutoScaleMode.None;
             FormBorderStyle = FormBorderStyle.None;
             StartPosition = FormStartPosition.Manual;
             TopMost = true;
             ShowInTaskbar = false;
-            Height = 34;
-            Width = 430;
             BackColor = Color.FromArgb(24, 32, 48);
             ForeColor = Color.White;
             label = new Label();
             label.ForeColor = Color.White;
             label.TextAlign = ContentAlignment.MiddleCenter;
-            label.SetBounds(8, 0, 265, 34);
             continueButton = new Button();
             continueButton.Text = "Continue";
-            continueButton.SetBounds(276, 4, 74, 26);
             continueButton.TabStop = false;
             continueButton.Click += delegate { EventHandler h = ContinueClicked; if (h != null) h(this, EventArgs.Empty); };
             stopButton = new Button();
             stopButton.Text = "Stop";
-            stopButton.SetBounds(354, 4, 68, 26);
             stopButton.TabStop = false;
             stopButton.Click += delegate { EventHandler h = StopClicked; if (h != null) h(this, EventArgs.Empty); };
             Controls.Add(label);
             Controls.Add(continueButton);
             Controls.Add(stopButton);
+            ApplyScale(1f);
             SetPaused(false);
+        }
+
+        public void ApplyScale(float scale)
+        {
+            Width = GoblinScreenHelper.ScalePx(scale, 430);
+            Height = GoblinScreenHelper.ScalePx(scale, 34);
+            label.SetBounds(GoblinScreenHelper.ScalePx(scale, 8), 0, GoblinScreenHelper.ScalePx(scale, 265), GoblinScreenHelper.ScalePx(scale, 34));
+            continueButton.SetBounds(GoblinScreenHelper.ScalePx(scale, 276), GoblinScreenHelper.ScalePx(scale, 4), GoblinScreenHelper.ScalePx(scale, 74), GoblinScreenHelper.ScalePx(scale, 26));
+            stopButton.SetBounds(GoblinScreenHelper.ScalePx(scale, 354), GoblinScreenHelper.ScalePx(scale, 4), GoblinScreenHelper.ScalePx(scale, 68), GoblinScreenHelper.ScalePx(scale, 26));
         }
 
         public void SetPaused(bool paused)
@@ -1238,11 +1471,17 @@ public static class GoblinScreenHelper
             Rectangle bounds = primary.Bounds;
             Location = new Point(bounds.Left + (bounds.Width - Width) / 2, bounds.Top);
         }
+
+        public void ReassertTopMost()
+        {
+            if (!Visible) return;
+            try { SetWindowPos(Handle, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW | SWP_NOOWNERZORDER); } catch (Exception) { }
+        }
     }
 }
 '@
 try {
-    Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll')
+    Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll') -IgnoreWarnings
 } catch {
     $err = @{ type = 'error'; message = 'screen helper could not compile: ' + $_.Exception.Message } | ConvertTo-Json -Compress
     [Console]::Out.WriteLine($err)

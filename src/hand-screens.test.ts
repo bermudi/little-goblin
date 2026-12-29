@@ -373,9 +373,105 @@ describe("hand screen server sessions", () => {
 			() => r.server.screenAttention().some((item) => item.sessionId === sessionId && item.state === "active"),
 			"active snapshot",
 		);
+		await expect(
+			r.server.screenAct(r.hand.name, "app/chat", first.observationId, { action: "click", x: 1, y: 1 }),
+		).rejects.toThrow(/new look/);
 		const second = await serveLook(r, sessionId);
 		expect(second.observationId).not.toBe(first.observationId);
+		const { observation: afterPause } = await serveAct(r, sessionId, second.observationId, {
+			action: "move",
+			x: 2,
+			y: 2,
+		});
+		expect(afterPause.observationId).not.toBe(second.observationId);
 	});
+
+	test("a second connection that never says hello closing does not end the active session", async () => {
+		const r = await rig();
+		const { sessionId } = await allowByApp(r);
+		const extra = new WebSocket(`ws://127.0.0.1:${r.server.port}/hand/connect`, {
+			headers: { Authorization: `Bearer ${r.hand.key}` },
+		});
+		sockets.push(extra);
+		await waitUntil(() => extra.readyState === WebSocket.OPEN, "extra connection open", 3000);
+		extra.close();
+		await waitUntil(() => extra.readyState === WebSocket.CLOSED, "extra connection closed", 3000);
+		await Bun.sleep(80);
+		expect(
+			r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
+		).toBe("active");
+		const looked = await serveLook(r, sessionId);
+		expect(looked.observationId.length).toBeGreaterThan(0);
+		r.hand.ws.close();
+		await waitUntil(
+			() =>
+				r.server.screenAttention().some(
+					(item) => item.sessionId === sessionId && item.state === "ended",
+				),
+			"active connection close ends",
+			3000,
+		);
+		expect(r.server.screenAttention().find((item) => item.sessionId === sessionId)?.cause).toBe(
+			"connection lost",
+		);
+	});
+
+	test("look and act deadlines end the session, stop the hand and explain an unknown act", async () => {
+		const lookRig = await rig({ timing: { screenLookMs: 40, screenIdleMs: 5_000, screenTotalMs: 5_000 } });
+		const { sessionId: lookSession } = await allowByApp(lookRig);
+		const look = lookRig.server.screenLook(lookRig.hand.name, "app/chat");
+		const lookRejected = look.then(
+			() => null,
+			(err: unknown) => err,
+		);
+		await lookRig.waitFrame(
+			(frame) => frame.type === "screen_look" && frame.sessionId === lookSession,
+			"look frame",
+		);
+		const lookErr = await lookRejected;
+		expect(lookErr).toBeInstanceOf(HandScreenError);
+		expect((lookErr as Error).message).toMatch(/look in time/);
+		await lookRig.waitFrame(
+			(frame) => frame.type === "screen_stop" && frame.sessionId === lookSession,
+			"look timeout stop",
+		);
+		expect(lookRig.server.screenAttention().find((item) => item.sessionId === lookSession)).toMatchObject({
+			state: "ended",
+			cause: "timed out",
+		});
+
+		const actRig = await rig({ timing: { screenActGraceMs: 50, screenIdleMs: 5_000, screenTotalMs: 5_000 } });
+		const { sessionId: actSession } = await allowByApp(actRig);
+		const first = await serveLook(actRig, actSession);
+		const pending = actRig.server.screenAct(actRig.hand.name, "app/chat", first.observationId, {
+			action: "wait",
+			ms: 150,
+		});
+		const actRejected = pending.then(
+			() => null,
+			(err: unknown) => err,
+		);
+		await actRig.waitFrame(
+			(frame) => frame.type === "screen_act" && frame.sessionId === actSession,
+			"act frame",
+		);
+		await Bun.sleep(80);
+		expect(actRig.server.screenAttention().find((item) => item.sessionId === actSession)?.state).toBe(
+			"active",
+		);
+		const actErr = await actRejected;
+		expect(actErr).toBeInstanceOf(HandScreenError);
+		expect((actErr as HandScreenError).code).toBe("timeout");
+		expect((actErr as Error).message).toContain("may have happened and must not be blindly repeated");
+		await actRig.waitFrame(
+			(frame) => frame.type === "screen_stop" && frame.sessionId === actSession,
+			"act timeout stop",
+		);
+		expect(actRig.server.screenAttention().find((item) => item.sessionId === actSession)).toMatchObject({
+			state: "ended",
+			cause: "timed out",
+		});
+	}, 10_000);
 
 	test("ask timeout, idle, paused idle, total, abort and archive end with their causes and stop frames", async () => {
 		const ask = await rig({ timing: { screenAskMs: 30, screenTotalMs: 2_000 } });

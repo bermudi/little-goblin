@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import {
 	HAND_SCREEN_PNG_BASE64_MAX,
+	HAND_SCREEN_REASON_MAX,
 	parseKeyCombination,
 	sanitizeScreenReason,
 } from "../src/hand-screens.ts";
@@ -64,6 +65,19 @@ const helperEventSchema = z.discriminatedUnion("type", [
 
 type HelperEvent = z.infer<typeof helperEventSchema>;
 
+const HELPER_STOP_GRACE_MS = 500;
+const HAND_ERROR_MESSAGE_MAX = 64 * 1024;
+
+function cleanScreenText(value: string, max: number, fallback: string): string {
+	const cleaned = value
+		.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ")
+		.replace(/\s+/g, " ")
+		.trim();
+	if (cleaned === "") return fallback;
+	const clipped = cleaned.slice(0, max).trim();
+	return clipped === "" ? fallback : clipped;
+}
+
 interface ScreenSessionState {
 	sessionId: string;
 	state: "asking" | "active" | "paused" | "ended";
@@ -78,6 +92,7 @@ export interface HandScreenOptions {
 	helperCommand?: ((scriptPath: string) => string[]) | undefined;
 	env?: NodeJS.ProcessEnv | undefined;
 	send: (frame: HandClientFrame) => void;
+	log?: ((line: string) => void) | undefined;
 }
 
 export interface HandScreenController {
@@ -95,22 +110,30 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 	let helperSeq = 0;
 	const unsupported = "screen control is not available on this computer";
 
+	const logLine = (line: string): void => {
+		options.log?.(line);
+	};
+
 	const sendState = (sessionId: string, state: "asking" | "active" | "paused" | "ended", cause?: string): void => {
 		options.send({
 			type: "screen_state",
 			sessionId,
 			state,
-			...(cause === undefined ? {} : { cause }),
+			...(cause === undefined
+				? {}
+				: { cause: cleanScreenText(cause, HAND_SCREEN_REASON_MAX, "ended") }),
 		});
 	};
 
 	const sendError = (sessionId: string, message: string): void => {
-		options.send({ type: "error", id: sessionId, message });
+		options.send({
+			type: "error",
+			id: sessionId,
+			message: cleanScreenText(message, HAND_ERROR_MESSAGE_MAX, "screen helper error"),
+		});
 	};
 
-	const writeHelper = (message: Record<string, unknown>): boolean => {
-		const child = proc;
-		if (child === null) return false;
+	const writeChild = (child: Bun.Subprocess, message: Record<string, unknown>): boolean => {
 		const stdin = child.stdin;
 		if (stdin === undefined || typeof stdin !== "object" || !("write" in stdin)) {
 			return false;
@@ -133,19 +156,80 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 		}
 	};
 
-	const cleanupHelper = (): void => {
+	const writeHelper = (message: Record<string, unknown>): boolean => {
 		const child = proc;
-		proc = null;
-		if (child !== null) {
+		return child !== null && writeChild(child, message);
+	};
+
+	const stopChild = (child: Bun.Subprocess, path: string | null): void => {
+		let finished = false;
+		let timer: ReturnType<typeof setTimeout> | null = null;
+		const finalize = (): void => {
+			if (finished) return;
+			finished = true;
+			if (timer !== null) {
+				clearTimeout(timer);
+				timer = null;
+			}
+			if (path !== null) {
+				try {
+					unlinkSync(path);
+				} catch (err) {
+					void err;
+				}
+			}
+		};
+		timer = setTimeout(() => {
+			if (finished) return;
 			try {
 				child.kill();
 			} catch (err) {
 				void err;
 			}
+		}, HELPER_STOP_GRACE_MS);
+		const stdin = child.stdin;
+		if (stdin !== undefined && typeof stdin === "object" && "write" in stdin) {
+			try {
+				const writeResult = stdin.write(`${JSON.stringify({ type: "stop" })}\n`);
+				if (writeResult instanceof Promise) {
+					void writeResult.catch((err: unknown) => {
+						void err;
+					});
+				}
+			} catch (err) {
+				void err;
+			}
+			if ("end" in stdin && typeof stdin.end === "function") {
+				try {
+					const endResult = stdin.end();
+					if (endResult instanceof Promise) {
+						void endResult.catch((err: unknown) => {
+							void err;
+						});
+					}
+				} catch (err) {
+					void err;
+				}
+			}
 		}
-		if (scriptPath !== null) {
-			const path = scriptPath;
-			scriptPath = null;
+		void child.exited.then(
+			() => {
+				finalize();
+			},
+			() => {
+				finalize();
+			},
+		);
+	};
+
+	const cleanupHelper = (): void => {
+		const child = proc;
+		proc = null;
+		const path = scriptPath;
+		scriptPath = null;
+		if (child !== null) {
+			stopChild(child, path);
+		} else if (path !== null) {
 			try {
 				unlinkSync(path);
 			} catch (err) {
@@ -163,12 +247,13 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 		cleanupHelper();
 	};
 
-	const handleHelperEvent = (event: HelperEvent): void => {
-		const current = session;
-		if (current === null) return;
+	const handleHelperEvent = (event: HelperEvent, owner: ScreenSessionState): void => {
+		if (session !== owner) return;
+		const current = owner;
 		if (event.type === "state") {
 			if (current.state === "ended") return;
 			if (event.state === "asking") {
+				logLine(`screen helper asking session=${current.sessionId}`);
 				sendState(current.sessionId, "asking");
 				return;
 			}
@@ -191,6 +276,7 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 			return;
 		}
 		if (event.type === "error") {
+			logLine(`screen helper error: ${event.message}`);
 			if (event.id !== undefined) {
 				if (current.pending !== null && current.pending.helperId === event.id) {
 					current.pending = null;
@@ -265,6 +351,7 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 				for (;;) {
 					const { done, value } = await reader.read();
 					if (done) break;
+					if (proc !== childForRead || session !== current) return;
 					buffer += decoder.decode(value, { stream: true });
 					for (;;) {
 						const nl = buffer.indexOf("\n");
@@ -272,43 +359,46 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 						const line = buffer.slice(0, nl).replace(/\r$/, "");
 						buffer = buffer.slice(nl + 1);
 						if (line.trim() === "") continue;
+						if (proc !== childForRead || session !== current) return;
 						let raw: unknown;
 						try {
 							raw = JSON.parse(line);
 						} catch (err) {
 							void err;
-							if (session !== null && proc === childForRead) {
-								finishSession(session, "the screen helper sent invalid output");
+							if (session === current && proc === childForRead) {
+								finishSession(current, "the screen helper sent invalid output");
 							}
 							return;
 						}
 						const parsed = helperEventSchema.safeParse(raw);
 						if (!parsed.success) {
-							if (session !== null && proc === childForRead) {
-								finishSession(session, "the screen helper sent invalid output");
+							if (session === current && proc === childForRead) {
+								finishSession(current, "the screen helper sent invalid output");
 							}
 							return;
 						}
-						handleHelperEvent(parsed.data);
+						handleHelperEvent(parsed.data, current);
 					}
 				}
 			})().catch((err: unknown) => {
 				void err;
 			});
-			void (async () => {
+			const stderrDone = (async () => {
 				try {
 					const text = await new Response(childForRead.stderr).text();
-					stderrText = text.slice(0, 4000);
+					stderrText = text;
+					if (text.trim() !== "") logLine(`screen helper stderr: ${text}`);
 				} catch (err) {
 					void err;
 				}
 			})();
-			void childForRead.exited.then((code) => {
+			void childForRead.exited.then(async () => {
+				await stderrDone;
 				if (proc !== childForRead) return;
-				if (session !== null && session.state !== "ended") {
+				if (session === current && current.state !== "ended") {
 					const detail = stderrText.trim();
 					finishSession(
-						session,
+						current,
 						detail === "" ? "the screen helper stopped" : `screen helper failed: ${detail}`,
 					);
 				}
@@ -330,7 +420,6 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 		if (closed) return;
 		if (frame.type === "screen_start") {
 			if (session !== null && session.state !== "ended") {
-				cleanupHelper();
 				finishSession(session, "replaced");
 			}
 			const current: ScreenSessionState = {
@@ -360,9 +449,9 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 			if (current.state !== "asking") return;
 			if (frame.action === "deny") {
 				current.state = "ended";
-				writeHelper({ type: "decide", action: "deny" });
-				sendState(current.sessionId, "ended", "denied");
+				current.pending = null;
 				cleanupHelper();
+				sendState(current.sessionId, "ended", "denied");
 				return;
 			}
 			current.state = "active";
@@ -373,8 +462,8 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 			if (frame.sessionId !== current.sessionId) return;
 			current.state = "ended";
 			current.pending = null;
-			sendState(current.sessionId, "ended", "stopped");
 			cleanupHelper();
+			sendState(current.sessionId, "ended", "stopped");
 			return;
 		}
 		if (frame.type === "screen_look") {

@@ -17,6 +17,7 @@ import type { HandsServer } from "../src/hands.ts";
 import { HandCallError } from "../src/hands.ts";
 import type { HandRecord, HandStore } from "../src/hands-store.ts";
 import { defaultHandName } from "./state.ts";
+import { SCREEN_HELPER_SCRIPT } from "./screen-helper.ts";
 import { peSubsystemOffset } from "../scripts/build-hand.ts";
 import { tmpDir, waitUntil } from "../src/testkit.ts";
 
@@ -364,6 +365,9 @@ public static class WinFocus {
 $readyFile = $args[0]
 $textFile = $args[1]
 $clickFile = $args[2]
+$dragFile = $args[3]
+$script:dragPoints = New-Object System.Collections.ArrayList
+$script:dragActive = $false
 $form = New-Object System.Windows.Forms.Form
 $form.Text = 'Goblin screen test'
 $form.StartPosition = 'Manual'
@@ -382,12 +386,41 @@ $button.Add_Click({ [System.IO.File]::WriteAllText($clickFile, 'clicked') })
 $box.Add_TextChanged({ [System.IO.File]::WriteAllText($textFile, $box.Text) })
 $form.Controls.Add($box)
 $form.Controls.Add($button)
+$form.Add_MouseDown({
+    param($sender, $e)
+    if ($e.Button -eq [System.Windows.Forms.MouseButtons]::Left) {
+        $script:dragActive = $true
+        $script:dragPoints.Clear()
+        $p = $form.PointToScreen($e.Location)
+        [void]$script:dragPoints.Add("$($p.X),$($p.Y)")
+        [System.IO.File]::WriteAllText($dragFile, ($script:dragPoints -join ';'))
+    }
+})
+$form.Add_MouseMove({
+    param($sender, $e)
+    if ($script:dragActive) {
+        $p = $form.PointToScreen($e.Location)
+        [void]$script:dragPoints.Add("$($p.X),$($p.Y)")
+        [System.IO.File]::WriteAllText($dragFile, ($script:dragPoints -join ';'))
+    }
+})
+$form.Add_MouseUp({
+    param($sender, $e)
+    if ($script:dragActive) {
+        $script:dragActive = $false
+        $p = $form.PointToScreen($e.Location)
+        [void]$script:dragPoints.Add("$($p.X),$($p.Y)")
+        [System.IO.File]::WriteAllText($dragFile, ($script:dragPoints -join ';'))
+    }
+})
 $form.Add_Shown({
     $form.Activate()
     $box.Focus()
     $p1 = $box.PointToScreen((New-Object System.Drawing.Point(30, 30)))
     $p2 = $button.PointToScreen((New-Object System.Drawing.Point(60, 18)))
-    $json = '{"textX":' + $p1.X + ',"textY":' + $p1.Y + ',"buttonX":' + $p2.X + ',"buttonY":' + $p2.Y + '}'
+    $d1 = $form.PointToScreen((New-Object System.Drawing.Point(220, 150)))
+    $d2 = $form.PointToScreen((New-Object System.Drawing.Point(360, 200)))
+    $json = '{"textX":' + $p1.X + ',"textY":' + $p1.Y + ',"buttonX":' + $p2.X + ',"buttonY":' + $p2.Y + ',"dragFromX":' + $d1.X + ',"dragFromY":' + $d1.Y + ',"dragToX":' + $d2.X + ',"dragToY":' + $d2.Y + '}'
     [System.IO.File]::WriteAllText($readyFile, $json)
 })
 $timer = New-Object System.Windows.Forms.Timer
@@ -408,9 +441,10 @@ async function startTestWindow(dir: string) {
 	const ready = join(dir, "window-ready.json");
 	const textFile = join(dir, "window-text.txt");
 	const clickFile = join(dir, "window-click.txt");
+	const dragFile = join(dir, "window-drag.txt");
 	writeFileSync(script, TEST_WINDOW_SCRIPT, "utf8");
 	const proc = Bun.spawn(
-		["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script, ready, textFile, clickFile],
+		["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script, ready, textFile, clickFile, dragFile],
 		{ stdout: "pipe", stderr: "pipe" },
 	);
 	procs.push(proc);
@@ -420,28 +454,229 @@ async function startTestWindow(dir: string) {
 		textY: number;
 		buttonX: number;
 		buttonY: number;
+		dragFromX: number;
+		dragFromY: number;
+		dragToX: number;
+		dragToY: number;
 	};
-	return { proc, points, textFile, clickFile };
+	return { proc, points, textFile, clickFile, dragFile };
+}
+
+function handLogFile(r: Awaited<ReturnType<typeof exeRig>>): string {
+	return join(r.local, "GoblinHand", "hand.log");
+}
+
+function handLogText(r: Awaited<ReturnType<typeof exeRig>>): string {
+	const file = handLogFile(r);
+	return existsSync(file) ? readFileSync(file, "utf8") : "<no hand log>";
+}
+
+function screenFailure(label: string, r: Awaited<ReturnType<typeof exeRig>>, error: unknown): Error {
+	const item = r.server.screenAttention().at(-1);
+	const cause = item === undefined ? "<none>" : `${item.state}: ${item.cause ?? "<no cause>"}`;
+	return new Error(`${label}\nend cause: ${cause}\nhand log:\n${handLogText(r)}\n${String(error)}`);
+}
+
+async function waitWithLog(
+	label: string,
+	r: Awaited<ReturnType<typeof exeRig>>,
+	cond: () => boolean | Promise<boolean>,
+	timeoutMs = 15_000,
+): Promise<void> {
+	try {
+		await waitUntil(cond, label, timeoutMs);
+	} catch (err) {
+		throw screenFailure(label, r, err);
+	}
+}
+
+async function screenAsking(
+	r: Awaited<ReturnType<typeof exeRig>>,
+	conversation = "app/screen-test",
+	reason = "test screen access",
+): Promise<{ started: Promise<{ sessionId: string; hand: string }>; sessionId: string }> {
+	const started = r.server.screenStart(r.name, conversation, reason);
+	void started.catch(() => undefined);
+	try {
+		await waitUntil(() => {
+			const screens = r.server.screenAttention().filter((item) => item.conversationId === conversation);
+			const ended = screens.find((item) => item.state === "ended");
+			if (ended !== undefined) throw new Error(`screen ended before asking: ${ended.cause}`);
+			const asking = screens.find((item) => item.state === "asking");
+			return (
+				asking !== undefined &&
+				readFileSyncOrEmpty(handLogFile(r)).includes(
+					`screen helper asking session=${asking.sessionId}`,
+				)
+			);
+		}, "screen asking reported by helper", 15_000);
+	} catch (err) {
+		throw screenFailure("screen asking reported by helper", r, err);
+	}
+	const asking = r.server.screenAttention().find(
+		(item) => item.conversationId === conversation && item.state === "asking",
+	);
+	if (asking === undefined) {
+		throw screenFailure("screen asking missing after helper report", r, "missing asking state");
+	}
+	return { started, sessionId: asking.sessionId };
+}
+
+function readFileSyncOrEmpty(file: string): string {
+	try {
+		return readFileSync(file, "utf8");
+	} catch {
+		return "";
+	}
 }
 
 async function startScreen(r: Awaited<ReturnType<typeof exeRig>>, conversation = "app/screen-test", reason = "test screen access") {
-	const started = r.server.screenStart(r.name, conversation, reason);
-	await waitUntil(
-		() => r.server.screenAttention().some((item) => item.state === "asking"),
-		"screen asking",
-		15_000,
-	);
-	const asking = r.server.screenAttention().find((item) => item.state === "asking");
-	expect(asking).toBeDefined();
-	const decision = r.server.screenDecision(r.handId, asking!.sessionId, "allow");
+	const { started, sessionId } = await screenAsking(r, conversation, reason);
+	const decision = r.server.screenDecision(r.handId, sessionId, "allow");
 	expect(decision).toEqual({ ok: true, state: "active" });
-	const result = await started;
-	await waitUntil(
-		() => r.server.screenAttention().some((item) => item.sessionId === result.sessionId && item.state === "active"),
-		"screen active",
-		15_000,
+	let result: { sessionId: string; hand: string };
+	try {
+		result = await started;
+	} catch (err) {
+		throw screenFailure("screen start failed after allow", r, err);
+	}
+	await waitWithLog("screen active", r, () =>
+		r.server.screenAttention().some((item) => item.sessionId === result.sessionId && item.state === "active"),
 	);
 	return { sessionId: result.sessionId, conversation };
+}
+
+const KEY_PROBE_CLASS = `using System;
+using System.Runtime.InteropServices;
+public static class GoblinKeyProbe {
+    [DllImport("user32.dll")] public static extern short GetAsyncKeyState(int vKey);
+}`;
+
+async function keysDown(vks: number[]): Promise<number[]> {
+	const script = `Add-Type -TypeDefinition @'
+${KEY_PROBE_CLASS}
+'@
+$out = @()
+foreach ($k in @(${vks.join(",")})) {
+    $v = [GoblinKeyProbe]::GetAsyncKeyState([int]$k)
+    if (($v -band 0x8000) -ne 0) { $out += $k }
+}
+Write-Output ($out -join ",")`;
+	const result = await runPowerShell(script);
+	expect(result.exitCode, psFailure("read async key state", result)).toBe(0);
+	const text = result.stdout.trim();
+	return text === "" ? [] : text.split(",").map((value) => Number(value));
+}
+
+const OVERLAY_SCRIPT = String.raw`$ErrorActionPreference = 'Stop'
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+public static class OverlayTop {
+    private static readonly IntPtr HWND_TOPMOST = new IntPtr(-1);
+    private const uint SWP_NOSIZE = 0x0001;
+    private const uint SWP_NOMOVE = 0x0002;
+    private const uint SWP_NOACTIVATE = 0x0010;
+    [StructLayout(LayoutKind.Sequential)] private struct POINT { public int X; public int Y; }
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hWnd, IntPtr hWndInsertAfter, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern IntPtr WindowFromPoint(POINT point);
+    [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    public static void Raise(IntPtr hWnd) {
+        SetWindowPos(hWnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
+    public static uint PidAt(int x, int y) {
+        POINT p = new POINT();
+        p.X = x;
+        p.Y = y;
+        IntPtr h = WindowFromPoint(p);
+        uint pid = 0;
+        GetWindowThreadProcessId(h, out pid);
+        return pid;
+    }
+}
+'@
+$readyFile = $args[0]
+$coverFile = $args[1]
+$statusFile = $args[2]
+$form = New-Object System.Windows.Forms.Form
+$form.FormBorderStyle = 'None'
+$form.StartPosition = 'Manual'
+$form.TopMost = $true
+$form.ShowInTaskbar = $false
+$screen = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+$form.Width = [Math]::Min(600, $screen.Width)
+$form.Height = 120
+$form.Left = $screen.Left + [int](($screen.Width - $form.Width) / 2)
+$form.Top = $screen.Top
+$form.BackColor = [System.Drawing.Color]::Red
+$script:pointX = $screen.Left + [int]($screen.Width / 2)
+$script:pointY = $screen.Top + 10
+$script:raised = $false
+$form.Add_Shown({
+    [System.IO.File]::WriteAllText($readyFile, "$($PID),$($script:pointX),$($script:pointY)")
+})
+$timer = New-Object System.Windows.Forms.Timer
+$timer.Interval = 50
+$timer.Add_Tick({
+    if ((Test-Path $coverFile) -and -not $script:raised) {
+        $script:raised = $true
+        [OverlayTop]::Raise($form.Handle)
+    }
+    if ($script:raised) {
+        $owner = [OverlayTop]::PidAt($script:pointX, $script:pointY)
+        $fg = [OverlayTop]::GetForegroundWindow()
+        [System.IO.File]::WriteAllText($statusFile, "$owner,$($fg.ToInt64()),$($PID)")
+    }
+})
+$timer.Start()
+[System.Windows.Forms.Application]::Run($form)
+`;
+
+async function startOverlay(dir: string) {
+	const script = join(dir, "overlay.ps1");
+	const ready = join(dir, "overlay-ready.txt");
+	const cover = join(dir, "overlay-cover.txt");
+	const status = join(dir, "overlay-status.txt");
+	writeFileSync(script, OVERLAY_SCRIPT, "utf8");
+	const proc = Bun.spawn(
+		["powershell.exe", "-NoProfile", "-STA", "-ExecutionPolicy", "Bypass", "-File", script, ready, cover, status],
+		{ stdout: "pipe", stderr: "pipe" },
+	);
+	procs.push(proc);
+	await waitUntil(() => existsSync(ready), "overlay ready", 15_000);
+	const [pidText, xText, yText] = readFileSync(ready, "utf8").trim().split(",");
+	return {
+		proc,
+		pid: Number(pidText),
+		x: Number(xText),
+		y: Number(yText),
+		coverFile: cover,
+		statusFile: status,
+	};
+}
+
+function overlayStatus(file: string): { owner: number; foreground: number; overlay: number } | null {
+	if (!existsSync(file)) return null;
+	const parts = readFileSync(file, "utf8").trim().split(",");
+	if (parts.length !== 3) return null;
+	const [owner, foreground, overlay] = parts.map(Number);
+	if (![owner, foreground, overlay].every((value) => Number.isFinite(value))) return null;
+	return { owner: owner ?? 0, foreground: foreground ?? 0, overlay: overlay ?? 0 };
+}
+
+function parseDragPoints(file: string): Array<[number, number]> {
+	if (!existsSync(file)) return [];
+	return readFileSync(file, "utf8")
+		.split(";")
+		.map((part) => part.trim())
+		.filter((part) => part !== "")
+		.map((part) => {
+			const [x, y] = part.split(",").map(Number);
+			return [x ?? 0, y ?? 0] as [number, number];
+		});
 }
 
 describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
@@ -457,6 +692,40 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 		const offset = peSubsystemOffset(header.subarray(0, read));
 		expect(header.readUInt16LE(offset)).toBe(2);
 	});
+
+	test(
+		"the screen helper source compiles with Add-Type",
+		async () => {
+			const match = /\$source = @'\r?\n([\s\S]*?)\r?\n'@/.exec(SCREEN_HELPER_SCRIPT);
+			expect(match).not.toBeNull();
+			const source = match?.[1] ?? "";
+			const script = `$ErrorActionPreference = 'Stop'
+$source = @'
+${source}
+'@
+try {
+    Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll') -IgnoreWarnings -ErrorAction Stop
+    Write-Output 'COMPILE_OK'
+} catch {
+    Write-Output ('COMPILE_FAILED: ' + $_.Exception.Message)
+    if ($_.Exception.Errors) {
+        foreach ($e in $_.Exception.Errors) { Write-Output $e.ToString() }
+    }
+    if ($Error.Count -gt 0) {
+        $Error | ForEach-Object { Write-Output $_.ToString() }
+    }
+    exit 1
+}`;
+			const file = join(tmpDir("goblin-screen-compile-"), "compile-helper.ps1");
+			writeFileSync(file, `\uFEFF${script}`, "utf8");
+			const result = await runPowerShellFile(file);
+			expect(result.exitCode, `helper source compile failed\nstdout:\n${result.stdout}\nstderr:\n${result.stderr}`).toBe(
+				0,
+			);
+			expect(result.stdout).toContain("COMPILE_OK");
+		},
+		90_000,
+	);
 
 	test(
 		"install script installs, pairs, autostarts, reinstalls, keeps the old install on failed download, and uninstalls",
@@ -844,6 +1113,8 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 				expect(
 					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
 				).toBe("active");
+				expect(handLogText(r)).not.toContain("héllo 世界");
+				expect(handLogText(r)).not.toContain("test screen access");
 			} finally {
 				const still = r.server.screenAttention().find((item) => item.sessionId === sessionId);
 				if (still?.state === "active" || still?.state === "paused" || still?.state === "asking") {
@@ -859,25 +1130,304 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 		"screen deny path ends the session and removes the helper",
 		async () => {
 			const r = await exeRig("win-screen-deny");
-			const started = r.server.screenStart(r.name, "app/screen-deny", "deny me");
-			await waitUntil(
-				() => r.server.screenAttention().some((item) => item.state === "asking"),
-				"asking for deny",
-				15_000,
-			);
-			const asking = r.server.screenAttention().find((item) => item.state === "asking")!;
-			expect(r.server.screenDecision(r.handId, asking.sessionId, "deny")).toEqual({
+			const { started, sessionId } = await screenAsking(r, "app/screen-deny", "deny me");
+			expect(r.server.screenDecision(r.handId, sessionId, "deny")).toEqual({
 				ok: true,
 				state: "ended",
 			});
 			await expect(started).rejects.toThrow(/denied/);
-			expect(r.server.screenAttention().find((item) => item.sessionId === asking.sessionId)).toMatchObject({
+			expect(r.server.screenAttention().find((item) => item.sessionId === sessionId)).toMatchObject({
 				state: "ended",
 				cause: "denied",
 			});
 			await waitHelperGone("denied screen");
 		},
 		90_000,
+	);
+
+	test(
+		"hooks must install or the screen session is refused",
+		async () => {
+			const r = await exeRig("win-screen-hooks-fail", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_FAIL_HOOKS: "1",
+			});
+			const started = r.server.screenStart(r.name, "app/hooks-fail", "need hooks");
+			const err = await started.then(
+				() => null,
+				(error: unknown) => error,
+			);
+			expect(err).not.toBeNull();
+			expect(String(err)).toMatch(/input hooks/i);
+			await waitWithLog(
+				"hook failure ends session",
+				r,
+				() =>
+					r.server
+						.screenAttention()
+						.some((item) => item.state === "ended" && /input hooks/i.test(item.cause ?? "")),
+			);
+			await waitHelperGone("hook failure");
+		},
+		90_000,
+	);
+
+	test(
+		"look runs on a worker thread while the hook thread stays free",
+		async () => {
+			const r = await exeRig("win-screen-look-worker", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_LOOK_DELAY_MS: "1500",
+			});
+			const { sessionId, conversation } = await startScreen(r, "app/look-worker");
+			try {
+				await expect(r.server.screenLook(r.name, conversation)).rejects.toThrow(/paused/i);
+				await waitWithLog(
+					"slow look paused by hook thread",
+					r,
+					() =>
+						r.server.screenAttention().some((item) => item.sessionId === sessionId && item.state === "paused"),
+					5000,
+				);
+			} finally {
+				r.server.screenDecision(r.handId, sessionId, "stop");
+			}
+			await waitHelperGone("look worker");
+		},
+		90_000,
+	);
+
+	test(
+		"a capture that finishes after a pause starts is dropped",
+		async () => {
+			const r = await exeRig("win-screen-pause-after-capture", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_PAUSE_AFTER_CAPTURE: "1",
+			});
+			const { sessionId, conversation } = await startScreen(r, "app/pause-after-capture");
+			try {
+				await expect(r.server.screenLook(r.name, conversation)).rejects.toThrow(/paused/i);
+				await waitWithLog(
+					"post-capture pause",
+					r,
+					() =>
+						r.server.screenAttention().some((item) => item.sessionId === sessionId && item.state === "paused"),
+					5000,
+				);
+			} finally {
+				r.server.screenDecision(r.handId, sessionId, "stop");
+			}
+			await waitHelperGone("post-capture pause");
+		},
+		90_000,
+	);
+
+	test(
+		"hooks reinstall periodically and on Continue, and a failed reinstall ends the session",
+		async () => {
+			const continued = await exeRig("win-screen-reinstall-continue", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_FAIL_REINSTALL: "1",
+			});
+			const pausedRun = await startScreen(continued, "app/reinstall-continue");
+			await waitWithLog(
+				"auto pause before continue",
+				continued,
+				() =>
+					continued.server
+						.screenAttention()
+						.some((item) => item.sessionId === pausedRun.sessionId && item.state === "paused"),
+			);
+			expect(continued.server.screenDecision(continued.handId, pausedRun.sessionId, "continue")).toEqual({
+				ok: true,
+				state: "active",
+			});
+			await waitWithLog(
+				"failed continue reinstall ends session",
+				continued,
+				() =>
+					continued.server
+						.screenAttention()
+						.some(
+							(item) =>
+								item.sessionId === pausedRun.sessionId &&
+								item.state === "ended" &&
+								/input hooks/i.test(item.cause ?? ""),
+						),
+			);
+			await waitHelperGone("continue reinstall failure");
+
+			const periodicFail = await exeRig("win-screen-reinstall-fail", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_REINSTALL_MS: "150",
+				GOBLIN_HAND_SCREEN_TEST_FAIL_REINSTALL_AFTER: "8",
+			});
+			const failedRun = await startScreen(periodicFail, "app/reinstall-fail");
+			await waitWithLog(
+				"periodic reinstall failure ends session",
+				periodicFail,
+				() =>
+					periodicFail.server
+						.screenAttention()
+						.some(
+							(item) =>
+								item.sessionId === failedRun.sessionId &&
+								item.state === "ended" &&
+								/input hooks/i.test(item.cause ?? ""),
+						),
+				5000,
+			);
+			await waitHelperGone("periodic reinstall failure");
+
+			const periodicOk = await exeRig("win-screen-reinstall-ok", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_REINSTALL_MS: "100",
+			});
+			const okRun = await startScreen(periodicOk, "app/reinstall-ok");
+			await Bun.sleep(450);
+			expect(
+				periodicOk.server.screenAttention().find((item) => item.sessionId === okRun.sessionId)?.state,
+			).toBe("active");
+			const looked = await periodicOk.server.screenLook(periodicOk.name, okRun.conversation);
+			expect(looked.png.byteLength).toBeGreaterThan(0);
+			periodicOk.server.screenDecision(periodicOk.handId, okRun.sessionId, "stop");
+			await waitHelperGone("periodic reinstall success");
+		},
+		150_000,
+	);
+
+	test(
+		"drag moves in interpolated steps, and stop during a held drag releases every key",
+		async () => {
+			const dragRig = await exeRig("win-screen-drag", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_DRAG_STEP_MS: "30",
+			});
+			const window = await startTestWindow(dragRig.dir);
+			const dragRun = await startScreen(dragRig, "app/screen-drag");
+			try {
+				const first = await dragRig.server.screenLook(dragRig.name, dragRun.conversation);
+				const from = toImagePoint(first, window.points.dragFromX, window.points.dragFromY);
+				const to = toImagePoint(first, window.points.dragToX, window.points.dragToY);
+				await dragRig.server.screenAct(dragRig.name, dragRun.conversation, first.observationId, {
+					action: "drag",
+					from_x: from.x,
+					from_y: from.y,
+					to_x: to.x,
+					to_y: to.y,
+					button: "left",
+				});
+				await waitUntil(() => parseDragPoints(window.dragFile).length >= 2, "drag points recorded", 10_000);
+				const points = parseDragPoints(window.dragFile);
+				const unique = new Set(points.map(([x, y]) => `${x},${y}`));
+				expect(unique.size).toBeGreaterThanOrEqual(10);
+				expect(points[0]).not.toEqual(points[points.length - 1]);
+			} finally {
+				dragRig.server.screenDecision(dragRig.handId, dragRun.sessionId, "stop");
+			}
+			await waitHelperGone("drag interpolation");
+
+			const heldRig = await exeRig("win-screen-held", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_DRAG_STEP_MS: "400",
+			});
+			const heldRun = await startScreen(heldRig, "app/screen-held");
+			const heldLook = await heldRig.server.screenLook(heldRig.name, heldRun.conversation);
+			const primary = heldLook.monitors.find((monitor) => monitor.primary) ?? heldLook.monitors[0]!;
+			const fromScreen = {
+				x: primary.left + Math.round(primary.width * 0.35),
+				y: primary.top + Math.round(primary.height * 0.45),
+			};
+			const toScreen = {
+				x: primary.left + Math.round(primary.width * 0.55),
+				y: primary.top + Math.round(primary.height * 0.55),
+			};
+			const heldFrom = toImagePoint(heldLook, fromScreen.x, fromScreen.y);
+			const heldTo = toImagePoint(heldLook, toScreen.x, toScreen.y);
+			const heldAct = heldRig.server.screenAct(
+				heldRig.name,
+				heldRun.conversation,
+				heldLook.observationId,
+				{
+					action: "drag",
+					from_x: heldFrom.x,
+					from_y: heldFrom.y,
+					to_x: heldTo.x,
+					to_y: heldTo.y,
+					button: "left",
+					modifiers: ["ctrl", "shift"],
+				},
+			);
+			const heldErr = heldAct.then(
+				() => null,
+				(error: unknown) => error,
+			);
+			try {
+				await waitUntil(async () => {
+					const down = await keysDown([0x11, 0x10]);
+					return down.includes(0x11) && down.includes(0x10);
+				}, "held modifiers down", 5000);
+				expect(heldRig.server.screenDecision(heldRig.handId, heldRun.sessionId, "stop")).toEqual({
+					ok: true,
+					state: "ended",
+				});
+				expect(await heldErr).not.toBeNull();
+				await waitHelperGone("held drag stop");
+				await waitUntil(async () => {
+					const down = await keysDown([0x11, 0x10, 0xA2, 0xA3, 0xA0, 0xA1, 0x01]);
+					return down.length === 0;
+				}, "no key or mouse button left down", 5000);
+			} finally {
+				heldRig.server.screenDecision(heldRig.handId, heldRun.sessionId, "stop");
+			}
+		},
+		180_000,
+	);
+
+	test(
+		"the banner returns above another topmost window without activating",
+		async () => {
+			const r = await exeRig("win-screen-banner-topmost", {
+				GOBLIN_HAND_SCREEN_TEST_PAUSE: "1",
+				GOBLIN_HAND_SCREEN_TEST_NO_AUTO_PAUSE: "1",
+			});
+			const { sessionId } = await startScreen(r, "app/banner-topmost");
+			const overlay = await startOverlay(r.dir);
+			try {
+				writeFileSync(overlay.coverFile, "cover");
+				await waitWithLog(
+					"overlay covers banner",
+					r,
+					() => overlayStatus(overlay.statusFile)?.owner === overlay.pid,
+					5000,
+				);
+				const covered = overlayStatus(overlay.statusFile);
+				expect(covered).not.toBeNull();
+				let afterForeground: number | null = null;
+				await waitWithLog(
+					"banner reasserts above topmost window",
+					r,
+					() => {
+						const status = overlayStatus(overlay.statusFile);
+						if (status === null || status.owner === overlay.pid || status.owner === 0) return false;
+						afterForeground = status.foreground;
+						return true;
+					},
+					6000,
+				);
+				expect(afterForeground as number | null).not.toBeNull();
+				expect(afterForeground as number | null).toBe(covered?.foreground ?? -1);
+			} finally {
+				r.server.screenDecision(r.handId, sessionId, "stop");
+				await waitHelperGone("banner topmost");
+			}
+		},
+		120_000,
 	);
 
 	test(

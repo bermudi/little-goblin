@@ -4372,14 +4372,20 @@ button.pathchip:hover svg {
 	font-weight: 600;
 	color: var(--app-fg);
 }
-.hand-screen-paused {
+.hand-screen-note {
+	color: var(--app-fg-muted);
+	font-size: 13px;
+	padding: 0.15rem 0;
+}
+.hand-screen-detail {
 	color: var(--app-fg-muted);
 	font-size: 12.5px;
+	overflow-wrap: anywhere;
 }
 .hand-screen-card .ask-actions {
 	display: flex;
 	align-items: center;
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
 	gap: 0.5rem;
 }
 .hand-screen-card .ask-actions .ui-choice,
@@ -4387,6 +4393,9 @@ button.pathchip:hover svg {
 	margin-top: 0;
 	align-self: center;
 	min-height: 2rem;
+}
+.hand-screen-card .ask-actions .ui-choice {
+	white-space: nowrap;
 }
 .del-harness {
 	border-top: 1px solid var(--app-border);

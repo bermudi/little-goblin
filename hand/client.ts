@@ -61,6 +61,7 @@ export function startHandClient(options: HandClientOptions): HandClient {
 		createHandScreen({
 			supported: options.screen === true,
 			name: options.name ?? options.hostname,
+			log: options.log,
 			send: (frame) => {
 				const target = socket;
 				if (target !== null) sendClient(target, frame);

@@ -1,16 +1,17 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { statSync } from "node:fs";
 import { join } from "node:path";
 import type { Server, ServerWebSocket } from "bun";
 import { ownedReader } from "./dispose.ts";
 import { isErrno } from "./errno.ts";
 import { buildHandInstallScript } from "./hand-installer.ts";
-import { actPoints, imagePointInBounds, sanitizeScreenReason } from "./hand-screens.ts";
+import { createHandScreenSessions, HandScreenError } from "./hand-screen-sessions.ts";
 import type {
-	HandScreenObservation,
-	HandScreenSnapshot,
-	ScreenSize,
-} from "./hand-screens.ts";
+	HandScreenDecisionResult,
+	HandScreenSessions,
+	HandScreenStarted,
+} from "./hand-screen-sessions.ts";
+import type { HandScreenObservation, HandScreenSnapshot } from "./hand-screens.ts";
 import {
 	clampHandTimeout,
 	decodeHandChunk,
@@ -91,14 +92,8 @@ export interface HandCallOptions {
 	signal?: AbortSignal | undefined;
 }
 
-export interface HandScreenStarted {
-	sessionId: string;
-	hand: string;
-}
-
-export type HandScreenDecisionResult =
-	| { ok: true; state: "asking" | "active" | "paused" | "ended" }
-	| { ok: false; reason: "stale" };
+export { HandScreenError };
+export type { HandScreenDecisionResult, HandScreenStarted };
 
 export interface HandScreens {
 	screenStart(
@@ -161,28 +156,6 @@ export interface HandsServer extends Hands, HandScreens {
 	createPairingCode(): { code: string; expiresAt: string };
 }
 
-export class HandScreenError extends Error {
-	readonly code:
-		| "unsupported"
-		| "in-use"
-		| "offline"
-		| "unknown-hand"
-		| "not-active"
-		| "paused"
-		| "ended"
-		| "cancelled"
-		| "connection-lost"
-		| "bad-observation"
-		| "out-of-range"
-		| "no-session";
-
-	constructor(code: HandScreenError["code"], message: string) {
-		super(message);
-		this.name = "HandScreenError";
-		this.code = code;
-	}
-}
-
 export interface HandsTiming {
 	helloMs: number;
 	pingMs: number;
@@ -193,6 +166,8 @@ export interface HandsTiming {
 	screenAskMs: number;
 	screenIdleMs: number;
 	screenTotalMs: number;
+	screenLookMs: number;
+	screenActGraceMs: number;
 }
 
 export const HANDS_DEFAULT_TIMING: HandsTiming = {
@@ -205,6 +180,8 @@ export const HANDS_DEFAULT_TIMING: HandsTiming = {
 	screenAskMs: 5 * 60_000,
 	screenIdleMs: 5 * 60_000,
 	screenTotalMs: 60 * 60_000,
+	screenLookMs: 30_000,
+	screenActGraceMs: 30_000,
 };
 
 export interface HandsServerDeps {
@@ -259,34 +236,6 @@ interface ConnState {
 	helloTimer: Timer | null;
 	pingTimer: Timer | null;
 	pending: Map<string, PendingCall>;
-}
-
-interface PendingScreenOp {
-	kind: "look" | "act";
-	resolve: (observation: HandScreenObservation) => void;
-	reject: (err: Error) => void;
-	removeAbort: () => void;
-}
-
-interface ScreenSession {
-	sessionId: string;
-	handId: string;
-	handName: string;
-	conversationId: string;
-	reason: string;
-	state: "asking" | "active" | "paused" | "ended";
-	decision: { action: "allow" | "deny"; source: "pc" | "app" } | null;
-	cause: string | null;
-	createdAt: number;
-	createdAtIso: string;
-	askTimer: Timer | null;
-	idleTimer: Timer | null;
-	totalTimer: Timer | null;
-	startWaiter: { resolve: (value: HandScreenStarted) => void; reject: (err: Error) => void } | null;
-	pending: PendingScreenOp | null;
-	observation: { id: string; size: ScreenSize } | null;
-	observationUsed: boolean;
-	removeAbort: (() => void) | null;
 }
 
 interface CallApi<T> {
@@ -358,10 +307,6 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 	const conns = new Map<ServerWebSocket<WsData>, ConnState>();
 	const active = new Map<string, ConnState>();
 	const lastUser = new Map<string, string>();
-	const screenCurrent = new Map<string, ScreenSession>();
-	const screenEnded: HandScreenSnapshot[] = [];
-	let screenVersionCounter = 0;
-
 	function sendFrame(conn: ConnState, frame: HandServerFrame): boolean {
 		if (conn.closed) return false;
 		try {
@@ -372,248 +317,27 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 		}
 	}
 
-	function screenBump(): void {
-		screenVersionCounter += 1;
-	}
-
-	function screenSnapshot(session: ScreenSession): HandScreenSnapshot {
-		return {
-			sessionId: session.sessionId,
-			handId: session.handId,
-			handName: session.handName,
-			conversationId: session.conversationId,
-			state: session.state,
-			reason: session.reason,
-			cause: session.cause,
-			createdAt: session.createdAtIso,
-		};
-	}
-
-	function screenEndMessage(cause: string): string {
-		if (cause === "nobody answered") return "nobody answered";
-		if (cause === "denied") return "the request was denied";
-		return `screen session ended: ${cause}`;
-	}
-
-	function screenClearTimers(session: ScreenSession): void {
-		session.askTimer?.cancel();
-		session.askTimer = null;
-		session.idleTimer?.cancel();
-		session.idleTimer = null;
-		session.totalTimer?.cancel();
-		session.totalTimer = null;
-	}
-
-	function endScreen(
-		session: ScreenSession,
-		cause: string,
-		opts: { sendStop?: boolean; pendingError?: Error; startError?: Error } = {},
-	): void {
-		if (session.state === "ended") return;
-		session.state = "ended";
-		session.cause = cause;
-		screenClearTimers(session);
-		if (session.removeAbort !== null) {
-			session.removeAbort();
-			session.removeAbort = null;
-		}
-		if (opts.sendStop === true) {
-			const conn = active.get(session.handId);
-			if (conn !== undefined && !conn.closed) {
-				sendFrame(conn, { type: "screen_stop", sessionId: session.sessionId });
-			}
-		}
-		if (screenCurrent.get(session.handId) === session) screenCurrent.delete(session.handId);
-		screenEnded.push(screenSnapshot(session));
-		if (screenEnded.length > 20) screenEnded.shift();
-		screenBump();
-		log.info("hand screen end", {
-			hand: session.handName,
-			session: session.sessionId,
-			cause,
-		});
-		const pending = session.pending;
-		session.pending = null;
-		if (pending !== null) {
-			pending.removeAbort();
-			pending.reject(
-				opts.pendingError ??
-					new HandScreenError(
-						cause === "paused" ? "paused" : cause === "connection lost" ? "connection-lost" : "ended",
-						screenEndMessage(cause),
-					),
-			);
-		}
-		const waiter = session.startWaiter;
-		session.startWaiter = null;
-		if (waiter !== null) {
-			waiter.reject(
-				opts.startError ??
-					new HandScreenError(
-						cause === "turn stopped" ? "cancelled" : "ended",
-						screenEndMessage(cause),
-					),
-			);
-		}
-	}
-
-	function screenArmIdle(session: ScreenSession): void {
-		session.idleTimer?.cancel();
-		session.idleTimer = after(timing.screenIdleMs, "hand screen idle timeout", () => {
-			if (session.state === "ended") return;
-			endScreen(session, "idle timeout", { sendStop: true });
-		});
-	}
-
-	function screenTransitionActive(session: ScreenSession): void {
-		const wasAsking = session.state === "asking";
-		session.state = "active";
-		if (wasAsking) {
-			session.askTimer?.cancel();
-			session.askTimer = null;
-		}
-		screenArmIdle(session);
-		screenBump();
-		const waiter = session.startWaiter;
-		session.startWaiter = null;
-		if (waiter !== null) waiter.resolve({ sessionId: session.sessionId, hand: session.handName });
-	}
-
-	function screenForCall(hand: string, conversationId: string): ScreenSession {
-		const record = store.findByName(hand);
-		if (record === null) {
-			throw new HandScreenError("unknown-hand", `unknown hand "${hand}"`);
-		}
-		const session = screenCurrent.get(record.id);
-		if (session === undefined) {
-			throw new HandScreenError("no-session", `no screen session is running on "${hand}"`);
-		}
-		if (session.conversationId !== conversationId) {
-			throw new HandScreenError("in-use", "screen session is in use by another conversation");
-		}
-		if (deps.conversationArchived?.(conversationId) === true) {
-			endScreen(session, "conversation archived", { sendStop: true });
-			throw new HandScreenError("ended", screenEndMessage("conversation archived"));
-		}
-		return session;
-	}
-
-	function screenOnConnectionLost(handId: string, reason: string): void {
-		const session = screenCurrent.get(handId);
-		if (session === undefined) return;
-		const cause = reason === "revoked" ? "revoked" : "connection lost";
-		const pending = session.pending;
-		let pendingError: Error | undefined;
-		if (pending !== null && pending.kind === "act") {
-			pendingError = new HandScreenError(
-				"connection-lost",
-				"the connection to the hand was lost while acting; the action may have happened and must not be blindly repeated",
-			);
-		} else if (pending !== null) {
-			pendingError = new HandScreenError("connection-lost", "the connection to the hand was lost");
-		}
-		endScreen(session, cause, {
-			sendStop: false,
-			...(pendingError === undefined ? {} : { pendingError }),
-		});
-	}
-
-	function screenOnState(conn: ConnState, frame: Extract<HandReply, { type: "screen_state" }>): void {
-		const session = screenCurrent.get(conn.handId);
-		if (session === undefined || session.sessionId !== frame.sessionId) return;
-		if (frame.state === "asking") return;
-		if (frame.state === "active") {
-			if (session.state === "asking" && session.decision === null) {
-				session.decision = { action: "allow", source: "pc" };
-				log.info("hand screen decision", {
-					hand: session.handName,
-					session: session.sessionId,
-					decision: "allow",
-					source: "pc",
-				});
-				screenTransitionActive(session);
-				return;
-			}
-			if (session.state === "paused") {
-				session.state = "active";
-				screenBump();
-				log.info("hand screen continue", {
-					hand: session.handName,
-					session: session.sessionId,
-					source: "pc",
-				});
-			}
-			return;
-		}
-		if (frame.state === "paused") {
-			if (session.state !== "active") return;
-			session.state = "paused";
-			screenBump();
-			log.info("hand screen pause", { hand: session.handName, session: session.sessionId });
-			const pending = session.pending;
-			session.pending = null;
-			if (pending !== null) {
-				pending.removeAbort();
-				pending.reject(
-					new HandScreenError(
-						"paused",
-						"the screen session is paused because the operator is using this computer",
-					),
-				);
-			}
-			return;
-		}
-		const cause = frame.cause ?? "ended";
-		if (session.state === "asking" && session.decision === null && (cause === "denied" || cause === "stopped")) {
-			session.decision = { action: "deny", source: "pc" };
-			log.info("hand screen decision", {
-				hand: session.handName,
-				session: session.sessionId,
-				decision: "deny",
-				source: "pc",
-			});
-		}
-		endScreen(session, cause, { sendStop: false });
-	}
-
-	function screenOnResult(
-		conn: ConnState,
-		frame: Extract<HandReply, { type: "screen_look_result" | "screen_act_result" }>,
-	): void {
-		const session = screenCurrent.get(conn.handId);
-		if (session === undefined || session.sessionId !== frame.sessionId) return;
-		const pending = session.pending;
-		if (pending === null) return;
-		const expectedKind = frame.type === "screen_look_result" ? "look" : "act";
-		if (pending.kind !== expectedKind) return;
-		session.pending = null;
-		pending.removeAbort();
-		const observationId = randomBytes(12).toString("hex");
-		session.observation = { id: observationId, size: frame.size };
-		session.observationUsed = false;
-		pending.resolve({
-			observationId,
-			png: Buffer.from(frame.png, "base64"),
-			size: frame.size,
-			monitors: frame.monitors,
-			scale: frame.scale,
-		});
-	}
-
-	function screenOnError(conn: ConnState, id: string, message: string): void {
-		const session = screenCurrent.get(conn.handId);
-		if (session === undefined || session.sessionId !== id) return;
-		if (session.state === "asking") {
-			endScreen(session, message, { sendStop: false });
-			return;
-		}
-		const pending = session.pending;
-		if (pending === null) return;
-		session.pending = null;
-		pending.removeAbort();
-		pending.reject(new HandScreenError("ended", message));
-	}
-
+	const screenSessions: HandScreenSessions = createHandScreenSessions({
+		send: (handId, frame) => {
+			const conn = active.get(handId);
+			return conn !== undefined && !conn.closed && sendFrame(conn, frame);
+		},
+		online: (handId) => {
+			const conn = active.get(handId);
+			return conn !== undefined && !conn.closed && conn.hello !== null;
+		},
+		timing: {
+			askMs: timing.screenAskMs,
+			idleMs: timing.screenIdleMs,
+			totalMs: timing.screenTotalMs,
+			lookMs: timing.screenLookMs,
+			actGraceMs: timing.screenActGraceMs,
+		},
+		now,
+		...(deps.conversationArchived === undefined
+			? {}
+			: { conversationArchived: deps.conversationArchived }),
+	});
 	function finishCall(call: PendingCall, outcome: string): boolean {
 		if (call.done) return false;
 		call.done = true;
@@ -708,8 +432,9 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 		conn.pingTimer?.cancel();
 		conn.pingTimer = null;
 		conns.delete(conn.ws);
-		if (active.get(conn.handId) === conn) active.delete(conn.handId);
-		screenOnConnectionLost(conn.handId, reason);
+		const wasActive = active.get(conn.handId) === conn;
+		if (wasActive) active.delete(conn.handId);
+		if (wasActive) screenSessions.onConnectionLost(conn.handId, reason);
 		for (const call of [...conn.pending.values()]) call.onDisconnect();
 		log.info("hand disconnect", {
 			hand: conn.name,
@@ -834,11 +559,11 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			return;
 		}
 		if (frame.data.type === "screen_state") {
-			screenOnState(conn, frame.data);
+			screenSessions.onState(conn.handId, frame.data);
 			return;
 		}
 		if (frame.data.type === "screen_look_result" || frame.data.type === "screen_act_result") {
-			screenOnResult(conn, frame.data);
+			screenSessions.onResult(conn.handId, frame.data);
 			return;
 		}
 		if (frame.data.type === "error") {
@@ -847,7 +572,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 				call.onFrame(frame.data);
 				return;
 			}
-			screenOnError(conn, frame.data.id, frame.data.message);
+			screenSessions.onError(conn.handId, frame.data.id, frame.data.message);
 			return;
 		}
 		if (frame.data.type === "pong") return;
@@ -1066,9 +791,9 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 				const conn = active.get(record.id);
 				const hello = conn !== undefined && !conn.closed ? conn.hello : null;
 				const online = hello !== null;
-				const current = screenCurrent.get(record.id);
+				const current = screenSessions.current(record.id);
 				const screen =
-					current === undefined || current.state === "ended"
+					current === null || current.state === "ended"
 						? undefined
 						: { sessionId: current.sessionId, state: current.state };
 				return {
@@ -1106,335 +831,62 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 					"screen control is not available on this computer",
 				);
 			}
-			if (options.signal?.aborted === true) {
-				throw new HandScreenError("cancelled", "the turn was stopped");
-			}
-			if (screenCurrent.has(conn.handId)) {
-				throw new HandScreenError("in-use", "screen session is already in use");
-			}
-			if (deps.conversationArchived?.(conversationId) === true) {
-				throw new HandScreenError("ended", screenEndMessage("conversation archived"));
-			}
-			const cleanReason = sanitizeScreenReason(reason);
-			if (cleanReason === "") {
-				throw new HandScreenError("ended", "a reason is required");
-			}
-			const sessionId = randomUUID();
-			const created = now();
-			const session: ScreenSession = {
-				sessionId,
-				handId: conn.handId,
-				handName: conn.name,
+			return await screenSessions.start(
+				{ id: conn.handId, name: conn.name },
 				conversationId,
-				reason: cleanReason,
-				state: "asking",
-				decision: null,
-				cause: null,
-				createdAt: created,
-				createdAtIso: new Date(created).toISOString(),
-				askTimer: null,
-				idleTimer: null,
-				totalTimer: null,
-				startWaiter: null,
-				pending: null,
-				observation: null,
-				observationUsed: false,
-				removeAbort: null,
-			};
-			screenCurrent.set(conn.handId, session);
-			screenBump();
-			log.info("hand screen start", {
-				hand: conn.name,
-				session: sessionId,
-				conversation: conversationId,
-			});
-			const started = new Promise<HandScreenStarted>((resolve, reject) => {
-				session.startWaiter = { resolve, reject };
-			});
-			const signal = options.signal;
-			if (signal !== undefined) {
-				const onAbort = (): void => {
-					if (session.state === "ended") return;
-					endScreen(session, "turn stopped", { sendStop: true });
-				};
-				signal.addEventListener("abort", onAbort, { once: true });
-				session.removeAbort = () => signal.removeEventListener("abort", onAbort);
-			}
-			session.askTimer = after(timing.screenAskMs, "hand screen ask timeout", () => {
-				endScreen(session, "nobody answered", { sendStop: true });
-			});
-			session.totalTimer = after(timing.screenTotalMs, "hand screen total timeout", () => {
-				endScreen(session, "time limit", { sendStop: true });
-			});
-			if (!sendFrame(conn, { type: "screen_start", sessionId, reason: cleanReason })) {
-				endScreen(session, "connection lost", { sendStop: false });
-			}
-			return await started;
-		},
-
-		async screenLook(hand, conversationId, monitor, options = {}) {
-			const session = screenForCall(hand, conversationId);
-			if (session.state === "paused") {
-				throw new HandScreenError(
-					"paused",
-					"the screen session is paused because the operator is using this computer",
-				);
-			}
-			if (session.state !== "active") {
-				throw new HandScreenError(
-					"not-active",
-					session.state === "asking"
-						? "the screen request has not been answered yet"
-						: "the screen session is not active",
-				);
-			}
-			if (options.signal?.aborted === true) {
-				throw new HandScreenError("cancelled", "the turn was stopped");
-			}
-			if (session.pending !== null) {
-				throw new HandScreenError("not-active", "another screen operation is in progress");
-			}
-			const conn = active.get(session.handId);
-			if (conn === undefined || conn.closed) {
-				throw new HandScreenError("offline", `hand "${session.handName}" is offline`);
-			}
-			screenArmIdle(session);
-			return await new Promise<HandScreenObservation>((resolve, reject) => {
-				const pending: PendingScreenOp = {
-					kind: "look",
-					resolve,
-					reject,
-					removeAbort: () => {},
-				};
-				const signal = options.signal;
-				if (signal !== undefined) {
-					const onAbort = (): void => {
-						if (session.pending !== pending) return;
-						session.pending = null;
-						pending.removeAbort();
-						reject(new HandScreenError("cancelled", "the turn was stopped"));
-						endScreen(session, "turn stopped", { sendStop: true });
-					};
-					signal.addEventListener("abort", onAbort, { once: true });
-					pending.removeAbort = () => signal.removeEventListener("abort", onAbort);
-				}
-				session.pending = pending;
-				if (
-					!sendFrame(conn, {
-						type: "screen_look",
-						sessionId: session.sessionId,
-						...(monitor === undefined ? {} : { monitor }),
-					})
-				) {
-					session.pending = null;
-					pending.removeAbort();
-					reject(new HandScreenError("connection-lost", "the connection to the hand was lost"));
-					endScreen(session, "connection lost", { sendStop: false });
-				}
-			});
-		},
-
-		async screenAct(hand, conversationId, observationId, act: HandScreenActWire, options = {}) {
-			const session = screenForCall(hand, conversationId);
-			if (session.state === "paused") {
-				throw new HandScreenError(
-					"paused",
-					"the screen session is paused because the operator is using this computer",
-				);
-			}
-			if (session.state !== "active") {
-				throw new HandScreenError(
-					"not-active",
-					session.state === "asking"
-						? "the screen request has not been answered yet"
-						: "the screen session is not active",
-				);
-			}
-			const observation = session.observation;
-			if (
-				observation === null ||
-				observation.id !== observationId ||
-				session.observationUsed
-			) {
-				throw new HandScreenError(
-					"bad-observation",
-					"observation_id is not the newest unused observation; take a look first",
-				);
-			}
-			const points = actPoints(act);
-			if (points.some((point) => !imagePointInBounds(point, observation.size))) {
-				throw new HandScreenError("out-of-range", "point is outside the last returned image");
-			}
-			if (options.signal?.aborted === true) {
-				throw new HandScreenError("cancelled", "the turn was stopped");
-			}
-			if (session.pending !== null) {
-				throw new HandScreenError("not-active", "another screen operation is in progress");
-			}
-			const conn = active.get(session.handId);
-			if (conn === undefined || conn.closed) {
-				throw new HandScreenError("offline", `hand "${session.handName}" is offline`);
-			}
-			session.observationUsed = true;
-			screenArmIdle(session);
-			log.info("hand screen act", {
-				hand: session.handName,
-				session: session.sessionId,
-				kind: act.action,
-			});
-			return await new Promise<HandScreenObservation>((resolve, reject) => {
-				const pending: PendingScreenOp = {
-					kind: "act",
-					resolve,
-					reject,
-					removeAbort: () => {},
-				};
-				const signal = options.signal;
-				if (signal !== undefined) {
-					const onAbort = (): void => {
-						if (session.pending !== pending) return;
-						session.pending = null;
-						pending.removeAbort();
-						reject(new HandScreenError("cancelled", "the turn was stopped"));
-						endScreen(session, "turn stopped", { sendStop: true });
-					};
-					signal.addEventListener("abort", onAbort, { once: true });
-					pending.removeAbort = () => signal.removeEventListener("abort", onAbort);
-				}
-				session.pending = pending;
-				if (
-					!sendFrame(conn, {
-						type: "screen_act",
-						sessionId: session.sessionId,
-						observationId,
-						act,
-					})
-				) {
-					session.pending = null;
-					pending.removeAbort();
-					reject(
-						new HandScreenError(
-							"connection-lost",
-							"the connection to the hand was lost while acting; the action may have happened and must not be blindly repeated",
-						),
-					);
-					endScreen(session, "connection lost", { sendStop: false });
-				}
-			});
-		},
-
-		async screenEnd(hand, conversationId) {
-			const session = screenForCall(hand, conversationId);
-			const conn = active.get(session.handId);
-			if (conn !== undefined && !conn.closed) {
-				sendFrame(conn, { type: "screen_stop", sessionId: session.sessionId });
-			}
-			endScreen(session, "ended", { sendStop: false });
-		},
-
-		screenDecision(handId, sessionId, action) {
-			const session = screenCurrent.get(handId);
-			if (session === undefined || session.sessionId !== sessionId) {
-				return { ok: false, reason: "stale" };
-			}
-			const conn = active.get(session.handId);
-			if (action === "allow" || action === "deny") {
-				if (session.state !== "asking" || session.decision !== null) {
-					return { ok: false, reason: "stale" };
-				}
-				session.decision = { action, source: "app" };
-				log.info("hand screen decision", {
-					hand: session.handName,
-					session: session.sessionId,
-					decision: action,
-					source: "app",
-				});
-				if (action === "allow") {
-					screenTransitionActive(session);
-					if (conn !== undefined && !conn.closed) {
-						sendFrame(conn, {
-							type: "screen_decide",
-							sessionId,
-							action: "allow",
-						});
-					}
-				} else {
-					if (conn !== undefined && !conn.closed) {
-						sendFrame(conn, {
-							type: "screen_decide",
-							sessionId,
-							action: "deny",
-						});
-					}
-					endScreen(session, "denied", { sendStop: false });
-				}
-				return { ok: true, state: session.state };
-			}
-			if (action === "continue") {
-				if (session.state !== "paused") return { ok: false, reason: "stale" };
-				session.state = "active";
-				screenBump();
-				log.info("hand screen continue", {
-					hand: session.handName,
-					session: session.sessionId,
-					source: "app",
-				});
-				if (conn !== undefined && !conn.closed) {
-					sendFrame(conn, {
-						type: "screen_decide",
-						sessionId,
-						action: "continue",
-					});
-				}
-				return { ok: true, state: "active" };
-			}
-			if (conn !== undefined && !conn.closed) {
-				sendFrame(conn, { type: "screen_stop", sessionId });
-			}
-			endScreen(session, "stopped", { sendStop: false });
-			return { ok: true, state: "ended" };
-		},
-
-		screenAttention() {
-			const current = [...screenCurrent.values()].map(screenSnapshot);
-			const ended = screenEnded.map((item) => ({ ...item }));
-			return [...ended, ...current].sort((a, b) =>
-				a.createdAt.localeCompare(b.createdAt) || a.sessionId.localeCompare(b.sessionId),
+				reason,
+				options,
 			);
 		},
 
+		async screenLook(hand, conversationId, monitor, options = {}) {
+			const record = store.findByName(hand);
+			if (record === null) throw new HandScreenError("unknown-hand", `unknown hand "${hand}"`);
+			return await screenSessions.look(
+				{ id: record.id, name: record.name },
+				conversationId,
+				monitor,
+				options,
+			);
+		},
+
+		async screenAct(hand, conversationId, observationId, act, options = {}) {
+			const record = store.findByName(hand);
+			if (record === null) throw new HandScreenError("unknown-hand", `unknown hand "${hand}"`);
+			return await screenSessions.act(
+				{ id: record.id, name: record.name },
+				conversationId,
+				observationId,
+				act,
+				options,
+			);
+		},
+
+		async screenEnd(hand, conversationId) {
+			const record = store.findByName(hand);
+			if (record === null) throw new HandScreenError("unknown-hand", `unknown hand "${hand}"`);
+			await screenSessions.end({ id: record.id, name: record.name }, conversationId);
+		},
+
+		screenDecision(handId, sessionId, action) {
+			return screenSessions.decide(handId, sessionId, action);
+		},
+
+		screenAttention() {
+			return screenSessions.attention();
+		},
+
 		screenVersion() {
-			return String(screenVersionCounter);
+			return screenSessions.version();
 		},
 
 		screenConversationArchived(conversationId) {
-			let endedAny = false;
-			for (const session of [...screenCurrent.values()]) {
-				if (session.conversationId !== conversationId) continue;
-				const conn = active.get(session.handId);
-				if (conn !== undefined && !conn.closed) {
-					sendFrame(conn, { type: "screen_stop", sessionId: session.sessionId });
-				}
-				endScreen(session, "conversation archived", { sendStop: false });
-				endedAny = true;
-			}
-			return endedAny;
+			return screenSessions.conversationArchived(conversationId);
 		},
 
 		screenConversationStopped(conversationId) {
-			let endedAny = false;
-			for (const session of [...screenCurrent.values()]) {
-				if (session.conversationId !== conversationId) continue;
-				const conn = active.get(session.handId);
-				if (conn !== undefined && !conn.closed) {
-					sendFrame(conn, { type: "screen_stop", sessionId: session.sessionId });
-				}
-				endScreen(session, "turn stopped", { sendStop: false });
-				endedAny = true;
-			}
-			return endedAny;
+			return screenSessions.conversationStopped(conversationId);
 		},
-
 		async run(hand, command, timeoutMs, options = {}) {
 			if (options.signal?.aborted === true) {
 				throw new HandCallError("cancelled", "hand run cancelled before starting");

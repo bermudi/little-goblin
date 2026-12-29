@@ -58,25 +58,24 @@ describe("handScreenInputSchema", () => {
 			{ action: "look", hand: "desk" },
 			{ action: "look", hand: "desk", monitor: 1 },
 			{ action: "end", hand: "desk" },
-			{ action: "act", hand: "desk", observation_id: "o1", click: { x: 1, y: 2, button: "left", count: 2, modifiers: ["ctrl"] } },
-			{ action: "act", hand: "desk", observation_id: "o1", move: { x: 1, y: 2 } },
-			{ action: "act", hand: "desk", observation_id: "o1", drag: { from_x: 1, from_y: 2, to_x: 3, to_y: 4 } },
-			{ action: "act", hand: "desk", observation_id: "o1", scroll: { x: 1, y: 2, dx: 1, dy: -2 } },
-			{ action: "act", hand: "desk", observation_id: "o1", type: "héllo 世界" },
-			{ action: "act", hand: "desk", observation_id: "o1", key: "ctrl+s" },
-			{ action: "act", hand: "desk", observation_id: "o1", wait: 500 },
-			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "click", x: 1, y: 2 } },
-			{ action: "act", hand: "desk", observation_id: "o1", input: { action: "key", keys: "win+r" } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "click", x: 1, y: 2, button: "left", count: 2, modifiers: ["ctrl"] } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "move", x: 1, y: 2 } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "drag", from_x: 1, from_y: 2, to_x: 3, to_y: 4 } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "scroll", x: 1, y: 2, dx: 1, dy: -2 } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "type", text: "héllo 世界" } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "key", keys: "ctrl+s" } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "wait", ms: 500 } },
 		];
 		for (const value of valid) {
 			expect(handScreenInputSchema.safeParse(value).success, JSON.stringify(value)).toBe(true);
 		}
 	});
 
-	test("rejects missing fields, bad names, unknown keys and bad act inputs", () => {
+	test("rejects missing fields, bad names, old aliases, kind and bad act inputs", () => {
 		const invalid = [
 			{ action: "start", hand: "desk" },
 			{ action: "start", reason: "x" },
+			{ action: "start", hand: "desk", reason: "   " },
 			{ action: "start", hand: "Bad Name", reason: "x" },
 			{ action: "start", hand: "desk", reason: "x".repeat(201) },
 			{ action: "start", hand: "desk", reason: "x", monitor: 0 },
@@ -84,14 +83,21 @@ describe("handScreenInputSchema", () => {
 			{ action: "look", hand: "desk", reason: "x" },
 			{ action: "end", hand: "desk", observation_id: "o1" },
 			{ action: "act", hand: "desk", observation_id: "o1" },
-			{ action: "act", hand: "desk", observation_id: "o1", click: { x: 1, y: 2 }, move: { x: 1, y: 2 } },
-			{ action: "act", hand: "desk", observation_id: "o1", click: { x: 1, y: 2, count: 4 } },
-			{ action: "act", hand: "desk", observation_id: "o1", click: { x: 1, y: 2, modifiers: ["ctrl", "ctrl"] } },
-			{ action: "act", hand: "desk", observation_id: "o1", key: "ctrl+nope" },
-			{ action: "act", hand: "desk", observation_id: "o1", wait: 10_001 },
-			{ action: "act", hand: "desk", observation_id: "o1", type: "x".repeat(10_001) },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { action: "key", keys: "win+r" } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { kind: "wait", ms: 1 } },
+			{ action: "act", hand: "desk", observation_id: "o1", click: { x: 1, y: 2 } },
+			{ action: "act", hand: "desk", observation_id: "o1", wait: 500 },
+			{ action: "act", hand: "desk", observation_id: "o1", type: "x" },
+			{ action: "act", hand: "desk", observation_id: "o1", text: "x" },
+			{ action: "act", hand: "desk", observation_id: "o1", key: "ctrl+s" },
+			{ action: "act", hand: "desk", observation_id: "o1", keys: "ctrl+s" },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "click", x: 1, y: 2, count: 4 } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "click", x: 1, y: 2, modifiers: ["ctrl", "ctrl"] } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "key", keys: "ctrl+nope" } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "wait", ms: 10_001 } },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "type", text: "x".repeat(10_001) } },
 			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "click", x: 1, y: 2, extra: true } },
-			{ action: "act", hand: "desk", observation_id: "o1", unknown: true },
+			{ action: "act", hand: "desk", observation_id: "o1", input: { type: "click", x: 1, y: 2 }, unknown: true },
 			{ action: "nope", hand: "desk" },
 		];
 		for (const value of invalid) {
@@ -129,7 +135,12 @@ describe("handScreenTool", () => {
 			{ action: "start", hand: "desk", reason: "check mail" },
 			{ toolCallId: "t", abortSignal: controller.signal },
 		);
-		expect(result).toEqual({ session_id: "s1", hand: "desk", state: "active" });
+		expect(result).toEqual({
+			session_id: "s1",
+			hand: "desk",
+			state: "active",
+			next: expect.stringContaining("look"),
+		});
 		expect(calls.start).toEqual([
 			{ hand: "desk", conversation: "app/c", reason: "check mail", signal: controller.signal },
 		]);
@@ -140,6 +151,9 @@ describe("handScreenTool", () => {
 		const framesRoot = tmpDir("goblin-hand-screen-frames-");
 		const shots = join(framesRoot, "desk", "shots");
 		mkdirSync(shots, { recursive: true });
+		mkdirSync(join(shots, "folder.png"));
+		writeFileSync(join(shots, "notes.txt"), "keep");
+		writeFileSync(join(shots, "photo.jpg"), "keep");
 		for (let i = 0; i < 200; i++) {
 			const file = join(shots, `old-${String(i).padStart(3, "0")}.png`);
 			writeFileSync(file, "old");
@@ -160,7 +174,11 @@ describe("handScreenTool", () => {
 		expect(frame?.path.endsWith("1234-obs-1.png")).toBe(true);
 		expect(existsSync(frame!.path)).toBe(true);
 		expect(readFileSync(frame!.path)).toEqual(Buffer.from(PNG));
-		expect(readdirSync(shots).length).toBe(200);
+		const after = readdirSync(shots);
+		expect(after.filter((name) => name.endsWith(".png") && name !== "folder.png")).toHaveLength(200);
+		expect(after).toContain("folder.png");
+		expect(after).toContain("notes.txt");
+		expect(after).toContain("photo.jpg");
 		expect(calls.look).toEqual([
 			{ hand: "desk", conversation: "app/c", monitor: 0, signal: undefined },
 		]);
@@ -201,9 +219,15 @@ describe("handScreenTool", () => {
 			ended: true,
 		});
 		expect(calls.end).toEqual([{ hand: "desk", conversation: "app/c" }]);
-		expect(await tool.execute({ action: "start", hand: "desk" }, opts)).toMatchObject({
-			error: expect.stringContaining("reason is required"),
+		expect(await tool.execute({ action: "start", hand: "desk" } as never, opts)).toMatchObject({
+			error: expect.stringContaining("reason"),
 		});
+		expect(
+			await tool.execute(
+				{ action: "act", hand: "desk", observation_id: "o1", click: { x: 1, y: 2 } } as never,
+				opts,
+			),
+		).toMatchObject({ error: expect.stringContaining("invalid hand_screen call") });
 		const lost = handScreenTool({
 			conversation: "app/c",
 			hands: fakeHands({
@@ -215,7 +239,7 @@ describe("handScreenTool", () => {
 		});
 		expect(
 			await lost.execute(
-				{ action: "act", hand: "desk", observation_id: "o1", wait: 10 },
+				{ action: "act", hand: "desk", observation_id: "o1", input: { type: "wait", ms: 10 } },
 				opts,
 			),
 		).toMatchObject({

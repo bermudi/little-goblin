@@ -6,7 +6,7 @@ import type { ToolUIPart } from "ai";
 import type { AppAttentionResponse, AppHandScreen } from "../../../src/http/app-wire.ts";
 import { LiveStore } from "../live.ts";
 import { withLive } from "../testkit.ts";
-import { HandScreenCard } from "./HandScreenCard.tsx";
+import { HandScreenCard, screenEndText } from "./HandScreenCard.tsx";
 
 let win: Window;
 let container: HTMLElement;
@@ -114,14 +114,16 @@ async function mount(part: ToolUIPart) {
 }
 
 describe("HandScreenCard", () => {
-	test("asking allows and denies, active stops, paused continues, ended shows the cause", async () => {
+	test("asking allows and denies, active stops, paused continues, ended shows the sentence", async () => {
 		const part = startPart();
 		await mount(part);
 		await waitFor(() => container.textContent?.includes("Goblin wants to use the screen of desk") === true, "ask");
 		expect(container.textContent).toContain("check mail");
-		expect(buttonByText("Allow")).toBeTruthy();
-		expect(buttonByText("Don't allow")).toBeTruthy();
-		await click(buttonByText("Allow"));
+		const allow = buttonByText("Allow");
+		const deny = buttonByText("Don't allow");
+		expect(allow?.className).toBe("ui-choice");
+		expect(deny?.className).toBe("ui-choice");
+		await click(allow);
 		expect(posts).toEqual([{ path: "/api/app/hands/h1/screen", body: { sessionId: "s1", action: "allow" } }]);
 
 		attention = { ...attention, items: [], screens: [screenState({ state: "active" })] };
@@ -136,8 +138,11 @@ describe("HandScreenCard", () => {
 		await act(async () => {
 			store.update("attention", () => attention);
 		});
-		await waitFor(() => container.textContent?.includes("Paused") === true, "paused");
+		await waitFor(() => container.textContent?.includes("Paused. Someone is using desk.") === true, "paused");
+		expect(container.textContent).not.toContain("Goblin is using desk");
+		expect(container.textContent).not.toContain("this computer");
 		expect(buttonByText("Continue")).toBeTruthy();
+		expect(buttonByText("Stop")).toBeTruthy();
 		await click(buttonByText("Continue"));
 		expect(posts.at(-1)?.body).toEqual({ sessionId: "s1", action: "continue" });
 
@@ -145,23 +150,69 @@ describe("HandScreenCard", () => {
 		await act(async () => {
 			store.update("attention", () => attention);
 		});
-		await waitFor(() => container.textContent?.includes("Screen use on desk ended: stopped.") === true, "ended");
+		await waitFor(() => container.textContent?.trim() === "Stopped.", "ended");
 		expect(buttonByText("Stop")).toBeUndefined();
 		expect(buttonByText("Continue")).toBeUndefined();
+	});
+
+	test("maps end causes to plain sentences and shows technical detail on a second line", async () => {
+		expect(screenEndText("desk", "ended")).toEqual({ main: "Goblin finished with desk.", detail: null });
+		expect(screenEndText("desk", "denied")).toEqual({ main: "You didn't allow it.", detail: null });
+		expect(screenEndText("desk", "nobody answered")).toEqual({
+			main: "Nobody answered, so Goblin didn't use desk.",
+			detail: null,
+		});
+		expect(screenEndText("desk", "stopped")).toEqual({ main: "Stopped.", detail: null });
+		expect(screenEndText("desk", "connection lost")).toEqual({
+			main: "The connection to desk was lost.",
+			detail: null,
+		});
+		expect(screenEndText("desk", "idle timeout")).toEqual({
+			main: "Ended after 5 minutes without use.",
+			detail: null,
+		});
+		await mount(startPart({}, { session_id: "s1", hand: "desk", state: "active" }));
+		const causes: Array<[string, string]> = [
+			["ended", "Goblin finished with desk."],
+			["denied", "You didn't allow it."],
+			["nobody answered", "Nobody answered, so Goblin didn't use desk."],
+			["stopped", "Stopped."],
+			["connection lost", "The connection to desk was lost."],
+			["idle timeout", "Ended after 5 minutes without use."],
+		];
+		for (const [cause, sentence] of causes) {
+			attention = { ...attention, screens: [screenState({ state: "ended", cause })] };
+			await act(async () => {
+				store.update("attention", () => attention);
+			});
+			await waitFor(() => container.querySelector(".ask-closed")?.textContent === sentence, cause);
+			expect(container.querySelector(".hand-screen-detail")).toBeNull();
+		}
+		attention = {
+			...attention,
+			screens: [screenState({ state: "ended", cause: "screen helper compile failed: CS0169" })],
+		};
+		await act(async () => {
+			store.update("attention", () => attention);
+		});
+		await waitFor(
+			() => container.querySelector(".ask-closed")?.textContent === "Screen use on desk ended.",
+			"technical main line",
+		);
+		expect(container.querySelector(".hand-screen-detail")?.textContent).toBe(
+			"screen helper compile failed: CS0169",
+		);
 	});
 
 	test("a start part with an output session id finds its ended session and denies from asking", async () => {
 		attention = {
 			items: [],
 			unavailable: [],
-			screens: [screenState({ state: "ended", cause: "the request was denied" })],
+			screens: [screenState({ state: "ended", cause: "denied" })],
 		};
 		await mount(startPart({}, { session_id: "s1", hand: "desk", state: "active" }));
-		await waitFor(
-			() => container.textContent?.includes("Screen use on desk ended: the request was denied.") === true,
-			"ended by session id",
-		);
-		expect(container.textContent?.split("\n").filter((line) => line.trim() !== "")).toHaveLength(1);
+		await waitFor(() => container.textContent?.trim() === "You didn't allow it.", "ended by session id");
+		expect(container.querySelector(".hand-screen-detail")).toBeNull();
 
 		attention = { ...attention, screens: [screenState({ sessionId: "s2", state: "asking" })] };
 		await act(async () => {
@@ -179,5 +230,57 @@ describe("HandScreenCard", () => {
 		await waitFor(() => buttonByText("Don't allow") !== undefined, "ask s2");
 		await click(buttonByText("Don't allow"));
 		expect(posts.at(-1)?.body).toEqual({ sessionId: "s2", action: "deny" });
+	});
+
+	test("after a restart a stored start result shows a quiet used or asked line", async () => {
+		attention = { items: [], unavailable: [], screens: [] };
+		await mount(
+			startPart({}, { session_id: "s1", hand: "office-pc", state: "active", next: "call look next" }),
+		);
+		expect(container.querySelector(".hand-screen-note")?.textContent).toBe(
+			"Goblin used the screen of office-pc.",
+		);
+		expect(container.querySelector(".ask-card")).toBeNull();
+		expect(buttonByText("Allow")).toBeUndefined();
+
+		await act(async () => root?.unmount());
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				withLive(
+					<HandScreenCard
+						part={startPart({ toolCallId: "call-2" }, { error: "screen helper could not compile: boom" })}
+						token={null}
+						conversationId="app/chat"
+					/>,
+					store,
+				),
+			);
+		});
+		await settle();
+		expect(container.querySelector(".hand-screen-note > div:first-child")?.textContent).toBe(
+			"Goblin asked to use the screen of desk.",
+		);
+		expect(container.querySelector(".hand-screen-detail")?.textContent).toBe(
+			"screen helper could not compile: boom",
+		);
+
+		await act(async () => root?.unmount());
+		root = createRoot(container);
+		await act(async () => {
+			root?.render(
+				withLive(
+					<HandScreenCard
+						part={startPart({ toolCallId: "call-3", state: "output-error", errorText: "tool failed" })}
+						token={null}
+						conversationId="app/chat"
+					/>,
+					store,
+				),
+			);
+		});
+		await settle();
+		expect(container.textContent).toContain("Goblin asked to use the screen of desk.");
+		expect(container.querySelector(".hand-screen-detail")?.textContent).toBe("tool failed");
 	});
 });

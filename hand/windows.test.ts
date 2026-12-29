@@ -1086,7 +1086,13 @@ try {
 				).toBe("active");
 
 				const textPoint = toImagePoint(first, testWindow.points.textX, testWindow.points.textY);
-				const afterType = await r.server.screenAct(r.name, conversation, first.observationId, {
+				const afterFocus = await r.server.screenAct(r.name, conversation, first.observationId, {
+					action: "click",
+					x: textPoint.x,
+					y: textPoint.y,
+					button: "left",
+				});
+				const afterType = await r.server.screenAct(r.name, conversation, afterFocus.observationId, {
 					action: "type",
 					text: "héllo 世界",
 				});
@@ -1097,7 +1103,6 @@ try {
 					"unicode text arrived",
 					10_000,
 				);
-				expect(textPoint.x).toBeGreaterThanOrEqual(0);
 				expect(
 					r.server.screenAttention().find((item) => item.sessionId === sessionId)?.state,
 				).toBe("active");

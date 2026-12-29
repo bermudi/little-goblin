@@ -799,6 +799,34 @@ export interface AppRemindersResponse {
 	serverTimeZone: string;
 }
 
+export interface AppShapeItem {
+	id: string;
+	name: string;
+	version: number;
+	savedVersion: number;
+	updatedAt: string;
+}
+
+export interface AppShapesResponse {
+	shapes: AppShapeItem[];
+}
+
+export interface AppShapeResponse extends AppShapeItem {
+	page: string;
+	pageVersion: number;
+	data: Record<string, unknown>;
+	saved: Record<string, unknown>;
+	images: Record<string, string>;
+}
+
+export interface AppShapeSavedResponse {
+	savedVersion: number;
+}
+
+export interface AppShapeRemovedResponse {
+	removed: string;
+}
+
 export interface AppReminderCancelResponse {
 	cancelled: number;
 }

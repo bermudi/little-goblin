@@ -10,6 +10,7 @@ import { APP_LIVE_TOPICS } from './app-live-topics.ts';
 import type { AppLiveEvent, AppLiveTopic, AppLiveVersions } from './app-live-topics.ts';
 import { noteListVersioned } from "./app-notes.ts";
 import { remindersBody } from "./app-reminders.ts";
+import { shapesBody } from "./app-shapes.ts";
 import { NO_STORE } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
 import { eventStream } from "./app-sse.ts";
@@ -59,6 +60,7 @@ export function openAppLive(
 		activity: () => activityBody(deps),
 		programs: () => (deps.operator === undefined ? null : programsBody(deps.operator)),
 		reminders: () => remindersBody(deps),
+		shapes: () => shapesBody(deps),
 		delegations: () => (deps.operator === undefined ? null : delegationsBody(deps.operator)),
 		skills: () => (deps.operator === undefined ? null : skillsBody(deps.operator)),
 	};

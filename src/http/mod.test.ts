@@ -1639,7 +1639,7 @@ describe("app deep links (Notes)", () => {
 				for (const path of ["/app", "/app/", "/app/index.html", "/app/settings", "/app/c/spun-1_valid"]) {
 					const res = await get(path);
 					expect(res.status, path).toBe(200);
-					expect(res.headers.get("content-security-policy"), path).toBe("frame-ancestors 'self'");
+					expect(res.headers.get("content-security-policy"), path).toBe("frame-ancestors 'self'; frame-src 'none'");
 				}
 				for (const path of ["/t", "/t/", "/t/settings", "/t/memory"]) {
 					const res = await get(path);

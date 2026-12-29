@@ -7,6 +7,7 @@ import type {
 	AppConversationList,
 	AppNoteList,
 	AppRemindersResponse,
+	AppShapesResponse,
 } from "../../src/http/app-wire.ts";
 import type {
 	OperatorDelegationsResponse,
@@ -26,6 +27,7 @@ export interface LiveData {
 	activity: AppActivityResponse;
 	programs: OperatorProgramsResponse;
 	reminders: AppRemindersResponse;
+	shapes: AppShapesResponse;
 	delegations: OperatorDelegationsResponse;
 	skills: SkillsResponse;
 }
@@ -48,6 +50,7 @@ const TOPIC_PATH: Record<Topic, string> = {
 	activity: "/api/app/activity",
 	programs: "/api/app/programs",
 	reminders: "/api/app/reminders",
+	shapes: "/api/app/shapes",
 	delegations: "/api/app/delegations",
 	skills: "/api/app/skills",
 };
@@ -127,6 +130,7 @@ export class LiveStore {
 		activity: run(),
 		programs: run(),
 		reminders: run(),
+		shapes: run(),
 		delegations: run(),
 		skills: run(),
 	};

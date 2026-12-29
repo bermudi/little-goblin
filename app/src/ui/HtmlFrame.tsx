@@ -20,7 +20,7 @@ import { isObject } from "../../../src/narrow.ts";
 // script-inserted <base href> should ever be usable anyway.
 // media-src data:+blob: lets a generated document embed audio/video it
 // carries or builds itself — still no network, still an opaque origin.
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; base-uri 'none'">`;
+export const FRAME_CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; base-uri 'none'">`;
 
 // documentElement.scrollHeight can't drop below the frame's own
 // viewport — a one-way ratchet — so measure body bounds instead
@@ -40,7 +40,7 @@ const RESIZE = `<script>addEventListener("DOMContentLoaded",function(){new Resiz
 // an existing tag). Drags on anchors are dead. What remains is the
 // documented residual: a direct `location` assignment from script,
 // un-interceptable from inside the document.
-const NAVIGATION_GUARD = `<script>
+export const NAVIGATION_GUARD = `<script>
 document.addEventListener("click",function(e){var t=e.target;if(!(t instanceof Element))return;var a=t.closest("a[href]");if(a){e.preventDefault();var h=a.getAttribute("href")||"";if(h.charAt(0)==="#")location.hash=h}},true);
 document.addEventListener("dragstart",function(e){var t=e.target;if(t instanceof Element&&t.closest("a[href]"))e.preventDefault()},true);
 function isRefresh(m){return m.tagName==="META"&&(m.getAttribute("http-equiv")||"").toLowerCase()==="refresh"}
@@ -67,13 +67,17 @@ function baseStyle(): string {
 	return `<style>:root{color-scheme:light dark}*{box-sizing:border-box}html,body{margin:0;padding:0;height:auto;background:transparent;color:CanvasText;font-family:${vars.font};font-size:13px;line-height:1.45}body{display:flow-root}a{color:${vars.accent}}button,input,select,textarea{font:inherit;color:inherit}</style>`;
 }
 
+export function withoutRefresh(html: string): string {
+	return html.replace(/<meta\b[^>]*http-equiv\s*=\s*(["'])?\s*refresh\s*\1[^>]*>/gi, "");
+}
+
 export function srcdoc(html: string): string {
 	// The CSP meta leads — anything before it would execute ungated.
 	// Meta refresh is declarative navigation — CSP can't gate it — so it
 	// is stripped before the document ever exists (quoted or bare
 	// http-equiv values, attributes in any order).
-	const body = html.replace(/<meta\b[^>]*http-equiv\s*=\s*(["'])?\s*refresh\s*\1[^>]*>/gi, "");
-	return `<!doctype html>${CSP}${baseStyle()}${RESIZE}${NAVIGATION_GUARD}${body}`;
+	const body = withoutRefresh(html);
+	return `<!doctype html>${FRAME_CSP}${baseStyle()}${RESIZE}${NAVIGATION_GUARD}${body}`;
 }
 
 export function HtmlFrame({ leaf }: { leaf: UiLeafProps<"html"> }) {

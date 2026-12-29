@@ -2,7 +2,7 @@ import { parseAppPath } from '../../src/http/app-routes.ts';
 import type { AppPageKey } from '../../src/http/app-routes.ts';
 
 // Every page key is also a server shell path (src/http/app-routes.ts).
-export type Page = "chat" | "bot" | "note" | "window" | AppPageKey;
+export type Page = "chat" | "bot" | "note" | "shape" | "window" | AppPageKey;
 export type Route =
 	| {
 			kind: "home";
@@ -15,6 +15,7 @@ export type Route =
 	| { kind: "window"; id: string }
 	| { kind: "bot"; id: string; tab: "settings" | "memory" }
 	| { kind: "note"; id: string }
+	| { kind: "shape"; id: string }
 	| { kind: "page"; page: AppPageKey };
 
 export function routeFromPath(pathname: string): Route {
@@ -28,6 +29,7 @@ export function routeFromPath(pathname: string): Route {
 			return { kind: "home", composing: true, botId: parsed.id };
 		case "bot":
 		case "note":
+		case "shape":
 			return parsed;
 		case "page":
 			return { kind: "page", page: parsed.page };
@@ -54,6 +56,8 @@ export function pathOfRoute(route: Route): string {
 			return `/app/b/${route.id}${route.tab === "memory" ? "/memory" : ""}`;
 		case "note":
 			return `/app/n/${route.id}`;
+		case "shape":
+			return `/app/s/${route.id}`;
 		case "page":
 			return `/app/${route.page}`;
 	}
@@ -69,6 +73,7 @@ export function sameRoute(a: Route, b: Route): boolean {
 		case "conversation":
 		case "window":
 		case "note":
+		case "shape":
 			return b.kind === a.kind && a.id === b.id;
 		case "bot":
 			return b.kind === "bot" && a.id === b.id && a.tab === b.tab;

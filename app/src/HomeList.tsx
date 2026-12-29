@@ -9,7 +9,7 @@ import {
 	DialogTitle,
 	DialogTrigger,
 } from "@ui-sdk/react/dialog";
-import type { AppAttentionTarget, AppConversationList } from "../../src/http/app-wire.ts";
+import type { AppAttentionTarget, AppConversationList, AppShapeItem } from "../../src/http/app-wire.ts";
 import { ChatMark } from "./ChatMark.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { ConversationNav, ConversationNavLink, RollingRow } from "./ConversationList.tsx";
@@ -18,6 +18,7 @@ import { buildHome, mostUrgentChat, rankOf } from './homeList.ts';
 import type { ChatRow, HomeInput, HomeList as HomeListModel, Hold, Mark } from './homeList.ts';
 import { flatLine, flatTitle } from "./flatText.ts";
 import { pathOfRoute } from "./routing.ts";
+import { ShapeLink } from "./ShapeLink.tsx";
 
 export interface RowOptions {
 	mark?: Mark | null;
@@ -117,6 +118,7 @@ export function HomeList({
 	renderRow,
 	navRef,
 	rail,
+	shapes = [],
 }: {
 	home: Home;
 	currentConversationId: string | null;
@@ -132,6 +134,7 @@ export function HomeList({
 	onToggleBotSideChats: (id: string) => void;
 	renderRow: RenderRow;
 	navRef?: Ref<HTMLUListElement>;
+	shapes?: AppShapeItem[] | undefined;
 	rail?: { archived: number; archiveOpen: boolean; onOpenArchive: () => void };
 }) {
 	const { rolling, active, bots } = home.list;
@@ -148,6 +151,21 @@ export function HomeList({
 				onOpen={onOpenRolling}
 				inRail={rail !== undefined}
 			/>
+			{shapes.length > 0 && <li className="rail-chats-label">Shapes</li>}
+			{shapes.map((shape) => (
+				<li key={`shape:${shape.id}`} className="shape-row">
+					<div className="conv">
+						<ShapeLink id={shape.id} className="conv-main">
+							<span className="conv-copy">
+								<span className="conv-head">
+									<span className="conv-title">{shape.name}</span>
+									<span className="conv-time">{relTime(shape.updatedAt)}</span>
+								</span>
+							</span>
+						</ShapeLink>
+					</div>
+				</li>
+			))}
 			{rail !== undefined && (
 				<li className="rail-chats-label rail-side-label">
 					<button type="button" className="rail-side-toggle" aria-label="Side chats" aria-expanded={sideChatsOpen} onClick={onToggleSideChats}>

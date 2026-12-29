@@ -155,13 +155,18 @@ export function ensureHomeLayout(): void {
 		].join("\n"),
 	);
 	// Repo-shipped skills: a rebuilt box regains the capability without prompting.
-	for (const skill of ["browser", "pass-cli", "mcp", "gws", "bots"]) {
+	for (const [skill, file] of [
+		["browser", "SKILL.md"],
+		["pass-cli", "SKILL.md"],
+		["mcp", "SKILL.md"],
+		["gws", "SKILL.md"],
+		["bots", "SKILL.md"],
+		["feed", "SKILL.md"],
+		["feed", "feed.html"],
+	] as const) {
 		mkdirSync(join(paths.skills(), skill), { recursive: true });
-		const template = readFileSync(
-			join(import.meta.dir, "..", "deploy", "skills", skill, "SKILL.md"),
-			"utf8",
-		);
-		seedFile(join(paths.skills(), skill, "SKILL.md"), template);
+		const template = readFileSync(join(import.meta.dir, "..", "deploy", "skills", skill, file), "utf8");
+		seedFile(join(paths.skills(), skill, file), template);
 	}
 	// The seed's `"imports": []` is load-bearing: without it mcporter
 	// merges the operator's editor servers.

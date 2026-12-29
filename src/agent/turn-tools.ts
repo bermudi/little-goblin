@@ -52,11 +52,13 @@ import type { T3 } from "../t3.ts";
 import type { Reminders } from "../reminders.ts";
 import type { Watches } from "../watches.ts";
 import type { Posts } from "../posts.ts";
+import type { Shapes } from "../shapes.ts";
 import type { Asks } from "../asks.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
 import type { BrowserSignins } from "../browser-signins.ts";
 import type { Handovers } from "../handovers.ts";
 import { handoverTool } from "./tools/handover.ts";
+import { shapeTool } from "./tools/shape.ts";
 import { LITTLE_GOBLIN_BOT_ID } from "../bots.ts";
 import { programBotId } from "../program-owner.ts";
 import type { GitHub } from "../github.ts";
@@ -104,6 +106,7 @@ export interface TurnToolsDeps {
 	watches: Watches;
 	reminders: Reminders;
 	posts: Pick<Posts, "add">;
+	shapes?: Shapes;
 	asks: Pick<Asks, "open" | "listOpen" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "open">;
 	publicLookup?: PublicLookupDeps;
@@ -459,6 +462,18 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			handovers !== undefined && context !== undefined && frozen.handover
 		) {
 			tools.handover = handoverTool(handovers, conv, context);
+		}
+		if (
+			deps.shapes !== undefined && frozen.shape &&
+			channel === "app" && conv.persona === "personal" && conv.agentType === null && conv.parentId === null
+		) {
+			const caller = () => store.bots.membership(conv.id)?.botId ?? startedAs;
+			tools.shape = shapeTool({
+				shapes: deps.shapes,
+				workspace: workdir,
+				owner: startedAs,
+				reaches: (owner) => caller() === LITTLE_GOBLIN_BOT_ID || caller() === owner,
+			});
 		}
 		if (
 			deps.publicLookup !== undefined &&

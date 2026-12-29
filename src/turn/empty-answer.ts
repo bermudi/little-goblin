@@ -23,7 +23,7 @@ const reachedOperatorSchemas = new Map<string, z.ZodType>([
 ]);
 
 const CARD_PARTS = new Set<string>(["file", "data-attachment", "data-approval", HANDOVER_PART]);
-const SPEAKING_TOOLS = new Set(["generate_image", "post", "request_secret", "send_file", "speak", "ui"]);
+const SPEAKING_TOOLS = new Set(["generate_image", "post", "request_secret", "send_file", "shape", "speak", "ui"]);
 
 export function isEmptyAnswerNotice(message: Message): boolean {
 	return message.role === "system" && noticeSchema.safeParse(message.metadata).success;

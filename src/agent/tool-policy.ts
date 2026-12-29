@@ -94,6 +94,7 @@ export const TOOL_NAMES = [
 	"bot",
 	"watch",
 	"post",
+	"shape",
 	"delegate",
 	"mail",
 	"mailbox",
@@ -169,6 +170,10 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 		},
 	}),
 	post: P({ guestChannel: false, command: true, rule: fixedRule(action) }),
+	shape: P({
+		guestChannel: false, approvable: false,
+		rule: actionRule({ list: NONE, read: untrustedRead, create: action, update: action }),
+	}),
 	delegate: P({
 		guestChannel: false,
 		rule: actionRule({

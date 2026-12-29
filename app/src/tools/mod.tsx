@@ -84,6 +84,9 @@ export function liveAction(
     case "script":
       label = "Running a script";
       break;
+    case "shape":
+      label = "Working on a shape";
+      break;
     case "artifact":
       label = "Publishing an artifact";
       break;
@@ -270,6 +273,7 @@ const VERBS: Record<string, [string, string]> = {
   fetch: ["fetched", "page"],
   script: ["ran", "script"],
   artifact: ["published", "artifact"],
+  shape: ["worked on", "shape"],
 };
 function plural(n: number, noun: string): string {
   if (n === 1) return `1 ${noun}`;

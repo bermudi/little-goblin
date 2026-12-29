@@ -9,7 +9,7 @@ files, handles photos and voice notes, and can speak replies back as voice notes
 
 Built on the Vercel AI SDK.
 
-It runs in one place: g7; `bun scripts/release.ts` builds a commit into an
+It runs in one place: bermudi-desktop; `bun scripts/release.ts` builds a commit into an
 immutable release, flips the live symlink, and restarts locally, and
 publishing to GitHub is separate (see
 [`docs/operations.md`](docs/operations.md)).

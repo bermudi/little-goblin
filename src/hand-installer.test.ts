@@ -57,7 +57,7 @@ describe("hand install script", () => {
 		expect(script).not.toMatch(/\bexit\b/);
 		expect(script).not.toContain("Write-Host");
 		expect(script).not.toContain("[Console]::Error");
-		expect(script).toContain("throw 'Download failed.'");
+		expect(script).toContain("throw ('Download failed. ' + $reason)");
 		expect(script).toContain("throw 'Install failed.'");
 		expect(script).toContain("throw 'Pairing failed.'");
 		expect(script).toContain("if ($paired) {");

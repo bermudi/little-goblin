@@ -4,6 +4,9 @@
 > lets bots message each other, removes projects and loose chats, and
 > renames the Rolling chat to Little Goblin's main chat. Where the two
 > records differ, the newer one holds.
+>
+> **Added (operator, 2026-12-29):** [a shapeshifting assistant](shapeshifting-assistant.md)
+> says what makes Goblin worth using and when it is ready.
 
 Operator rulings, 2026-11-24 (#924), about [bots](../../GLOSSARY.md). The [loop rule](../../AGENTS.md#goblin-is-a-loop-with-tools-and-connectors-thats-it)
 still outranks this record: code gives bots chats, memory, messages and

@@ -1851,7 +1851,9 @@ choice, a small calculator — rendered in the transcript, not described in
 prose. **Chat-native for the app channel** (how an answer renders, not a
 second system), only while stateless: no saved or re-openable "apps", no
 artifact store, no state outliving the message; that line is machinery and
-needs its own ruling. (The file-presentation half of that line arrived as
+needs its own ruling. (Ruled 2026-12-29:
+[shapes](decisions/shapeshifting-assistant.md) may fill the screen and keep
+state. Not built; the design is open in #1391. The file-presentation half of that line arrived as
 `artifact` + the document reader — see the 2026-10-21 ruling below; the
 bytes persist in the attachment store, the presentation stays
 message-scoped.)

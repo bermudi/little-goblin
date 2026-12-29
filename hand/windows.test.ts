@@ -432,7 +432,7 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 				await waitUntil(async () => (await processCount(exe)) === 0, "process stopped", 5000);
 				const gone = await checkedPowerShell(
 					"read cleared Run value",
-					"Get-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'GoblinHand' -ErrorAction SilentlyContinue | Select-Object -ExpandProperty GoblinHand",
+					"(Get-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').GetValue('GoblinHand')",
 					env,
 				);
 				expect(gone.stdout.trim(), psFailure("read cleared Run value", gone)).toBe("");

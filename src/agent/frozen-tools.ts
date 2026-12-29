@@ -16,6 +16,7 @@ export const NOTE_PROJECT_RETIREMENT_SOURCE = "note-project-retirement";
 export const HANDOVER_TOOL_SOURCE = "handover-tool";
 export const BASH_ONLY_SOURCE = "bash-only-file-tools";
 export const PUBLIC_LOOKUP_TOOL_SOURCE = "public-lookup-tool";
+export const HAND_TOOL_SOURCE = "hand-tool";
 export const ASK_CARD_SOURCE = "ask-card-context";
 
 export type ToolPromise = "open" | "kept" | "withheld";
@@ -25,6 +26,7 @@ export interface FrozenTools {
 	readonly bot: ToolPromise;
 	readonly requestSecret: ToolPromise;
 	readonly mailbox: ToolPromise;
+	readonly hand: ToolPromise;
 	readonly handover: boolean;
 	readonly noteHistory: boolean;
 	readonly noteLegacy: boolean;
@@ -50,6 +52,7 @@ export function frozenTools(input: FrozenToolsInput): FrozenTools {
 		bot: saved === null ? "open" : has(BOT_TOOL_SOURCE) ? "kept" : "withheld",
 		requestSecret: appendablePromise(REQUEST_SECRET_TOOL_SOURCE),
 		mailbox: appendablePromise(MAILBOX_TOOL_SOURCE),
+		hand: appendablePromise(HAND_TOOL_SOURCE),
 		handover: saved === null || has(HANDOVER_TOOL_SOURCE) || appendsTools,
 		noteHistory: saved === null || has(NOTE_HISTORY_SOURCE) || appendsTools,
 		noteLegacy: saved !== null && !has(NOTE_PROJECT_RETIREMENT_SOURCE) && !appendsTools,
@@ -98,6 +101,7 @@ export function stampFrozenTools(declared: readonly string[]): string[] {
 		...(declared.includes("request_secret") ? [REQUEST_SECRET_TOOL_SOURCE] : []),
 		...(declared.includes("mailbox") ? [MAILBOX_TOOL_SOURCE] : []),
 		...(declared.includes("public_lookup") ? [PUBLIC_LOOKUP_TOOL_SOURCE] : []),
+		...(declared.includes("hand") ? [HAND_TOOL_SOURCE] : []),
 		NOTE_HISTORY_SOURCE,
 		NOTE_PROJECT_RETIREMENT_SOURCE,
 		HANDOVER_TOOL_SOURCE,

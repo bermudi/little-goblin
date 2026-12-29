@@ -30,6 +30,7 @@ import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-wor
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
+import type { Hands } from "../hands.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
@@ -100,6 +101,7 @@ export interface TurnToolsDeps {
 	visionDepsFor: (conv: Conversation) => VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
+	hands?: Hands | null;
 	t3: T3;
 	watches: Watches;
 	reminders: Reminders;
@@ -154,6 +156,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		sandboxes,
 		filterGuests,
 	} = deps;
+	const hands = deps.hands ?? null;
 	return (conv, deliverVoice, recording, deliverFile, context) => {
 		const access = sources.accessOf(conv.id);
 		if (access.kind === "public") {
@@ -414,6 +417,15 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			desktop:
 				desktops !== null
 					? { conversation: conv.id, workspace: workdir, desktops, browserSignins: deps.browserSignins }
+					: undefined,
+			hand:
+				hands !== null &&
+				(frozen.hand === "kept" || frozen.hand === "open") &&
+				conv.persona !== "guest" &&
+				channel !== "guest" &&
+				conv.agentType === null &&
+				conv.parentId == null
+					? { workspace: workdir, hands }
 					: undefined,
 			// Agent-type children only (design/agents.md → Computer use):
 			// the desktop tools and ask_operator mount into the pool a

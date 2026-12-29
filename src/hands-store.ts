@@ -1,0 +1,163 @@
+import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { z } from "zod";
+import { durableWriteFile } from "./durable.ts";
+import { isErrno } from "./errno.ts";
+import {
+	HAND_PAIRING_CODE_LENGTH,
+	handNameSchema,
+} from "./hand-protocol.ts";
+import { paths } from "./home-layout.ts";
+
+const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const CODE_TTL_MS = 10 * 60_000;
+
+const handRecordSchema = z
+	.object({
+		id: z.string().min(1).max(128),
+		name: handNameSchema,
+		keyHash: z.string().regex(/^[0-9a-f]{64}$/),
+		os: z.string().min(1).max(64),
+		createdAt: z.iso.datetime(),
+	})
+	.strict();
+export type HandRecord = z.infer<typeof handRecordSchema>;
+
+const fileSchema = z.object({ hands: z.array(handRecordSchema) }).strict();
+
+export type HandPairOutcome =
+	| { ok: true; hand: HandRecord; key: string }
+	| { ok: false; reason: "invalid-code" | "name-taken" };
+
+function sha256Hex(value: string | Uint8Array): string {
+	return createHash("sha256").update(value).digest("hex");
+}
+
+function copyRecord(record: HandRecord): HandRecord {
+	return { ...record };
+}
+
+export class HandStore {
+	private readonly file: string;
+	private readonly clock: () => number;
+	private records: HandRecord[];
+	private readonly codes = new Map<string, number>();
+
+	constructor(file: string = paths.hands(), clock: () => number = () => Date.now()) {
+		this.file = file;
+		this.clock = clock;
+		this.records = this.load();
+	}
+
+	private load(): HandRecord[] {
+		let raw: string;
+		try {
+			raw = readFileSync(this.file, "utf8");
+		} catch (err) {
+			if (isErrno(err) && err.code === "ENOENT") return [];
+			throw err;
+		}
+		let json: unknown;
+		try {
+			json = JSON.parse(raw);
+		} catch (err) {
+			throw new Error(`corrupt hands store at ${this.file}: not JSON`, { cause: err });
+		}
+		const parsed = fileSchema.safeParse(json);
+		if (!parsed.success) {
+			throw new Error(`corrupt hands store at ${this.file}: invalid records`);
+		}
+		return parsed.data.hands;
+	}
+
+	private save(records: HandRecord[]): void {
+		durableWriteFile(this.file, `${JSON.stringify({ hands: records }, null, "\t")}\n`, 0o600);
+		this.records = records;
+	}
+
+	private purgeExpired(now: number): void {
+		for (const [hash, expiresAt] of this.codes) {
+			if (expiresAt <= now) this.codes.delete(hash);
+		}
+	}
+
+	mintPairingCode(): string {
+		const now = this.clock();
+		this.purgeExpired(now);
+		for (;;) {
+			let code = "";
+			for (let i = 0; i < HAND_PAIRING_CODE_LENGTH; i++) {
+				code += CODE_ALPHABET[randomInt(CODE_ALPHABET.length)];
+			}
+			const hash = sha256Hex(code);
+			if (this.codes.has(hash)) continue;
+			this.codes.set(hash, now + CODE_TTL_MS);
+			return code;
+		}
+	}
+
+	pair(input: { code: string; name: string; os: string }): HandPairOutcome {
+		const now = this.clock();
+		this.purgeExpired(now);
+		const codeHash = sha256Hex(input.code);
+		const expiresAt = this.codes.get(codeHash);
+		if (expiresAt === undefined || expiresAt <= now) {
+			this.codes.delete(codeHash);
+			return { ok: false, reason: "invalid-code" };
+		}
+		if (this.records.some((record) => record.name === input.name)) {
+			return { ok: false, reason: "name-taken" };
+		}
+		this.codes.delete(codeHash);
+		const key = randomBytes(32).toString("base64url");
+		const record: HandRecord = {
+			id: randomUUID(),
+			name: input.name,
+			keyHash: sha256Hex(key),
+			os: input.os,
+			createdAt: new Date(now).toISOString(),
+		};
+		this.save([...this.records, record]);
+		return { ok: true, hand: copyRecord(record), key };
+	}
+
+	revoke(id: string): boolean {
+		const next = this.records.filter((record) => record.id !== id);
+		if (next.length === this.records.length) return false;
+		this.save(next);
+		return true;
+	}
+
+	list(): HandRecord[] {
+		return this.records.map(copyRecord);
+	}
+
+	get(id: string): HandRecord | null {
+		const record = this.records.find((candidate) => candidate.id === id);
+		return record === undefined ? null : copyRecord(record);
+	}
+
+	findByName(name: string): HandRecord | null {
+		const record = this.records.find((candidate) => candidate.name === name);
+		return record === undefined ? null : copyRecord(record);
+	}
+
+	verifyKey(key: string): HandRecord | null {
+		const actual = createHash("sha256").update(key).digest();
+		let matched: HandRecord | null = null;
+		for (const record of this.records) {
+			const expected = Buffer.from(record.keyHash, "hex");
+			if (expected.length === actual.length && timingSafeEqual(expected, actual)) {
+				matched = record;
+			}
+		}
+		return matched === null ? null : copyRecord(matched);
+	}
+}
+
+export function openHandsStore(
+	file: string = paths.hands(),
+	clock: () => number = () => Date.now(),
+): HandStore {
+	return new HandStore(file, clock);
+}

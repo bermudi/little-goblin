@@ -32,6 +32,7 @@ test("descriptors pin the tool policy lists", () => {
 			"delegate",
 			"desktop",
 			"generate_image",
+			"hand",
 			"handover",
 			"history_search",
 			"mail",
@@ -46,7 +47,7 @@ test("descriptors pin the tool policy lists", () => {
 			"speak",
 		].sort(),
 	);
-	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "mailbox", "search", "web_search"]);
+	expect(names((p) => p.output === "untrusted")).toEqual(["fetch", "hand", "mailbox", "search", "web_search"]);
 	expect(names((p) => p.composes)).toEqual(["bash", "script"]);
 	expect(names((p) => p.command)).toEqual([
 		"history_search",
@@ -227,6 +228,7 @@ test("every action value in each multi-action policy has a bounded classificatio
 		{ tool: "bot", actions: ["propose"] },
 		{ tool: "delegate", actions: ["start", "list", "read", "send", "answer", "stop"] },
 		{ tool: "desktop", actions: ["new", "list", "shot", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"] },
+		{ tool: "hand", actions: ["list", "run", "put", "get"] },
 		{ tool: "handover", actions: ["list", "send"] },
 		{ tool: "history_search", actions: ["search", "days", "context"] },
 		{ tool: "mail", actions: ["send"] },
@@ -243,7 +245,8 @@ test("every action value in each multi-action policy has a bounded classificatio
 			const rule = policyOf(tool).rule(input);
 			const shouldBeMixed =
 				(tool === "watch" && action === "add") ||
-				(tool === "sandbox" && action === "exec");
+				(tool === "sandbox" && action === "exec") ||
+				(tool === "hand" && (action === "run" || action === "get"));
 			expect(rule.read === "untrusted" && rule.acts, `${tool}.${action} classification`)
 				.toBe(shouldBeMixed);
 		}
@@ -260,7 +263,7 @@ const acting = { read: "none", acts: true } as const;
 const reading = { read: "untrusted", acts: false } as const;
 
 test("an action named like a built-in property is treated as unknown", () => {
-	for (const tool of ["note", "mail", "mailbox", "sandbox", "delegate", "desktop", "ask", "handover", "history_search", "agent", "bot"]) {
+	for (const tool of ["note", "mail", "mailbox", "sandbox", "delegate", "desktop", "hand", "ask", "handover", "history_search", "agent", "bot"]) {
 		for (const action of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
 			expect(policyOf(tool).rule({ action }), `${tool}.${action}`).toEqual({ read: "untrusted", acts: true });
 		}
@@ -282,6 +285,7 @@ test("every call that changes something counts as acting", () => {
 		handover: ["send"],
 		sandbox: ["import", "export", "network", "reset"],
 		desktop: ["new", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"],
+		hand: ["put"],
 	};
 	for (const [tool, actions] of Object.entries(byAction)) {
 		for (const action of actions) expect(policyOf(tool).rule({ action }), `${tool}.${action}`).toEqual(acting);
@@ -301,7 +305,7 @@ test("these calls can not be filed for approval once the chat is marked", () => 
 		...Object.keys(EXTRA_POLICY).filter((n) => policyOf(n).approvable === false),
 	].sort();
 	expect(unfiled).toEqual(
-		["act", "agent", "ask", "bash", "bot", "generate_image", "handover", "launch", "mail", "program", "request_secret", "send_file", "speak", "ui"],
+		["act", "agent", "ask", "bash", "bot", "generate_image", "hand", "handover", "launch", "mail", "program", "request_secret", "send_file", "speak", "ui"],
 	);
 });
 

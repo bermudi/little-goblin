@@ -8,7 +8,7 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
+import { BOT_TOOL_SOURCE, HAND_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
 import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
@@ -141,6 +141,7 @@ describe("hosted web_search remains unmounted", () => {
 			childAllow?: string[];
 			requestApproval?: ProgramApproval["requestApproval"];
 			delegate?: Omit<DelegateToolDeps, "owns">;
+			hands?: TurnToolsDeps["hands"];
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -182,6 +183,7 @@ describe("hosted web_search remains unmounted", () => {
 			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
 			desktops: null,
+			...(options?.hands === undefined ? {} : { hands: options.hands }),
 			agents: conv.agentType === null
 				? null
 				: { allowlistFor: () => options?.childAllow ?? [], desktopFor: () => null } as unknown as AgentChildren,
@@ -1088,6 +1090,42 @@ describe("hosted web_search remains unmounted", () => {
 		const telegram = conv("zai/glm-5");
 		expect("post" in rigTools(config, telegram)(telegram)).toBe(true);
 		expect(policyOf("post")).toMatchObject({ guestChannel: false, guestSandbox: false, replay: "unsafe" });
+	});
+
+	test("hand mounts only with configured hands, never for guests or agent children", () => {
+		const config = cfgFor("off");
+		const parent = conv("zai/glm-5");
+		const appParent = { ...parent, id: "app/main", parentId: null } as unknown as Conversation;
+		const guest = { ...parent, persona: "guest", parentId: null } as unknown as Conversation;
+		const guestChannel = { ...parent, id: "guest:1:2", parentId: null } as unknown as Conversation;
+		const child = { ...appParent, agentType: "general", parentId: "app/main" } as unknown as Conversation;
+		const hands = {
+			list: () => [],
+			run: async () => ({ exitCode: 0, output: "", timedOut: false, truncated: null }),
+			put: async () => {},
+			get: async () => new Uint8Array(),
+			revoke: () => false,
+			stop: () => {},
+		};
+		expect("hand" in rigTools(config, parent, null, undefined, { hands: null })(parent)).toBe(false);
+		expect("hand" in rigTools(config, parent, null, undefined, { hands: undefined })(parent)).toBe(false);
+		expect("hand" in rigTools(config, parent, null, undefined, { hands })(parent)).toBe(true);
+		expect("hand" in rigTools(config, appParent, null, undefined, { hands })(appParent)).toBe(true);
+		expect("hand" in rigTools(config, guest, null, undefined, { hands })(guest)).toBe(false);
+		expect("hand" in rigTools(config, guestChannel, null, undefined, { hands })(guestChannel)).toBe(false);
+		expect("hand" in rigTools(config, child, null, undefined, { hands })(child)).toBe(false);
+		const oldSnapshot = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
+		expect("hand" in rigTools(config, parent, oldSnapshot, undefined, { hands })(parent)).toBe(false);
+		const keptSnapshot = { text: "frozen", sources: ["SOUL.md", HAND_TOOL_SOURCE], toolsJson: null };
+		expect("hand" in rigTools(config, parent, keptSnapshot, undefined, { hands })(parent)).toBe(true);
+		const codex = { ...parent, model: "codex/gpt" } as Conversation;
+		expect("hand" in rigTools(config, codex, oldSnapshot, undefined, { hands })(codex)).toBe(true);
+		expect(policyOf("hand")).toMatchObject({
+			guestChannel: false,
+			guestSandbox: false,
+			approvable: false,
+			output: "untrusted",
+		});
 	});
 
 	test("ask mounts only on app parent turns", () => {

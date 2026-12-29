@@ -26,6 +26,7 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Programs: approve, edit, disable, delete | [programs.md](programs.md) |
 | Project retirement | [project-retirement.md](project-retirement.md) |
 | Rolling chat: continue and start a new conversation | [rolling.md](rolling.md) |
+| Shapes: full-screen pages Goblin makes, the feed | [shapes.md](shapes.md) |
 | Settings: model services | [settings-accounts.md](settings-accounts.md) |
 | Settings: delegation agents | [settings-delegation.md](settings-delegation.md) |
 | Settings: web, voice, memory, Telegram, access, capabilities, system, prompt review | [settings.md](settings.md) |

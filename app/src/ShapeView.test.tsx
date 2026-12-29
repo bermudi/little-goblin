@@ -118,7 +118,7 @@ test("a page can put words in the chat or ask to open a link only after a tap", 
 	await tell({ type: "open", url: "javascript:alert(1)" });
 	await tell({ type: "open", url: "https://example.com/a" });
 	expect(said).toEqual(["Help me start"]);
-	expect(asked).toEqual(["Open example.com?\nhttps://example.com/a"]);
+	expect(asked).toEqual(["Open https://example.com/a?"]);
 });
 
 test("quick taps are saved together, and a failed save can be tried again", async () => {

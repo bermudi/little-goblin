@@ -256,3 +256,16 @@ test("a thought still arriving previews its newest line", async () => {
 	])} />);
 	expect(container.querySelector(".reasoning-preview")?.textContent).toBe("latest idea");
 });
+
+test("a reply shows one card for each shape it worked on, and none for a refused call", async () => {
+	const call = (id: string, output: unknown) => ({
+		type: "tool-shape", toolCallId: id, state: "output-available", input: { action: "update" }, output,
+	});
+	await mount(<MessageParts parts={[
+		call("1", { shown: { id: "feed", name: "Feed" } }),
+		call("2", { shown: { id: "feed", name: "Feed" } }),
+		call("3", { error: "there is no shape" }),
+		call("4", { shown: { id: "focus", name: "Focus" } }),
+	] as never} token={null} />);
+	expect([...container.querySelectorAll(".shape-card")].map((card) => card.getAttribute("href"))).toEqual(["/app/s/feed", "/app/s/focus"]);
+});

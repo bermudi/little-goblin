@@ -139,19 +139,9 @@ export function HomeList({
 }) {
 	const { rolling, active, bots } = home.list;
 	const { sidePage } = home;
-	return (
-		<ConversationNav ref={navRef} loop={false}>
-			<RollingRow
-				current={rollingCurrent}
-				line={rolling.line}
-				updatedAt={rolling.updatedAt}
-				mark={rolling.mark}
-				sideChatsOpen={sideChatsOpen}
-				onToggleSideChats={onToggleSideChats}
-				onOpen={onOpenRolling}
-				inRail={rail !== undefined}
-			/>
-			{shapes.length > 0 && <li className="rail-chats-label">Shapes</li>}
+	const shapeRows = shapes.length > 0 && (
+		<>
+			<li className="rail-chats-label">Shapes</li>
 			{shapes.map((shape) => (
 				<li key={`shape:${shape.id}`} className="shape-row">
 					<div className="conv">
@@ -166,6 +156,21 @@ export function HomeList({
 					</div>
 				</li>
 			))}
+		</>
+	);
+	return (
+		<ConversationNav ref={navRef} loop={false}>
+			<RollingRow
+				current={rollingCurrent}
+				line={rolling.line}
+				updatedAt={rolling.updatedAt}
+				mark={rolling.mark}
+				sideChatsOpen={sideChatsOpen}
+				onToggleSideChats={onToggleSideChats}
+				onOpen={onOpenRolling}
+				inRail={rail !== undefined}
+			/>
+			{rail !== undefined && shapeRows}
 			{rail !== undefined && (
 				<li className="rail-chats-label rail-side-label">
 					<button type="button" className="rail-side-toggle" aria-label="Side chats" aria-expanded={sideChatsOpen} onClick={onToggleSideChats}>
@@ -197,6 +202,7 @@ export function HomeList({
 					<button type="button" aria-label="New side chat" onClick={() => onNewSideChat()}>New side chat</button>
 				</li>
 			)}
+			{rail === undefined && shapeRows}
 			<li className="rail-chats-label rail-bots-label">
 				Bots
 				{botRequest !== undefined && <AskBotDialog {...botRequest} />}

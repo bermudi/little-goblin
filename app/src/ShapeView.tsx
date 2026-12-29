@@ -164,7 +164,7 @@ export function ShapeView(props: ShapeViewProps) {
 		}
 		const link = webLink(message.url);
 		if (link === null) return;
-		void ask({ message: `Open ${link.host}?\n${link.href.slice(0, 300)}`, confirmLabel: "Open" }).then((ok) => {
+		void ask({ message: `Open ${link.href.slice(0, 300)}?`, confirmLabel: "Open" }).then((ok) => {
 			if (ok) window.open(link.href, "_blank", "noopener,noreferrer");
 		});
 	};
@@ -253,14 +253,14 @@ function ShapeFrame({ shape, onMessage }: { shape: AppShapeResponse; onMessage: 
 	const [first] = useState<{ page: string; state: ShapeState }>(() => ({ page: shape.page, state: { data, saved, images } }));
 	const doc = useMemo(() => shapeDocument(first.page, first.state), [first]);
 	const told = useRef<ShapeState>(first.state);
-	const loaded = useRef(false);
+	const [loads, setLoads] = useState(0);
 	const tell = useEffectEvent(() => {
-		if (!loaded.current) return;
+		if (loads === 0) return;
 		if (told.current.data === data && told.current.saved === saved && told.current.images === images) return;
 		told.current = { data, saved, images };
 		frame.current?.contentWindow?.postMessage({ goblinShapeState: told.current }, "*");
 	});
-	useEffect(() => tell(), [data, saved, images]);
+	useEffect(() => tell(), [data, saved, images, loads]);
 	const receive = useEffectEvent((event: MessageEvent) => {
 		if (frame.current === null || event.source !== frame.current.contentWindow) return;
 		const message = shapeMessage(event.data);
@@ -279,8 +279,8 @@ function ShapeFrame({ shape, onMessage }: { shape: AppShapeResponse; onMessage: 
 			srcDoc={doc}
 			title={shape.name}
 			onLoad={() => {
-				loaded.current = true;
-				tell();
+				if (loads > 0) onMessage({ type: "broke", message: "it tried to open another page" });
+				setLoads(loads + 1);
 			}}
 		/>
 	);

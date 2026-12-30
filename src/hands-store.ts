@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { z } from "zod";
 import { durableWriteFile } from "./durable.ts";
 import { isErrno } from "./errno.ts";
@@ -43,6 +43,7 @@ export class HandStore {
 	private readonly clock: () => number;
 	private readonly writeFile: typeof durableWriteFile;
 	private records: HandRecord[];
+	private unsettled = false;
 	private readonly codes = new Map<string, { expiresAt: number; pairingId: string }>();
 	private readonly pairings = new Map<string, string>();
 
@@ -95,11 +96,18 @@ export class HandStore {
 					}
 				}
 			} catch (readErr) {
+				this.unsettled = true;
 				log.warn("hands store unreadable after a failed save", readErr);
 			}
 			throw err;
 		}
 		this.records = records;
+	}
+
+	private settle(): void {
+		if (!this.unsettled) return;
+		if (existsSync(this.file)) this.records = this.load();
+		this.unsettled = false;
 	}
 
 	private purgeExpired(now: number): void {
@@ -149,6 +157,7 @@ export class HandStore {
 	}
 
 	pair(input: { code: string; name: string; os: string; replaces?: string }): HandPairOutcome {
+		this.settle();
 		const now = this.clock();
 		this.purgeExpired(now);
 		const codeHash = sha256Hex(input.code);
@@ -196,6 +205,7 @@ export class HandStore {
 	}
 
 	revoke(id: string): boolean {
+		this.settle();
 		const next = this.records.filter((record) => record.id !== id);
 		if (next.length === this.records.length) return false;
 		this.save(next);

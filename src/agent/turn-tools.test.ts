@@ -1102,7 +1102,7 @@ describe("hosted web_search remains unmounted", () => {
 		const hands = {
 			list: () => [],
 			run: async () => ({ exitCode: 0, output: "", timedOut: false, truncated: null }),
-			checkCopyRoom: () => {},
+			holdCopy: () => () => {},
 			put: async () => {},
 			get: async () => new Uint8Array(),
 			revoke: () => false,
@@ -1141,7 +1141,7 @@ describe("hosted web_search remains unmounted", () => {
 		const hands = {
 			list: () => [],
 			run: async () => ({ exitCode: 0, output: "", timedOut: false, truncated: null }),
-			checkCopyRoom: () => {},
+			holdCopy: () => () => {},
 			put: async () => {},
 			get: async () => new Uint8Array(),
 			revoke: () => false,

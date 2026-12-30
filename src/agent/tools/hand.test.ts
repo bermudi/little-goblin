@@ -32,7 +32,7 @@ function fakeHands(overrides: Partial<Hands> = {}): { hands: Hands; calls: Calls
 			calls.run.push({ hand, command, timeoutMs, signal: options?.signal });
 			return { exitCode: 0, output: "ok\n", timedOut: false, truncated: null };
 		},
-		checkCopyRoom: () => {},
+		holdCopy: () => () => {},
 		put: async (hand, to, data) => {
 			calls.put.push({ hand, to, data });
 		},
@@ -143,7 +143,7 @@ describe("handTool", () => {
 		const read = spyOn(fs, "readSync");
 		const sizes: number[] = [];
 		const { hands, calls } = fakeHands({
-			checkCopyRoom: (bytes) => {
+			holdCopy: (bytes) => {
 				sizes.push(bytes);
 				throw new HandCallError("busy", "too many file copies at once");
 			},

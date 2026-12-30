@@ -1080,12 +1080,18 @@ describe("hand calls with a real hand process", () => {
 		finish(again.id, whole);
 		expect(await again.result).toBe(whole.byteLength);
 
+		const copyUp = async (path: string, data: Uint8Array): Promise<string> => {
+			writeFileSync(join(rig.workspace, "up.bin"), data);
+			return JSON.stringify(
+				await rig.tool.execute(
+					{ action: "put", hand: "greedy", from: "up.bin", to: path },
+					{ toolCallId: path },
+				),
+			);
+		};
 		const putUp = async (path: string, data: Uint8Array) => {
 			const before = idsOf("put").length;
-			const result = rig.server.put("greedy", path, data).then(
-				() => "ok",
-				(err: unknown) => String(err),
-			);
+			const result = copyUp(path, data);
 			await waitUntil(() => idsOf("put").length > before, "put frame");
 			return { id: idsOf("put")[before]!, result };
 		};
@@ -1093,7 +1099,7 @@ describe("hand calls with a real hand process", () => {
 		const down = await start("/6");
 		sendChunk(down.id, 0, chunk);
 		await waitUntil(() => idsOf("get_ack").includes(down.id), "held chunk");
-		await expect(rig.server.put("greedy", "/7", chunk)).rejects.toThrow("too many file copies at once");
+		expect(await copyUp("/7", chunk)).toContain("too many file copies at once");
 		fake.ws.send(JSON.stringify({ type: "error", id: up.id, message: "disk full" }));
 		fake.ws.send(JSON.stringify({ type: "error", id: down.id, message: "gone" }));
 		expect(await up.result).toContain("disk full");
@@ -1102,8 +1108,12 @@ describe("hand calls with a real hand process", () => {
 		fake.ws.send(JSON.stringify({ type: "put_ack", id: full.id, index: 0 }));
 		fake.ws.send(JSON.stringify({ type: "put_ack", id: full.id, index: 1 }));
 		fake.ws.send(JSON.stringify({ type: "put_done", id: full.id }));
-		expect(await full.result).toBe("ok");
+		expect(await full.result).toContain(`"bytes":${whole.byteLength}`);
 		fake.ws.close();
+		await waitUntil(() => rig.server.list().every((hand) => !hand.online), "greedy offline");
+		const offline = await Promise.all(["/9", "/10", "/11"].map((path) => copyUp(path, chunk)));
+		expect(offline.filter((text) => text.includes("too many file copies at once"))).toHaveLength(1);
+		expect(await copyUp("/12", whole)).not.toContain("too many file copies at once");
 	});
 
 	test("put/get roundtrip binary over 1 MiB, with sha256 and default workspace path", async () => {

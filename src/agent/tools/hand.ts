@@ -168,12 +168,17 @@ export const handTool = (deps: HandToolDeps) =>
 						return formatRun(result, limitMs);
 					}
 					case "put": {
-						const resolved = readImport(deps.workspace, input.from, undefined, (bytes) =>
-							deps.hands.checkCopyRoom(bytes),
-						);
-						if ("error" in resolved) return { error: `put ${resolved.error}` };
-						await deps.hands.put(input.hand, input.to, resolved.data, options);
-						return { path: input.to, bytes: resolved.data.byteLength };
+						let release = (): void => {};
+						try {
+							const resolved = readImport(deps.workspace, input.from, undefined, (bytes) => {
+								release = deps.hands.holdCopy(bytes);
+							});
+							if ("error" in resolved) return { error: `put ${resolved.error}` };
+							await deps.hands.put(input.hand, input.to, resolved.data, options);
+							return { path: input.to, bytes: resolved.data.byteLength };
+						} finally {
+							release();
+						}
 					}
 					case "get": {
 						const remoteBase = splitRemoteBase(input.from);

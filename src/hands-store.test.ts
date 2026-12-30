@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { durableWriteFile } from "./durable.ts";
 import { HandStore, openHandsStore } from "./hands-store.ts";
@@ -269,6 +269,35 @@ describe("HandStore", () => {
 		}
 		failures = 1;
 		expect(() => store.revoke(first.hand.id)).toThrow("directory sync failed");
+		expect(openHandsStore(file).list()).toEqual(store.list());
+	});
+
+	test("after a failed save that cannot be read back, nothing changes until the file is readable", () => {
+		const { file } = fixture();
+		let breakAfter = false;
+		let disk = "";
+		const store = new HandStore(file, Date.now, (path, data, mode) => {
+			durableWriteFile(path, data, mode);
+			if (!breakAfter) return;
+			breakAfter = false;
+			disk = readFileSync(path, "utf8");
+			writeFileSync(path, "{");
+			throw new Error("directory sync failed");
+		});
+		const first = store.pair({ code: store.mintPairingCode(), name: "one", os: "windows" });
+		if (!first.ok) throw new Error("pair failed");
+		breakAfter = true;
+		expect(() => store.pair({ code: store.mintPairingCode(), name: "two", os: "windows" })).toThrow(
+			"directory sync failed",
+		);
+		expect(() => store.revoke(first.hand.id)).toThrow("corrupt hands store");
+		expect(() => store.pair({ code: store.mintPairingCode(), name: "three", os: "windows" })).toThrow(
+			"corrupt hands store",
+		);
+		expect(readFileSync(file, "utf8")).toBe("{");
+		writeFileSync(file, disk);
+		expect(store.revoke(first.hand.id)).toBe(true);
+		expect(store.list().map((hand) => hand.name)).toEqual(["two"]);
 		expect(openHandsStore(file).list()).toEqual(store.list());
 	});
 });

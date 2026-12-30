@@ -313,7 +313,7 @@ if (process.platform === "win32") {
 	beforeAll(async () => {
 		const read = await checkedPowerShell(
 			"read the autostart value from before the tests",
-			"(Get-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').GetValue('GoblinHand')",
+			"$key = Get-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -ErrorAction SilentlyContinue; if ($key) { $key.GetValue('GoblinHand') }; exit 0",
 		);
 		savedAutostart = read.stdout.trim();
 	}, 60_000);

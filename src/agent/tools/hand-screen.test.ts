@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readdirSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, utimesSync, writeFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { HandCallError, HandScreenError } from "../../hands.ts";
 import type { HandScreens } from "../../hands.ts";
@@ -176,7 +176,7 @@ describe("handScreenTool", () => {
 		expect(existsSync(frame!.path)).toBe(true);
 		expect(readFileSync(frame!.path)).toEqual(Buffer.from(PNG));
 		const after = readdirSync(shots);
-		expect(after.filter((name) => name.endsWith(".png") && name !== "folder.png").length).toBeLessThanOrEqual(201);
+		expect(after.filter((name) => name.endsWith(".png") && name !== "folder.png").length).toBe(200);
 		expect(after).toContain("old-000.png");
 		expect(after).toContain("folder.png");
 		expect(after).toContain("notes.txt");
@@ -184,6 +184,26 @@ describe("handScreenTool", () => {
 		expect(calls.look).toEqual([
 			{ hand: "desk", conversation: "app/c", monitor: 0, signal: undefined },
 		]);
+	});
+
+	test("pictures the chat still sends stay, and a newer unused one goes instead", async () => {
+		const { hands } = fakeHands();
+		const framesRoot = tmpDir("goblin-hand-screen-frames-");
+		const shots = join(framesRoot, "desk", "shots", "app%2Fc");
+		mkdirSync(shots, { recursive: true });
+		const sent = new Set<string>();
+		for (let i = 0; i < 200; i++) {
+			const file = join(shots, `sent-${i}.png`);
+			writeFileSync(file, "old");
+			utimesSync(file, i + 1, i + 1);
+			sent.add(file);
+		}
+		writeFileSync(join(shots, "unused.png"), "newer");
+		const tool = handScreenTool({ conversation: "app/c", hands, framesRoot, sentFrames: () => sent });
+		await tool.execute({ action: "look", hand: "desk" }, opts);
+		const after = readdirSync(shots);
+		expect(after).not.toContain("unused.png");
+		expect(after.filter((name) => name.startsWith("sent-"))).toHaveLength(200);
 	});
 
 	test("act sends the newest observation and one input and returns a new descriptor", async () => {

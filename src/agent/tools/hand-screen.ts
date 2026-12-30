@@ -250,8 +250,7 @@ function pruneFrames(dir: string, sent: () => ReadonlySet<string>): void {
 	if (over <= 0) return;
 	const kept = sent();
 	byAge.sort((a, b) => a.mtime - b.mtime);
-	for (const { file } of byAge.slice(0, over)) {
-		if (kept.has(join(dir, file))) continue;
+	for (const { file } of byAge.filter((shot) => !kept.has(join(dir, shot.file))).slice(0, over)) {
 		try {
 			rmSync(join(dir, file), { force: true });
 		} catch (err) {

@@ -15,7 +15,8 @@ sed -i '0,/{/s//{\n  "hands": { "port": 18790, "publicUrl": "http:\/\/127.0.0.1:
 setsid bun run try restart <name>
 ```
 
-With `ruleOfTwo` on, `run` and `get` are refused on purpose.
+With `ruleOfTwo` on, `run` and `get` are refused on purpose, and so is screen
+`act` after the first `look`.
 
 ## Pair and run
 
@@ -45,7 +46,10 @@ Screen control exists only on Windows. Two ways to check it:
   WebSocket client that speaks `src/hand-protocol.ts` and says
   `screen: true` in its hello. Then send
   `[tool hand_screen {"action":"start","hand":"<name>","reason":"Check the invoice"}]`.
-  It proves the server and the app, not Windows.
+  It proves the server and the app, not Windows. The seeded fake model has no
+  `hand_screen` tool, because the tool needs a model that takes images in tool
+  results. Point the throwaway config at a local scripted Responses API
+  provider with an image-capable catalog model id, such as `gpt-6-luna`.
 - **Real Windows:** a CI runner has a desktop. Push a scratch branch whose
   only workflow runs your own test or script on `windows-latest`, as the
   `hand-windows` job does. Delete the branch after.

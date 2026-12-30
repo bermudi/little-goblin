@@ -232,6 +232,30 @@ describe("HandScreenCard", () => {
 		expect(posts.at(-1)?.body).toEqual({ sessionId: "s2", action: "deny" });
 	});
 
+	test("a denied card does not take over the next session in the same chat", async () => {
+		await mount(startPart());
+		await waitFor(() => buttonByText("Allow") !== undefined, "ask");
+		const next = screenState({ sessionId: "s2", state: "active", createdAt: "2026-12-29T10:01:00.000Z" });
+		attention = {
+			...attention,
+			screens: [screenState({ state: "ended", cause: "denied" }), next],
+		};
+		await act(async () => {
+			store.update("attention", () => attention);
+		});
+		await waitFor(() => container.textContent?.trim() === "You didn't allow it.", "own ended session");
+
+		for (const output of [
+			{ error: "the request was denied", session_id: "s1" },
+			{ error: "screen session is already in use" },
+		]) {
+			await act(async () => root?.unmount());
+			await mount(startPart({}, output));
+			expect(container.textContent).not.toContain("Goblin is using desk");
+			expect(buttonByText("Stop")).toBeUndefined();
+		}
+	});
+
 	test("after a restart a stored start result shows a quiet used or asked line", async () => {
 		attention = { items: [], unavailable: [], screens: [] };
 		await mount(

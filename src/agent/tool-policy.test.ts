@@ -131,6 +131,7 @@ test("Rule of Two classifications distinguish reads, lookups, actions, and inval
 	});
 	expect(policyOf("hand_screen").rule({ action: "start" })).toEqual({ read: "none", acts: true });
 	expect(policyOf("hand_screen").rule({ action: "act" })).toEqual({ read: "none", acts: true });
+	expect(policyOf("hand_screen").rule({ action: "end" })).toEqual({ read: "none", acts: false });
 	expect(policyOf("hand_screen").rule({ action: "unknown" })).toEqual({
 		read: "untrusted",
 		acts: true,

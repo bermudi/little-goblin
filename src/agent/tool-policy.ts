@@ -265,7 +265,7 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			start: action,
 			look: untrustedRead,
 			act: action,
-			end: action,
+			end: NONE,
 		}),
 	}),
 	ui: P({ approvable: false, rule: fixedRule(action) }),

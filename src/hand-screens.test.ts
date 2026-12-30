@@ -327,7 +327,10 @@ describe("hand screen server sessions", () => {
 			ok: true,
 			state: "ended",
 		});
-		await expect(third).rejects.toThrow(/denied/);
+		await expect(third).rejects.toMatchObject({
+			message: expect.stringContaining("denied"),
+			sessionId: session3,
+		});
 		const denied = await r.waitFrame(
 			(frame) => frame.type === "screen_decide" && frame.sessionId === session3,
 			"deny decide",

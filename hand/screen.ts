@@ -439,14 +439,7 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 			return;
 		}
 		if (frame.type === "screen_decide") {
-			if (frame.sessionId !== current.sessionId) return;
-			if (frame.action === "continue") {
-				if (current.state !== "paused") return;
-				current.state = "active";
-				writeHelper({ type: "decide", action: "continue" });
-				return;
-			}
-			if (current.state !== "asking") return;
+			if (frame.sessionId !== current.sessionId || current.state === "ended") return;
 			if (frame.action === "deny") {
 				current.state = "ended";
 				current.pending = null;
@@ -454,6 +447,13 @@ export function createHandScreen(options: HandScreenOptions): HandScreenControll
 				sendState(current.sessionId, "ended", "denied");
 				return;
 			}
+			if (frame.action === "continue") {
+				if (current.state !== "paused") return;
+				current.state = "active";
+				writeHelper({ type: "decide", action: "continue" });
+				return;
+			}
+			if (current.state !== "asking") return;
 			current.state = "active";
 			writeHelper({ type: "decide", action: "allow" });
 			return;

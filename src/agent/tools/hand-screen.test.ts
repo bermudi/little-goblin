@@ -105,7 +105,7 @@ describe("handScreenInputSchema", () => {
 		}
 	});
 
-	test("tool policy marks start/act/end as actions and look as an untrusted read", () => {
+	test("tool policy marks start and act as actions, look as an untrusted read and end as always allowed", () => {
 		expect(policyOf("hand_screen")).toMatchObject({
 			guestChannel: false,
 			approvable: false,
@@ -115,7 +115,7 @@ describe("handScreenInputSchema", () => {
 		expect(policyOf("hand_screen").rule({ action: "start" })).toEqual({ read: "none", acts: true });
 		expect(policyOf("hand_screen").rule({ action: "look" })).toEqual({ read: "untrusted", acts: false });
 		expect(policyOf("hand_screen").rule({ action: "act" })).toEqual({ read: "none", acts: true });
-		expect(policyOf("hand_screen").rule({ action: "end" })).toEqual({ read: "none", acts: true });
+		expect(policyOf("hand_screen").rule({ action: "end" })).toEqual({ read: "none", acts: false });
 		expect("hand_screen" in makeTools({ cwd: "/tmp" })).toBe(false);
 		const { hands } = fakeHands();
 		expect(
@@ -256,6 +256,19 @@ describe("handScreenTool", () => {
 		});
 		expect(await callError.execute({ action: "start", hand: "desk", reason: "x" }, opts)).toEqual({
 			error: "hand is offline",
+		});
+		const denied = handScreenTool({
+			conversation: "app/c",
+			hands: fakeHands({
+				async screenStart() {
+					throw new HandScreenError("ended", "the request was denied", "s1");
+				},
+			}).hands,
+			framesRoot,
+		});
+		expect(await denied.execute({ action: "start", hand: "desk", reason: "x" }, opts)).toEqual({
+			error: "the request was denied",
+			session_id: "s1",
 		});
 	});
 });

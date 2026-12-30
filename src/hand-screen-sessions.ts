@@ -22,10 +22,13 @@ export class HandScreenError extends Error {
 		| "no-session"
 		| "timeout";
 
-	constructor(code: HandScreenError["code"], message: string) {
+	readonly sessionId: string | null;
+
+	constructor(code: HandScreenError["code"], message: string, sessionId: string | null = null) {
 		super(message);
 		this.name = "HandScreenError";
 		this.code = code;
+		this.sessionId = sessionId;
 	}
 }
 
@@ -232,6 +235,7 @@ export function createHandScreenSessions(deps: HandScreenSessionDeps): HandScree
 					new HandScreenError(
 						cause === "turn stopped" ? "cancelled" : "ended",
 						screenEndMessage(cause),
+						session.sessionId,
 					),
 			);
 		}

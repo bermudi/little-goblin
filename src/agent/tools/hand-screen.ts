@@ -331,7 +331,12 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 				return saveFrame(deps, call.hand, observation);
 			} catch (err) {
 				if (err instanceof HandScreenError || err instanceof HandCallError) {
-					return { error: screenErrorText(call.action, err) };
+					return {
+						error: screenErrorText(call.action, err),
+						...(call.action === "start" && err instanceof HandScreenError && err.sessionId !== null
+							? { session_id: err.sessionId }
+							: {}),
+					};
 				}
 				throw err;
 			}

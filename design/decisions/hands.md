@@ -21,7 +21,10 @@ move Goblin to a rented server later.
 - **No question per command.** Commands and files run without asking, as
   Goblin's own `bash` does while the [approval gate](rule-of-two.md#off-switch-1172-operator-2026-12-19)
   is off. With the gate on, hands are stricter than `bash`: commands and
-  copies back are refused, because their effects cannot be bounded.
+  copies back are refused, because their effects cannot be bounded. The
+  screen becomes view-only: after the first picture the chat has read
+  untrusted content, so clicks and typing are refused. Ending a session
+  always works.
 - **The screen asks each time, then shows.** The computer asks before each
   screen session, or the operator answers in the app. A banner stays up while
   Goblin works. Touching the mouse or keyboard pauses it until the operator

@@ -148,6 +148,23 @@ describe("hand screen controller", () => {
 		await waitUntil(() => !existsSync(rig.scriptPath()), "temp script removed", 3000);
 	}, 10_000);
 
+	test("a deny that arrives after a local Allow still ends the helper", async () => {
+		const rig = setup({
+			helperScript: FAKE_HELPER.replace(
+				'if (msg.type === "ask") out({ type: "state", state: "asking" });',
+				'if (msg.type === "ask") { out({ type: "state", state: "asking" }); out({ type: "state", state: "active" }); }',
+			),
+		});
+		rig.controller.handle({ type: "screen_start", sessionId: "s1", reason: "look" });
+		await rig.waitForFrame((frame) => frame.type === "screen_state" && frame.state === "active", "local allow");
+		rig.controller.handle({ type: "screen_decide", sessionId: "s1", action: "deny" });
+		await rig.waitForFrame(
+			(frame) => frame.type === "screen_state" && frame.state === "ended" && frame.cause === "denied",
+			"denied",
+		);
+		await waitUntil(() => !existsSync(rig.scriptPath()), "helper gone", 3000);
+	}, 10_000);
+
 	test("rejects look and act with a wrong session id, while asking, while paused, and after end", async () => {
 		const rig = setup();
 		rig.controller.handle({ type: "screen_look", sessionId: "nope" });

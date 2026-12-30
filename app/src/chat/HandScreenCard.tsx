@@ -68,6 +68,7 @@ export function HandScreenCard({
 	const live = useLive("attention");
 	const store = useLiveStore();
 	const busyRef = useRef(false);
+	const ownSession = useRef<string | null>(null);
 	const [busy, setBusy] = useState<string | null>(null);
 	const [error, setError] = useState<string | null>(null);
 	const input: Record<string, unknown> | null = isObject(part.input) ? part.input : null;
@@ -76,15 +77,20 @@ export function HandScreenCard({
 	const output = part.state === "output-available" ? outputRecord(part.output) : null;
 	const sessionId = typeof output?.session_id === "string" ? output.session_id : null;
 	const screens = live.data?.screens ?? [];
-	const screen = sessionId !== null
-		? screens.find((item) => item.sessionId === sessionId) ?? null
-		: [...screens]
+	const waiting = part.state === "input-streaming" || part.state === "input-available";
+	if (sessionId === null && waiting && ownSession.current === null) {
+		ownSession.current =
+			[...screens]
 				.reverse()
 				.find(
 					(item) =>
+						item.state !== "ended" &&
 						item.handName === hand &&
 						(conversationId === null || item.conversationId === conversationId),
-				) ?? null;
+				)?.sessionId ?? null;
+	}
+	const shownSession = sessionId ?? ownSession.current;
+	const screen = screens.find((item) => item.sessionId === shownSession) ?? null;
 	if (screen === null) {
 		if (part.state === "input-streaming" || part.state === "input-available") {
 			return <div className="ask-card hand-screen-card ask-skeleton" aria-hidden="true" />;

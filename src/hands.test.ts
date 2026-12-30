@@ -965,6 +965,55 @@ describe("hand calls with a real hand process", () => {
 		expect(reconnect.status).toBe(401);
 	});
 
+	test("a hostile hand cannot grow a get with empty chunks, and its error text is cut", async () => {
+		const rig = makeRig();
+		const { key } = await pairNewHandHttp(rig, "hostile");
+		const open = async () => {
+			const fake = connectFake(`ws://127.0.0.1:${rig.server.port}/hand/connect`, {
+				Authorization: `Bearer ${key}`,
+			});
+			await waitUntil(() => fake.ws.readyState === WebSocket.OPEN, "hostile socket open");
+			fake.ws.send(
+				JSON.stringify({ type: "hello", protocol: 1, os: "linux", user: "u", hostname: "h", home: "/home/u" }),
+			);
+			await waitUntil(() => rig.server.list().some((hand) => hand.online), "hostile online");
+			return fake;
+		};
+		const getId = async (fake: FakeHand) => {
+			const find = () =>
+				fake.messages.find(
+					(message): message is { id: string } =>
+						typeof message === "object" && message !== null && "type" in message && message.type === "get",
+				);
+			await waitUntil(() => find() !== undefined, "get frame");
+			return find()!.id;
+		};
+
+		const flood = await open();
+		const flooded = rig.server.get("hostile", "/x").then(
+			() => null,
+			(err: unknown) => err,
+		);
+		const id = await getId(flood);
+		for (let index = 0; index < 3; index++) {
+			flood.ws.send(JSON.stringify({ type: "get_chunk", id, index, data: "" }));
+		}
+		expect(String(await flooded)).toContain("get_chunk after the last chunk");
+		await waitUntil(() => flood.close() !== null, "flood closed");
+		expect(flood.close()?.code).toBe(1008);
+
+		const loud = await open();
+		const failed = rig.server.get("hostile", "/x").then(
+			() => null,
+			(err: unknown) => err,
+		);
+		loud.ws.send(JSON.stringify({ type: "error", id: await getId(loud), message: "e".repeat(60_000) }));
+		const err = await failed;
+		expect(err).toBeInstanceOf(Error);
+		expect((err as Error).message.length).toBe(2000);
+		loud.ws.close();
+	});
+
 	test("put/get roundtrip binary over 1 MiB, with sha256 and default workspace path", async () => {
 		const rig = makeRig();
 		await pairViaCli(rig, "files");

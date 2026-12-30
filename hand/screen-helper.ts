@@ -23,6 +23,7 @@ public static class GoblinScreenHelper
     private const int WM_RBUTTONDOWN = 0x0204;
     private const int WM_MBUTTONDOWN = 0x0207;
     private const int WM_MOUSEWHEEL = 0x020A;
+    private const int WM_XBUTTONDOWN = 0x020B;
     private const int WM_MOUSEHWHEEL = 0x020E;
     private const int WM_KEYDOWN = 0x0100;
     private const int WM_SYSKEYDOWN = 0x0104;
@@ -662,7 +663,7 @@ public static class GoblinScreenHelper
             MSLLHOOKSTRUCT info = (MSLLHOOKSTRUCT)Marshal.PtrToStructure(lParam, typeof(MSLLHOOKSTRUCT));
             int msg = wParam.ToInt32();
             bool injected = (info.flags & 0x03) != 0;
-            if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN)
+            if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN)
             {
                 lastMouseDownTick = NowMs();
                 lastMouseDownInjected = injected;
@@ -683,7 +684,7 @@ public static class GoblinScreenHelper
                     double dy = info.pt.Y - moveStartY;
                     if (Math.Sqrt(dx * dx + dy * dy) >= 5.0) RequestPause();
                 }
-                else if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL)
+                else if (msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN || msg == WM_XBUTTONDOWN || msg == WM_MOUSEWHEEL || msg == WM_MOUSEHWHEEL)
                 {
                     RequestPause();
                 }

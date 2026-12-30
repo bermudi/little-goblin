@@ -721,7 +721,7 @@ describe.skipIf(!WINDOWS)("goblin-hand.exe on Windows", () => {
 	});
 
 	test(
-		"the screen helper source compiles with Add-Type",
+		"the screen helper compiles, and every physical mouse button pauses",
 		async () => {
 			const match = /\$source = @'\r?\n([\s\S]*?)\r?\n'@/.exec(SCREEN_HELPER_SCRIPT);
 			expect(match).not.toBeNull();
@@ -733,6 +733,20 @@ ${source}
 try {
     Add-Type -TypeDefinition $source -Language CSharp -ReferencedAssemblies @('System.dll', 'System.Core.dll', 'System.Drawing.dll', 'System.Windows.Forms.dll', 'System.Web.Extensions.dll') -IgnoreWarnings -ErrorAction Stop
     Write-Output 'COMPILE_OK'
+    $flags = [Reflection.BindingFlags]'NonPublic,Static'
+    $type = [GoblinScreenHelper]
+    $state = $type.GetField('state', $flags)
+    $paused = $type.GetField('pauseRequested', $flags)
+    $hook = $type.GetMethod('MouseHookProc', $flags)
+    $mem = [Runtime.InteropServices.Marshal]::AllocHGlobal(64)
+    foreach ($case in @(@(0x201, 0), @(0x204, 0), @(0x207, 0), @(0x20B, 0), @(0x20A, 0), @(0x20B, 1))) {
+        for ($i = 0; $i -lt 64; $i += 4) { [Runtime.InteropServices.Marshal]::WriteInt32($mem, $i, 0) }
+        [Runtime.InteropServices.Marshal]::WriteInt32($mem, 12, $case[1])
+        $state.SetValue($null, 2)
+        $paused.SetValue($null, $false)
+        [void]$hook.Invoke($null, [object[]]@([int]0, [IntPtr]$case[0], $mem))
+        Write-Output ('HOOK ' + $case[0] + ' injected=' + $case[1] + ' pause=' + $paused.GetValue($null))
+    }
 } catch {
     Write-Output ('COMPILE_FAILED: ' + $_.Exception.Message)
     if ($_.Exception.Errors) {
@@ -750,6 +764,10 @@ try {
 				0,
 			);
 			expect(result.stdout).toContain("COMPILE_OK");
+			for (const message of [0x201, 0x204, 0x207, 0x20b, 0x20a]) {
+				expect(result.stdout).toContain(`HOOK ${message} injected=0 pause=True`);
+			}
+			expect(result.stdout).toContain(`HOOK ${0x20b} injected=1 pause=False`);
 		},
 		90_000,
 	);

@@ -39,6 +39,7 @@ import { after, every } from "./timing.ts";
 import type { Timer } from "./timing.ts";
 
 const NO_STORE = { "cache-control": "no-store" };
+const HAND_ERROR_TEXT_MAX = 2000;
 const PAIR_BODY_CAP = 4 * 1024;
 
 export type HandCallErrorCode =
@@ -568,12 +569,13 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			return;
 		}
 		if (frame.data.type === "error") {
+			const message = frame.data.message.slice(0, HAND_ERROR_TEXT_MAX);
 			const call = conn.pending.get(frame.data.id);
 			if (call !== undefined) {
-				call.onFrame(frame.data);
+				call.onFrame({ ...frame.data, message });
 				return;
 			}
-			screenSessions.onError(conn.handId, frame.data.id, frame.data.message);
+			screenSessions.onError(conn.handId, frame.data.id, message);
 			return;
 		}
 		if (frame.data.type === "pong") return;
@@ -1061,6 +1063,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 				throw new HandCallError("hand-error", `invalid get: ${issueText(parsedGet.error)}`);
 			}
 			const conn = requireOnline(hand);
+			let lastChunkSeen = false;
 			let expectedIndex = 0;
 			let total = 0;
 			const chunks: Buffer[] = [];
@@ -1093,6 +1096,11 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 							api.protocolViolation("get transfer exceeds 100 MiB");
 							return;
 						}
+						if (lastChunkSeen) {
+							api.protocolViolation("get_chunk after the last chunk");
+							return;
+						}
+						lastChunkSeen = bytes.byteLength < HAND_CHUNK_BYTES;
 						chunks.push(bytes);
 						hash.update(bytes);
 						total += bytes.byteLength;

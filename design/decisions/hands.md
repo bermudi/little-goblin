@@ -28,8 +28,8 @@ move Goblin to a rented server later.
 - **Bots may use hands too** (operator, 2026-12-30). A bot's chat gets the
   same tools as Goblin's own chats. The narrower choice, only Goblin's chats,
   lost: a bot could not work on a computer directly. Accepted risk: a bot
-  that a bad web page tricks can run commands there. Subagents, delegated
-  chats and guests get no hands.
+  that a bad web page tricks can run commands there. Subagents and
+  guests get no hands.
 - **The screen asks each time, then shows.** The computer asks before each
   screen session, or the operator answers in the app. A banner stays up while
   Goblin works. Touching the mouse or keyboard pauses it until the operator

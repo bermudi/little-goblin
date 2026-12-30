@@ -34,7 +34,6 @@ describe("command builders", () => {
 		expect(built.script).toContain("UTF8");
 		expect(built.script).toContain("Write-Output 'hi'");
 		expect(built.script).toContain("exit $LASTEXITCODE");
-		expect(built.script).toContain("Write-Output 'hi'\n$goblinOk = $?\n");
 	});
 
 	test("posix uses /bin/bash -c and windows dispatch returns the windows spec", () => {

@@ -316,7 +316,7 @@ if (process.platform === "win32") {
 			"(Get-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').GetValue('GoblinHand')",
 		);
 		savedAutostart = read.stdout.trim();
-	});
+	}, 60_000);
 }
 
 async function cleanupInstalled(root: string): Promise<void> {

@@ -99,6 +99,7 @@ export function readImport(
 	workspace: string,
 	from: string,
 	maxBytes: number = BOX_FILE_MAX_BYTES,
+	admit?: (bytes: number) => void,
 ): { path: string; data: Uint8Array } | { error: string; code: BoxErrorCode } {
 	const resolved = resolveImport(workspace, from, maxBytes);
 	if ("error" in resolved) return resolved;
@@ -118,6 +119,7 @@ export function readImport(
 				code: "refused",
 			};
 		}
+		admit?.(st.size);
 		// One extra byte detects growth without allowing an unbounded read.
 		const data = Buffer.alloc(st.size + 1);
 		let bytes = 0;

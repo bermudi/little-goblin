@@ -1,5 +1,6 @@
-import { describe, expect, test } from "bun:test";
-import { chmodSync, existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { describe, expect, spyOn, test } from "bun:test";
+import * as fs from "node:fs";
+import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HandCallError } from "../../hands.ts";
 import type { HandInfo, Hands } from "../../hands.ts";
@@ -137,9 +138,9 @@ describe("handTool", () => {
 
 	test("a put over the shared limit is refused before the file is read", async () => {
 		const workspace = tmpDir("goblin-hand-tool-");
-		const file = join(workspace, "locked.bin");
+		const file = join(workspace, "big.bin");
 		writeFileSync(file, "12345");
-		chmodSync(file, 0o000);
+		const read = spyOn(fs, "readSync");
 		const sizes: number[] = [];
 		const { hands, calls } = fakeHands({
 			checkCopyRoom: (bytes) => {
@@ -148,8 +149,16 @@ describe("handTool", () => {
 			},
 		});
 		const tool = handTool({ workspace, hands });
-		const result = await tool.execute({ action: "put", hand: "desk", from: "locked.bin", to: "b" }, opts);
+		let result: unknown;
+		let reads = -1;
+		try {
+			result = await tool.execute({ action: "put", hand: "desk", from: "big.bin", to: "b" }, opts);
+			reads = read.mock.calls.length;
+		} finally {
+			read.mockRestore();
+		}
 		expect(result).toEqual({ error: "too many file copies at once" });
+		expect(reads).toBe(0);
 		expect(sizes).toEqual([5]);
 		expect(calls.put).toEqual([]);
 	});

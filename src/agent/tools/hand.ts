@@ -1,6 +1,6 @@
 import { basename, dirname, join } from "node:path";
 import { z } from "zod";
-import { exportBytes, readImport, resolveImport } from "../../box-files.ts";
+import { exportBytes, readImport } from "../../box-files.ts";
 import {
 	HAND_DEFAULT_TIMEOUT_MS,
 	HAND_MAX_TIMEOUT_MS,
@@ -168,10 +168,9 @@ export const handTool = (deps: HandToolDeps) =>
 						return formatRun(result, limitMs);
 					}
 					case "put": {
-						const source = resolveImport(deps.workspace, input.from);
-						if ("error" in source) return { error: `put ${source.error}` };
-						deps.hands.checkCopyRoom(source.bytes);
-						const resolved = readImport(deps.workspace, input.from);
+						const resolved = readImport(deps.workspace, input.from, undefined, (bytes) =>
+							deps.hands.checkCopyRoom(bytes),
+						);
 						if ("error" in resolved) return { error: `put ${resolved.error}` };
 						await deps.hands.put(input.hand, input.to, resolved.data, options);
 						return { path: input.to, bytes: resolved.data.byteLength };

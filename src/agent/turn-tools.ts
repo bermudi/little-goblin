@@ -37,7 +37,7 @@ import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
-import { frameNames, framesFolder } from "./tools/hand-screen.ts";
+import { frameNames } from "./tools/hand-screen.ts";
 import { makeTools } from "./tools/mod.ts";
 import type { DelegateToolDeps, TranscribeToolDeps, VisionToolDeps } from "./tools/mod.ts";
 import { withAgent } from "./tools/agent.ts";
@@ -213,6 +213,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		};
 		const mailbox = deps.mailbox;
 		const madeWatches = new Set<number>();
+		const namedFrames = (ids: readonly string[]) =>
+			frameNames([
+				...ids.flatMap((id) => store.modelEntries(id).map(({ message }) => JSON.stringify(message.parts))),
+				...(context?.unfinishedReply ? [JSON.stringify(context.unfinishedReply.parts)] : []),
+			]);
+		let heldFrames: Set<string> | undefined;
 		const tools = makeTools({
 			watch: {
 				made: madeWatches,
@@ -443,12 +449,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					? {
 							workspace: workdir,
 							conversation: conv.id,
-							sentFrames: () =>
-								frameNames([
-									...store.modelEntries(conv.id).map(({ message }) => JSON.stringify(message.parts)),
-									...store.copiedChatsSending(conv.id, framesFolder(conv.id)),
-									...(context?.unfinishedReply ? [JSON.stringify(context.unfinishedReply.parts)] : []),
-								]),
+							sentFrames: () => {
+								heldFrames ??= namedFrames([conv.id, ...store.copiesMentioning(conv.id, ".png")]);
+								return new Set([...heldFrames, ...namedFrames([conv.id])]);
+							},
 							hands: {
 								screenStart: hands.screenStart,
 								screenLook: hands.screenLook,

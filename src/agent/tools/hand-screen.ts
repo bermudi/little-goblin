@@ -213,10 +213,8 @@ export interface HandScreenToolDeps {
 	now?: (() => number) | undefined;
 }
 
-export const framesFolder = (conversation: string): string => `shots/${encodeURIComponent(conversation)}/`;
-
 export function frameNames(texts: readonly string[]): Set<string> {
-	return new Set(texts.flatMap((text) => text.match(/[^/\\"\s]+\.png/g) ?? []));
+	return new Set(texts.flatMap((text) => text.match(/(?<![\w.-])[\w.-]+\.png/g) ?? []));
 }
 
 function pruneFrames(dir: string, sent: () => ReadonlySet<string>): void {
@@ -263,7 +261,7 @@ function saveFrame(
 	},
 ): string {
 	const root = deps.framesRoot ?? join(paths.state(), "desktops", "hands");
-	const dir = join(root, hand, framesFolder(deps.conversation));
+	const dir = join(root, hand, "shots", encodeURIComponent(deps.conversation));
 	mkdirSync(dir, { recursive: true });
 	pruneFrames(dir, () => new Set([...(deps.sentFrames?.() ?? []), ...taken]));
 	const now = (deps.now ?? Date.now)();

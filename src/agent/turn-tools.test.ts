@@ -1262,7 +1262,7 @@ describe("hosted web_search remains unmounted", () => {
 			lastTurnTools: () => null,
 			fixedWorkdir: () => null,
 			modelEntries: () => [],
-			copiedChatsSending: () => [],
+			copiesMentioning: () => [],
 			bots: { membership: () => null, get: () => null },
 		} as unknown as ConversationStore;
 		await screenLooks(store, "app/main", 1, pictures.reply(0));
@@ -1310,6 +1310,26 @@ describe("hosted web_search remains unmounted", () => {
 		store.forkToApp(copy.id, "second-copy", "/w", "second copy");
 		store.deleteConversation(copy.id);
 		store.editUserMessage(source.id, first.id, userMessage([{ type: "text", text: "never mind" }]));
+		await screenLooks(store, source.id, 2, null);
+		expect(pictures.left(5)).toEqual([false, true, true, false, true]);
+	});
+
+	test("a copy keeps a picture its summary or split reply still names, and not one it folded", async () => {
+		const home = useHome("goblin-copy-view-frames-");
+		const { store } = openTestStore();
+		const source = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const pictures = savedPictures(home, source.id);
+		const fold = { boundarySeq: 2, summary: "folded", tokensBefore: 1, model: "m", createdAt: "2026-01-01T00:00:00Z" };
+		const both = pictures.reply(0);
+		store.append(source.id, [
+			userMessage([{ type: "text", text: "look at the desk" }]),
+			{ ...both, parts: [...both.parts, ...pictures.reply(1).parts] },
+		]);
+		const split = store.forkToApp(source.id, "split", "/w", "split");
+		store.setCompaction(split.id, { ...fold, split: { seq: 2, part: 1 } });
+		const summed = store.forkToApp(source.id, "summed", "/w", "summed");
+		store.setCompaction(summed.id, { ...fold, summary: "the desk is in 2.png" });
+		store.setCompaction(source.id, fold);
 		await screenLooks(store, source.id, 2, null);
 		expect(pictures.left(5)).toEqual([false, true, true, false, true]);
 	});

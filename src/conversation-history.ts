@@ -89,7 +89,7 @@ export function makeConversationHistory(
 		| "qHistory"
 		| "qToolHistory"
 		| "qHistoryCausal"
-		| "qCopiedChatsSending"
+		| "qCopiesMentioning"
 		| "qEventBySeq"
 		| "qHistorySlim"
 		| "qHistoryData"
@@ -112,7 +112,7 @@ export function makeConversationHistory(
 		qHistory,
 		qToolHistory,
 		qHistoryCausal,
-		qCopiedChatsSending,
+		qCopiesMentioning,
 		qEventBySeq,
 		qHistorySlim,
 		qHistoryData,
@@ -511,7 +511,7 @@ export function makeConversationHistory(
 		messageIdsForSeqs,
 		lastEntry,
 		modelEntries,
-		copiedChatsSending: (id: string, text: string) => qCopiedChatsSending.all(id, text).map(({ data }) => data),
+		copiesMentioning: (id: string, text: string) => qCopiesMentioning.all(id, text).map((copy) => copy.id),
 		eventProjections,
 		applyEventProjections,
 	};

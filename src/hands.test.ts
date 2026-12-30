@@ -115,6 +115,7 @@ function makeRig(
 		clock?: () => number;
 		publicUrl?: string;
 		exePath?: string;
+		maxHeldBytes?: number;
 	} = {},
 ) {
 	const home = useHome("goblin-hands-");
@@ -132,6 +133,7 @@ function makeRig(
 		...(opts.timing === undefined ? {} : { timing: opts.timing }),
 		...(opts.publicUrl === undefined ? {} : { publicUrl: opts.publicUrl }),
 		...(opts.exePath === undefined ? {} : { exePath: opts.exePath }),
+		...(opts.maxHeldBytes === undefined ? {} : { maxHeldBytes: opts.maxHeldBytes }),
 	});
 	servers.push(server);
 	const tool = handTool({ workspace, hands: server });
@@ -1012,6 +1014,74 @@ describe("hand calls with a real hand process", () => {
 		expect(err).toBeInstanceOf(Error);
 		expect((err as Error).message.length).toBe(2000);
 		loud.ws.close();
+	});
+
+	test("copies running at once share one memory limit, and give it back when they end", async () => {
+		const chunk = Buffer.alloc(1024 * 1024, 7);
+		const rig = makeRig({ maxHeldBytes: 2 * chunk.byteLength });
+		const { key } = await pairNewHandHttp(rig, "greedy");
+		const fake = connectFake(`ws://127.0.0.1:${rig.server.port}/hand/connect`, {
+			Authorization: `Bearer ${key}`,
+		});
+		await waitUntil(() => fake.ws.readyState === WebSocket.OPEN, "greedy socket open");
+		fake.ws.send(
+			JSON.stringify({ type: "hello", protocol: 1, os: "linux", user: "u", hostname: "h", home: "/home/u" }),
+		);
+		await waitUntil(() => rig.server.list().some((hand) => hand.online), "greedy online");
+		const idsOf = (type: string) =>
+			fake.messages.flatMap((message) =>
+				typeof message === "object" &&
+				message !== null &&
+				"type" in message &&
+				message.type === type &&
+				"id" in message
+					? [String(message.id)]
+					: [],
+			);
+		const sendChunk = (id: string, index: number, bytes: Uint8Array) =>
+			fake.ws.send(
+				JSON.stringify({ type: "get_chunk", id, index, data: Buffer.from(bytes).toString("base64") }),
+			);
+		const finish = (id: string, bytes: Uint8Array) =>
+			fake.ws.send(
+				JSON.stringify({
+					type: "get_done",
+					id,
+					size: bytes.byteLength,
+					sha256: createHash("sha256").update(bytes).digest("hex"),
+				}),
+			);
+		const start = async (path: string) => {
+			const before = idsOf("get").length;
+			const result = rig.server.get("greedy", path).then(
+				(data) => data.byteLength,
+				(err: unknown) => String(err),
+			);
+			await waitUntil(() => idsOf("get").length > before, "get frame");
+			return { id: idsOf("get")[before]!, result };
+		};
+
+		const first = await start("/1");
+		const second = await start("/2");
+		const third = await start("/3");
+		sendChunk(first.id, 0, chunk);
+		sendChunk(second.id, 0, chunk);
+		sendChunk(third.id, 0, chunk);
+		expect(await third.result).toContain("too many file copies at once");
+		await waitUntil(() => idsOf("cancel").includes(third.id), "cancel frame");
+		expect(idsOf("cancel")).toEqual([third.id]);
+		finish(first.id, chunk);
+		fake.ws.send(JSON.stringify({ type: "error", id: second.id, message: "gone" }));
+		expect(await first.result).toBe(chunk.byteLength);
+		expect(await second.result).toContain("gone");
+
+		const whole = Buffer.concat([chunk, chunk]);
+		const again = await start("/4");
+		sendChunk(again.id, 0, chunk);
+		sendChunk(again.id, 1, chunk);
+		finish(again.id, whole);
+		expect(await again.result).toBe(whole.byteLength);
+		fake.ws.close();
 	});
 
 	test("put/get roundtrip binary over 1 MiB, with sha256 and default workspace path", async () => {

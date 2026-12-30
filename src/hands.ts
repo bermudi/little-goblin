@@ -186,6 +186,8 @@ export const HANDS_DEFAULT_TIMING: HandsTiming = {
 	screenActGraceMs: 30_000,
 };
 
+const HANDS_MAX_HELD_BYTES = 2 * HAND_MAX_TRANSFER_BYTES;
+
 export interface HandsServerDeps {
 	store: HandStore;
 	port: number;
@@ -194,6 +196,7 @@ export interface HandsServerDeps {
 	timing?: Partial<HandsTiming> | undefined;
 	now?: (() => number) | undefined;
 	conversationArchived?: ((conversationId: string) => boolean) | undefined;
+	maxHeldBytes?: number | undefined;
 }
 
 export function redactHandPath(pathname: string): string {
@@ -309,6 +312,8 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 	const conns = new Map<ServerWebSocket<WsData>, ConnState>();
 	const active = new Map<string, ConnState>();
 	const lastUser = new Map<string, string>();
+	const maxHeldBytes = deps.maxHeldBytes ?? HANDS_MAX_HELD_BYTES;
+	let heldBytes = 0;
 	function sendFrame(conn: ConnState, frame: HandServerFrame): boolean {
 		if (conn.closed) return false;
 		try {
@@ -1068,84 +1073,101 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			let total = 0;
 			const chunks: Buffer[] = [];
 			const hash = createHash("sha256");
-			return await startCall<Uint8Array>({
-				conn,
-				kind: "get",
-				signal: options.signal,
-				cancelMessage: "hand get was cancelled",
-				deadline: {
-					ms: timing.transferMs,
-					label: "hand get deadline",
-					message: "hand get timed out",
-				},
-				sendInitial: (api) => api.send({ type: "get", id: api.id, path: from }),
-				handleFrame: (frame, api) => {
-					if (frame.type === "get_chunk") {
-						if (frame.index !== expectedIndex) {
-							api.protocolViolation("unexpected get_chunk index");
+			try {
+				return await startCall<Uint8Array>({
+					conn,
+					kind: "get",
+					signal: options.signal,
+					cancelMessage: "hand get was cancelled",
+					deadline: {
+						ms: timing.transferMs,
+						label: "hand get deadline",
+						message: "hand get timed out",
+					},
+					sendInitial: (api) => api.send({ type: "get", id: api.id, path: from }),
+					handleFrame: (frame, api) => {
+						if (frame.type === "get_chunk") {
+							if (frame.index !== expectedIndex) {
+								api.protocolViolation("unexpected get_chunk index");
+								return;
+							}
+							let bytes: Buffer;
+							try {
+								bytes = Buffer.from(decodeHandChunk(frame.data));
+							} catch {
+								api.protocolViolation("invalid get_chunk");
+								return;
+							}
+							if (total + bytes.byteLength > HAND_MAX_TRANSFER_BYTES) {
+								api.protocolViolation("get transfer exceeds 100 MiB");
+								return;
+							}
+							if (lastChunkSeen) {
+								api.protocolViolation("get_chunk after the last chunk");
+								return;
+							}
+							if (heldBytes + bytes.byteLength > maxHeldBytes) {
+								api.send({ type: "cancel", id: api.id });
+								api.fail(
+									new HandCallError(
+										"hand-error",
+										"too many file copies at once; try again when the others finish",
+									),
+									"error",
+								);
+								return;
+							}
+							lastChunkSeen = bytes.byteLength < HAND_CHUNK_BYTES;
+							heldBytes += bytes.byteLength;
+							chunks.push(bytes);
+							hash.update(bytes);
+							total += bytes.byteLength;
+							expectedIndex += 1;
+							if (!api.send({ type: "get_ack", id: api.id, index: frame.index })) {
+								api.fail(
+									new HandCallError(
+										"connection-lost",
+										`connection to hand "${conn.name}" was lost`,
+									),
+									"connection-lost",
+								);
+							}
 							return;
 						}
-						let bytes: Buffer;
-						try {
-							bytes = Buffer.from(decodeHandChunk(frame.data));
-						} catch {
-							api.protocolViolation("invalid get_chunk");
+						if (frame.type === "get_done") {
+							if (frame.size !== total) {
+								api.fail(new HandCallError("hand-error", "hand get size mismatch"), "error");
+								return;
+							}
+							if (frame.sha256 !== hash.digest("hex")) {
+								api.fail(new HandCallError("hand-error", "hand get checksum mismatch"), "error");
+								return;
+							}
+							if (api.isCancelled()) {
+								api.fail(new HandCallError("cancelled", "hand get was cancelled"), "cancelled");
+							} else {
+								api.succeed(Buffer.concat(chunks, total), "ok");
+							}
 							return;
 						}
-						if (total + bytes.byteLength > HAND_MAX_TRANSFER_BYTES) {
-							api.protocolViolation("get transfer exceeds 100 MiB");
-							return;
-						}
-						if (lastChunkSeen) {
-							api.protocolViolation("get_chunk after the last chunk");
-							return;
-						}
-						lastChunkSeen = bytes.byteLength < HAND_CHUNK_BYTES;
-						chunks.push(bytes);
-						hash.update(bytes);
-						total += bytes.byteLength;
-						expectedIndex += 1;
-						if (!api.send({ type: "get_ack", id: api.id, index: frame.index })) {
+						if (frame.type === "error") {
+							const cancelled = api.isCancelled();
 							api.fail(
 								new HandCallError(
-									"connection-lost",
-									`connection to hand "${conn.name}" was lost`,
+									cancelled ? "cancelled" : "hand-error",
+									cancelled ? "hand get was cancelled" : frame.message,
 								),
-								"connection-lost",
+								cancelled ? "cancelled" : "error",
 							);
-						}
-						return;
-					}
-					if (frame.type === "get_done") {
-						if (frame.size !== total) {
-							api.fail(new HandCallError("hand-error", "hand get size mismatch"), "error");
 							return;
 						}
-						if (frame.sha256 !== hash.digest("hex")) {
-							api.fail(new HandCallError("hand-error", "hand get checksum mismatch"), "error");
-							return;
-						}
-						if (api.isCancelled()) {
-							api.fail(new HandCallError("cancelled", "hand get was cancelled"), "cancelled");
-						} else {
-							api.succeed(Buffer.concat(chunks, total), "ok");
-						}
-						return;
-					}
-					if (frame.type === "error") {
-						const cancelled = api.isCancelled();
-						api.fail(
-							new HandCallError(
-								cancelled ? "cancelled" : "hand-error",
-								cancelled ? "hand get was cancelled" : frame.message,
-							),
-							cancelled ? "cancelled" : "error",
-						);
-						return;
-					}
-					api.protocolViolation("unexpected frame for get");
-				},
-			});
+						api.protocolViolation("unexpected frame for get");
+					},
+				});
+			} finally {
+				heldBytes -= total;
+				chunks.length = 0;
+			}
 		},
 
 		revoke(id) {

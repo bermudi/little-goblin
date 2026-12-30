@@ -66,12 +66,18 @@ export const handInputSchema = z
 	});
 
 const HAND_TOOL_DESCRIPTION =
-	"Run commands and move files on the operator's other computers through an installed hand. Use PowerShell on Windows hands: commands run as the operator's normal user with no administrator rights, and file work is done with commands (put copies a workspace file to a path on the hand, get copies a hand file into the workspace, and run executes a command in the user's home directory). list shows each hand, whether it is online, and its user and home. A run whose connection drops may have run and must not be blindly repeated. On Windows exit_code 0 does not prove success: a PowerShell cmdlet that fails prints its error in output and the script goes on, so read output, or add -ErrorAction Stop to make a failure stop the command with exit_code 1. To see or control the screen use hand_screen, never a command.";
+	"Run commands and move files on the operator's other computers through an installed hand. Use PowerShell on Windows hands: commands run as the operator's normal user with no administrator rights, and file work is done with commands (put copies a workspace file to a path on the hand, get copies a hand file into the workspace, and run executes a command in the user's home directory). list shows each hand, its system and whether it is online; relative paths and ~ start at the user's home directory. A run whose connection drops may have run and must not be blindly repeated. On Windows exit_code 0 does not prove success: a PowerShell cmdlet that fails prints its error in output and the script goes on, so read output, or add -ErrorAction Stop to make a failure stop the command with exit_code 1. To see or control the screen use hand_screen, never a command.";
 
 function splitRemoteBase(path: string): string | null {
 	const parts = path.split(/[\\/]+/).filter((part) => part.length > 0);
 	const last = parts.at(-1);
 	return last === undefined ? null : last;
+}
+
+function knownOs(os: string): "windows" | "macos" | "linux" | "unknown" {
+	if (/^win/i.test(os)) return "windows";
+	if (/^(darwin|mac)/i.test(os)) return "macos";
+	return /^linux/i.test(os) ? "linux" : "unknown";
 }
 
 function handErrorText(action: "list" | "run" | "put" | "get", err: HandCallError): string {
@@ -130,7 +136,7 @@ export const handTool = (deps: HandToolDeps) =>
 	defineTool({
 		description: HAND_TOOL_DESCRIPTION,
 		input: handInputSchema,
-		execute: async (raw, { abortSignal }) => {
+		execute: async (raw, { abortSignal, noteRead }) => {
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				return {
@@ -142,7 +148,11 @@ export const handTool = (deps: HandToolDeps) =>
 			try {
 				switch (input.action) {
 					case "list":
-						return { hands: deps.hands.list() };
+						return {
+							hands: deps.hands
+								.list()
+								.map((hand) => ({ name: hand.name, os: knownOs(hand.os), online: hand.online })),
+						};
 					case "run": {
 						const limitMs = Math.min(
 							input.timeout_ms ?? HAND_DEFAULT_TIMEOUT_MS,
@@ -176,6 +186,7 @@ export const handTool = (deps: HandToolDeps) =>
 				}
 			} catch (err) {
 				if (err instanceof HandCallError) {
+					if (err.code === "hand-error") noteRead?.({ trust: "untrusted", origins: ["hand"] });
 					return { error: handErrorText(input.action, err) };
 				}
 				throw err;

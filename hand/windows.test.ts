@@ -249,6 +249,46 @@ function readPid(file: string): number | null {
 	}
 }
 
+async function setResolution(width: number, height: number): Promise<{ width: number; height: number }> {
+	const result = await checkedPowerShell(
+		"change the screen size",
+		`Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+public static class Display {
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    public struct DEVMODE {
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+        public short SpecVersion, DriverVersion, Size, DriverExtra;
+        public int Fields, PositionX, PositionY, Orientation, FixedOutput;
+        public short Color, Duplex, YResolution, TTOption, Collate;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string FormName;
+        public short LogPixels;
+        public int BitsPerPel, Width, Height, Flags, Frequency, ICMMethod, ICMIntent, MediaType, DitherType, Reserved1, Reserved2, PanningWidth, PanningHeight;
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string name, int mode, ref DEVMODE dm);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref DEVMODE dm, int flags);
+    public static string Set(int width, int height) {
+        DEVMODE dm = new DEVMODE();
+        dm.Size = (short)Marshal.SizeOf(typeof(DEVMODE));
+        if (!EnumDisplaySettingsW(null, -1, ref dm)) throw new Exception("no current mode");
+        string before = dm.Width + "x" + dm.Height;
+        dm.Width = width;
+        dm.Height = height;
+        dm.Fields = 0x80000 | 0x100000;
+        int code = ChangeDisplaySettingsW(ref dm, 0);
+        if (code != 0) throw new Exception("change failed: " + code);
+        return before;
+    }
+}
+'@
+[Display]::Set(${width}, ${height})`,
+	);
+	const match = /(\d+)x(\d+)/.exec(result.stdout);
+	if (match === null) throw new Error(`no old size in ${result.stdout}`);
+	return { width: Number(match[1]), height: Number(match[2]) };
+}
+
 async function sha256File(path: string): Promise<string> {
 	const hasher = new Bun.CryptoHasher("sha256");
 	const reader = Bun.file(path).stream().getReader();
@@ -1096,6 +1136,40 @@ try {
 			await rig.server.put(rig.name, existing, new Uint8Array([1, 2, 3]));
 			expect(readFileSync(existing)).toEqual(Buffer.from([1, 2, 3]));
 			expect(statSync(existing).size).toBe(3);
+		},
+		120_000,
+	);
+
+	test(
+		"a click aimed with a picture from before a screen size change is refused",
+		async () => {
+			const r = await exeRig("win-resize");
+			const { sessionId, conversation } = await startScreen(r);
+			let old: { width: number; height: number } | null = null;
+			try {
+				const first = await r.server.screenLook(r.name, conversation);
+				const primary = first.monitors.find((monitor) => monitor.primary) ?? first.monitors[0]!;
+				const next = primary.width === 800 ? { width: 1024, height: 768 } : { width: 800, height: 600 };
+				old = await setResolution(next.width, next.height);
+				await expectScreenRefusal(
+					"click after a size change",
+					r,
+					r.server.screenAct(r.name, conversation, first.observationId, { action: "move", x: 5, y: 300 }),
+					/screens changed/,
+				);
+				const second = await r.server.screenLook(r.name, conversation);
+				expect(second.size).toEqual(next);
+				const moved = await r.server.screenAct(r.name, conversation, second.observationId, {
+					action: "move",
+					x: 5,
+					y: 300,
+				});
+				expect(moved.size).toEqual(next);
+			} finally {
+				if (old !== null) await setResolution(old.width, old.height);
+				r.server.screenDecision(r.handId, sessionId, "stop");
+				await waitHelperGone("screen size test");
+			}
 		},
 		120_000,
 	);

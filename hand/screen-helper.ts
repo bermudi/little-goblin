@@ -943,6 +943,9 @@ public static class GoblinScreenHelper
     {
         if (lastImageWidth <= 0 || lastImageHeight <= 0 || lastScale <= 0)
             throw new Exception("take a look before sending input");
+        Screen[] screens = Screen.AllScreens;
+        if (lastMonitorIndex < 0 || lastMonitorIndex >= screens.Length || screens[lastMonitorIndex].Bounds != new Rectangle(lastCaptureLeft, lastCaptureTop, lastCaptureWidth, lastCaptureHeight))
+            throw new Exception("the screens changed after the last picture; take a new look");
         if (ix < 0 || iy < 0 || ix >= lastImageWidth || iy >= lastImageHeight)
             throw new Exception("point is outside the last returned image");
         int sx = lastCaptureLeft + (int)Math.Round(ix / lastScale);
@@ -1177,7 +1180,7 @@ public static class GoblinScreenHelper
             WaitCancellable(500);
             if (cancelAction || state != 2) return;
             if (!CheckDesktop()) throw new Exception("the computer is locked or shows an administrator prompt");
-            Dictionary<string, object> result = Capture(lastMonitorIndex);
+            Dictionary<string, object> result = Capture(lastMonitorIndex < Screen.AllScreens.Length ? lastMonitorIndex : -1);
             MaybeTestPauseAfterCapture();
             if (cancelAction || state != 2) return;
             result["type"] = "act_result";

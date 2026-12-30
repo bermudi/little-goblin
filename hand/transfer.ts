@@ -3,9 +3,10 @@ import {
 	closeSync,
 	constants,
 	fchmodSync,
+	fstatSync,
 	fsyncSync,
 	openSync,
-	readFileSync,
+	readSync,
 	renameSync,
 	statSync,
 	unlinkSync,
@@ -43,8 +44,9 @@ interface PutState {
 
 interface GetState {
 	id: string;
-	data: Buffer;
-	sha256: string;
+	fd: number;
+	size: number;
+	hash: ReturnType<typeof createHash>;
 	sentIndex: number;
 }
 
@@ -271,67 +273,84 @@ export class HandTransfers {
 
 	getStart(frame: HandGet, send: Send): void {
 		this.begin(frame.id, "get");
-		this.gets.delete(frame.id);
+		this.closeGet(frame.id);
 		const file = resolveRemotePath(frame.path, this.home, this.platform);
-		let data: Buffer;
+		let fd: number | null = null;
 		try {
-			const stat = statSync(file);
+			if (!statSync(file).isFile()) throw new Error("not a regular file");
+			fd = openSync(file, "r");
+			const stat = fstatSync(fd);
 			if (!stat.isFile()) throw new Error("not a regular file");
 			if (stat.size > HAND_MAX_TRANSFER_BYTES) throw new Error("file exceeds the 100 MiB cap");
-			data = readFileSync(file);
-			if (data.byteLength > HAND_MAX_TRANSFER_BYTES) {
-				throw new Error("file exceeds the 100 MiB cap");
-			}
+			this.gets.set(frame.id, {
+				id: frame.id,
+				fd,
+				size: stat.size,
+				hash: createHash("sha256"),
+				sentIndex: -1,
+			});
 		} catch (err) {
+			if (fd !== null) closeSync(fd);
 			send({ type: "error", id: frame.id, message: errorMessage(err) });
 			this.finish(frame.id);
 			return;
 		}
-		const sha256 = createHash("sha256").update(data).digest("hex");
-		if (data.byteLength === 0) {
-			send({ type: "get_done", id: frame.id, size: 0, sha256 });
-			this.finish(frame.id);
-			return;
-		}
-		const state: GetState = { id: frame.id, data, sha256, sentIndex: -1 };
-		this.gets.set(frame.id, state);
-		this.sendGetChunk(state, 0, send);
+		this.sendNext(frame.id, send);
 	}
 
-	private sendGetChunk(state: GetState, index: number, send: Send): void {
+	private closeGet(id: string): void {
+		const state = this.gets.get(id);
+		if (state === undefined) return;
+		this.gets.delete(id);
+		try {
+			closeSync(state.fd);
+		} catch (err) {
+			void err;
+		}
+	}
+
+	private failGet(id: string, message: string, send: Send): void {
+		this.closeGet(id);
+		send({ type: "error", id, message });
+		this.finish(id);
+	}
+
+	private sendNext(id: string, send: Send): void {
+		const state = this.gets.get(id);
+		if (state === undefined) return;
+		const index = state.sentIndex + 1;
 		const start = index * HAND_CHUNK_BYTES;
-		const end = Math.min(state.data.byteLength, start + HAND_CHUNK_BYTES);
+		if (start >= state.size) {
+			this.closeGet(id);
+			send({ type: "get_done", id, size: state.size, sha256: state.hash.digest("hex") });
+			this.finish(id);
+			return;
+		}
+		const bytes = Buffer.alloc(Math.min(HAND_CHUNK_BYTES, state.size - start));
+		try {
+			let offset = 0;
+			while (offset < bytes.byteLength) {
+				const read = readSync(state.fd, bytes, offset, bytes.byteLength - offset, start + offset);
+				if (read === 0) throw new Error("the file got shorter while it was copied; try again");
+				offset += read;
+			}
+		} catch (err) {
+			this.failGet(id, errorMessage(err), send);
+			return;
+		}
+		state.hash.update(bytes);
 		state.sentIndex = index;
-		send({
-			type: "get_chunk",
-			id: state.id,
-			index,
-			data: encodeHandChunk(state.data.subarray(start, end)),
-		});
+		send({ type: "get_chunk", id, index, data: encodeHandChunk(bytes) });
 	}
 
 	getAck(frame: HandGetAck, send: Send): void {
 		const state = this.gets.get(frame.id);
 		if (state === undefined) return;
 		if (frame.index !== state.sentIndex) {
-			this.gets.delete(frame.id);
-			send({ type: "error", id: frame.id, message: "unexpected get_ack" });
-			this.finish(frame.id);
+			this.failGet(frame.id, "unexpected get_ack", send);
 			return;
 		}
-		const next = frame.index + 1;
-		if (next * HAND_CHUNK_BYTES >= state.data.byteLength) {
-			this.gets.delete(frame.id);
-			send({
-				type: "get_done",
-				id: frame.id,
-				size: state.data.byteLength,
-				sha256: state.sha256,
-			});
-			this.finish(frame.id);
-			return;
-		}
-		this.sendGetChunk(state, next, send);
+		this.sendNext(frame.id, send);
 	}
 
 	cancel(id: string, send: Send): void {
@@ -343,11 +362,8 @@ export class HandTransfers {
 			this.finish(id);
 			return;
 		}
-		const get = this.gets.get(id);
-		if (get !== undefined) {
-			this.gets.delete(id);
-			send({ type: "error", id, message: "cancelled" });
-			this.finish(id);
+		if (this.gets.has(id)) {
+			this.failGet(id, "cancelled", send);
 			return;
 		}
 		this.started.delete(id);
@@ -356,7 +372,7 @@ export class HandTransfers {
 	closeAll(): void {
 		for (const state of this.puts.values()) this.cleanupPut(state);
 		this.puts.clear();
-		this.gets.clear();
+		for (const id of [...this.gets.keys()]) this.closeGet(id);
 		for (const id of [...this.started.keys()]) this.finish(id);
 	}
 }

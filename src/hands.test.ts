@@ -766,8 +766,6 @@ describe("hand calls with a real hand process", () => {
 					name: "linux-box",
 					os: "linux",
 					online: true,
-					user: expect.any(String),
-					home: expect.any(String),
 				},
 			],
 		});

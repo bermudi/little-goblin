@@ -262,6 +262,7 @@ function pruneFrames(dir: string, sent: () => ReadonlySet<string>): void {
 
 function saveFrame(
 	deps: HandScreenToolDeps,
+	taken: Set<string>,
 	hand: string,
 	observation: {
 		observationId: string;
@@ -271,10 +272,11 @@ function saveFrame(
 	const root = deps.framesRoot ?? join(paths.state(), "desktops", "hands");
 	const dir = join(root, hand, "shots", encodeURIComponent(deps.conversation));
 	mkdirSync(dir, { recursive: true });
-	pruneFrames(dir, deps.sentFrames ?? (() => new Set()));
+	pruneFrames(dir, () => new Set([...(deps.sentFrames?.() ?? []), ...taken]));
 	const now = (deps.now ?? Date.now)();
 	const path = join(dir, `${now}-${observation.observationId}.png`);
 	durableWriteBytes(path, observation.png);
+	taken.add(path);
 	const descriptor: FrameDescriptor = {
 		v: 1,
 		observation_id: observation.observationId,
@@ -301,8 +303,9 @@ function screenErrorText(action: string, err: unknown): string {
 	throw err;
 }
 
-export const handScreenTool = (deps: HandScreenToolDeps) =>
-	defineTool({
+export const handScreenTool = (deps: HandScreenToolDeps) => {
+	const taken = new Set<string>();
+	return defineTool({
 		description: HAND_SCREEN_DESCRIPTION,
 		input: handScreenInputSchema,
 		execute: async (raw, context) => {
@@ -333,7 +336,7 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 						call.monitor,
 						options,
 					);
-					return saveFrame(deps, call.hand, observation);
+					return saveFrame(deps, taken, call.hand, observation);
 				}
 				if (call.action === "end") {
 					await deps.hands.screenEnd(call.hand, deps.conversation);
@@ -346,7 +349,7 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 					call.act,
 					options,
 				);
-				return saveFrame(deps, call.hand, observation);
+				return saveFrame(deps, taken, call.hand, observation);
 			} catch (err) {
 				if (err instanceof HandScreenError || err instanceof HandCallError) {
 					if (err.code === "ended" && !SCREEN_ANSWERS.has(err.message)) {
@@ -364,3 +367,4 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 		},
 		toModelOutput: TOOL_RESULTS.hand_screen,
 	});
+};

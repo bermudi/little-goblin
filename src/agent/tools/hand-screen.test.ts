@@ -206,6 +206,21 @@ describe("handScreenTool", () => {
 		expect(after.filter((name) => name.startsWith("sent-"))).toHaveLength(200);
 	});
 
+	test("pictures taken earlier in the same turn all stay", async () => {
+		let shot = 0;
+		const { hands } = fakeHands({
+			screenLook: async () => observation(`obs-${++shot}`),
+		});
+		const framesRoot = tmpDir("goblin-hand-screen-frames-");
+		const tool = handScreenTool({ conversation: "app/c", hands, framesRoot, sentFrames: () => new Set() });
+		const paths: string[] = [];
+		for (let i = 0; i < 205; i++) {
+			const result = await tool.execute({ action: "look", hand: "desk" }, opts);
+			paths.push(parseFrameDescriptor(result as string)!.path);
+		}
+		expect(paths.filter((path) => !existsSync(path))).toEqual([]);
+	});
+
 	test("act sends the newest observation and one input and returns a new descriptor", async () => {
 		const { hands, calls } = fakeHands();
 		const framesRoot = tmpDir("goblin-hand-screen-frames-");

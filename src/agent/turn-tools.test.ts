@@ -1298,6 +1298,22 @@ describe("hosted web_search remains unmounted", () => {
 		expect(pictures.left(7)).toEqual([false, false, true, false, true, false, true]);
 	});
 
+	test("editing the first message of a chat keeps the pictures its copies still send", async () => {
+		const home = useHome("goblin-edited-source-frames-");
+		const { store } = openTestStore();
+		const source = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const pictures = savedPictures(home, source.id);
+		const first = userMessage([{ type: "text", text: "look at the desk" }]);
+		store.append(source.id, [first, pictures.reply(1)]);
+		const copy = store.forkToApp(source.id, "copy", "/w", "copy");
+		store.append(copy.id, [pictures.reply(2)]);
+		store.forkToApp(copy.id, "second-copy", "/w", "second copy");
+		store.deleteConversation(copy.id);
+		store.editUserMessage(source.id, first.id, userMessage([{ type: "text", text: "never mind" }]));
+		await screenLooks(store, source.id, 2, null);
+		expect(pictures.left(5)).toEqual([false, true, true, false, true]);
+	});
+
 	test("ask mounts only on app parent turns", () => {
 		const config = cfgFor("off");
 		const app = { ...conv("zai/glm-5"), id: "app/parent" } as Conversation;

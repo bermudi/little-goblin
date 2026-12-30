@@ -498,6 +498,31 @@ describe("program tool", () => {
 		expect(programs.list()).toEqual([]);
 	});
 
+	test("toggle with an op sets that state, so a repeated call changes nothing", async () => {
+		const { tool, programs } = toolFor();
+		const created = (await exec(tool, {
+			action: "create",
+			name: "x",
+			charter: "c",
+			cron: "0 9 * * *",
+		})) as { proposal: { id: number } };
+		const program = grant(programs, created.proposal)!;
+
+		for (const [op, enabled] of [["disable", false], ["disable", false], ["enable", true], ["enable", true]] as const) {
+			expect(await exec(tool, { action: "toggle", op, id: program.id })).toMatchObject({ program: { enabled } });
+			expect(programs.get(program.id)?.enabled).toBe(enabled);
+		}
+		expect(programInputSchema.safeParse({ action: "toggle", op: "rotate", id: program.id }).success).toBe(false);
+	});
+
+	test("a missing id says replaces does not belong outside create", () => {
+		const result = programInputSchema.safeParse({ action: "toggle", replaces: 3 });
+		expect(result.error?.issues).toMatchObject([
+			{ path: ["id"], message: expect.stringContaining("replaces is only for create; put the number in id") },
+		]);
+		expect(programInputSchema.safeParse({ action: "toggle" }).error?.issues[0]?.message).not.toContain("replaces");
+	});
+
 	test("actions on a missing program or proposal are errors, not throws", async () => {
 		const { tool } = toolFor();
 		const del = (await exec(tool, { action: "delete", id: 99 })) as { error: string };

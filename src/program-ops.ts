@@ -53,7 +53,7 @@ export interface ProgramOps {
 		signal?: AbortSignal,
 	): Promise<ProgramOpResult>;
 	remove(id: number): ProgramOpResult;
-	toggle(id: number): ProgramOpResult;
+	toggle(id: number, enabled?: boolean): ProgramOpResult;
 	hook(
 		id: number,
 		op: "enable" | "rotate" | "disable",
@@ -158,10 +158,10 @@ export function startProgramOps(deps: ProgramOpsDeps): ProgramOps {
 			return ok ? { kind: "deleted", id } : { kind: "error", message: `no program ${id}` };
 		},
 
-		toggle(id) {
+		toggle(id, enabled) {
 			const current = get(id);
 			if (current === null) return { kind: "error", message: `no program ${id}` };
-			const program = deps.programs.update(id, { enabled: !current.enabled });
+			const program = deps.programs.update(id, { enabled: enabled ?? !current.enabled });
 			if (program === null) return { kind: "error", message: `no program ${id}` };
 			log.info("program toggled", { program: program.id, enabled: program.enabled });
 			return { kind: "program", program };

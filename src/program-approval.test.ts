@@ -116,4 +116,14 @@ describe("program commands", () => {
 		expect(ops(programs).toggle(program.id)).toMatchObject({ kind: "program", program: { enabled: true } });
 		programs.close();
 	});
+
+	test("a requested state holds when the same toggle is repeated", () => {
+		const programs = rig();
+		const program = programs.create({ name: "w", charter: "c", cron: "0 9 * * *", address: ADDRESS });
+		for (const enabled of [false, false, true, true]) {
+			expect(ops(programs).toggle(program.id, enabled)).toMatchObject({ kind: "program", program: { enabled } });
+			expect(programs.get(program.id)?.enabled).toBe(enabled);
+		}
+		programs.close();
+	});
 });

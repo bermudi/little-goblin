@@ -356,15 +356,17 @@ draft before it is sent, so a failed first send returns it to the composer. An u
 error line until the first write replaces it. The draft holds its chips
 too (below).
 
-**Files sit above the text; quotes and skills sit in it (ruling
-2026-12-28, #1388; replaces the inline file chip of 2026-11-25, #942).** Each
-attached file or image shows once, above the text, with an ×. Backspace at the
-start of the text removes the last one; a held Backspace stops at the text.
-Undo and redo cover files and text in one order. An
-image used to show twice, as a chip and a thumbnail: Backspace removed only
-the chip, the image was still sent, and on a phone a long file name in the
-text pushed the cursor onto the wrong line. Accepted cost: a file can no
-longer be placed at an exact spot in a sentence.
+**Attachments sit in the text, as in T3 Code (ruling 2026-12-29, #1399;
+replaces the files-above-the-text ruling of 2026-12-28, #1388).** An image is
+a thumbnail above the text and a chip at the cursor. The chip is only a
+mention: deleting it keeps the thumbnail, and the image is still sent. The
+thumbnail's × removes the image and its chips, and asks first if the text has
+one. An image added while the message has no words gets no chip. Any other file
+is only a chip in the text, and goes when its last chip goes. Backspace at the
+start of the text removes the last image, as × does; a held Backspace stops at
+the text. Undo and redo cover files and text in one order. Rejected: a chip
+whose deletion also drops the image, because then a mention cannot be taken
+back alone.
 
 A skill or a [quote chip](../GLOSSARY.md) is added at the cursor, and is cut,
 pasted and deleted like one character (rulings 2026-11-25, #942; 2026-11-26,
@@ -390,12 +392,11 @@ bubble shows a normal quote.
   the box, and an error line above the box names the file and the reason. An
   upload cut off by a reload fails the same way: the bytes are gone, so the
   line says to attach the file again. A send waits for running uploads.
-- *A file inside older text* (a saved draft, or a sent message that is edited,
-  given back or pasted) moves above the text. Inside a sentence its name stays
-  as plain words, so "compare a.png with b.png" still reads.
+- *A file saved above the text* (a draft or message from 2026-12-28) that is
+  not an image becomes a chip after the words.
 - *Stored shape:* a chip is the same part as before with `inline: true` in its
-  data, at its place between text parts. Files follow the text without the
-  flag. Old messages keep their bytes for the model and their look in the
+  data, at its place between text parts. Images without a chip
+  follow the text without the flag. Old messages keep their bytes for the model and their look in the
   transcript.
 - *Model view:* only for a flagged message, one text part with a label at
   each chip's place (`[image 1: a.png]`), then each item once, files behind
@@ -404,7 +405,7 @@ bubble shows a normal quote.
 - *Plain readings* (title, search, memory, copy) show a chip as its name in
   brackets.
 - *A message given back* (Stop, Not sent, a cancelled send) puts its chips
-  back in their places and its files above the text.
+  back in their places and its images above the text.
 
 **The thread view's composer steals focus when it can (ruling
 2026-11-07, operator ask).** It claims keyboard focus at the moments
@@ -2028,7 +2029,7 @@ where yes inserts the chip and no drops it; nothing is fetched into a
 send the card didn't approve. The chip lands at the cursor and its
 `data-skill` part (ruling: design/skills.md → Skill invocation) is stored
 at that place; the transcript renders it there, like files and notes
-(quotes and skills sit in the text, above). The listing endpoint's response gains the
+(attachments sit in the text, above). The listing endpoint's response gains the
 picker's catalog view; the operator Skills page is unchanged.
 
 **Picker presentation (ruling 2026-11-16).** A picker takes one of two

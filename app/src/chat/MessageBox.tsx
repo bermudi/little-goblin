@@ -18,8 +18,9 @@ import { Step, StepMap, StepResult } from "@milkdown/kit/prose/transform";
 import { EditorView } from "@milkdown/kit/prose/view";
 import { keymap } from "@milkdown/kit/prose/keymap";
 import { baseKeymap, splitBlock } from "@milkdown/kit/prose/commands";
-import { history, redo, undo } from "@milkdown/kit/prose/history";
+import { closeHistory, history, redo, undo } from "@milkdown/kit/prose/history";
 import { inlineChipLabel } from "../../../src/inline-parts.ts";
+import { useConfirm } from "../confirm.tsx";
 import { bytes } from "../opsShared.tsx";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
 import { isInlineImage } from "./inlineImage.ts";
@@ -27,8 +28,8 @@ import { downloadInApp } from "../download.ts";
 import { openPhoto } from "../photoViewer.tsx";
 import type { Photo } from "../photoViewer.tsx";
 import { isButtonElement, isElement, matchesOf } from "../domTarget.ts";
-import { resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
-import { chipKey, chipName, emptyDraft, isImageChip, liftFiles, normalizeDraft, parseChip, sameDraft } from './draft.ts';
+import { resolveChip, resolveDraft, subscribe, thumbFor, uploadFailure } from "./uploads.ts";
+import { chipKey, chipName, emptyDraft, isImageChip, normalizeDraft, parseChip, sameDraft } from './draft.ts';
 import type { Chip, Draft, DraftItem, FileChip } from './draft.ts';
 import { quoteBlock } from "./QuoteFab.tsx";
 
@@ -116,7 +117,7 @@ const boxSchema = new Schema({
 				return [
 					"span",
 					{
-						class: "goblin-chip",
+						class: chip.kind === "file" && chip.state === "uploading" ? "goblin-chip uploading" : "goblin-chip",
 						"data-goblin-chip": JSON.stringify(chip),
 						"aria-label": chipAria(chip),
 						contenteditable: "false",
@@ -204,6 +205,10 @@ function withShelf(state: EditorState, tr: Transaction, next: FileChip[]): Trans
 	const { shelf } = normalizeDraft({ items: [], shelf: next });
 	if (!sameDraft({ items: [], shelf: before }, { items: [], shelf })) tr.step(new ShelfStep(before, shelf));
 	return tr;
+}
+
+function withPlacedImages(state: EditorState, tr: Transaction): Transaction {
+	return withShelf(state, tr, normalizeDraft({ items: itemsFromDoc(tr.doc), shelf: shelfOf(state) }).shelf);
 }
 
 const viewBoxes = new WeakMap<Element, EditorView>();
@@ -349,6 +354,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	const hadFocusRef = useRef(false);
 	const [shelf, setShelf] = useState<FileChip[]>(() => normalizeDraft(initial ?? { items: [], shelf: [] }).shelf);
 	const lastDeleteAt = useRef(0);
+	const confirm = useConfirm();
 	const [pop, setPop] = useState<PopState | null>(null);
 	const [showPlaceholder, setShowPlaceholder] = useState(
 		normalizeDraft(initial ?? { items: [], shelf: [] }).items.every(
@@ -375,14 +381,16 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	onGoToQuoteRef.current = onGoToQuote;
 	onUploadFailedRef.current = onUploadFailed;
 
+	const removeImageRef = useRef<(chip: FileChip, fromKeyboard: boolean) => Promise<void>>(async () => {});
 	const removeLastFile = (view: EditorView, repeat: boolean): boolean => {
 		const now = performance.now();
 		const held = repeat || now - lastDeleteAt.current < HELD_KEY_MS;
 		lastDeleteAt.current = now;
-		if (held || view.composing || shelfOf(view.state).length === 0) return false;
+		const last = shelfOf(view.state).at(-1);
+		if (held || view.composing || last === undefined) return false;
 		const selection = view.state.selection;
 		if (!(selection instanceof TextSelection) || selection.$cursor?.pos !== 1) return false;
-		view.dispatch(withShelf(view.state, view.state.tr, shelfOf(view.state).slice(0, -1)));
+		void removeImageRef.current(last, false);
 		return true;
 	};
 
@@ -420,15 +428,17 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 		if (view === null) return;
 		const failures = new Map<string, string>();
 		const files = shelfOf(view.state);
-		for (const chip of files) {
+		const items = itemsFromDoc(view.state.doc);
+		const attached = items.flatMap((item) => (item.type === "chip" ? [item.chip] : []));
+		for (const chip of [...files, ...attached]) {
 			const message = uploadFailure(chip);
 			const key = chipKey(chip);
 			if (message === null || reportedRef.current.has(key)) continue;
 			reportedRef.current.add(key);
 			failures.set(key, message);
 		}
-		const draft = resolveDraft({ items: itemsFromDoc(view.state.doc), shelf: files });
-		const resolved = withShelf(view.state, view.state.tr, draft.shelf);
+		const draft = resolveDraft({ items, shelf: files });
+		const resolved = withShelf(view.state, resolveChipNodes(view.state), draft.shelf);
 		if (resolved.steps.length > 0) {
 			view.dispatch(resolved.setMeta("addToHistory", false));
 			for (const message of failures.values()) onUploadFailedRef.current?.(message);
@@ -565,9 +575,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 				const html = data?.getData("text/html") ?? "";
 				if (html !== "" && html.includes("data-goblin-chip")) {
 					const text = data?.getData("text/plain") ?? "";
-					const { items, files } = liftFiles(itemsFromChippedHtml(html, text));
-					const tr = view.state.tr.replaceSelection(sliceFromItems(items));
-					view.dispatch(withShelf(view.state, tr, [...shelfOf(view.state), ...files]));
+					const tr = view.state.tr.replaceSelection(sliceFromItems(itemsFromChippedHtml(html, text)));
+					view.dispatch(withPlacedImages(view.state, tr));
 					return true;
 				}
 				const text = data?.getData("text/plain");
@@ -599,34 +608,34 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 
 	useEffect(() => subscribe(() => syncRef.current()), []);
 
-	const removeChipNodes = (key: string): boolean => {
-		const view = viewRef.current;
-		if (view === null) return false;
-		const positions: number[] = [];
-		view.state.doc.descendants((node, pos) => {
-			if (node.type === boxSchema.nodes.goblinChip) {
-				const chip = chipOf(node);
-				if (chip !== null && chipKey(chip) === key) positions.push(pos);
-			}
-		});
-		if (positions.length === 0) return false;
+	const withoutChip = (view: EditorView, keys: Set<string>): Transaction => {
 		const tr = view.state.tr;
-		for (const pos of positions.reverse()) {
-			const node = view.state.doc.nodeAt(pos);
-			if (node === null) continue;
-			tr.delete(pos, pos + node.nodeSize);
-		}
-		view.dispatch(tr);
-		return true;
+		const found: number[] = [];
+		view.state.doc.descendants((node, pos) => {
+			const chip = node.type === boxSchema.nodes.goblinChip ? chipOf(node) : null;
+			if (chip !== null && keys.has(chipKey(chip))) found.push(pos);
+		});
+		for (const pos of found.reverse()) tr.delete(pos, pos + 1);
+		return tr;
 	};
 
-	const removeShelfChip = (chip: FileChip, fromKeyboard: boolean) => {
+	const removeImage = async (chip: FileChip, fromKeyboard: boolean) => {
 		const view = viewRef.current;
 		if (view === null) return;
-		const key = chipKey(chip);
-		view.dispatch(withShelf(view.state, view.state.tr, shelfOf(view.state).filter((c) => chipKey(c) !== key)));
+		if (findChipPos(view, chipKey(chip)) !== null) {
+			const ok = await confirm.ask({
+				message: `Remove ${chipName(chip)}? Your text mentions it, and the mention goes too.`,
+				confirmLabel: "Remove",
+				danger: true,
+			});
+			if (!ok || viewRef.current !== view) return;
+		}
+		const keys = new Set([chipKey(chip), chipKey(resolveChip(chip) ?? chip)]);
+		const left = shelfOf(view.state).filter((other) => !keys.has(chipKey(other)));
+		view.dispatch(withShelf(view.state, withoutChip(view, keys), left));
 		if (fromKeyboard) view.focus();
 	};
+	removeImageRef.current = removeImage;
 
 	useImperativeHandle(
 		ref,
@@ -647,13 +656,18 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 			insertChips: (chips: Chip[]) => {
 				const view = viewRef.current;
 				if (view === null) return;
-				const files = chips.filter((chip) => chip.kind === "file");
-				if (files.length > 0) {
-					view.dispatch(withShelf(view.state, view.state.tr, [...shelfOf(view.state), ...files]));
-				}
 				for (const chip of chips) {
-					if (chip.kind === "file") continue;
 					const st = view.state;
+					const items = itemsFromDoc(st.doc);
+					if (chip.kind === "file") {
+						const key = chipKey(chip);
+						const held = [...shelfOf(st), ...items.flatMap((item) => (item.type === "chip" ? [item.chip] : []))];
+						if (held.some((other) => chipKey(other) === key)) continue;
+						if (isImageChip(chip) && items.every((item) => item.type === "chip" || item.text.trim() === "")) {
+							view.dispatch(withShelf(st, st.tr, [...shelfOf(st), chip]));
+							continue;
+						}
+					}
 					const sel = hadFocusRef.current
 						? st.selection
 						: TextSelection.near(st.doc.resolve(Math.max(0, st.doc.content.size - 1)), -1);
@@ -666,9 +680,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 					nodes.push(boxSchema.nodes.goblinChip.create({ chip }));
 					if (after === "" || !/^\s$/.test(after)) nodes.push(boxSchema.text(" "));
 					const content = Fragment.fromArray(nodes);
-					view.dispatch(
-						from < to ? st.tr.replaceWith(from, to, content) : st.tr.insert(from, content),
-					);
+					const tr = from < to ? st.tr.replaceWith(from, to, content) : st.tr.insert(from, content);
+					view.dispatch(closeHistory(withPlacedImages(st, tr)));
 				}
 			},
 			prepend: (draft: Draft) => {
@@ -718,9 +731,9 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 	return (
 		<div className="message-box-host" ref={hostRef}>
 			{shelf.length > 0 && (
-				<ul className="box-shelf" aria-label="Attachments">
+				<ul className="box-shelf" aria-label="Images">
 					{shelf.map((chip) => (
-						<ShelfItem key={chipKey(chip)} chip={chip} token={token} onRemove={(fromKeyboard) => removeShelfChip(chip, fromKeyboard)} />
+						<ShelfItem key={chipKey(chip)} chip={chip} token={token} onRemove={(fromKeyboard) => void removeImage(chip, fromKeyboard)} />
 					))}
 				</ul>
 			)}
@@ -768,7 +781,11 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 								chip={pop.chip}
 								token={token}
 								onOpenNote={(id) => onOpenNoteRef.current?.(id)}
-								onViewPhoto={() => {}}
+								thumbUrl={pop.chip.kind === "file" ? thumbFor(pop.chip) : undefined}
+								onViewPhoto={(photo) => {
+									setPop(null);
+									openPhoto(photo, viewRef.current?.dom ?? null);
+								}}
 								{...(onGoToQuoteRef.current === undefined
 									? {}
 									: {
@@ -779,7 +796,8 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 											},
 										})}
 								onRemove={() => {
-									removeChipNodes(pop.key);
+									const view = viewRef.current;
+									if (view !== null) view.dispatch(withoutChip(view, new Set([pop.key])));
 									closePopover(pop);
 								}}
 							/>
@@ -787,9 +805,32 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 					</PopoverContent>
 				</Popover>
 			)}
+			{confirm.view}
 		</div>
 	);
 });
+
+function resolveChipNodes(state: EditorState): Transaction {
+	const tr = state.tr;
+	const lost: { from: number; to: number }[] = [];
+	state.doc.descendants((node, pos) => {
+		if (node.type !== boxSchema.nodes.goblinChip) return;
+		const chip = chipOf(node);
+		if (chip === null) return;
+		const next = resolveChip(chip);
+		if (next === null) lost.push({ from: pos, to: pos + node.nodeSize + extraSpace(state.doc, pos, node.nodeSize) });
+		else if (next !== chip) tr.setNodeAttribute(pos, "chip", next);
+	});
+	for (const { from, to } of lost.reverse()) tr.delete(from, to);
+	return tr;
+}
+
+function extraSpace(doc: PMNode, pos: number, size: number): number {
+	const end = pos + size;
+	if (end >= doc.content.size || doc.textBetween(end, end + 1, "\n", "\uFFFC") !== " ") return 0;
+	if (doc.resolve(pos).parentOffset === 0) return 1;
+	return /\s/.test(doc.textBetween(pos - 1, pos, "\n", "\uFFFC")) ? 1 : 0;
+}
 
 function QuoteComment({ initial, onSave, onCancel }: {
 	initial: string;
@@ -890,30 +931,28 @@ function useRemoteThumb(chip: FileChip, token: string | null): string | undefine
 }
 
 function ShelfItem({ chip, token, onRemove }: { chip: FileChip; token: string | null; onRemove: (fromKeyboard: boolean) => void }) {
-	const image = isImageChip(chip);
 	const src = useRemoteThumb(chip, token);
 	const [anchor, setAnchor] = useState<HTMLElement | null>(null);
 	const name = chipName(chip);
 	return (
-		<li className={image ? "box-shelf-item image" : "box-shelf-item"} data-state={chip.state}>
+		<li className="box-shelf-item" data-state={chip.state}>
 			<button
 				type="button"
 				className="box-shelf-open"
-				aria-label={`${image ? "Image" : "File"} ${name}${chip.state === "uploading" ? ", uploading" : ""}`}
+				aria-label={`Image ${name}${chip.state === "uploading" ? ", uploading" : ""}`}
 				title={name}
 				onClick={(event) => {
-					if (image && src !== undefined) openPhoto({ name, src }, event.currentTarget);
+					if (src !== undefined) openPhoto({ name, src }, event.currentTarget);
 					else setAnchor(event.currentTarget);
 				}}
 			>
-				{image && src !== undefined ? (
+				{src !== undefined ? (
 					<img src={src} alt="" />
 				) : (
 					<span className="box-shelf-icon" aria-hidden="true">
 						{chip.state === "ready" && <FileIcon size={16} />}
 					</span>
 				)}
-				{!image && <span className="box-shelf-name">{name}</span>}
 			</button>
 			<button
 				type="button"

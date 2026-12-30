@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, statSync, symlinkSync } from "node:fs";
 import { join } from "node:path";
 import { durableWriteFile } from "./durable.ts";
 import { HandStore, openHandsStore } from "./hands-store.ts";
@@ -272,7 +272,16 @@ describe("HandStore", () => {
 		expect(openHandsStore(file).list()).toEqual(store.list());
 	});
 
-	test("after a failed save that cannot be read back, nothing changes until the file is readable", () => {
+	test.each([
+		["holds broken text", (path: string) => writeFileSync(path, "{")],
+		[
+			"cannot be opened",
+			(path: string) => {
+				rmSync(path);
+				symlinkSync(path, path);
+			},
+		],
+	])("after a failed save, nothing changes while the file %s", (_state, damage) => {
 		const { file } = fixture();
 		let breakAfter = false;
 		let disk = "";
@@ -281,7 +290,7 @@ describe("HandStore", () => {
 			if (!breakAfter) return;
 			breakAfter = false;
 			disk = readFileSync(path, "utf8");
-			writeFileSync(path, "{");
+			damage(path);
 			throw new Error("directory sync failed");
 		});
 		const first = store.pair({ code: store.mintPairingCode(), name: "one", os: "windows" });
@@ -290,11 +299,9 @@ describe("HandStore", () => {
 		expect(() => store.pair({ code: store.mintPairingCode(), name: "two", os: "windows" })).toThrow(
 			"directory sync failed",
 		);
-		expect(() => store.revoke(first.hand.id)).toThrow("corrupt hands store");
-		expect(() => store.pair({ code: store.mintPairingCode(), name: "three", os: "windows" })).toThrow(
-			"corrupt hands store",
-		);
-		expect(readFileSync(file, "utf8")).toBe("{");
+		expect(() => store.revoke(first.hand.id)).toThrow();
+		expect(() => store.pair({ code: store.mintPairingCode(), name: "three", os: "windows" })).toThrow();
+		rmSync(file);
 		writeFileSync(file, disk);
 		expect(store.revoke(first.hand.id)).toBe(true);
 		expect(store.list().map((hand) => hand.name)).toEqual(["two"]);

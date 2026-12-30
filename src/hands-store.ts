@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { z } from "zod";
 import { durableWriteFile } from "./durable.ts";
 import { isErrno } from "./errno.ts";
@@ -55,15 +55,15 @@ export class HandStore {
 		this.writeFile = writeFile;
 		this.file = file;
 		this.clock = clock;
-		this.records = this.load();
+		this.records = this.load() ?? [];
 	}
 
-	private load(): HandRecord[] {
+	private load(): HandRecord[] | null {
 		let raw: string;
 		try {
 			raw = readFileSync(this.file, "utf8");
 		} catch (err) {
-			if (isErrno(err) && err.code === "ENOENT") return [];
+			if (isErrno(err) && err.code === "ENOENT") return null;
 			throw err;
 		}
 		let json: unknown;
@@ -87,12 +87,12 @@ export class HandStore {
 			write(records);
 		} catch (err) {
 			try {
-				if (!matches(this.load())) {
+				if (!matches(this.load() ?? [])) {
 					try {
 						write(this.records);
 					} catch (undoErr) {
 						log.warn("hands store undo failed after a failed save", undoErr);
-						this.records = this.load();
+						this.records = this.load() ?? [];
 					}
 				}
 			} catch (readErr) {
@@ -106,7 +106,7 @@ export class HandStore {
 
 	private settle(): void {
 		if (!this.unsettled) return;
-		if (existsSync(this.file)) this.records = this.load();
+		this.records = this.load() ?? this.records;
 		this.unsettled = false;
 	}
 

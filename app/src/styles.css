@@ -3166,9 +3166,7 @@ button.pathchip:hover svg {
 	margin-inline-end: 0.25rem;
 }
 .message-box .goblin-chip::after {
-	content: "";
-	display: inline-block;
-	width: 1px;
+	content: "\2060";
 }
 @keyframes box-spin {
 	to {

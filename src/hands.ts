@@ -1188,17 +1188,18 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 		},
 
 		revoke(id) {
-			const record = store.get(id);
-			if (record === null) return false;
-			const removed = store.revoke(record.id);
-			if (!removed) return false;
-			lastUser.delete(record.id);
-			log.info("hand revoke", { hand: record.name, id: record.id });
-			for (const conn of [...conns.values()]) {
-				if (conn.handId !== record.id) continue;
-				closeConn(conn, 4001, "revoked", "revoked");
+			const name = store.get(id)?.name;
+			try {
+				return store.revoke(id);
+			} finally {
+				if (store.get(id) === null) {
+					lastUser.delete(id);
+					if (name !== undefined) log.info("hand revoke", { hand: name, id });
+					for (const conn of [...conns.values()]) {
+						if (conn.handId === id) closeConn(conn, 4001, "revoked", "revoked");
+					}
+				}
 			}
-			return true;
 		},
 
 		get stopped() {

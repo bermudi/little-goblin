@@ -305,6 +305,29 @@ describe("SettingsComputers", () => {
 		await waitFor(() => container.textContent?.includes("desk") !== true, "row removed");
 	});
 
+	test("a list asked for before the removal does not bring the row back", async () => {
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
+		};
+		await mount();
+		await waitFor(() => container.textContent?.includes("desk") === true, "list");
+		let release = () => {};
+		holdList = new Promise((resolve) => {
+			release = () => resolve();
+		});
+		const before = listCalls;
+		await setVisibility("hidden");
+		await setVisibility("visible");
+		await waitFor(() => listCalls > before, "held poll");
+		await click(container.querySelector('[aria-label="Remove desk"]'));
+		await click(container.querySelector(".confirm-ok"));
+		await waitFor(() => container.textContent?.includes("desk") !== true, "row removed");
+		release();
+		await settle(60);
+		expect(container.textContent).not.toContain("desk");
+	});
+
 	test("a new computer appearing while the panel is open closes it and shows connected", async () => {
 		handsState = {
 			configured: true,

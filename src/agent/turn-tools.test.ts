@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Config } from "../config-schema.ts";
@@ -1189,6 +1189,60 @@ describe("hosted web_search remains unmounted", () => {
 				approvable: false,
 				output: "untrusted",
 			});
+		} finally {
+			_resetModelsDevForTest();
+		}
+	});
+
+	test("a picture held only by the unfinished reply survives a rebuild of the tools", async () => {
+		const home = useHome("goblin-unfinished-frames-");
+		const baseConfig = cfgFor("off");
+		const config = {
+			...baseConfig,
+			providers: { ...baseConfig.providers, or: { kind: "openrouter", auth: "x" } },
+		} as unknown as Config;
+		const target = { ...conv("or/seer"), id: "app/main", parentId: null } as unknown as Conversation;
+		const picture = { observationId: "o1", png: new Uint8Array([1]), size: { width: 1, height: 1 }, monitors: [], scale: 1 };
+		const hands = {
+			screenStart: async () => ({ sessionId: "s1", hand: "desk" }),
+			screenLook: async () => picture,
+			screenAct: async () => picture,
+			screenEnd: async () => {},
+		} as unknown as TurnToolsDeps["hands"];
+		const shots = join(home, "state", "desktops", "hands", "desk", "shots", "app%2Fmain");
+		mkdirSync(shots, { recursive: true });
+		const files = Array.from({ length: 200 }, (_, i) => join(shots, `${i}.png`));
+		for (const [i, file] of files.entries()) {
+			writeFileSync(file, "x");
+			utimesSync(file, i + 1, i + 1);
+		}
+		const output = JSON.stringify({ v: 1, observation_id: "o0", path: files[0], bytes: 1, tool: "hand_screen" });
+		const unfinishedReply = {
+			id: "r1",
+			role: "assistant",
+			parts: [{ type: "tool-hand_screen", toolCallId: "c0", state: "output-available", input: {}, output }],
+		} as unknown as Message;
+		_primeModelsDevForTest({ or: { models: { seer: { modalities: { input: ["text", "image"] } } } } });
+		try {
+			const store = {
+				promptSnapshot: () => null,
+				lastTurnTools: () => null,
+				fixedWorkdir: () => null,
+				modelEntries: () => [],
+				bots: { membership: () => null, get: () => null },
+			} as unknown as ConversationStore;
+			const tools = rigTools(config, target, null, undefined, { store, hands })(target, undefined, undefined, undefined, {
+				runId: "run-1",
+				sourceMessageId: () => "m1",
+				sourceInputSeq: () => 1,
+				inputSeqs: () => new Set([1]),
+				contextFill: () => null,
+				unfinishedReply,
+			});
+			const screen = tools.hand_screen;
+			if (screen === undefined || !("execute" in screen)) throw new Error("Expected hand_screen");
+			await screen.execute({ action: "look", hand: "desk" }, { toolCallId: "c1" });
+			expect(files.map((file) => existsSync(file)).slice(0, 3)).toEqual([true, false, true]);
 		} finally {
 			_resetModelsDevForTest();
 		}

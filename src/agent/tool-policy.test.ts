@@ -341,6 +341,7 @@ test("the log keeps the kind of a screen action and nothing else", () => {
 	expect(toolLogArgument("hand_screen", input)).toBe('{"action":"act","input":"type"}');
 	expect(toolLogArgument("hand_screen", { action: "start", hand: "desk", reason: "private words" })).toBe('{"action":"start"}');
 	expect(toolLogArgument("hand_screen", { action: "private words" })).toBe("{}");
+	expect(toolLogArgument("hand_screen", { action: "secret", input: { type: "secret" } })).toBe("{}");
 	expect(rejectedCallLogError("hand_screen", input, "bad private words")).toBe("[omitted]");
 });
 

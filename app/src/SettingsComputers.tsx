@@ -41,6 +41,7 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	const { copy, copied, failed } = useCopy();
 	const confirm = useConfirm();
 	const codeRequest = useRef(0);
+	const removed = useRef(new Set<string>());
 	const addRef = useRef(add);
 	addRef.current = add;
 	const rescheduleRef = useRef<() => void>(() => {});
@@ -59,7 +60,7 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	}, [liveStore]);
 
 	const applyList = useCallback((next: AppHandsResponse) => {
-		setData(next);
+		setData({ ...next, hands: next.hands.filter((hand) => !removed.current.has(hand.id)) });
 		setLoadErr(null);
 		const pairingId = addRef.current?.pairingId;
 		if (pairingId === undefined) return;
@@ -174,6 +175,7 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 		setActionErr(null);
 		try {
 			await removeHand(token, hand.id);
+			removed.current.add(hand.id);
 			setData((current) =>
 				current === null
 					? current

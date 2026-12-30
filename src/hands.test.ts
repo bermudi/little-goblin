@@ -929,6 +929,27 @@ describe("hand calls with a real hand process", () => {
 		expect(hand.proc.exitCode).toBe(1);
 	});
 
+	test("a removal that fails after it reached the disk still cuts the computer off", async () => {
+		const rig = makeRig();
+		const paired = await pairNewHandHttp(rig, "half");
+		const fake = connectFake(`ws://127.0.0.1:${rig.server.port}/hand/connect`, {
+			Authorization: `Bearer ${paired.key}`,
+		});
+		await waitUntil(() => fake.ws.readyState === WebSocket.OPEN, "half open");
+		fake.ws.send(JSON.stringify(FAKE_HELLO));
+		await onlineHand(rig, rig.server, "half");
+		const pending = rig.server.run("half", "echo hi", 5000);
+		await waitFrame(fake, (item) => item.type === "run", "half run frame");
+		const revoke = rig.store.revoke.bind(rig.store);
+		rig.store.revoke = (id) => {
+			revoke(id);
+			throw new Error("directory sync failed");
+		};
+		expect(() => rig.server.revoke(paired.id)).toThrow("directory sync failed");
+		await expect(pending).rejects.toBeInstanceOf(HandCallError);
+		await waitUntil(() => fake.close() !== null, "half close", 3000);
+	});
+
 	test("revoked socket ignores a late result frame", async () => {
 		const rig = makeRig();
 		const paired = await pairNewHandHttp(rig, "late");

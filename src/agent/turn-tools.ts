@@ -443,7 +443,11 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					? {
 							workspace: workdir,
 							conversation: conv.id,
-							sentFrames: () => sentFrames(store.modelEntries(conv.id)),
+							sentFrames: () =>
+								sentFrames([
+									...store.modelEntries(conv.id),
+									...(context?.unfinishedReply ? [{ message: context.unfinishedReply }] : []),
+								]),
 							hands: {
 								screenStart: hands.screenStart,
 								screenLook: hands.screenLook,

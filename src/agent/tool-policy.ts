@@ -323,13 +323,16 @@ function carriesMail(name: string, text: string): boolean {
 	return (name === "bash" || name === "script") && /\bgoblin\b.*\bmail\b/.test(text.replace(/\\+[nrt]/g, " "));
 }
 
+const SCREEN_LOG_ACTIONS = new Set(["start", "look", "act", "end"]);
+const SCREEN_LOG_INPUTS = new Set(["click", "move", "drag", "scroll", "type", "key", "wait"]);
+
 function screenLogArgument(input: unknown): string {
 	if (!isObject(input)) return OMITTED;
-	const known = (value: unknown) =>
-		typeof value === "string" && /^[a-z]{1,8}$/.test(value) ? value : undefined;
+	const known = (names: ReadonlySet<string>, value: unknown) =>
+		typeof value === "string" && names.has(value) ? value : undefined;
 	return JSON.stringify({
-		action: known(input.action),
-		input: isObject(input.input) ? known(input.input.type) : undefined,
+		action: known(SCREEN_LOG_ACTIONS, input.action),
+		input: isObject(input.input) ? known(SCREEN_LOG_INPUTS, input.input.type) : undefined,
 	});
 }
 

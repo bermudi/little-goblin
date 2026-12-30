@@ -2922,18 +2922,23 @@ describe("context overflow recovery", () => {
 			{ kind: "reply", parts: [{ type: "text", text: "the final answer" }] },
 		);
 		let executions = 0;
+		const unfinished: string[] = [];
+		const tools: Tools = {
+			probe: defineTool({
+				description: "test tool",
+				input: z.object({}),
+				execute: async () => {
+					executions++;
+					return "probe-result-7f3a";
+				},
+			}),
+		};
 		const r = rig({
 			script,
 			step: { contextWindow: 1000 },
-			tools: {
-				probe: defineTool({
-					description: "test tool",
-					input: z.object({}),
-					execute: async () => {
-						executions++;
-						return "probe-result-7f3a";
-					},
-				}),
+			makeTools: (_conv, _voice, _recording, _file, context) => {
+				unfinished.push(JSON.stringify(context?.unfinishedReply ?? null));
+				return tools;
 			},
 			deps: {
 				compaction: {
@@ -2947,6 +2952,8 @@ describe("context overflow recovery", () => {
 		const sink = submit(r, "run the probe");
 		expect(await sink.done).toEqual({ kind: "completed" });
 		expect(executions).toBe(1);
+		expect(unfinished[0]).toBe("null");
+		expect(unfinished.at(-1)).toContain("probe-result-7f3a");
 		expect(script.requests()).toHaveLength(3);
 		expect(scriptedPrompt(script, 2)).toContain("probe-result-7f3a");
 		expect(sink.chunkTypes).not.toContain("error");

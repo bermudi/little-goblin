@@ -163,7 +163,7 @@ describe("handScreenTool", () => {
 			hands,
 			framesRoot,
 			now: () => 1234,
-			sentFrames: () => new Set([join(shots, "old-000.png")]),
+			sentFrames: () => new Set(["old-000.png"]),
 		});
 		const result = await tool.execute({ action: "look", hand: "desk", monitor: 0 }, opts);
 		expect(typeof result).toBe("string");
@@ -196,7 +196,7 @@ describe("handScreenTool", () => {
 			const file = join(shots, `sent-${i}.png`);
 			writeFileSync(file, "old");
 			utimesSync(file, i + 1, i + 1);
-			sent.add(file);
+			sent.add(`sent-${i}.png`);
 		}
 		writeFileSync(join(shots, "unused.png"), "newer");
 		const tool = handScreenTool({ conversation: "app/c", hands, framesRoot, sentFrames: () => sent });

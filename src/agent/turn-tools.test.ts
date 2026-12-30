@@ -11,6 +11,7 @@ import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
 import { BOT_TOOL_SOURCE, HAND_SCREEN_TOOL_SOURCE, HAND_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
 import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
+import { unlandedProgressEvent } from "../turn/unlanded-progress.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
 import { readFileTool } from "./tools/read.ts";
 import { writeFileTool } from "./tools/write.ts";
@@ -1194,43 +1195,29 @@ describe("hosted web_search remains unmounted", () => {
 		}
 	});
 
-	test("a picture held only by the unfinished reply survives a rebuild of the tools", async () => {
-		const home = useHome("goblin-unfinished-frames-");
+	async function screenLooks(store: ConversationStore, id: string, looks: number, unfinishedReply: Message | null) {
 		const baseConfig = cfgFor("off");
 		const config = {
 			...baseConfig,
 			providers: { ...baseConfig.providers, or: { kind: "openrouter", auth: "x" } },
 		} as unknown as Config;
-		const target = { ...conv("or/seer"), id: "app/main", parentId: null } as unknown as Conversation;
-		const picture = { observationId: "o1", png: new Uint8Array([1]), size: { width: 1, height: 1 }, monitors: [], scale: 1 };
+		const target = { ...conv("or/seer"), id, parentId: null } as unknown as Conversation;
+		let shot = 0;
+		const picture = async () => ({
+			observationId: `o${++shot}`,
+			png: new Uint8Array([1]),
+			size: { width: 1, height: 1 },
+			monitors: [],
+			scale: 1,
+		});
 		const hands = {
 			screenStart: async () => ({ sessionId: "s1", hand: "desk" }),
-			screenLook: async () => picture,
-			screenAct: async () => picture,
+			screenLook: picture,
+			screenAct: picture,
 			screenEnd: async () => {},
 		} as unknown as TurnToolsDeps["hands"];
-		const shots = join(home, "state", "desktops", "hands", "desk", "shots", "app%2Fmain");
-		mkdirSync(shots, { recursive: true });
-		const files = Array.from({ length: 200 }, (_, i) => join(shots, `${i}.png`));
-		for (const [i, file] of files.entries()) {
-			writeFileSync(file, "x");
-			utimesSync(file, i + 1, i + 1);
-		}
-		const output = JSON.stringify({ v: 1, observation_id: "o0", path: files[0], bytes: 1, tool: "hand_screen" });
-		const unfinishedReply = {
-			id: "r1",
-			role: "assistant",
-			parts: [{ type: "tool-hand_screen", toolCallId: "c0", state: "output-available", input: {}, output }],
-		} as unknown as Message;
 		_primeModelsDevForTest({ or: { models: { seer: { modalities: { input: ["text", "image"] } } } } });
 		try {
-			const store = {
-				promptSnapshot: () => null,
-				lastTurnTools: () => null,
-				fixedWorkdir: () => null,
-				modelEntries: () => [],
-				bots: { membership: () => null, get: () => null },
-			} as unknown as ConversationStore;
 			const tools = rigTools(config, target, null, undefined, { store, hands })(target, undefined, undefined, undefined, {
 				runId: "run-1",
 				sourceMessageId: () => "m1",
@@ -1241,11 +1228,74 @@ describe("hosted web_search remains unmounted", () => {
 			});
 			const screen = tools.hand_screen;
 			if (screen === undefined || !("execute" in screen)) throw new Error("Expected hand_screen");
-			await screen.execute({ action: "look", hand: "desk" }, { toolCallId: "c1" });
-			expect(files.map((file) => existsSync(file)).slice(0, 3)).toEqual([true, false, true]);
+			for (let i = 0; i < looks; i++) {
+				await screen.execute({ action: "look", hand: "desk" }, { toolCallId: `c${i}` });
+			}
 		} finally {
 			_resetModelsDevForTest();
 		}
+	}
+
+	function savedPictures(home: string, id: string) {
+		const shots = join(home, "state", "desktops", "hands", "desk", "shots", encodeURIComponent(id));
+		mkdirSync(shots, { recursive: true });
+		const files = Array.from({ length: 200 }, (_, i) => join(shots, `${i}.png`));
+		for (const [i, file] of files.entries()) {
+			writeFileSync(file, "x");
+			utimesSync(file, i + 1, i + 1);
+		}
+		const output = (i: number) =>
+			JSON.stringify({ v: 1, observation_id: `o${i}`, path: files[i], bytes: 1, tool: "hand_screen" });
+		const reply = (i: number) =>
+			({
+				id: `r${i}`,
+				role: "assistant",
+				parts: [{ type: "tool-hand_screen", toolCallId: `c${i}`, state: "output-available", input: {}, output: output(i) }],
+			}) as unknown as Message;
+		return { output, reply, left: (count: number) => files.slice(0, count).map((file) => existsSync(file)) };
+	}
+
+	test("a picture held only by the unfinished reply survives a rebuild of the tools", async () => {
+		const pictures = savedPictures(useHome("goblin-unfinished-frames-"), "app/main");
+		const store = {
+			promptSnapshot: () => null,
+			lastTurnTools: () => null,
+			fixedWorkdir: () => null,
+			modelEntries: () => [],
+			copiedChatsSending: () => [],
+			bots: { membership: () => null, get: () => null },
+		} as unknown as ConversationStore;
+		await screenLooks(store, "app/main", 1, pictures.reply(0));
+		expect(pictures.left(3)).toEqual([true, false, true]);
+	});
+
+	test("pictures named by a stopped turn or still sent by a copied chat survive, folded ones do not", async () => {
+		const home = useHome("goblin-shared-frames-");
+		const { store } = openTestStore();
+		const source = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const pictures = savedPictures(home, source.id);
+		const fold = (boundarySeq: number) =>
+			store.setCompaction(source.id, {
+				boundarySeq,
+				summary: "folded",
+				tokensBefore: 1,
+				model: "m",
+				createdAt: "2026-01-01T00:00:00Z",
+			});
+		store.append(source.id, [userMessage([{ type: "text", text: "look at the desk" }]), pictures.reply(1)]);
+		fold(2);
+		store.append(source.id, [pictures.reply(2)]);
+		store.forkToApp(source.id, "copy", "/w", "copy");
+		fold(3);
+		store.append(source.id, [
+			unlandedProgressEvent(`Tool calls:\n1. hand_screen — completed: ${pictures.output(4)}`, {
+				kind: "aborted",
+				runId: "run-0",
+				reply: null,
+			}),
+		]);
+		await screenLooks(store, source.id, 4, null);
+		expect(pictures.left(7)).toEqual([false, false, true, false, true, false, true]);
 	});
 
 	test("ask mounts only on app parent turns", () => {

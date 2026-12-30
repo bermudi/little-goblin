@@ -232,6 +232,21 @@ export function prepareConversationQueries(db: Database) {
 	);
 	// forkToApp's copy source — verbatim, created_at and the eligibility
 	// stamp included (unlike the history view).
+	const qCopiedChatsSending = db.query<{ data: string }, [string, string]>(
+		`WITH first AS (
+			SELECT conversation_id, seq, role, created_at FROM events WHERE conversation_id = ?1 ORDER BY seq LIMIT 1
+		), copies AS (
+			SELECT c.id, COALESCE(k.boundary_seq, 0) AS boundary, k.split_seq
+			FROM first CROSS JOIN conversations c CROSS JOIN events e
+			ON e.conversation_id = c.id AND e.seq = first.seq
+			LEFT JOIN compactions k
+			ON k.id = (SELECT id FROM compactions WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1)
+			WHERE c.id <> first.conversation_id AND e.role = first.role AND e.created_at = first.created_at
+		)
+		SELECT e.data FROM copies CROSS JOIN events e
+		ON e.conversation_id = copies.id AND e.seq >= copies.boundary
+		WHERE (COALESCE(e.anchor_seq, e.seq) > copies.boundary OR e.seq = copies.split_seq) AND instr(e.data, ?2) > 0`,
+	);
 	const qAllEvents = db.query<
 		{
 			seq: number;
@@ -514,6 +529,7 @@ export function prepareConversationQueries(db: Database) {
 		qIneligibleFolded,
 		qInsertEvent,
 		qAllEvents,
+		qCopiedChatsSending,
 		qEventsThrough,
 		qContextsFor,
 		qInsertContext,

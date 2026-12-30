@@ -37,7 +37,7 @@ import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
-import { sentFrames } from "./tools/hand-screen.ts";
+import { frameNames, framesFolder } from "./tools/hand-screen.ts";
 import { makeTools } from "./tools/mod.ts";
 import type { DelegateToolDeps, TranscribeToolDeps, VisionToolDeps } from "./tools/mod.ts";
 import { withAgent } from "./tools/agent.ts";
@@ -444,9 +444,10 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 							workspace: workdir,
 							conversation: conv.id,
 							sentFrames: () =>
-								sentFrames([
-									...store.modelEntries(conv.id),
-									...(context?.unfinishedReply ? [{ message: context.unfinishedReply }] : []),
+								frameNames([
+									...store.modelEntries(conv.id).map(({ message }) => JSON.stringify(message.parts)),
+									...store.copiedChatsSending(conv.id, framesFolder(conv.id)),
+									...(context?.unfinishedReply ? [JSON.stringify(context.unfinishedReply.parts)] : []),
 								]),
 							hands: {
 								screenStart: hands.screenStart,

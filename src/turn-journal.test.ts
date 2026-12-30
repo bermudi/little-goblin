@@ -2,6 +2,7 @@
 // open mean process death by construction.
 
 import { describe, expect, test } from "bun:test";
+import { renderUnlandedTurnProgress } from "./turn/unlanded-progress.ts";
 import { createHash } from "node:crypto";
 import { openStore } from "./conversation.ts";
 import { setLogFile } from "./log.ts";
@@ -180,6 +181,26 @@ describe("turn journal", () => {
 			state: "dispatched",
 			beganMs: expect.any(Number),
 		});
+		store.close();
+	});
+
+	test("a stopped turn names a saved screen picture in full, however long its path", () => {
+		const store = openStore(tmpDb("goblin-tj-"));
+		const conv = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const journal = openTurnJournal(store.db);
+		const runId = begunRun(journal, conv.id);
+		const path = `/state/desktops/hands/${"h".repeat(300)}/shots/1-o1.png`;
+		const output = JSON.stringify({ v: 1, observation_id: "o1", path, bytes: 1, tool: "hand_screen" });
+		journal.noteToolDispatch(runId, "call-1", "hand_screen", {});
+		journal.noteToolResult(runId, "call-1", output);
+		const progress = renderUnlandedTurnProgress({
+			runId,
+			outcome: { kind: "interrupted" },
+			calls: journal.callsFor(runId),
+			partial: null,
+			reply: null,
+		});
+		expect(progress?.text).toContain(path);
 		store.close();
 	});
 

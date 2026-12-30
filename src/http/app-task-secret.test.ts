@@ -21,6 +21,7 @@ const post = (body: unknown): RequestInit => ({ method: "POST", headers, body: J
 const reference = new RegExp(`pass://${fakeTaskShare}/[A-Za-z0-9_-]{16,256}/api_key`, "g");
 const stubRef = `pass://${fakeTaskShare}/stub-item-1011-aa/api_key`;
 const unusedTaskPassMethods = {
+	listKeys: async () => [],
 	listLogins: async () => [],
 	readLogin: async () => null,
 	totp: async () => null,
@@ -373,4 +374,72 @@ test("a key form from another chat, or a blank or oversized key, stores nothing"
 	status = "other-chat";
 	expect((await send({ action: "submit", value: "fake-key" }))?.status).toBe(403);
 	expect(submitted).toBe(0);
+});
+
+test("private picker rechecks the selected item and resumes with only its reference", async () => {
+	let title = "Private item title";
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: () => ({
+			...unusedTaskPassMethods,
+			prepare: async () => { throw new Error("unexpected create"); },
+			listKeys: async () => [{ ref: stubRef, title }],
+		}),
+	});
+	try {
+		const path = await app.request("pick");
+		const response = await app.call(path, post({ action: "list" }));
+		expect(response.headers.get("cache-control")).toContain("no-store");
+		const picker = z.strictObject({
+			state: z.literal("open"),
+			candidates: z.tuple([z.strictObject({ id: z.string(), title: z.literal(title) })]),
+		}).parse(await response.json());
+		const choose = post({ action: "choose", candidateId: picker.candidates[0].id });
+		title = "Renamed";
+		expect((await app.call(path, choose)).status).toBe(409);
+		title = "Private item title";
+		app.model.script({ kind: "reply", parts: [{ type: "text", text: "Ready." }] });
+		expect(await (await app.call(path, choose)).json()).toEqual({ state: "saved" });
+		await waitUntil(() => app.model.calls() === 3 && !app.runtime.busy(app.conv.id), "selection resumes chat");
+		expect(app.model.requests()[2]).toContain(stubRef);
+		expect(JSON.stringify(app.model.requests())).not.toContain(title);
+		expect(await (await app.call(path, choose)).json()).toEqual({ state: "saved" });
+		expect(app.model.calls()).toBe(3);
+	} finally {
+		await app.close();
+	}
+});
+
+test("dismissal while the picker rechecks an item prevents the continuation", async () => {
+	const given = deferred();
+	const release = deferred();
+	let calls = 0;
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: () => ({
+			...unusedTaskPassMethods,
+			prepare: async () => null,
+			async listKeys() {
+				if (++calls === 2) {
+					given.resolve();
+					await release.promise;
+				}
+				return [{ ref: stubRef, title: "Private item" }];
+			},
+		}),
+	});
+	try {
+		const path = await app.request("pick");
+		const picker = z.object({ candidates: z.tuple([z.object({ id: z.string() })]) })
+			.parse(await (await app.call(path, post({ action: "list" }))).json());
+		const pending = app.call(path, post({ action: "choose", candidateId: picker.candidates[0].id }));
+		await given.promise;
+		expect(await (await app.call(path, post({ action: "dismiss" }))).json()).toEqual({ state: "dismissed" });
+		release.resolve();
+		expect(await (await pending).json()).toEqual({ state: "dismissed" });
+		expect(JSON.stringify(app.store.history(app.conv.id))).not.toContain(stubRef);
+	} finally {
+		release.resolve();
+		await app.close();
+	}
 });

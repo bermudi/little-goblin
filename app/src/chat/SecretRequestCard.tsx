@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { DynamicToolUIPart, ToolUIPart } from "ai";
+import { Button } from "@ui-sdk/react/button";
 import type { AppTaskSecretResponse, AppTaskSecretWrongChat } from "../../../src/http/app-wire.ts";
 import { ApiError, decideTaskSecret, getTaskSecret } from "../api.ts";
 import { isObject } from "../../../src/narrow.ts";
@@ -43,6 +44,7 @@ function SecretForm({ id, name, token, conversationId }: {
 	const input = useRef<HTMLInputElement>(null);
 	const inFlight = useRef(false);
 	const [state, setState] = useState<State | null>(conversationId === null ? "dismissed" : null);
+	const [candidates, setCandidates] = useState<AppTaskSecretResponse["candidates"]>();
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [loadFailed, setLoadFailed] = useState(false);
@@ -70,7 +72,7 @@ function SecretForm({ id, name, token, conversationId }: {
 		);
 		return () => controller.abort();
 	}, [token, id, conversationId, attention, busy, retry]);
-	const decide = async (action: "submit" | "dismiss") => {
+	const decide = async (action: "submit" | "dismiss" | "list" | "choose", candidateId = "") => {
 		if (inFlight.current || conversationId === null || (state !== "open" && state !== "uncertain")) return;
 		const field = input.current;
 		const value = action === "submit" ? field?.value ?? "" : "";
@@ -81,11 +83,14 @@ function SecretForm({ id, name, token, conversationId }: {
 		if (field !== null) field.value = "";
 		inFlight.current = true;
 		setBusy(true);
+		setCandidates(undefined);
 		setError(null);
 		try {
-			const result = await decideTaskSecret(token, conversationId, id, action === "submit" ? { action, value } : { action });
+			const result = await decideTaskSecret(token, conversationId, id, action === "submit"
+				? { action, value } : action === "choose" ? { action, candidateId } : { action });
+			setCandidates(result.candidates);
 			setState(result.state);
-			if (result.state === "open") setError("The key wasn't saved. Enter it again when you're ready.");
+			if (result.state === "open" && result.candidates === undefined) setError("Request still open. Please try again.");
 		} catch (err) {
 			if (isWrongChat(err)) {
 				setState("other-chat");
@@ -94,7 +99,7 @@ function SecretForm({ id, name, token, conversationId }: {
 			const status = err instanceof ApiError ? err.status : 0;
 			setError(status === 503
 				? "Proton Pass is unavailable. Check the Goblin agent session and vault setup."
-				: status === 409 ? "Another key is being saved. Try again after it finishes."
+				: status === 409 ? "The item changed or Proton Pass is busy. Please try again."
 				: status === 413 || status === 422 ? "Enter a non-empty API key up to 4,096 characters."
 				: "Couldn't confirm the result. Check the request or Proton Pass before trying again.");
 			setState(null);
@@ -113,20 +118,30 @@ function SecretForm({ id, name, token, conversationId }: {
 					event.preventDefault();
 					void decide("submit");
 				}}>
-					<label>
-						API key
-						<input ref={input} className="mono" type="password" autoComplete="off"
-							spellCheck={false} autoCapitalize="off" required maxLength={4096} />
-					</label>
-					<div className="secret-request-help">Saves to the Goblin vault in Proton Pass, not to chat.</div>
-					<div className="ui-choice-row">
-						<button type="submit" className="ui-choice">Save to Proton Pass</button>
-						<button type="button" className="ask-dismiss" onClick={() => void decide("dismiss")}>Dismiss request</button>
-					</div>
+					{candidates === undefined ? <>
+						<Button type="button" className="ui-choice" onClick={() => void decide("list")}>Choose from Proton Pass</Button>
+						<label>
+							API key
+							<input ref={input} className="mono" type="password" autoComplete="off"
+								spellCheck={false} autoCapitalize="off" required maxLength={4096} />
+						</label>
+						<div className="secret-request-help">Saves to the Goblin vault in Proton Pass, not to chat.</div>
+						<div className="ui-choice-row">
+							<button type="submit" className="ui-choice">Save to Proton Pass</button>
+						</div>
+					</> : <>
+						<strong>Goblin vault · Standing access</strong>
+						<div className="secret-request-help">Choose a custom item with an api_key field. Goblin can reuse it while it has vault access.</div>
+						{candidates.length === 0 && <div role="status">No custom items in this vault.</div>}
+						{candidates.map((item) => <Button key={item.id} type="button" className="ui-choice"
+							onClick={() => void decide("choose", item.id)}>Use {item.title}</Button>)}
+						<Button type="button" className="ui-choice" onClick={() => setCandidates(undefined)}>Enter a new key</Button>
+					</>}
+					<button type="button" className="ask-dismiss" onClick={() => void decide("dismiss")}>Dismiss request</button>
 				</form>
 			)}
 			{(busy || state === "saving") && <div role="status">{busy ? "Working…" : "Saving to Proton Pass…"}</div>}
-			{state === "saved" && !busy && <div role="status">Saved to Proton Pass.</div>}
+			{state === "saved" && !busy && <div role="status">Key ready in Proton Pass.</div>}
 			{state === "dismissed" && !busy && <div className="ask-closed">Request closed.</div>}
 			{state === "other-chat" && !busy && <div className="ask-closed" role="status">This request belongs to another chat.</div>}
 			{state === "uncertain" && !busy && <>

@@ -8,6 +8,8 @@ import type { AppTaskSecretResponse, AppTaskSecretWrongChat } from "./app-wire.t
 import { readBodyCapped } from "./check.ts";
 
 const bodySchema = z.union([
+	z.strictObject({ action: z.literal("list") }),
+	z.strictObject({ action: z.literal("choose"), candidateId: z.string().regex(/^[a-f0-9]{64}$/) }),
 	z.strictObject({ action: z.literal("submit"), value: z.string().min(1).max(taskSecretMaxLength).refine((value) => value.trim() !== "") }),
 	z.strictObject({ action: z.literal("dismiss") }),
 ]);
@@ -50,7 +52,13 @@ export async function handleTaskSecretRoute(
 	const body = bodySchema.safeParse(input);
 	if (!body.success) return fail(422, "Enter a non-empty API key up to 4,096 characters.");
 	if (body.data.action === "dismiss") return respond(owner.dismiss(scope));
-	const outcome = await owner.submit(scope, body.data.value, req.signal);
+	const outcome = body.data.action === "submit"
+		? await owner.submit(scope, body.data.value, req.signal)
+		: await owner.keys(scope, req.signal, body.data.action === "choose" ? body.data.candidateId : undefined);
+	if (Array.isArray(outcome)) {
+		return Response.json({ state: "open", candidates: outcome } satisfies AppTaskSecretResponse, { headers: NO_STORE });
+	}
+	if (outcome === "stale") return fail(409, "The selected item changed. Choose again.");
 	if (outcome === "unavailable") return fail(503, "Proton Pass is unavailable. Check the Goblin agent session and vault setup.");
 	if (outcome === "busy") return fail(409, "Another key is being saved. Try again after it finishes.");
 	return respond(outcome);

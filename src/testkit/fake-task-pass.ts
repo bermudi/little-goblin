@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
-import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import { fakeTaskShare, fakeTaskWrapKey } from "./prepare-fake-task-pass.ts";
@@ -59,6 +59,15 @@ async function main(): Promise<number> {
 		process.stdout.write(plainInfo ? `Personal Access Token: ${name}\n` : JSON.stringify({ personal_access_token_name: name }));
 		return 0;
 	}
+	if (args.join(" ") === `item list --share-id ${fakeTaskShare} --filter-type custom --filter-state active --output json`) {
+		if (!process.env.PROTON_PASS_AGENT_REASON?.trim()) return 20;
+		appendFileSync(log, "list\n");
+		const items = readdirSync(session).filter((name) => name.startsWith("title-")).map((name) => ({
+			id: name.slice(6), share_id: fakeTaskShare, item_type: "custom", title: readFileSync(join(session, name), "utf8"),
+		}));
+		process.stdout.write(JSON.stringify({ items }));
+		return 0;
+	}
 	if (args[0] === "run" && args[1] === "--" && args.length > 2) return run(args.slice(2));
 	if (args.join(" ") !== `item create custom --share-id ${fakeTaskShare} --from-template -` ||
 		!process.env.PROTON_PASS_AGENT_REASON?.startsWith("Save an API key submitted")) return 17;
@@ -85,6 +94,7 @@ async function main(): Promise<number> {
 	const cipher = createCipheriv("aes-256-gcm", wrapKey(), iv);
 	const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);
 	writeFileSync(itemPath(id), Buffer.concat([iv, cipher.getAuthTag(), encrypted]), { mode: 0o600, flag: "wx" });
+	writeFileSync(join(session, `title-${id}`), input.data.title, { mode: 0o600, flag: "wx" });
 	process.stdout.write(`${id}\n`);
 	return 0;
 }

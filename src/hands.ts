@@ -49,6 +49,7 @@ export type HandCallErrorCode =
 	| "timeout"
 	| "cancelled"
 	| "hand-error"
+	| "busy"
 	| "protocol";
 
 export class HandCallError extends Error {
@@ -138,6 +139,7 @@ export interface Hands {
 		timeoutMs?: number,
 		options?: HandCallOptions,
 	): Promise<HandRunResult>;
+	checkCopyRoom(bytes: number): void;
 	put(
 		hand: string,
 		to: string,
@@ -316,6 +318,10 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 	const lastUser = new Map<string, string>();
 	const maxHeldBytes = deps.maxHeldBytes ?? HANDS_MAX_HELD_BYTES;
 	let heldBytes = 0;
+	function checkCopyRoom(bytes: number): void {
+		if (heldBytes + bytes > maxHeldBytes) throw new HandCallError("busy", TOO_MANY_COPIES);
+	}
+
 	function sendFrame(conn: ConnState, frame: HandServerFrame): boolean {
 		if (conn.closed) return false;
 		try {
@@ -953,6 +959,8 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 			});
 		},
 
+		checkCopyRoom,
+
 		async put(hand, to, data, options = {}) {
 			if (options.signal?.aborted === true) {
 				throw new HandCallError("cancelled", "hand put cancelled before starting");
@@ -972,9 +980,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 				throw new HandCallError("hand-error", `invalid put: ${issueText(parsedPut.error)}`);
 			}
 			const conn = requireOnline(hand);
-			if (heldBytes + data.byteLength > maxHeldBytes) {
-				throw new HandCallError("hand-error", TOO_MANY_COPIES);
-			}
+			checkCopyRoom(data.byteLength);
 			const chunkCount = Math.ceil(data.byteLength / HAND_CHUNK_BYTES);
 			let sentIndex = -1;
 			let ended = false;
@@ -1121,7 +1127,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 								api.send({ type: "cancel", id: api.id });
 								api.fail(
 									new HandCallError(
-										"hand-error",
+										"busy",
 										TOO_MANY_COPIES,
 									),
 									"error",

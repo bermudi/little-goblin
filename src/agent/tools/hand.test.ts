@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, truncateSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { HandCallError } from "../../hands.ts";
 import type { HandInfo, Hands } from "../../hands.ts";
@@ -31,6 +31,7 @@ function fakeHands(overrides: Partial<Hands> = {}): { hands: Hands; calls: Calls
 			calls.run.push({ hand, command, timeoutMs, signal: options?.signal });
 			return { exitCode: 0, output: "ok\n", timedOut: false, truncated: null };
 		},
+		checkCopyRoom: () => {},
 		put: async (hand, to, data) => {
 			calls.put.push({ hand, to, data });
 		},
@@ -132,6 +133,25 @@ describe("handTool", () => {
 		const put = await tool.execute({ action: "put", hand: "desk", from: "a.bin", to: "b" }, { ...opts, noteRead });
 		expect(put).toEqual({ error: evil });
 		expect(reads).toEqual([{ trust: "untrusted", origins: ["hand"] }]);
+	});
+
+	test("a put over the shared limit is refused before the file is read", async () => {
+		const workspace = tmpDir("goblin-hand-tool-");
+		const file = join(workspace, "locked.bin");
+		writeFileSync(file, "12345");
+		chmodSync(file, 0o000);
+		const sizes: number[] = [];
+		const { hands, calls } = fakeHands({
+			checkCopyRoom: (bytes) => {
+				sizes.push(bytes);
+				throw new HandCallError("busy", "too many file copies at once");
+			},
+		});
+		const tool = handTool({ workspace, hands });
+		const result = await tool.execute({ action: "put", hand: "desk", from: "locked.bin", to: "b" }, opts);
+		expect(result).toEqual({ error: "too many file copies at once" });
+		expect(sizes).toEqual([5]);
+		expect(calls.put).toEqual([]);
 	});
 
 	test("run returns bash-shaped fields, forwards timeout and abort signal", async () => {

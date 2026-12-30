@@ -45,6 +45,10 @@ export interface HandScreenCallOptions {
 	signal?: AbortSignal | undefined;
 }
 
+export interface HandScreenStartOptions extends HandScreenCallOptions {
+	toolCallId?: string | undefined;
+}
+
 export interface HandScreenTarget {
 	id: string;
 	name: string;
@@ -71,7 +75,7 @@ export interface HandScreenSessions {
 		hand: HandScreenTarget,
 		conversationId: string,
 		reason: string,
-		options?: HandScreenCallOptions,
+		options?: HandScreenStartOptions,
 	): Promise<HandScreenStarted>;
 	look(
 		hand: HandScreenTarget,
@@ -121,6 +125,7 @@ interface ScreenSession {
 	conversationId: string;
 	reason: string;
 	state: "asking" | "active" | "paused" | "ended";
+	toolCallId: string | null;
 	decision: { action: "allow" | "deny"; source: "pc" | "app" } | null;
 	cause: string | null;
 	createdAt: number;
@@ -168,6 +173,7 @@ export function createHandScreenSessions(deps: HandScreenSessionDeps): HandScree
 			state: session.state,
 			reason: session.reason,
 			cause: session.cause,
+			toolCallId: session.toolCallId,
 			createdAt: session.createdAtIso,
 		};
 	}
@@ -419,6 +425,7 @@ export function createHandScreenSessions(deps: HandScreenSessionDeps): HandScree
 				conversationId,
 				reason: cleanReason,
 				state: "asking",
+				toolCallId: options.toolCallId ?? null,
 				decision: null,
 				cause: null,
 				createdAt: created,

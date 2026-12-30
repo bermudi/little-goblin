@@ -179,6 +179,7 @@ export interface HandScreenSnapshot {
 	state: HandScreenState;
 	reason: string;
 	cause: string | null;
+	toolCallId: string | null;
 	createdAt: string;
 }
 

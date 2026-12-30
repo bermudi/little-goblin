@@ -314,7 +314,7 @@ describe("hand screen server sessions", () => {
 			reason: "stale",
 		});
 
-		const third = r.server.screenStart(r.hand.name, "app/chat", "deny me");
+		const third = r.server.screenStart(r.hand.name, "app/chat", "deny me", { toolCallId: "call-3" });
 		const start3 = await r.waitFrame(
 			(frame) =>
 				frame.type === "screen_start" &&
@@ -331,6 +331,7 @@ describe("hand screen server sessions", () => {
 			message: expect.stringContaining("denied"),
 			sessionId: session3,
 		});
+		expect(r.server.screenAttention().find((item) => item.sessionId === session3)?.toolCallId).toBe("call-3");
 		const denied = await r.waitFrame(
 			(frame) => frame.type === "screen_decide" && frame.sessionId === session3,
 			"deny decide",

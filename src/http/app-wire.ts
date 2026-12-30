@@ -903,6 +903,7 @@ export interface AppHandScreen {
 	state: "asking" | "active" | "paused" | "ended";
 	reason: string;
 	cause: string | null;
+	toolCallId: string | null;
 	createdAt: string;
 }
 

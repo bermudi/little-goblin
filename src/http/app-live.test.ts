@@ -157,6 +157,7 @@ describe("app live feed", () => {
 			sessionId: "s1",
 			handId: "h1",
 			handName: "desk",
+			toolCallId: "call-1",
 			conversationId: "app/chat",
 			state,
 			reason: "check the page",

@@ -127,6 +127,7 @@ describe("app attention", () => {
 			sessionId: "s1",
 			handId: "h1",
 			handName: "office-pc",
+			toolCallId: "call-1",
 			conversationId: "app/chat",
 			state: "asking" as const,
 			reason: "Check the invoice",

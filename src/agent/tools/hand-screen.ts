@@ -288,7 +288,7 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 	defineTool({
 		description: HAND_SCREEN_DESCRIPTION,
 		input: handScreenInputSchema,
-		execute: async (raw, { abortSignal }) => {
+		execute: async (raw, { abortSignal, toolCallId }) => {
 			const parsed = parseCall(raw);
 			if (!parsed.ok) return { error: parsed.error };
 			const call = parsed.call;
@@ -299,7 +299,7 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 						call.hand,
 						deps.conversation,
 						call.reason,
-						options,
+						{ ...options, toolCallId },
 					);
 					return {
 						session_id: started.sessionId,

@@ -30,7 +30,7 @@ function fakeHands(overrides: Partial<HandScreens> = {}): {
 	const calls = { start: [] as unknown[], look: [] as unknown[], act: [] as unknown[], end: [] as unknown[] };
 	const hands: Pick<HandScreens, "screenStart" | "screenLook" | "screenAct" | "screenEnd"> = {
 		async screenStart(hand, conversation, reason, options) {
-			calls.start.push({ hand, conversation, reason, signal: options?.signal });
+			calls.start.push({ hand, conversation, reason, signal: options?.signal, toolCallId: options?.toolCallId });
 			return { sessionId: "s1", hand };
 		},
 		async screenLook(hand, conversation, monitor, options) {
@@ -142,7 +142,7 @@ describe("handScreenTool", () => {
 			next: expect.stringContaining("look"),
 		});
 		expect(calls.start).toEqual([
-			{ hand: "desk", conversation: "app/c", reason: "check mail", signal: controller.signal },
+			{ hand: "desk", conversation: "app/c", reason: "check mail", signal: controller.signal, toolCallId: "t" },
 		]);
 	});
 

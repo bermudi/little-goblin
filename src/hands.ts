@@ -10,6 +10,7 @@ import type {
 	HandScreenDecisionResult,
 	HandScreenSessions,
 	HandScreenStarted,
+	HandScreenStartOptions,
 } from "./hand-screen-sessions.ts";
 import type { HandScreenObservation, HandScreenSnapshot } from "./hand-screens.ts";
 import {
@@ -100,7 +101,7 @@ export interface HandScreens {
 		hand: string,
 		conversationId: string,
 		reason: string,
-		options?: HandCallOptions,
+		options?: HandScreenStartOptions,
 	): Promise<HandScreenStarted>;
 	screenLook(
 		hand: string,

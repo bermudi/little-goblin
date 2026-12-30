@@ -99,6 +99,7 @@ test("an asking hand screen appears with its title, reason and screen kind", asy
 					sessionId: "s1",
 					handId: "h1",
 					handName: "office-pc",
+					toolCallId: "call-1",
 					conversationId: "app/chat",
 					state: "asking",
 					reason: "Check the invoice",

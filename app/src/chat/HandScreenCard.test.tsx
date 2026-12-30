@@ -23,6 +23,7 @@ const screenState = (over: Partial<AppHandScreen> = {}): AppHandScreen => ({
 	sessionId: "s1",
 	handId: "h1",
 	handName: "desk",
+	toolCallId: "call-1",
 	conversationId: "app/chat",
 	state: "asking",
 	reason: "check mail",
@@ -214,7 +215,7 @@ describe("HandScreenCard", () => {
 		await waitFor(() => container.textContent?.trim() === "You didn't allow it.", "ended by session id");
 		expect(container.querySelector(".hand-screen-detail")).toBeNull();
 
-		attention = { ...attention, screens: [screenState({ sessionId: "s2", state: "asking" })] };
+		attention = { ...attention, screens: [screenState({ sessionId: "s2", toolCallId: "call-2", state: "asking" })] };
 		await act(async () => {
 			root?.render(
 				withLive(
@@ -223,7 +224,7 @@ describe("HandScreenCard", () => {
 				),
 			);
 		});
-		attention = { ...attention, screens: [screenState({ sessionId: "s2", state: "asking" })] };
+		attention = { ...attention, screens: [screenState({ sessionId: "s2", toolCallId: "call-2", state: "asking" })] };
 		await act(async () => {
 			store.update("attention", () => attention);
 		});
@@ -235,7 +236,7 @@ describe("HandScreenCard", () => {
 	test("a denied card does not take over the next session in the same chat", async () => {
 		await mount(startPart());
 		await waitFor(() => buttonByText("Allow") !== undefined, "ask");
-		const next = screenState({ sessionId: "s2", state: "active", createdAt: "2026-12-29T10:01:00.000Z" });
+		const next = screenState({ sessionId: "s2", toolCallId: "call-2", state: "active", createdAt: "2026-12-29T10:01:00.000Z" });
 		attention = {
 			...attention,
 			screens: [screenState({ state: "ended", cause: "denied" }), next],
@@ -254,6 +255,28 @@ describe("HandScreenCard", () => {
 			expect(container.textContent).not.toContain("Goblin is using desk");
 			expect(buttonByText("Stop")).toBeUndefined();
 		}
+	});
+
+	test("a refused second start never shows the running session, before or after its error arrives", async () => {
+		attention = { ...attention, screens: [screenState({ state: "active" })] };
+		await mount(startPart({ toolCallId: "call-2" }));
+		expect(container.textContent).not.toContain("Goblin is using desk");
+		await act(async () => {
+			root?.render(
+				withLive(
+					<HandScreenCard
+						part={startPart({ toolCallId: "call-2" }, { error: "screen session is already in use" })}
+						token={null}
+						conversationId="app/chat"
+					/>,
+					store,
+				),
+			);
+		});
+		await settle();
+		expect(container.textContent).toContain("screen session is already in use");
+		expect(container.textContent).not.toContain("Goblin is using desk");
+		expect(buttonByText("Stop")).toBeUndefined();
 	});
 
 	test("after a restart a stored start result shows a quiet used or asked line", async () => {

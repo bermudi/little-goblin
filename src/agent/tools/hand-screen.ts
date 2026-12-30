@@ -290,7 +290,8 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 	defineTool({
 		description: HAND_SCREEN_DESCRIPTION,
 		input: handScreenInputSchema,
-		execute: async (raw, { abortSignal, toolCallId, noteRead }) => {
+		execute: async (raw, context) => {
+			const { abortSignal, toolCallId } = context;
 			const parsed = parseCall(raw);
 			if (!parsed.ok) return { error: parsed.error };
 			const call = parsed.call;
@@ -334,7 +335,7 @@ export const handScreenTool = (deps: HandScreenToolDeps) =>
 			} catch (err) {
 				if (err instanceof HandScreenError || err instanceof HandCallError) {
 					if (err.code === "ended" && !SCREEN_ANSWERS.has(err.message)) {
-						noteRead?.({ trust: "untrusted", origins: ["hand"] });
+						context.noteRead?.({ trust: "untrusted", origins: ["hand"] });
 					}
 					return {
 						error: screenErrorText(call.action, err),

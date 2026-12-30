@@ -136,7 +136,8 @@ export const handTool = (deps: HandToolDeps) =>
 	defineTool({
 		description: HAND_TOOL_DESCRIPTION,
 		input: handInputSchema,
-		execute: async (raw, { abortSignal, noteRead }) => {
+		execute: async (raw, context) => {
+			const { abortSignal } = context;
 			const parsed = actionSchema.safeParse(raw);
 			if (!parsed.success) {
 				return {
@@ -186,7 +187,7 @@ export const handTool = (deps: HandToolDeps) =>
 				}
 			} catch (err) {
 				if (err instanceof HandCallError) {
-					if (err.code === "hand-error") noteRead?.({ trust: "untrusted", origins: ["hand"] });
+					if (err.code === "hand-error") context.noteRead?.({ trust: "untrusted", origins: ["hand"] });
 					return { error: handErrorText(input.action, err) };
 				}
 				throw err;

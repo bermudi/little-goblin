@@ -995,6 +995,15 @@ try {
 			expect(native.exitCode).toBe(7);
 			const thrown = await rig.server.run(rig.name, "throw 'boom'", 20_000);
 			expect(thrown.exitCode).not.toBe(0);
+			const exitOf = async (command: string) =>
+				(await rig.server.run(rig.name, command, 20_000)).exitCode;
+			expect(await exitOf("Copy-Item 'C:\\no-such-file' 'C:\\no-such-copy'")).toBe(1);
+			expect(await exitOf("cmd.exe /c exit 0\nGet-Item 'C:\\no-such-file'")).toBe(1);
+			expect(await exitOf("Get-Item 'C:\\no-such-file'\nWrite-Output 'later'")).toBe(0);
+			expect(await exitOf("cmd.exe /c 'echo note 1>&2 & exit 0'")).toBe(0);
+			expect(await exitOf("cmd.exe /c 'echo note 1>&2 & exit 0' 2>&1")).toBe(0);
+			expect(await exitOf("cmd.exe /c 'echo note 1>&2 & exit 0' 2>$null")).toBe(0);
+			expect(await exitOf("cmd.exe /c 'echo note 1>&2 & exit 5' 2>&1")).toBe(5);
 			const user = process.env.USERNAME ?? "";
 			const envResult = await rig.server.run(rig.name, "Write-Output $env:USERNAME", 20_000);
 			expect(envResult.exitCode).toBe(0);
@@ -1008,7 +1017,7 @@ try {
 			expect(here.output).toContain("line one");
 			expect(here.output).toContain("line two");
 		},
-		90_000,
+		180_000,
 	);
 
 	test(

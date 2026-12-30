@@ -1081,6 +1081,30 @@ describe("hand calls with a real hand process", () => {
 		sendChunk(again.id, 1, chunk);
 		finish(again.id, whole);
 		expect(await again.result).toBe(whole.byteLength);
+
+		const putUp = async (path: string, data: Uint8Array) => {
+			const before = idsOf("put").length;
+			const result = rig.server.put("greedy", path, data).then(
+				() => "ok",
+				(err: unknown) => String(err),
+			);
+			await waitUntil(() => idsOf("put").length > before, "put frame");
+			return { id: idsOf("put")[before]!, result };
+		};
+		const up = await putUp("/5", chunk);
+		const down = await start("/6");
+		sendChunk(down.id, 0, chunk);
+		await waitUntil(() => idsOf("get_ack").includes(down.id), "held chunk");
+		await expect(rig.server.put("greedy", "/7", chunk)).rejects.toThrow("too many file copies at once");
+		fake.ws.send(JSON.stringify({ type: "error", id: up.id, message: "disk full" }));
+		fake.ws.send(JSON.stringify({ type: "error", id: down.id, message: "gone" }));
+		expect(await up.result).toContain("disk full");
+		expect(await down.result).toContain("gone");
+		const full = await putUp("/8", whole);
+		fake.ws.send(JSON.stringify({ type: "put_ack", id: full.id, index: 0 }));
+		fake.ws.send(JSON.stringify({ type: "put_ack", id: full.id, index: 1 }));
+		fake.ws.send(JSON.stringify({ type: "put_done", id: full.id }));
+		expect(await full.result).toBe("ok");
 		fake.ws.close();
 	});
 

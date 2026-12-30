@@ -42,9 +42,6 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	const confirm = useConfirm();
 	const addRef = useRef(add);
 	addRef.current = add;
-	const dataRef = useRef(data);
-	dataRef.current = data;
-	const baselineRef = useRef<Map<string, string | null> | null>(null);
 	const rescheduleRef = useRef<() => void>(() => {});
 	const liveStore = useLiveStoreOrNull();
 	const attention = useSyncExternalStore(
@@ -60,17 +57,10 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	const applyList = useCallback((next: AppHandsResponse) => {
 		setData(next);
 		setLoadErr(null);
-		if (addRef.current === null) return;
-		const baseline = baselineRef.current;
-		if (baseline === null) return;
-		const joined = next.hands.find(
-			(hand) =>
-				hand.online &&
-				hand.connectedAt !== null &&
-				baseline.get(hand.id) !== hand.connectedAt,
-		);
+		const pairingId = addRef.current?.pairingId;
+		if (pairingId === undefined) return;
+		const joined = next.hands.find((hand) => hand.online && hand.pairingId === pairingId);
 		if (joined === undefined) return;
-		baselineRef.current = null;
 		setAdd(null);
 		setAddErr(null);
 		setConnected(joined.name);
@@ -152,13 +142,6 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 		setConnected(null);
 		try {
 			const code = await createHandCode(token);
-			const current = dataRef.current;
-			baselineRef.current = new Map(
-				(current?.configured === true ? current.hands : []).map((hand) => [
-					hand.id,
-					hand.connectedAt,
-				]),
-			);
 			setAdd(code);
 			tick();
 		} catch (err) {

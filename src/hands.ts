@@ -76,6 +76,7 @@ export interface HandAppInfo {
 	online: boolean;
 	user: string | null;
 	connectedAt: string | null;
+	pairingId: string | null;
 	screen?: {
 		sessionId: string;
 		state: "asking" | "active" | "paused";
@@ -155,7 +156,7 @@ export interface HandsServer extends Hands, HandScreens {
 	readonly store: HandStore;
 	readonly stopped: Promise<void>;
 	listForApp(): HandAppInfo[];
-	createPairingCode(): { code: string; expiresAt: string };
+	createPairingCode(): { code: string; expiresAt: string; pairingId: string };
 }
 
 export interface HandsTiming {
@@ -186,6 +187,7 @@ export const HANDS_DEFAULT_TIMING: HandsTiming = {
 	screenActGraceMs: 30_000,
 };
 
+const TOO_MANY_COPIES = "too many file copies at once; try again when the others finish";
 const HANDS_MAX_HELD_BYTES = 2 * HAND_MAX_TRANSFER_BYTES;
 
 export interface HandsServerDeps {
@@ -814,6 +816,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 						online && conn?.connectedAt != null
 							? new Date(conn.connectedAt).toISOString()
 							: null,
+					pairingId: store.pairingOf(record.id),
 					...(screen === undefined
 						? {}
 						: {
@@ -969,6 +972,9 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 				throw new HandCallError("hand-error", `invalid put: ${issueText(parsedPut.error)}`);
 			}
 			const conn = requireOnline(hand);
+			if (heldBytes + data.byteLength > maxHeldBytes) {
+				throw new HandCallError("hand-error", TOO_MANY_COPIES);
+			}
 			const chunkCount = Math.ceil(data.byteLength / HAND_CHUNK_BYTES);
 			let sentIndex = -1;
 			let ended = false;
@@ -999,64 +1005,69 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 					);
 				}
 			};
-			return await startCall<void>({
-				conn,
-				kind: "put",
-				signal: options.signal,
-				cancelMessage: "hand put was cancelled",
-				deadline: {
-					ms: timing.transferMs,
-					label: "hand put deadline",
-					message: "hand put timed out",
-				},
-				sendInitial: (api) => {
-					if (
-						!api.send({
-							type: "put",
-							id: api.id,
-							path: to,
-							size: data.byteLength,
-							sha256: digest,
-						})
-					) {
-						return false;
-					}
-					if (chunkCount === 0) sendEnd(api);
-					else sendChunk(0, api);
-					return true;
-				},
-				handleFrame: (frame, api) => {
-					if (frame.type === "put_ack") {
-						if (ended || frame.index !== sentIndex) {
-							api.protocolViolation("unexpected put_ack");
+			heldBytes += data.byteLength;
+			try {
+				return await startCall<void>({
+					conn,
+					kind: "put",
+					signal: options.signal,
+					cancelMessage: "hand put was cancelled",
+					deadline: {
+						ms: timing.transferMs,
+						label: "hand put deadline",
+						message: "hand put timed out",
+					},
+					sendInitial: (api) => {
+						if (
+							!api.send({
+								type: "put",
+								id: api.id,
+								path: to,
+								size: data.byteLength,
+								sha256: digest,
+							})
+						) {
+							return false;
+						}
+						if (chunkCount === 0) sendEnd(api);
+						else sendChunk(0, api);
+						return true;
+					},
+					handleFrame: (frame, api) => {
+						if (frame.type === "put_ack") {
+							if (ended || frame.index !== sentIndex) {
+								api.protocolViolation("unexpected put_ack");
+								return;
+							}
+							if (sentIndex + 1 < chunkCount) sendChunk(sentIndex + 1, api);
+							else sendEnd(api);
 							return;
 						}
-						if (sentIndex + 1 < chunkCount) sendChunk(sentIndex + 1, api);
-						else sendEnd(api);
-						return;
-					}
-					if (frame.type === "put_done") {
-						if (api.isCancelled()) {
-							api.fail(new HandCallError("cancelled", "hand put was cancelled"), "cancelled");
-						} else {
-							api.succeed(undefined, "ok");
+						if (frame.type === "put_done") {
+							if (api.isCancelled()) {
+								api.fail(new HandCallError("cancelled", "hand put was cancelled"), "cancelled");
+							} else {
+								api.succeed(undefined, "ok");
+							}
+							return;
 						}
-						return;
-					}
-					if (frame.type === "error") {
-						const cancelled = api.isCancelled();
-						api.fail(
-							new HandCallError(
-								cancelled ? "cancelled" : "hand-error",
-								cancelled ? "hand put was cancelled" : frame.message,
-							),
-							cancelled ? "cancelled" : "error",
-						);
-						return;
-					}
-					api.protocolViolation("unexpected frame for put");
-				},
-			});
+						if (frame.type === "error") {
+							const cancelled = api.isCancelled();
+							api.fail(
+								new HandCallError(
+									cancelled ? "cancelled" : "hand-error",
+									cancelled ? "hand put was cancelled" : frame.message,
+								),
+								cancelled ? "cancelled" : "error",
+							);
+							return;
+						}
+						api.protocolViolation("unexpected frame for put");
+					},
+				});
+			} finally {
+				heldBytes -= data.byteLength;
+			}
 		},
 
 		async get(hand, from, options = {}) {
@@ -1111,7 +1122,7 @@ export function startHandsServer(deps: HandsServerDeps): HandsServer {
 								api.fail(
 									new HandCallError(
 										"hand-error",
-										"too many file copies at once; try again when the others finish",
+										TOO_MANY_COPIES,
 									),
 									"error",
 								);

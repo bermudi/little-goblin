@@ -101,6 +101,7 @@ describe("app hands routes", () => {
 					online: false,
 					user: null,
 					connectedAt: null,
+					pairingId: store.pairingOf(outcome.hand.id),
 				},
 			],
 		});
@@ -113,6 +114,13 @@ describe("app hands routes", () => {
 		expect(match).not.toBeNull();
 		const code = match?.[1] ?? "";
 		expect(store.codeValid(code)).toBe(true);
+		expect(codeBody.command).not.toContain(codeBody.pairingId);
+		const next = (await (await call(server, "POST", "/api/app/hands/code")).json()) as AppHandCodeResponse;
+		const nextCode = /install\/([A-Z0-9]{20})/.exec(next.command)?.[1] ?? "";
+		expect(store.pair({ code: nextCode, name: "second", os: "windows" }).ok).toBe(true);
+		const paired = (await (await call(server, "GET", "/api/app/hands")).json()) as AppHandsResponse;
+		expect(paired.hands.filter((hand) => hand.pairingId === next.pairingId).map((hand) => hand.name)).toEqual(["second"]);
+		expect(paired.hands.some((hand) => hand.pairingId === codeBody.pairingId)).toBe(false);
 		expect(Date.parse(codeBody.expiresAt) - Date.now()).toBeGreaterThan(9 * 60_000);
 		const script = await fetch(`http://127.0.0.1:${server.port}/hand/install/${code}`);
 		expect(script.status).toBe(200);

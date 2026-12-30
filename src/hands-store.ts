@@ -41,7 +41,8 @@ export class HandStore {
 	private readonly file: string;
 	private readonly clock: () => number;
 	private records: HandRecord[];
-	private readonly codes = new Map<string, number>();
+	private readonly codes = new Map<string, { expiresAt: number; pairingId: string }>();
+	private readonly pairings = new Map<string, string>();
 
 	constructor(file: string = paths.hands(), clock: () => number = Date.now) {
 		this.file = file;
@@ -76,12 +77,12 @@ export class HandStore {
 	}
 
 	private purgeExpired(now: number): void {
-		for (const [hash, expiresAt] of this.codes) {
+		for (const [hash, { expiresAt }] of this.codes) {
 			if (expiresAt <= now) this.codes.delete(hash);
 		}
 	}
 
-	mintPairingCodeWithExpiry(): { code: string; expiresAt: string } {
+	mintPairingCodeWithExpiry(): { code: string; expiresAt: string; pairingId: string } {
 		const now = this.clock();
 		this.purgeExpired(now);
 		for (;;) {
@@ -92,8 +93,9 @@ export class HandStore {
 			const hash = sha256Hex(code);
 			if (this.codes.has(hash)) continue;
 			const expiresAt = now + HAND_PAIRING_CODE_TTL_MS;
-			this.codes.set(hash, expiresAt);
-			return { code, expiresAt: new Date(expiresAt).toISOString() };
+			const pairingId = randomUUID();
+			this.codes.set(hash, { expiresAt, pairingId });
+			return { code, expiresAt: new Date(expiresAt).toISOString(), pairingId };
 		}
 	}
 
@@ -104,7 +106,7 @@ export class HandStore {
 	codeValid(code: string): boolean {
 		const now = this.clock();
 		this.purgeExpired(now);
-		const expiresAt = this.codes.get(sha256Hex(code));
+		const expiresAt = this.codes.get(sha256Hex(code))?.expiresAt;
 		return expiresAt !== undefined && expiresAt > now;
 	}
 
@@ -124,8 +126,8 @@ export class HandStore {
 		const now = this.clock();
 		this.purgeExpired(now);
 		const codeHash = sha256Hex(input.code);
-		const expiresAt = this.codes.get(codeHash);
-		if (expiresAt === undefined || expiresAt <= now) {
+		const issued = this.codes.get(codeHash);
+		if (issued === undefined || issued.expiresAt <= now) {
 			this.codes.delete(codeHash);
 			return { ok: false, reason: "invalid-code" };
 		}
@@ -163,6 +165,7 @@ export class HandStore {
 		}
 		this.save(records);
 		this.codes.delete(codeHash);
+		this.pairings.set(record.id, issued.pairingId);
 		return { ok: true, hand: copyRecord(record), key };
 	}
 
@@ -170,7 +173,12 @@ export class HandStore {
 		const next = this.records.filter((record) => record.id !== id);
 		if (next.length === this.records.length) return false;
 		this.save(next);
+		this.pairings.delete(id);
 		return true;
+	}
+
+	pairingOf(id: string): string | null {
+		return this.pairings.get(id) ?? null;
 	}
 
 	list(): HandRecord[] {

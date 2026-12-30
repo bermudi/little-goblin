@@ -91,6 +91,7 @@ beforeEach(() => {
 				json({
 					command: "irm 'https://goblin.example/hand/install/CODE12345678901234' | iex",
 					expiresAt: new Date(Date.now() + codeTtlMs).toISOString(),
+					pairingId: `pair-${codeCalls}`,
 				}),
 			);
 		}
@@ -171,8 +172,8 @@ describe("SettingsComputers", () => {
 		handsState = {
 			configured: true,
 			hands: [
-				{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" },
-				{ id: "h2", name: "laptop", os: "windows", online: false, user: null, connectedAt: null },
+				{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null },
+				{ id: "h2", name: "laptop", os: "windows", online: false, user: null, connectedAt: null, pairingId: null },
 			],
 		};
 		await mount();
@@ -237,7 +238,7 @@ describe("SettingsComputers", () => {
 		failList = false;
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
 		};
 		await click(buttonByText("Try again"));
 		await waitFor(() => container.textContent?.includes("desk") === true, "list after retry");
@@ -246,7 +247,7 @@ describe("SettingsComputers", () => {
 	test("remove asks for confirmation and only deletes after yes", async () => {
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
 		};
 		await mount();
 		await waitFor(() => container.textContent?.includes("desk") === true, "list");
@@ -265,7 +266,7 @@ describe("SettingsComputers", () => {
 	test("a new computer appearing while the panel is open closes it and shows connected", async () => {
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
 		};
 		await mount();
 		await waitFor(() => container.textContent?.includes("desk") === true, "list");
@@ -275,8 +276,8 @@ describe("SettingsComputers", () => {
 		handsState = {
 			configured: true,
 			hands: [
-				{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" },
-				{ id: "h2", name: "newpc", os: "windows", online: true, user: "op2", connectedAt: "c2" },
+				{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null },
+				{ id: "h2", name: "newpc", os: "windows", online: true, user: "op2", connectedAt: "c2", pairingId: "pair-1" },
 			],
 		};
 		await waitFor(() => container.textContent?.includes("newpc is connected.") === true, "connected", 150);
@@ -288,10 +289,10 @@ describe("SettingsComputers", () => {
 		expect(listCalls).toBeGreaterThan(before);
 	}, 10_000);
 
-	test("a re-paired hand that reconnects between polls closes the panel with connected", async () => {
+	test("another computer that reconnects leaves the panel open", async () => {
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: false, user: null, connectedAt: null, pairingId: "pair-0" }],
 		};
 		await mount();
 		await waitFor(() => container.textContent?.includes("desk") === true, "list");
@@ -299,7 +300,25 @@ describe("SettingsComputers", () => {
 		await waitFor(() => container.textContent?.includes("irm 'https://goblin.example") === true, "panel");
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c2" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: "pair-0" }],
+		};
+		await waitFor(() => container.textContent?.includes("Online") === true, "reconnected", 150);
+		expect(container.textContent).toContain("irm 'https://goblin.example");
+		expect(container.textContent).not.toContain("is connected.");
+	}, 15_000);
+
+	test("a re-paired hand that reconnects between polls closes the panel with connected", async () => {
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
+		};
+		await mount();
+		await waitFor(() => container.textContent?.includes("desk") === true, "list");
+		await click(buttonByText("Add a computer"));
+		await waitFor(() => container.textContent?.includes("irm 'https://goblin.example") === true, "panel");
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c2", pairingId: "pair-1" }],
 		};
 		await waitFor(() => container.textContent?.includes("desk is connected.") === true, "re-paired connected", 150);
 		expect(container.textContent).not.toContain("Expires in");
@@ -317,6 +336,7 @@ describe("SettingsComputers", () => {
 					online: true,
 					user: "op",
 					connectedAt: "c1",
+					pairingId: null,
 					screen: { sessionId: "s1", state: "active", cause: null },
 				},
 			],
@@ -333,7 +353,7 @@ describe("SettingsComputers", () => {
 	test("polls every 5s while visible, every 2s with the panel open, and pauses when hidden", async () => {
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
 		};
 		await mount();
 		await waitFor(() => container.textContent?.includes("desk") === true, "list");
@@ -355,7 +375,7 @@ describe("SettingsComputers", () => {
 	test("held poll request does not overlap the next interval", async () => {
 		handsState = {
 			configured: true,
-			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1" }],
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
 		};
 		await mount();
 		await waitFor(() => container.textContent?.includes("desk") === true, "list");

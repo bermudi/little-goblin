@@ -914,6 +914,7 @@ export interface AppHand {
 	online: boolean;
 	user: string | null;
 	connectedAt: string | null;
+	pairingId: string | null;
 	screen?: AppHandScreenSummary | null;
 }
 
@@ -930,6 +931,7 @@ export interface AppHandScreenDecisionResponse {
 export interface AppHandCodeResponse {
 	command: string;
 	expiresAt: string;
+	pairingId: string;
 }
 
 export interface AppActionRequest {

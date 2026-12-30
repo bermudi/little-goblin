@@ -29,6 +29,7 @@ function view(hand: AppHand): AppHand {
 		online: hand.online,
 		user: hand.user,
 		connectedAt: hand.connectedAt,
+		pairingId: hand.pairingId,
 		...(hand.screen === undefined ? {} : { screen: hand.screen }),
 	};
 }
@@ -98,11 +99,11 @@ export async function handleHandsRoute(
 		if (!hasHandProgram(hands)) {
 			return json({ error: "This Goblin release has no Windows hand program." }, 503);
 		}
-		const { code, expiresAt } = hands.createPairingCode();
+		const { code, expiresAt, pairingId } = hands.createPairingCode();
 		const base = hands.publicUrl.replaceAll("'", "''");
 		const command = `irm '${base}/hand/install/${code}' | iex`;
 		log.info("app hand pairing code minted");
-		const body: AppHandCodeResponse = { command, expiresAt };
+		const body: AppHandCodeResponse = { command, expiresAt, pairingId };
 		return json(body);
 	}
 

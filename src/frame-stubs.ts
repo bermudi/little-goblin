@@ -14,7 +14,6 @@
 
 import { COMPUTER_AGENT_TYPE } from "./agent-types.ts";
 import { frameCaption, parseFrameDescriptor } from "./tool-results.ts";
-import type { FrameToolName } from "./tool-results.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { projectionKey } from "./conversation-events.ts";
 import { log } from "./log.ts";
@@ -25,37 +24,26 @@ import { log } from "./log.ts";
 const FRAME_ROUTE_KEY = "screenshot-frame";
 const FRAME_SETTINGS_HASH = "screenshot-frame";
 
-function framePartTool(part: unknown): FrameToolName | null {
-	if (typeof part !== "object" || part === null) return null;
+function isScreenshotPart(part: unknown): part is {
+	type: string;
+	toolCallId?: unknown;
+	toolName?: unknown;
+	state?: unknown;
+	output?: unknown;
+} {
+	if (typeof part !== "object" || part === null) return false;
 	const p = part as { type?: unknown; toolName?: unknown };
-	if (p.type === "tool-screenshot" || (p.type === "dynamic-tool" && p.toolName === "screenshot")) {
-		return "screenshot";
-	}
-	if (
-		p.type === "tool-hand_screen" ||
-		(p.type === "dynamic-tool" && p.toolName === "hand_screen")
-	) {
-		return "hand_screen";
-	}
-	return null;
+	return (
+		p.type === "tool-screenshot" ||
+		(p.type === "dynamic-tool" && p.toolName === "screenshot")
+	);
 }
 
-function frameOutput(part: unknown): { output: string; toolCallId: string } | null {
-	if (typeof part !== "object" || part === null) return null;
-	if (!("state" in part) || part.state !== "output-available") return null;
-	if (!("output" in part) || typeof part.output !== "string") return null;
-	if (!("toolCallId" in part) || typeof part.toolCallId !== "string") return null;
-	return { output: part.output, toolCallId: part.toolCallId };
-}
+const SUPERSEDED_FRAME_STUB =
+	"[frame omitted — a newer screenshot superseded it; call screenshot for a fresh view]";
 
-function frameStubText(tool: FrameToolName): string {
-	return tool === "hand_screen"
-		? "[frame omitted — a newer hand_screen frame superseded it; call hand_screen for a fresh view]"
-		: "[frame omitted — a newer screenshot superseded it; call screenshot for a fresh view]";
-}
-
-export function stubbedFrameText(texts: readonly string[], tool: FrameToolName = "screenshot"): string {
-	return [...texts, frameStubText(tool)].join("\n");
+export function stubbedFrameText(texts: readonly string[]): string {
+	return [...texts, SUPERSEDED_FRAME_STUB].join("\n");
 }
 
 function descriptorCaption(descriptor: string): string {
@@ -68,30 +56,31 @@ function descriptorCaption(descriptor: string): string {
 // there is nothing to stub or everything was already projected).
 export function sweepScreenshotFrames(store: ConversationStore, convId: string): number {
 	const conv = store.get(convId);
-	if (conv === null) return 0;
-	const computerChild = conv.agentType === COMPUTER_AGENT_TYPE.name;
+	// Only computer-type children can hold a desktop-bound screenshot
+	// tool — every other conversation skips the history scan entirely.
+	if (conv === null || conv.agentType !== COMPUTER_AGENT_TYPE.name) return 0;
 	const detail = store.historyDetail(convId);
 	const boundary = store.getCompaction(convId)?.boundarySeq ?? null;
 	const projected = new Set(
 		store.eventProjections(convId).map((p) => projectionKey(p.seq, p.toolCallId)),
 	);
-	const frames: { seq: number; toolCallId: string; output: string; tool: FrameToolName }[] = [];
+	const frames: { seq: number; toolCallId: string; output: string }[] = [];
 	for (const entry of detail) {
 		if (boundary !== null && (entry.anchorSeq ?? entry.seq) <= boundary) continue;
 		for (const part of entry.message.parts) {
-			const tool = framePartTool(part);
-			if (tool === null) continue;
-			if (tool === "screenshot" && !computerChild) continue;
-			const frame = frameOutput(part);
-			if (frame === null) continue;
-			frames.push({
-				seq: entry.seq,
-				toolCallId: frame.toolCallId,
-				output: frame.output,
-				tool,
-			});
+			if (!isScreenshotPart(part)) continue;
+			const p = part;
+			if (
+				p.state !== "output-available" ||
+				typeof p.output !== "string" ||
+				typeof p.toolCallId !== "string"
+			)
+				continue;
+			frames.push({ seq: entry.seq, toolCallId: p.toolCallId, output: p.output });
 		}
 	}
+	// The newest frame stays live — it is the one the model can still
+	// act on. Everything older becomes a stub.
 	if (frames.length < 2) return 0;
 	const rows: {
 		seq: number;
@@ -104,12 +93,10 @@ export function sweepScreenshotFrames(store: ConversationStore, convId: string):
 		const key = projectionKey(frame.seq, frame.toolCallId);
 		if (projected.has(key)) continue;
 		projected.add(key);
-		const parsed = parseFrameDescriptor(frame.output);
-		const tool = parsed?.tool ?? frame.tool;
 		rows.push({
 			seq: frame.seq,
 			toolCallId: frame.toolCallId,
-			replacement: stubbedFrameText([descriptorCaption(frame.output)], tool),
+			replacement: stubbedFrameText([descriptorCaption(frame.output)]),
 			routeKey: FRAME_ROUTE_KEY,
 			settingsHash: FRAME_SETTINGS_HASH,
 		});

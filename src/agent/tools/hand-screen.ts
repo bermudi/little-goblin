@@ -15,7 +15,8 @@ import { HandCallError, HandScreenError } from "../../hands.ts";
 import type { HandScreens } from "../../hands.ts";
 import { paths } from "../../home-layout.ts";
 import { defineTool } from "../../tool.ts";
-import { TOOL_RESULTS } from "../../tool-results.ts";
+import type { Message } from "../../message.ts";
+import { parseFrameDescriptor, TOOL_RESULTS } from "../../tool-results.ts";
 import type { FrameDescriptor } from "../../tool-results.ts";
 
 const FRAME_RETENTION = 200;
@@ -209,10 +210,23 @@ export interface HandScreenToolDeps {
 	conversation: string;
 	hands: Pick<HandScreens, "screenStart" | "screenLook" | "screenAct" | "screenEnd">;
 	framesRoot?: string;
+	sentFrames?: () => ReadonlySet<string>;
 	now?: (() => number) | undefined;
 }
 
-function pruneFrames(dir: string): void {
+export function sentFrames(entries: readonly { message: Message }[]): Set<string> {
+	const paths = new Set<string>();
+	for (const { message } of entries) {
+		for (const part of message.parts) {
+			if (!("output" in part) || typeof part.output !== "string") continue;
+			const frame = parseFrameDescriptor(part.output);
+			if (frame !== null) paths.add(frame.path);
+		}
+	}
+	return paths;
+}
+
+function pruneFrames(dir: string, sent: () => ReadonlySet<string>): void {
 	let names: string[];
 	try {
 		names = readdirSync(dir);
@@ -234,8 +248,10 @@ function pruneFrames(dir: string): void {
 	}
 	const over = byAge.length - (FRAME_RETENTION - 1);
 	if (over <= 0) return;
+	const kept = sent();
 	byAge.sort((a, b) => a.mtime - b.mtime);
 	for (const { file } of byAge.slice(0, over)) {
+		if (kept.has(join(dir, file))) continue;
 		try {
 			rmSync(join(dir, file), { force: true });
 		} catch (err) {
@@ -254,9 +270,9 @@ function saveFrame(
 	},
 ): string {
 	const root = deps.framesRoot ?? join(paths.state(), "desktops", "hands");
-	const dir = join(root, hand, "shots");
+	const dir = join(root, hand, "shots", encodeURIComponent(deps.conversation));
 	mkdirSync(dir, { recursive: true });
-	pruneFrames(dir);
+	pruneFrames(dir, deps.sentFrames ?? (() => new Set()));
 	const now = (deps.now ?? Date.now)();
 	const path = join(dir, `${now}-${observation.observationId}.png`);
 	durableWriteBytes(path, observation.png);

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { createHash, randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import {
 	closeSync,
@@ -308,10 +308,25 @@ async function processCount(exe: string): Promise<number> {
 	return Number(result.stdout.trim() || "0");
 }
 
+let savedAutostart = "";
+if (process.platform === "win32") {
+	beforeAll(async () => {
+		const read = await checkedPowerShell(
+			"read the autostart value from before the tests",
+			"(Get-Item -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run').GetValue('GoblinHand')",
+		);
+		savedAutostart = read.stdout.trim();
+	});
+}
+
 async function cleanupInstalled(root: string): Promise<void> {
 	const exe = join(root, "goblin-hand.exe");
 	await runPowerShell(
-		`Get-Process -Name 'goblin-hand' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq [IO.Path]::GetFullPath(${psQuote(exe)})) } | Stop-Process -Force -ErrorAction SilentlyContinue; Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'GoblinHand' -ErrorAction SilentlyContinue`,
+		`Get-Process -Name 'goblin-hand' -ErrorAction SilentlyContinue | Where-Object { $_.Path -and ([IO.Path]::GetFullPath($_.Path) -ieq [IO.Path]::GetFullPath(${psQuote(exe)})) } | Stop-Process -Force -ErrorAction SilentlyContinue; Remove-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'GoblinHand' -ErrorAction SilentlyContinue${
+			savedAutostart === ""
+				? ""
+				: `; Set-ItemProperty -Path 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Run' -Name 'GoblinHand' -Value ${psQuote(savedAutostart)}`
+		}`,
 	).catch(() => undefined);
 }
 

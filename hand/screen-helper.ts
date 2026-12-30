@@ -540,7 +540,6 @@ public static class GoblinScreenHelper
         }
         state = 2;
         pauseRequested = false;
-        cancelAction = false;
         ReleaseHeldInputs();
         ShowBanner(false);
         EmitState("active", null);
@@ -762,6 +761,7 @@ public static class GoblinScreenHelper
 
     private static void MoveMouseScreen(int x, int y)
     {
+        if (cancelAction || state != 2) return;
         int vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
         int vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
         int vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
@@ -1122,7 +1122,9 @@ public static class GoblinScreenHelper
                 MoveMouseScreen(p.X, p.Y);
                 int dx = GetInt(act, "dx", 0);
                 int dy = GetInt(act, "dy", 0);
+                if (cancelAction || state != 2) return;
                 if (dx != 0) SendOne(MouseInput(MOUSEEVENTF_HWHEEL, 0, 0, unchecked((uint)(dx * 120))));
+                if (cancelAction || state != 2) return;
                 if (dy != 0) SendOne(MouseInput(MOUSEEVENTF_WHEEL, 0, 0, unchecked((uint)(dy * 120))));
             }
             else if (action == "type")

@@ -167,7 +167,7 @@ export function buildHandInstallScript(publicUrl: string, code: string): string 
 		"            if ($pairProblem -eq 'code') { throw 'Pairing code is wrong, expired, or already used.' }",
 		"            if ($pairProblem -eq 'name') { throw 'The name was not accepted after 3 tries.' }",
 		"            if ($pairProblem -eq 'start') { throw 'Could not start the hand program.' }",
-		"            throw 'Pairing failed.'",
+		"            throw 'Pairing failed. If this computer was paired before and stays offline in Goblin, remove it in Settings, Computers, then add it again.'",
 		"        }",
 		"        throw 'Install failed.'",
 		"    }",

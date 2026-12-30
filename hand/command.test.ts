@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, readdirSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { peSubsystemOffset, patchPeSubsystem } from "../scripts/build-hand.ts";
 import { tmpDir } from "../src/testkit.ts";
@@ -9,6 +9,7 @@ import { appendRotatingLog, handLogPath } from "./log.ts";
 import {
 	connectUrl,
 	defaultHandName,
+	saveHandState,
 	handStatePath,
 	isLoopbackUrl,
 	pairUrl,
@@ -74,6 +75,14 @@ describe("hand state paths and URLs", () => {
 		const base = validateHandUrl("https://goblin.example/base");
 		expect(pairUrl(base).toString()).toBe("https://goblin.example/base/hand/pair");
 		expect(connectUrl(base).toString()).toBe("wss://goblin.example/base/hand/connect");
+	});
+
+	test("a failed state save leaves no file with the new key behind", () => {
+		const dir = tmpDir("goblin-hand-state-");
+		mkdirSync(join(dir, "hand.json"));
+		const state = { url: "https://goblin.example", id: "i", key: "k", name: "desk" };
+		expect(() => saveHandState(state, join(dir, "hand.json"))).toThrow();
+		expect(readdirSync(dir)).toEqual(["hand.json"]);
 	});
 
 	test("default hand name sanitizes hostnames", () => {

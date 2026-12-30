@@ -8,6 +8,7 @@ import {
 	handNameSchema,
 } from "./hand-protocol.ts";
 import { paths } from "./home-layout.ts";
+import { log } from "./log.ts";
 
 const CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 export const HAND_PAIRING_CODE_TTL_MS = 10 * 60_000;
@@ -40,11 +41,17 @@ function copyRecord(record: HandRecord): HandRecord {
 export class HandStore {
 	private readonly file: string;
 	private readonly clock: () => number;
+	private readonly writeFile: typeof durableWriteFile;
 	private records: HandRecord[];
 	private readonly codes = new Map<string, { expiresAt: number; pairingId: string }>();
 	private readonly pairings = new Map<string, string>();
 
-	constructor(file: string = paths.hands(), clock: () => number = Date.now) {
+	constructor(
+		file: string = paths.hands(),
+		clock: () => number = Date.now,
+		writeFile: typeof durableWriteFile = durableWriteFile,
+	) {
+		this.writeFile = writeFile;
 		this.file = file;
 		this.clock = clock;
 		this.records = this.load();
@@ -72,7 +79,26 @@ export class HandStore {
 	}
 
 	private save(records: HandRecord[]): void {
-		durableWriteFile(this.file, `${JSON.stringify({ hands: records }, null, "\t")}\n`, 0o600);
+		const write = (hands: HandRecord[]) =>
+			this.writeFile(this.file, `${JSON.stringify({ hands }, null, "\t")}\n`, 0o600);
+		const matches = (hands: HandRecord[]) => JSON.stringify(hands) === JSON.stringify(this.records);
+		try {
+			write(records);
+		} catch (err) {
+			try {
+				if (!matches(this.load())) {
+					try {
+						write(this.records);
+					} catch (undoErr) {
+						log.warn("hands store undo failed after a failed save", undoErr);
+						this.records = this.load();
+					}
+				}
+			} catch (readErr) {
+				log.warn("hands store unreadable after a failed save", readErr);
+			}
+			throw err;
+		}
 		this.records = records;
 	}
 

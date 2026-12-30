@@ -1113,7 +1113,7 @@ describe("hosted web_search remains unmounted", () => {
 		expect("hand" in rigTools(config, appParent, null, undefined, { hands })(appParent)).toBe(true);
 		expect("hand" in rigTools(config, guest, null, undefined, { hands })(guest)).toBe(false);
 		expect("hand" in rigTools(config, guestChannel, null, undefined, { hands })(guestChannel)).toBe(false);
-		expect("hand" in rigTools(config, child, null, undefined, { hands })(child)).toBe(false);
+		expect("hand" in rigTools(config, child, null, undefined, { hands, childAllow: ["hand"] })(child)).toBe(false);
 		const oldSnapshot = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
 		expect("hand" in rigTools(config, parent, oldSnapshot, undefined, { hands })(parent)).toBe(false);
 		const keptSnapshot = { text: "frozen", sources: ["SOUL.md", HAND_TOOL_SOURCE], toolsJson: null };
@@ -1176,7 +1176,7 @@ describe("hosted web_search remains unmounted", () => {
 			expect("hand_screen" in rigTools(config, capable, null, undefined, { hands })(capable)).toBe(false);
 			expect("hand_screen" in rigTools(config, plain, null, undefined, { hands: screenHands })(plain)).toBe(false);
 			expect("hand_screen" in rigTools(config, guest, null, undefined, { hands: screenHands })(guest)).toBe(false);
-			expect("hand_screen" in rigTools(config, child, null, undefined, { hands: screenHands })(child)).toBe(false);
+			expect("hand_screen" in rigTools(config, child, null, undefined, { hands: screenHands, childAllow: ["hand_screen"] })(child)).toBe(false);
 			const oldSnapshot = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
 			expect("hand_screen" in rigTools(config, capable, oldSnapshot, undefined, { hands: screenHands })(capable)).toBe(false);
 			const keptSnapshot = { text: "frozen", sources: ["SOUL.md", HAND_SCREEN_TOOL_SOURCE], toolsJson: null };

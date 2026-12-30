@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { CONSERVATIVE_POLICY, EXTRA_POLICY, TOOL_NAMES, TOOL_POLICY, policyOf, toolLogArgument } from "./tool-policy.ts";
+import { CONSERVATIVE_POLICY, EXTRA_POLICY, TOOL_NAMES, TOOL_POLICY, policyOf, rejectedCallLogError, toolLogArgument } from "./tool-policy.ts";
 
 const names = (pick: (p: (typeof TOOL_POLICY)[keyof typeof TOOL_POLICY]) => boolean): string[] =>
 	TOOL_NAMES.filter((n) => pick(TOOL_POLICY[n])).sort();
@@ -334,6 +334,14 @@ test("the log keeps the short line of a shell command that writes no mail", () =
 	for (const command of ["goblin note list", "gws gmail list", "ls mail"]) {
 		expect(toolLogArgument("bash", { command })).toBe(JSON.stringify({ command }));
 	}
+});
+
+test("the log keeps the kind of a screen action and nothing else", () => {
+	const input = { action: "act", hand: "desk", observation_id: "o1", input: { type: "type", text: "private words" } };
+	expect(toolLogArgument("hand_screen", input)).toBe('{"action":"act","input":"type"}');
+	expect(toolLogArgument("hand_screen", { action: "start", hand: "desk", reason: "private words" })).toBe('{"action":"start"}');
+	expect(toolLogArgument("hand_screen", { action: "private words" })).toBe("{}");
+	expect(rejectedCallLogError("hand_screen", input, "bad private words")).toBe("[omitted]");
 });
 
 test("the log keeps a short line per call and nothing of the mailbox", () => {

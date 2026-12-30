@@ -18,6 +18,7 @@ let deletes: string[] = [];
 let failList = false;
 let failCode = false;
 let holdList: Promise<void> | null = null;
+let holdCode: Promise<void> | null = null;
 let releaseHold: () => void = () => {};
 let clipboardWrites: string[] = [];
 let stopCalls: string[] = [];
@@ -44,6 +45,7 @@ beforeEach(() => {
 	failList = false;
 	failCode = false;
 	holdList = null;
+	holdCode = null;
 	releaseHold = () => {};
 	clipboardWrites = [];
 	stopCalls = [];
@@ -86,6 +88,11 @@ beforeEach(() => {
 		}
 		if (url === "/api/app/hands/code" && method === "POST") {
 			codeCalls += 1;
+			if (holdCode !== null) {
+				return holdCode.then(() =>
+					json({ command: "late", expiresAt: new Date(Date.now() + codeTtlMs).toISOString(), pairingId: "late" }),
+				);
+			}
 			if (failCode) return Promise.resolve(json({ error: "code failed" }, 500));
 			return Promise.resolve(
 				json({
@@ -230,6 +237,41 @@ describe("SettingsComputers", () => {
 		expect(buttonByText("Copy")).toBeTruthy();
 		expect(container.textContent).toContain("Expires in");
 	});
+
+	test("closing the panel drops a code that arrives later", async () => {
+		codeTtlMs = -1000;
+		await mount();
+		await waitFor(() => container.textContent?.includes("No computers yet.") === true, "empty");
+		await click(buttonByText("Add a computer"));
+		await waitFor(() => container.textContent?.includes("Code expired.") === true, "expired");
+		codeTtlMs = 600_000;
+		let release = () => {};
+		holdCode = new Promise<void>((resolve) => {
+			release = resolve;
+		});
+		await click(buttonByText("New code"));
+		await click(buttonByText("Close"));
+		await act(async () => release());
+		await settle();
+		expect(codeCalls).toBe(2);
+		expect(container.querySelector(".hand-panel")).toBeNull();
+		expect(buttonByText("Add a computer")).toBeTruthy();
+	});
+
+	test("a failed refresh keeps the rows and says they may be old", async () => {
+		handsState = {
+			configured: true,
+			hands: [{ id: "h1", name: "desk", os: "windows", online: true, user: "op", connectedAt: "c1", pairingId: null }],
+		};
+		await mount();
+		await waitFor(() => container.textContent?.includes("desk") === true, "list");
+		failList = true;
+		await waitFor(() => container.textContent?.includes("it may be old") === true, "stale warning", 400);
+		expect(container.textContent).toContain("desk");
+		failList = false;
+		await click(buttonByText("Try again"));
+		await waitFor(() => container.textContent?.includes("it may be old") !== true, "warning cleared");
+	}, 20_000);
 
 	test("load failure offers retry and then shows the list", async () => {
 		failList = true;

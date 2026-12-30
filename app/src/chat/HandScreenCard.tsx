@@ -28,7 +28,7 @@ export function screenEndText(
 	cause: string | null,
 ): { main: string; detail: string | null } {
 	const key = cause?.trim() ?? "";
-	const mapped = END_MESSAGES[key];
+	const mapped = Object.hasOwn(END_MESSAGES, key) ? END_MESSAGES[key] : undefined;
 	if (mapped !== undefined) return { main: mapped(name), detail: null };
 	return {
 		main: `Screen use on ${name} ended.`,

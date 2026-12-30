@@ -158,6 +158,7 @@ describe("HandScreenCard", () => {
 
 	test("maps end causes to plain sentences and shows technical detail on a second line", async () => {
 		expect(screenEndText("desk", "ended")).toEqual({ main: "Goblin finished with desk.", detail: null });
+		expect(screenEndText("desk", "__proto__")).toEqual({ main: "Screen use on desk ended.", detail: "__proto__" });
 		expect(screenEndText("desk", "denied")).toEqual({ main: "You didn't allow it.", detail: null });
 		expect(screenEndText("desk", "nobody answered")).toEqual({
 			main: "Nobody answered, so Goblin didn't use desk.",

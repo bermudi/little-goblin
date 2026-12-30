@@ -106,8 +106,13 @@ describe("hand client behavior", () => {
 		await waitUntil(() => fake.hellos.length === 1, "hello sent", 2000);
 		expect(fake.hellos[0]).toMatchObject({ type: "hello", protocol: 1, os: "linux" });
 		targets[0]?.send(JSON.stringify({ type: "ping" }));
-		await waitUntil(() => fake.pongs === 1, "pong sent", 2000);
-		await Bun.sleep(300);
+		for (let count = 1; count <= 10; count++) {
+			await waitUntil(() => fake.pongs === count, "pong sent", 2000);
+			await Bun.sleep(50);
+			targets[0]?.send(JSON.stringify({ type: "ping" }));
+		}
+		expect(targets[0]?.readyState).toBe(WebSocket.OPEN);
+		expect(lines.some((line) => line.includes("server silent"))).toBe(false);
 		expect(fake.connections).toHaveLength(1);
 		expect(fake.hellos).toHaveLength(1);
 		await client.stop();

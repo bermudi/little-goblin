@@ -769,7 +769,7 @@ export function SettingsView({
 
 	const restartHints = status?.restartHints ?? [];
 	const visibleSections = telegramDoor()
-		? SECTIONS.filter((entry) => entry.key !== "prompt-review")
+		? SECTIONS.filter((entry) => entry.key !== "prompt-review" && entry.key !== "computers")
 		: SECTIONS;
 	const entries = onOpenNotes === undefined
 		? visibleSections

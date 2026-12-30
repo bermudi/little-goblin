@@ -95,7 +95,7 @@ if (import.meta.main) {
 		const result = spawnSync(
 			process.execPath,
 			["build", "--compile", "--target=bun-windows-x64", "hand/main.ts", "--outfile", temp],
-			{ cwd: process.cwd(), stdio: "inherit" },
+			{ cwd: process.cwd(), stdio: "inherit", timeout: 240_000, killSignal: "SIGKILL" },
 		);
 		if (result.error !== undefined) throw result.error;
 		if (result.status !== 0) {

@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join, posix, win32 } from "node:path";
 import { z } from "zod";
@@ -100,8 +100,17 @@ export function saveHandState(state: HandState, file: string = handStatePath()):
 	const dir = dirname(file);
 	mkdirSync(dir, { recursive: true, mode: 0o700 });
 	const tmp = join(dir, `.hand-${process.pid}-${randomBytes(6).toString("hex")}.tmp`);
-	writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-	renameSync(tmp, file);
+	try {
+		writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
+		renameSync(tmp, file);
+	} catch (err) {
+		try {
+			rmSync(tmp, { force: true });
+		} catch (cleanupErr) {
+			void cleanupErr;
+		}
+		throw err;
+	}
 	try {
 		chmodSync(file, 0o600);
 	} catch {

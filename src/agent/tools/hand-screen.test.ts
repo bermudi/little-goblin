@@ -149,7 +149,7 @@ describe("handScreenTool", () => {
 	test("look saves a PNG descriptor under the hand frames directory and prunes to 200", async () => {
 		const { hands, calls } = fakeHands();
 		const framesRoot = tmpDir("goblin-hand-screen-frames-");
-		const shots = join(framesRoot, "desk", "shots");
+		const shots = join(framesRoot, "desk", "shots", "app%2Fc");
 		mkdirSync(shots, { recursive: true });
 		mkdirSync(join(shots, "folder.png"));
 		writeFileSync(join(shots, "notes.txt"), "keep");
@@ -163,6 +163,7 @@ describe("handScreenTool", () => {
 			hands,
 			framesRoot,
 			now: () => 1234,
+			sentFrames: () => new Set([join(shots, "old-000.png")]),
 		});
 		const result = await tool.execute({ action: "look", hand: "desk", monitor: 0 }, opts);
 		expect(typeof result).toBe("string");
@@ -175,7 +176,8 @@ describe("handScreenTool", () => {
 		expect(existsSync(frame!.path)).toBe(true);
 		expect(readFileSync(frame!.path)).toEqual(Buffer.from(PNG));
 		const after = readdirSync(shots);
-		expect(after.filter((name) => name.endsWith(".png") && name !== "folder.png")).toHaveLength(200);
+		expect(after.filter((name) => name.endsWith(".png") && name !== "folder.png").length).toBeLessThanOrEqual(201);
+		expect(after).toContain("old-000.png");
 		expect(after).toContain("folder.png");
 		expect(after).toContain("notes.txt");
 		expect(after).toContain("photo.jpg");

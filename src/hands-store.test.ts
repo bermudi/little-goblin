@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
+import { durableWriteFile } from "./durable.ts";
 import { HandStore, openHandsStore } from "./hands-store.ts";
 import { tmpDir } from "./testkit.ts";
 
@@ -244,5 +245,30 @@ describe("HandStore", () => {
 		if (!saved.ok) throw new Error("retry failed");
 		expect(store.verifyKey(first.key)).toBeNull();
 		expect(store.verifyKey(saved.key)).toEqual(saved.hand);
+	});
+
+	test("a save that fails after it replaced the file puts the old records back", () => {
+		const { file } = fixture();
+		let failures = 0;
+		const store = new HandStore(file, Date.now, (path, data, mode) => {
+			durableWriteFile(path, data, mode);
+			if (failures > 0) {
+				failures -= 1;
+				throw new Error("directory sync failed");
+			}
+		});
+		const first = store.pair({ code: store.mintPairingCode(), name: "keep", os: "windows" });
+		if (!first.ok) throw new Error("pair failed");
+		for (const count of [1, 2]) {
+			failures = count;
+			expect(() =>
+				store.pair({ code: store.mintPairingCode(), name: "keep", os: "linux", replaces: first.key }),
+			).toThrow("directory sync failed");
+			expect(store.verifyKey(first.key)).toEqual(first.hand);
+			expect(openHandsStore(file).verifyKey(first.key)).toEqual(first.hand);
+		}
+		failures = 1;
+		expect(() => store.revoke(first.hand.id)).toThrow("directory sync failed");
+		expect(openHandsStore(file).list()).toEqual(store.list());
 	});
 });

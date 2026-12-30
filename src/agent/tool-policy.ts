@@ -9,6 +9,7 @@
 // replay-unsafe, untrusted, not scriptable, not offered to any guest.
 
 import { z } from "zod";
+import { isObject } from "../narrow.ts";
 import { parsePublicLookupArgs } from "../public-brief.ts";
 import type { ToolPolicyContext } from "../tool.ts";
 
@@ -322,11 +323,22 @@ function carriesMail(name: string, text: string): boolean {
 	return (name === "bash" || name === "script") && /\bgoblin\b.*\bmail\b/.test(text.replace(/\\+[nrt]/g, " "));
 }
 
+function screenLogArgument(input: unknown): string {
+	if (!isObject(input)) return OMITTED;
+	const known = (value: unknown) =>
+		typeof value === "string" && /^[a-z]{1,8}$/.test(value) ? value : undefined;
+	return JSON.stringify({
+		action: known(input.action),
+		input: isObject(input.input) ? known(input.input.type) : undefined,
+	});
+}
+
 export function toolLogArgument(name: string, input: unknown): string {
+	if (name === "hand_screen") return screenLogArgument(input);
 	const text = JSON.stringify(input ?? null);
 	return carriesMail(name, text) ? OMITTED : text.slice(0, 200);
 }
 
 export function rejectedCallLogError(name: string, input: unknown, errorText: string): string {
-	return carriesMail(name, JSON.stringify(input ?? null)) ? OMITTED : errorText.slice(0, 300);
+	return name === "hand_screen" || carriesMail(name, JSON.stringify(input ?? null)) ? OMITTED : errorText.slice(0, 300);
 }

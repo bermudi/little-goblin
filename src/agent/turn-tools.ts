@@ -37,6 +37,7 @@ import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
+import { sentFrames } from "./tools/hand-screen.ts";
 import { makeTools } from "./tools/mod.ts";
 import type { DelegateToolDeps, TranscribeToolDeps, VisionToolDeps } from "./tools/mod.ts";
 import { withAgent } from "./tools/agent.ts";
@@ -442,6 +443,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 					? {
 							workspace: workdir,
 							conversation: conv.id,
+							sentFrames: () => sentFrames(store.modelEntries(conv.id)),
 							hands: {
 								screenStart: hands.screenStart,
 								screenLook: hands.screenLook,

@@ -38,15 +38,19 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	const [actionErr, setActionErr] = useState<string | null>(null);
 	const [nowMs, setNowMs] = useState(Date.now);
 	const tick = useCallback((now = Date.now()) => setNowMs(now), []);
-	const { copy, copied } = useCopy();
+	const { copy, copied, failed } = useCopy();
 	const confirm = useConfirm();
+	const codeRequest = useRef(0);
 	const addRef = useRef(add);
 	addRef.current = add;
 	const rescheduleRef = useRef<() => void>(() => {});
 	const liveStore = useLiveStoreOrNull();
 	const attention = useSyncExternalStore(
 		liveStore?.subscribe ?? noSubscribe,
-		() => liveStore?.topic("attention").data ?? null,
+		() => {
+			const topic = liveStore?.topic("attention");
+			return topic === undefined || topic.error !== null ? null : topic.data;
+		},
 		() => null,
 	);
 	useEffect(() => {
@@ -136,16 +140,24 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 		return () => clearInterval(timer);
 	}, [add, tick]);
 
+	const closePanel = () => {
+		codeRequest.current += 1;
+		setAdd(null);
+		setAddErr(null);
+	};
+
 	const requestCode = async () => {
+		const request = ++codeRequest.current;
 		setBusy(true);
 		setAddErr(null);
 		setConnected(null);
 		try {
 			const code = await createHandCode(token);
+			if (request !== codeRequest.current) return;
 			setAdd(code);
 			tick();
 		} catch (err) {
-			setAddErr(failureText(err));
+			if (request === codeRequest.current) setAddErr(failureText(err));
 		} finally {
 			setBusy(false);
 		}
@@ -264,6 +276,14 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 	return (
 		<>
 			<SectionHead title="Computers" purpose="Other computers Goblin can use." />
+			{loadErr !== null && (
+				<div className="card error" role="alert">
+					Couldn't refresh this list, so it may be old: {loadErr}{" "}
+					<button type="button" className="ghost" onClick={() => setAttempt((n) => n + 1)}>
+						Try again
+					</button>
+				</div>
+			)}
 			<div className="card hand-card">
 				{data.hands.length === 0 ? (
 					<div className="cap ops-cap">No computers yet.</div>
@@ -350,10 +370,7 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 									<button
 										type="button"
 										className="ghost"
-										onClick={() => {
-											setAdd(null);
-											setAddErr(null);
-										}}
+										onClick={closePanel}
 									>
 										Close
 									</button>
@@ -367,15 +384,12 @@ export function SettingsComputers({ ctx }: { ctx: SettingsCtx }) {
 											className="addbtn"
 											onClick={() => copy(add.command)}
 										>
-											{copied ? "Copied" : "Copy"}
+											{copied ? "Copied" : failed ? "Copy failed. Select the line." : "Copy"}
 										</button>
 										<button
 											type="button"
 											className="ghost"
-											onClick={() => {
-												setAdd(null);
-												setAddErr(null);
-											}}
+											onClick={closePanel}
 										>
 											Close
 										</button>

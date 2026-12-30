@@ -671,7 +671,9 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 					const sel = hadFocusRef.current
 						? st.selection
 						: TextSelection.near(st.doc.resolve(Math.max(0, st.doc.content.size - 1)), -1);
-					const { from, to } = sel;
+					const lateVoiceNote = chip.kind === "file" && chip.state === "ready" && chip.ref.speech === true;
+					const { to } = sel;
+					const from = lateVoiceNote ? to : sel.from;
 					const before = from > 0 ? st.doc.textBetween(from - 1, from, "\n", "\uFFFC") : "";
 					const after =
 						to < st.doc.content.size ? st.doc.textBetween(to, to + 1, "\n", "\uFFFC") : "";
@@ -681,6 +683,7 @@ export const MessageBox = forwardRef<MessageBoxHandle, MessageBoxProps>(function
 					if (after === "" || !/^\s$/.test(after)) nodes.push(boxSchema.text(" "));
 					const content = Fragment.fromArray(nodes);
 					const tr = from < to ? st.tr.replaceWith(from, to, content) : st.tr.insert(from, content);
+					if (lateVoiceNote && !sel.empty) tr.setSelection(TextSelection.create(tr.doc, sel.from, sel.to));
 					view.dispatch(closeHistory(withPlacedImages(st, tr)));
 				}
 			},
@@ -818,18 +821,11 @@ function resolveChipNodes(state: EditorState): Transaction {
 		const chip = chipOf(node);
 		if (chip === null) return;
 		const next = resolveChip(chip);
-		if (next === null) lost.push({ from: pos, to: pos + node.nodeSize + extraSpace(state.doc, pos, node.nodeSize) });
+		if (next === null) lost.push({ from: pos, to: pos + node.nodeSize });
 		else if (next !== chip) tr.setNodeAttribute(pos, "chip", next);
 	});
 	for (const { from, to } of lost.reverse()) tr.delete(from, to);
 	return tr;
-}
-
-function extraSpace(doc: PMNode, pos: number, size: number): number {
-	const end = pos + size;
-	if (end >= doc.content.size || doc.textBetween(end, end + 1, "\n", "\uFFFC") !== " ") return 0;
-	if (doc.resolve(pos).parentOffset === 0) return 1;
-	return /\s/.test(doc.textBetween(pos - 1, pos, "\n", "\uFFFC")) ? 1 : 0;
 }
 
 function QuoteComment({ initial, onSave, onCancel }: {

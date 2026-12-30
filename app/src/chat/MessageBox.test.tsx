@@ -692,7 +692,7 @@ describe("MessageBox", () => {
 		expect(container.querySelectorAll('[aria-label="Images"] li').length).toBe(0);
 		expect(failures).toHaveLength(1);
 		expect(failures[0]).toMatch(/^b\.png failed to upload: Can.t reach goblin — offline or connection dropped$/);
-		expect(last).toEqual({ items: [{ type: "text", text: "see " }], shelf: [] });
+		expect(last).toEqual({ items: [{ type: "text", text: "see  " }], shelf: [] });
 	});
 
 	test("a file that is not a picture is only a pill, and opens its details with Download", async () => {
@@ -867,6 +867,29 @@ describe("MessageBox", () => {
 		const box = await mount({ initial: { items: [{ type: "text", text: "see" }], shelf: [{ ...imageChip }] } });
 		await act(async () => click('button[aria-label="Remove a.png"]'));
 		expect(box.getDraft()).toEqual({ items: [{ type: "text", text: "see" }], shelf: [] });
+	});
+
+	test("a failed upload takes no space the operator typed", async () => {
+		globalThis.fetch = (() => Promise.reject(new Error("net down"))) as unknown as typeof fetch;
+		const box = await mount({ initial: { items: [{ type: "text", text: "  code" }], shelf: [] } });
+		await act(async () => box.focus());
+		await edit((v) => v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 1))));
+		await act(async () => {
+			box.insertChips([startUpload("token", new File([new Uint8Array([1])], "x.txt", { type: "text/plain" }))]);
+			await new Promise((resolve) => setTimeout(resolve, 0));
+		});
+		expect(chipCount()).toBe(0);
+		expect(docText()).toBe("  code");
+	});
+
+	test("a voice note that arrives late goes after the selected words and keeps them selected", async () => {
+		const box = await mount({ initial: { items: [{ type: "text", text: "keep these words" }], shelf: [] } });
+		await act(async () => box.focus());
+		await edit((v) => v.dispatch(v.state.tr.setSelection(TextSelection.create(v.state.doc, 6, 11))));
+		await act(async () => box.insertChips([{ ...pdfChip, ref: { ...pdfChip.ref, speech: true } }]));
+		expect(docText()).toBe("keep these ☒ words");
+		const selection = view()?.state.selection;
+		expect([selection?.from, selection?.to]).toEqual([6, 11]);
 	});
 
 	test("pasted files go to onFiles", async () => {

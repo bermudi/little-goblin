@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checklistDetail, noteChecklist, taskProseInline, taskProseMarkdown } from "./note-checklist.ts";
+import { checklistDetail, flatTaskLine, noteChecklist, taskProseInline, taskProseMarkdown } from "./note-checklist.ts";
 
 const steps = (body: string) => checklistDetail(body).steps;
 
@@ -623,7 +623,7 @@ describe("note checklist prose display", () => {
 		});
 	});
 
-	test("strips autolink delimiters from step labels without touching code, escapes or URLs", () => {
+	test("keeps original autolink delimiters in step text and strips them in display", () => {
 		expect(noteChecklist("- [ ] **Buy <https://example.org/foo>**\n- [ ] *See https://example.org/new*")?.items.map((item) => item.text)).toEqual([
 			"Buy https://example.org/foo",
 			"See https://example.org/new",
@@ -631,8 +631,12 @@ describe("note checklist prose display", () => {
 		const saved = "* [ ] Order from <https://example.org/new> today\n* [x] Read <https://example.org/done> first\n\nEdit this line";
 		const detail = checklistDetail(saved);
 		expect(detail.steps.map(({ offset, text, done }) => ({ offset, text, done }))).toEqual([
-			{ offset: 3, text: "Order from https://example.org/new today", done: false },
-			{ offset: saved.indexOf("[x]") + 1, text: "Read https://example.org/done first", done: true },
+			{ offset: 3, text: "Order from <https://example.org/new> today", done: false },
+			{ offset: saved.indexOf("[x]") + 1, text: "Read <https://example.org/done> first", done: true },
+		]);
+		expect(detail.steps.map((step) => flatTaskLine(step.text))).toEqual([
+			"Order from https://example.org/new today",
+			"Read https://example.org/done first",
 		]);
 		expect(noteChecklist(saved)).toEqual({
 			total: 2,
@@ -657,6 +661,16 @@ describe("note checklist prose display", () => {
 		expect(steps.map((step) => step.text)).toEqual([
 			"Use `<https://example.org/code>` and \\<https://example.org/escape>",
 			"Read [docs](https://example.org/frames)",
+			"Upper <HtTpS://Example.org/Up> today",
+			"Star <https://example.org/a*b*c> today",
+			"Double <https://example.org/__init__/x> today",
+			"Tail <https://example.org/dir/_draft_> today",
+			"Paren <https://en.example.org/wiki/Frame_(art)> today",
+			"Escaped colon <https\\://example.org/plain> today",
+		]);
+		expect(steps.map((step) => flatTaskLine(step.text))).toEqual([
+			"Use <https://example.org/code> and \\<https://example.org/escape>",
+			"Read docs",
 			"Upper HtTpS://Example.org/Up today",
 			"Star https://example.org/a*b*c today",
 			"Double https://example.org/__init__/x today",
@@ -767,14 +781,20 @@ describe("note checklist prose display", () => {
 		].join("\n");
 		const detail = checklistDetail(body);
 		expect(detail.steps.map((step) => step.text)).toEqual([
-			"*Buy https://example.org/a*b*c*—then",
-			"~~Buy https://example.org/dir/a~~b~~c~~;",
-			"**Read https://example.org/done**'s page",
-			"**Tail https://example.org/dir/_draft\\_**",
+			"*Buy <https://example.org/a*b*c>*—then",
+			"~~Buy <https://example.org/dir/a~~b~~c>~~;",
+			"**Read <https://example.org/done>**'s page",
+			"**Tail <https://example.org/dir/_draft>\\_**",
 		]);
 		expect(detail.steps.map((step) => step.offset)).toEqual(
 			[...body.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
 		);
+		expect(detail.steps.map((step) => flatTaskLine(step.text))).toEqual([
+			"Buy https://example.org/a*b*c—then",
+			"Buy https://example.org/dir/a~~b~~c;",
+			"Read https://example.org/done's page",
+			"Tail https://example.org/dir/_draft_",
+		]);
 		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual([
 			"Buy https://example.org/a*b*c—then",
 			"Buy https://example.org/dir/a~~b~~c;",
@@ -795,9 +815,99 @@ describe("note checklist prose display", () => {
 		const body = "* [ ] **Tail <https://example.org/dir/_draft>\\_**\n\nEdit this line";
 		const detail = checklistDetail(body);
 		expect(detail.steps.map((step) => step.text)).toEqual([
-			"**Tail https://example.org/dir/_draft\\_**",
+			"**Tail <https://example.org/dir/_draft>\\_**",
 		]);
 		expect(detail.steps[0]?.offset).toBe(3);
+		expect(flatTaskLine(detail.steps[0]?.text ?? "")).toBe("Tail https://example.org/dir/_draft_");
+	});
+
+	test("bounds a preview after resolving the full address and enclosing emphasis", () => {
+		const url = `https://example.org/path/${"a".repeat(600)}`;
+		for (const source of [url, `<${url}>`]) {
+			const body = `- [ ] *See ${source}*—then`;
+			expect(noteChecklist(body)?.items[0]?.text).toBe(`See ${url}`.slice(0, 160));
+		}
+	});
+
+	test("formats wildcard, archive, unmatched and adjacent styled URLs in checklist previews", () => {
+		const cases = [
+			["*See <https://example.org/glob/*.js>*—then", "See https://example.org/glob/*.js—then"],
+			["*See https://example.org/glob/*.js*—then", "See https://example.org/glob/*.js—then"],
+			["*Find <https://example.org/search?q=*&n=1>*…", "Find https://example.org/search?q=*&n=1…"],
+			["*Find https://example.org/search?q=*&n=1*…", "Find https://example.org/search?q=*&n=1…"],
+			["*See <https://example.org/search?q=*>*…", "See https://example.org/search?q=*…"],
+			["_Open <https://example.org/a/_/b>_;", "Open https://example.org/a/_/b;"],
+			["_Open https://example.org/a/_/b_;", "Open https://example.org/a/_/b;"],
+			["*Check <https://web.archive.org/web/*/example.org>*;", "Check https://web.archive.org/web/*/example.org;"],
+			["*Check https://web.archive.org/web/*/example.org*;", "Check https://web.archive.org/web/*/example.org;"],
+			["Rate *best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate *best https://example.org/glob/*.js today", "Rate *best https://example.org/glob/*.js today"],
+			["**Old <https://example.org/a>**—**new <https://example.org/b>**;", "Old https://example.org/a—new https://example.org/b;"],
+			["**Old https://example.org/a**—**new https://example.org/b**;", "Old https://example.org/a—new https://example.org/b;"],
+			["*<https://example.org/c>*…*<https://example.org/d>*", "https://example.org/c…https://example.org/d"],
+			["*https://example.org/c*…*https://example.org/d*", "https://example.org/c…https://example.org/d"],
+			["~~<https://example.org/e>~~—~~<https://example.org/f>~~;", "https://example.org/e—https://example.org/f;"],
+			["~~https://example.org/e~~—~~https://example.org/f~~;", "https://example.org/e—https://example.org/f;"],
+			["**<https://example.org/a>**/**<https://example.org/b>**", "https://example.org/a/https://example.org/b"],
+			["**https://example.org/a**/**https://example.org/b**", "https://example.org/a/https://example.org/b"],
+			["[~~https://example.org/e~~](https://example.org/e)", "https://example.org/e"],
+			["[~~https://example.org/e~~](https://example.org/e)—[~~https://example.org/f~~](https://example.org/f);", "https://example.org/e—https://example.org/f;"],
+		];
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+	});
+
+	test("preserves Markdown and offsets for raw and saved wildcard and adjacent links", () => {
+		const rawLabels = [
+			"*See https://example.org/glob/*.js*—then",
+			"**Old https://example.org/a**—**new https://example.org/b**;",
+			"Rate *best https://example.org/glob/*.js today",
+		];
+		const raw = rawLabels.map((label) => `* [ ] ${label}`).join("\n");
+		const rawDetail = checklistDetail(raw);
+		expect(rawDetail.steps.map((step) => step.text)).toEqual(rawLabels);
+		expect(rawDetail.steps.map((step) => step.offset)).toEqual(
+			[...raw.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
+		);
+		expect(rawDetail.steps.map((step) => flatTaskLine(step.text))).toEqual([
+			"See https://example.org/glob/*.js—then",
+			"Old https://example.org/a—new https://example.org/b;",
+			"Rate *best https://example.org/glob/*.js today",
+		]);
+		expect(noteChecklist(raw)?.items).toEqual([
+			{ offset: 3, text: "See https://example.org/glob/*.js—then" },
+			{ offset: raw.indexOf("[ ] **Old") + 1, text: "Old https://example.org/a—new https://example.org/b;" },
+			{ offset: raw.indexOf("[ ] Rate") + 1, text: "Rate *best https://example.org/glob/*.js today" },
+		]);
+
+		const savedLabels = [
+			"*See <https://example.org/glob/*.js>*—then",
+			"**Old <https://example.org/a>**—**new <https://example.org/b>**;",
+			"[~~https://example.org/e~~](https://example.org/e)—[~~https://example.org/f~~](https://example.org/f);",
+			"*Check <https://web.archive.org/web/*/example.org>*;",
+		];
+		const saved = savedLabels.map((label, index) => `${index === 3 ? "* [x]" : "* [ ]"} ${label}`).join("\n");
+		const savedDetail = checklistDetail(saved);
+		expect(savedDetail.steps.map((step) => step.text)).toEqual(savedLabels);
+		expect(savedDetail.steps.map((step) => step.offset)).toEqual(
+			[...saved.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
+		);
+		expect(savedDetail.steps.map((step) => flatTaskLine(step.text))).toEqual([
+			"See https://example.org/glob/*.js—then",
+			"Old https://example.org/a—new https://example.org/b;",
+			"https://example.org/e—https://example.org/f;",
+			"Check https://web.archive.org/web/*/example.org;",
+		]);
+		expect(noteChecklist(saved)).toEqual({
+			total: 4,
+			open: 3,
+			items: [
+				{ offset: 3, text: "See https://example.org/glob/*.js—then" },
+				{ offset: saved.indexOf("[ ] **Old") + 1, text: "Old https://example.org/a—new https://example.org/b;" },
+				{ offset: saved.indexOf("[ ] [~~") + 1, text: "https://example.org/e—https://example.org/f;" },
+			],
+		});
 	});
 
 	test("turns list-item blank paragraphs and bullet fences into clean fenced code", () => {

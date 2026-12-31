@@ -4694,6 +4694,40 @@ describe("app notes and chat navigation", () => {
 		await waitFor(() => noteBodies["n-angle"] === body, "restored source");
 	});
 
+	test("Activity preserves wildcard paths and consecutive styled links in labels and replies", async () => {
+		const body = [
+			"* [ ] *See <https://example.org/glob/*.js>*—then",
+			"* [ ] *Find <https://example.org/search?q=*&n=1>*…",
+			"* [ ] _Open <https://example.org/a/_/b>_;",
+			"* [ ] **Old <https://example.org/a>**—**new <https://example.org/b>**;",
+			"* [x] *Check <https://web.archive.org/web/*/example.org>*;",
+		].join("\n");
+		const labels = [
+			"See https://example.org/glob/*.js—then",
+			"Find https://example.org/search?q=*&n=1…",
+			"Open https://example.org/a/_/b;",
+			"Old https://example.org/a—new https://example.org/b;",
+			"Check https://web.archive.org/web/*/example.org;",
+		];
+		notes = [noteRow("Paths", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-paths": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual(labels.slice(0, 3));
+		await openTaskDetail(labels[0]!);
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "completed");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(() => container.querySelectorAll(".task-step-label").length === labels.length, "labels");
+		expect([...container.querySelectorAll(".task-step-label")].map((el) => el.textContent)).toEqual(labels);
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Paths"), "reply draft");
+		expect(composerText()).toBe(`Re: Paths — ${labels[0]}\n`);
+		await click(container.querySelector(`[aria-label="Complete ${labels[0]}"]`));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo");
+		expect(container.querySelector(".undo-message")?.textContent).toBe(`Done · ${labels[0]}`);
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-paths"] === body, "restored source");
+	});
+
 	test("Activity keeps URL punctuation in plain step labels", async () => {
 		const body = "* [ ] Star <https://example.org/a*b*c> today\n* [ ] Double <https://example.org/__init__/x> today\n* [ ] Tail <https://example.org/dir/_draft_> today\n* [ ] Photo <https://example.org/photo_2026> today";
 		notes = [noteRow("Urls", { checklist: noteChecklist(body)! })];
@@ -4789,6 +4823,36 @@ describe("app notes and chat navigation", () => {
 			}
 		});
 	}
+
+	test("Activity preserves emphasis before long links and keeps named links with spaces intact", async () => {
+		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
+		const body = [
+			`- [ ] Bare\n  **Order ${url}**—then call`,
+			`- [ ] Saved\n  **Order <${url}>**—then call`,
+			`- [ ] Nested\n  First ~~*See <${url}> today*~~`,
+			`- [ ] Named\n  [Framer order](${url})`,
+		].join("\n");
+		notes = [noteRow("Phrase", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-phrase": body };
+		await mount();
+		await openTaskDetailByFooter("n-phrase");
+		await waitFor(() => container.querySelectorAll(".task-step-context").length === 4, "contexts");
+		for (const expanded of [false, true, false]) {
+			const rows = [...container.querySelectorAll(".task-step-context p")];
+			expect(rows.map((row) => row.querySelector("a")?.getAttribute("href"))).toEqual([url, url, url, url]);
+			for (const row of rows.slice(0, 2)) {
+				expect(row.querySelector("strong")?.textContent).toStartWith("Order https://");
+				expect(row.textContent).not.toContain("**");
+				if (expanded) expect(row.textContent).toBe(`Order ${url}—then call`);
+				else expect(row.textContent?.length).toBeLessThanOrEqual(231);
+			}
+			expect(rows[2]?.querySelector("s em")?.textContent).toStartWith("See https://");
+			expect(rows[3]?.textContent).toBe(expanded ? "Framer order" : "Framer order…");
+			for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
+				await click(button);
+			}
+		}
+	});
 
 	test("Activity protects literal marks inside formatted saved links when shortening them", async () => {
 		const urls = ["a*b*c", "a~~b~~c"].map((path) => `https://example.org/${path}/${"abcdefgh".repeat(30)}`);

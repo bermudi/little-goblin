@@ -239,6 +239,36 @@ describe("note tool actions", () => {
 		expect(deps.notes.get(saved.id)?.body).toBe(savedBody);
 	});
 
+	test("fresh chat note tool next formats wildcard, archive, unmatched and adjacent styled URLs", async () => {
+		const { deps, tool } = setup();
+		const cases = [
+			["*See <https://example.org/glob/*.js>*—then", "See https://example.org/glob/*.js—then"],
+			["*Find <https://example.org/search?q=*&n=1>*…", "Find https://example.org/search?q=*&n=1…"],
+			["_Open <https://example.org/a/_/b>_;", "Open https://example.org/a/_/b;"],
+			["*Check <https://web.archive.org/web/*/example.org>*;", "Check https://web.archive.org/web/*/example.org;"],
+			["Rate *best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["**Old <https://example.org/a>**—**new <https://example.org/b>**;", "Old https://example.org/a—new https://example.org/b;"],
+			["*<https://example.org/c>*…*<https://example.org/d>*", "https://example.org/c…https://example.org/d"],
+			["~~<https://example.org/e>~~—~~<https://example.org/f>~~;", "https://example.org/e—https://example.org/f;"],
+			["[~~https://example.org/e~~](https://example.org/e)—[~~https://example.org/f~~](https://example.org/f);", "https://example.org/e—https://example.org/f;"],
+		] as const;
+		const created = [];
+		for (const saved of [true, false]) {
+			for (let i = 0; i < cases.length; i += 3) {
+				const batch = cases.slice(i, i + 3);
+				const body = batch.map(([source]) => `- [ ] ${saved ? source : source.replace(/[<>]/g, "")}`).join("\n");
+				const title = `${saved ? "Saved" : "Raw"} links ${i}`;
+				const { id } = deps.notes.create({ title, body }, "app");
+				created.push({ id, body, expected: batch.map(([, expected]) => expected) });
+			}
+		}
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		for (const { id, body, expected } of created) {
+			expect(out.notes.find((note) => note.id === id)?.next).toEqual(expected);
+			expect(deps.notes.get(id)?.body).toBe(body);
+		}
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

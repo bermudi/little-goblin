@@ -1,4 +1,4 @@
-import { parser, TaskList, Autolink, Strikethrough } from "@lezer/markdown";
+import { parser, TaskList, Strikethrough } from "@lezer/markdown";
 import { flatLine } from "./flat-line.ts";
 import { decodeHtmlEntities } from "./html-entities.ts";
 import { headOf } from "./text-head.ts";
@@ -33,7 +33,6 @@ export interface TaskProseInline {
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
 const TASK_LABEL_MARK_PARSER = parser.configure(Strikethrough);
-const TASK_LABEL_URL_PARSER = parser.configure([Autolink, Strikethrough]);
 const TAB_WIDTH = 4;
 
 type MarkdownNode = ReturnType<typeof CHECKLIST_PARSER.parse>["topNode"];
@@ -50,75 +49,45 @@ function autolinkHref(text: string, ref: MarkdownNode): string | null {
 	return href;
 }
 
-function maskUrlLiterals(text: string): string {
-	return text.replace(/https?:\/\/[^\s<>]*/gi, (url) =>
-		url.replace(/(?<=[\p{L}\p{N}])[*~]+(?=[\p{L}\p{N}])/gu, (marks) => "x".repeat(marks.length)));
-}
-
-function stripUrlEmphasis(text: string): string {
-	const parsed = maskUrlLiterals(text.replace(/\\_/g, "  "));
-	const ranges: { from: number; to: number }[] = [];
-	TASK_LABEL_MARK_PARSER.parse(parsed).iterate({
-		enter(ref) {
-			if (ref.name !== "Emphasis" && ref.name !== "StrongEmphasis" && ref.name !== "Strikethrough") return;
-			const open = ref.node.firstChild;
-			const close = ref.node.lastChild;
-			if (open === null || close === null || open.to >= close.from) return;
-			if (open.name !== "EmphasisMark" && open.name !== "StrikethroughMark") return;
-			const content = parsed.slice(open.to, close.from);
-			if (!/https?:\/\//i.test(content)) return;
-			if (endsInBareUrl(parsed.slice(0, open.from))) return;
-			ranges.push({ from: open.from, to: open.to }, { from: close.from, to: close.to });
-		},
-	});
-	if (ranges.length === 0) return text;
-	ranges.sort((a, b) => a.from - b.from || a.to - b.to);
-	let out = "";
-	let last = 0;
-	for (const { from, to } of ranges) {
-		if (from < last) continue;
-		out += text.slice(last, from);
-		last = to;
-	}
-	return out + text.slice(last);
-}
-
 function protectTaskUrls(text: string, hold: (body: string) => string): string {
 	if (!/https?:\/\//i.test(text)) return text;
-	const visible = stripUrlEmphasis(text);
-	const searchable = visible
-		.replace(/https?:\/\//gi, (scheme) => scheme.toLowerCase())
-		.replace(/\\_/g, "  ");
-	let out = "";
-	let last = 0;
-	TASK_LABEL_URL_PARSER.parse(searchable).iterate({
-		enter(ref) {
-			if (ref.name !== "URL" || ref.node.parent?.name === "Autolink") return;
-			out += visible.slice(last, ref.from) + hold(visible.slice(ref.from, ref.to));
-			last = ref.to;
-		},
-	});
-	return (out + visible.slice(last)).replace(/\\_/g, () => hold("_"));
-}
-
-export function flatTaskLine(text: string): string {
-	return flatLine(text, protectTaskUrls);
-}
-
-function stripLabelAutolinks(text: string): string {
-	if (!/<https?:\/\//i.test(text)) return text;
-	let out = "";
+	let masked = "";
 	let last = 0;
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
 			if (ref.name !== "Autolink") return;
 			const href = autolinkHref(text, ref.node);
 			if (href === null) return;
-			out += text.slice(last, ref.from) + href;
+			masked += text.slice(last, ref.from) + hold(href);
 			last = ref.to;
 		},
 	});
-	return out + text.slice(last);
+	masked += text.slice(last);
+	masked = masked
+		.replace(/\\_/g, () => hold("_"))
+		.replace(/https?:\/\/(?:(?!https?:\/\/)[^\s<>\uE000])+/gi, (word) => {
+			const boundary = word.search(/(?<=[*_~])[\p{Pd}…'’"“”]/u);
+			const stop = boundary < 0 ? word.length : boundary;
+			let end = stop;
+			while (end > 0 && /[\p{P}\p{S}]/u.test(word[end - 1]!)) end--;
+			const marks = word.slice(end, stop).search(/[*_~]/);
+			if (marks < 0) return hold(word);
+			return hold(word.slice(0, end + marks)) + word.slice(end + marks);
+		});
+	let out = "";
+	last = 0;
+	TASK_LABEL_MARK_PARSER.parse(masked).iterate({
+		enter(ref) {
+			if (ref.name !== "EmphasisMark" && ref.name !== "StrikethroughMark") return;
+			out += masked.slice(last, ref.from);
+			last = ref.to;
+		},
+	});
+	return out + masked.slice(last);
+}
+
+export function flatTaskLine(text: string): string {
+	return flatLine(text, protectTaskUrls);
 }
 
 interface Task {
@@ -158,7 +127,7 @@ function taskLabel(
 			const continued = taskEnd > newline + 1 || /^[ \t]+\r?\n/.test(body.slice(newline + 1));
 			if (continued) text = text.slice(0, -1);
 		}
-		if (text && text.trim() !== "<br />") return { text: stripLabelAutolinks(text), labelEnd };
+		if (text && text.trim() !== "<br />") return { text, labelEnd };
 		break;
 	}
 	ignoredLines?.add(start);
@@ -415,8 +384,9 @@ export function noteChecklist(body: string): NoteChecklist | undefined {
 		if (step.done) return;
 		open++;
 		if (items.length < 3) {
-			const text = headOf(step.text, 512);
-			items.push({ offset: step.offset, text: headOf(flatTaskLine(text) || text, 160) });
+			const head = headOf(step.text, 512);
+			const source = /https?:\/\//i.test(head) ? step.text : head;
+			items.push({ offset: step.offset, text: headOf(flatTaskLine(source) || head, 160) });
 		}
 	});
 	return total === 0 ? undefined : { total, open, items };

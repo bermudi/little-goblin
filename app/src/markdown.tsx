@@ -120,7 +120,8 @@ export function previewLinkContext(text: string, at: number) {
 		from += wrapper.index + width;
 		body = inner;
 	}
-	return { word: text.slice(0, from + body.length).split(/\s/, 1)[0] ?? "", closing };
+	const target = text.slice(at, from + body.length).split(/\s/, 1)[0] ?? "";
+	return { source: text.slice(0, at) + target, closing };
 }
 
 export function previewLink(text: string, edge: "start" | "end") {

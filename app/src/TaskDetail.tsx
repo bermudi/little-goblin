@@ -23,17 +23,24 @@ function boundedLine(text: string, max: number): string {
 	return headOf(flatTaskLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
 }
 
-function firstWordPreview(text: string, limit: number): TaskProseInline | null {
+function longLinkPreview(text: string, limit: number): TaskProseInline | null {
 	const bounded = headOf(text, PROSE_RENDER_MAX).trimStart();
-	const first = bounded.split(/\s/, 1)[0] ?? "";
-	const start = first.search(/<?https?:\/\//i);
+	const start = bounded.search(/<?https?:\/\//i);
 	if (start < 0 || start >= limit) return null;
+	const word = bounded.slice(start).split(/\s/, 1)[0] ?? "";
+	const first = bounded.slice(0, start + word.length);
+	const exceedsCap = text.length > PROSE_RENDER_MAX && bounded === first;
+	if (first.length <= limit && !exceedsCap) return null;
 	const marker = "\uE0000\uE001";
-	if (first.startsWith("`")) {
-		const code = first.replace(/^`+|`+$/g, "");
-		return { text: "`" + marker + "`", tokens: [headOf(code, limit) + "…"] };
+	const code = first.slice(0, start).match(/`/g);
+	if (code && code.length % 2 === 1) {
+		const open = first.lastIndexOf("`", start);
+		return {
+			text: first.slice(0, open + 1) + marker + "`",
+			tokens: [headOf(first.slice(open + 1), limit - open - 1) + "…"],
+		};
 	}
-	if (text.length > PROSE_RENDER_MAX && bounded === first) {
+	if (exceedsCap) {
 		return { text: marker, tokens: [headOf(first.replace(/<(?=https?:\/\/)/i, ""), limit) + "…"] };
 	}
 	const parsed = taskProseInline(bounded);
@@ -44,16 +51,16 @@ function firstWordPreview(text: string, limit: number): TaskProseInline | null {
 	const useSaved = savedAt >= 0 && (bareAt < 0 || savedAt < bareAt);
 	const at = useSaved ? savedAt : bareAt;
 	if (at < 0 || at >= limit) return null;
-	const { word, closing } = previewLinkContext(parsed.text, at);
-	const bracket = word.lastIndexOf("[", at);
-	const named = bracket >= 0 ? previewLink(word.slice(bracket), "start") : null;
-	const prefix = word.slice(0, named ? bracket : at);
+	const { source, closing } = previewLinkContext(parsed.text, at);
+	const bracket = source.lastIndexOf("[", at);
+	const named = bracket >= 0 ? previewLink(source.slice(bracket), "start") : null;
+	const prefix = source.slice(0, named ? bracket : at);
 	const token = parsed.tokens[saved];
 	const link = named ?? (useSaved && token && typeof token === "object"
 		? { href: token.href, label: token.href, end: savedMarker.length }
-		: previewLink(word.slice(at), "start"));
+		: previewLink(source.slice(at), "start"));
 	if (!link) return null;
-	const tail = word.slice(prefix.length + link.end);
+	const tail = source.slice(prefix.length + link.end);
 	const room = limit - prefix.length - closing.length;
 	if (room <= 0) return { text: marker, tokens: [headOf(link.label, limit) + "…"] };
 	const suffix = /^[\p{P}~]*$/u.test(tail) && tail.length < room ? tail + closing : closing;
@@ -69,11 +76,11 @@ function proseInline(text: string, expanded: boolean): TaskProseInline {
 	if (text.length <= limit) return taskProseInline(text);
 
 	const head = headOf(text, limit);
-	const cut = head.replace(/\s\S*$/, "").trimEnd();
-	if (cut === "" || cut === head) {
-		const preview = firstWordPreview(text, limit);
+	if (/https?:\/\//i.test(head)) {
+		const preview = longLinkPreview(text, limit);
 		if (preview) return preview;
 	}
+	const cut = head.replace(/\s\S*$/, "").trimEnd();
 	const parsed = taskProseInline(cut || head.trimEnd());
 	const trailing = previewLink(parsed.text, "end");
 	if (trailing) {

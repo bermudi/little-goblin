@@ -173,7 +173,10 @@ should keep the full destination. Put an em dash and a word immediately
 after the closing bold marks. Check that neither becomes part of the
 link. In a step label, try bold inside strikethrough around a URL and
 follow it with punctuation. The punctuation should stay and the
-formatting marks should disappear.
+formatting marks should disappear. Repeat with a wildcard in the path
+or query and two styled links on the same line. Check that every address
+stays intact. Put a word before the long link inside bold text and
+check that the preview keeps the word bold without showing asterisks.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

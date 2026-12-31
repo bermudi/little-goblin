@@ -197,54 +197,37 @@ export function chipName(chip: Chip): string {
 	return filename === "" ? "file" : filename;
 }
 
-export function liftFiles(source: DraftItem[]): { items: DraftItem[]; files: FileChip[] } {
-	const items: DraftItem[] = [];
-	const files: FileChip[] = [];
-	let dropped = false;
-	const pushText = (text: string) => {
-		if (text === "") return;
-		const last = items[items.length - 1];
-		if (last?.type === "text") items[items.length - 1] = { type: "text", text: last.text + text };
-		else items.push({ type: "text", text });
-	};
-	const atGap = () => {
-		const last = items[items.length - 1];
-		return last === undefined || (last.type === "text" && /\s$/.test(last.text));
-	};
-	const midLine = () => {
-		const last = items[items.length - 1];
-		if (last === undefined) return false;
-		if (last.type === "chip") return true;
-		const line = last.text.slice(last.text.lastIndexOf("\n") + 1);
-		return line.trim() !== "" || (items.length > 1 && !last.text.includes("\n"));
-	};
-	for (const item of source) {
-		if (item.type === "text") {
-			pushText(dropped && atGap() ? item.text.replace(/^ /, "") : item.text);
-			dropped = false;
-			continue;
-		}
-		if (item.chip.kind !== "file") {
-			items.push(item);
-			dropped = false;
-			continue;
-		}
-		files.push(item.chip);
-		if (midLine()) pushText(`${atGap() ? "" : " "}${chipName(item.chip)}`);
-		else dropped = true;
-	}
-	return { items, files };
-}
-
 export function normalizeDraft(draft: Draft): Draft {
-	const { items, files } = liftFiles(draft.items);
+	const items: DraftItem[] = [];
+	const push = (item: DraftItem) => {
+		if (item.type === "text") {
+			if (item.text === "") return;
+			const last = items[items.length - 1];
+			if (last?.type === "text") {
+				items[items.length - 1] = { type: "text", text: last.text + item.text };
+				return;
+			}
+		}
+		items.push(item);
+	};
+	for (const item of draft.items) push(item);
+	const files = items.flatMap((item) => (item.type === "chip" && item.chip.kind === "file" ? [item.chip] : []));
+	const placed = new Set(files.filter((chip) => !isImageChip(chip)).map(chipKey));
 	const seen = new Set<string>();
-	const shelf = [...draft.shelf, ...files].filter((chip) => {
+	const shelf: FileChip[] = [];
+	for (const chip of [...draft.shelf, ...files]) {
 		const key = chipKey(chip);
-		if (seen.has(key)) return false;
-		seen.add(key);
-		return true;
-	});
+		if (isImageChip(chip)) {
+			if (!seen.has(key)) shelf.push(chip);
+			seen.add(key);
+			continue;
+		}
+		if (placed.has(key)) continue;
+		placed.add(key);
+		const last = items[items.length - 1];
+		if (last?.type === "text" && !/\s$/.test(last.text)) push({ type: "text", text: " " });
+		push({ type: "chip", chip });
+	}
 	return { items, shelf };
 }
 
@@ -314,7 +297,10 @@ export function unsentRemainder(current: Draft, sent: Draft): Draft {
 }
 
 function chipToPart(chip: Chip): UIMessage["parts"][number] | null {
-	if (chip.kind === "file") return null;
+	if (chip.kind === "file") {
+		if (chip.state !== "ready") return null;
+		return { type: "data-attachment", data: { ...chip.ref, inline: true } };
+	}
 	if (chip.kind === "note") {
 		return {
 			type: "data-note",
@@ -387,8 +373,9 @@ export function draftToParts(draft: Draft): UIMessage["parts"] {
 		const part = chipToPart(item.chip);
 		if (part !== null) parts.push(part);
 	}
+	const mentioned = new Set(items.flatMap((item) => (item.type === "chip" ? [chipKey(item.chip)] : [])));
 	for (const chip of normalized.shelf) {
-		if (chip.state === "ready") parts.push({ type: "data-attachment", data: chip.ref });
+		if (chip.state === "ready" && !mentioned.has(chipKey(chip))) parts.push({ type: "data-attachment", data: chip.ref });
 	}
 	return parts;
 }
@@ -460,8 +447,9 @@ export function draftFromMessages(messages: UIMessage["parts"][]): Draft {
 			if (part.type === "data-attachment") {
 				const chip = attachmentChip(data);
 				if (chip === null) continue;
-				shelf.push(chip);
+				if (isImageChip(chip)) shelf.push(chip);
 				if (inline) items.push({ type: "chip", chip });
+				else if (!isImageChip(chip)) trailing.push({ type: "chip", chip });
 				continue;
 			}
 			if (part.type === "data-note") {

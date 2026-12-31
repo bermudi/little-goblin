@@ -661,7 +661,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 					<div className="goblin-panel-rows">
 						{props.notesError
 							? <p className="error" role="alert">Couldn't load to-dos.</p>
-							: <PanelTodos key={props.botId} notes={notes} token={props.token ?? null} onOpen={props.onOpenNote} />}
+							: <PanelTodos key={props.botId} notes={notes} token={props.token ?? null} onOpen={(id) => props.onOpenNote(id)} />}
 						{(scheduledRows.length > 0 || scheduledError !== null) && (
 							<PanelSection title={scheduledRows.length === 0 ? "Scheduled" : `${scheduledRows.length} scheduled`}>
 								{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}

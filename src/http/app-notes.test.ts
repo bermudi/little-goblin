@@ -31,6 +31,34 @@ describe("app notes", () => {
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
 
+	test("the active note list carries a bounded checklist with exact checkbox positions", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const body = [
+				"🎒 Trip", "~~~md", "- [ ] sample", "~~~~", "    - [ ] code", "> - [ ] quoted",
+				"* [X] done", "- [ ] First", "  * [ ] Second", "1. [ ] First", "+ [ ] Fourth",
+				"```", "- [ ] unfinished example",
+			].join("\r\n");
+			const note = notes.create({ title: "Packing", body });
+			const list = async () => (await (await call("/api/app/notes")).json()) as AppNoteList;
+			const first = (await list()).notes[0];
+			expect(first?.checklist).toEqual({
+				total: 5, open: 4,
+				items: [
+					{ text: "First", offset: body.indexOf("[ ] First") + 1 },
+					{ text: "Second", offset: body.indexOf("[ ] Second") + 1 },
+					{ text: "First", offset: body.lastIndexOf("[ ] First") + 1 },
+				],
+			});
+			notes.setArchived(note.id, true);
+			expect((await list()).notes).toEqual([]);
+			notes.setArchived(note.id, false);
+			expect((await list()).notes[0]?.checklist).toEqual(first?.checklist);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a refused note title or rewrite says why in plain words", async () => {
 		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
 		try {

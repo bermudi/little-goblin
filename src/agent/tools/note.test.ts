@@ -129,6 +129,25 @@ describe("note tool actions", () => {
 		}
 	});
 
+	test("a fresh chat finds open items beyond the preview and can tick the original list", async () => {
+		const { deps, store, tool } = setup();
+		const body = ["# Plans", "a".repeat(5000), "- [x] Packed", "- [ ] **Book** a train", "- [ ] Buy tea"].join("\r\n");
+		const { note } = await exec(tool, { action: "create", title: "To-do", body }) as { note: { id: string } };
+		const chat = store.resolve(appAddress("later"), "/workshop");
+		const later = noteTool({ ...deps, conversation: chat.id, editHistory: true });
+		expect(await exec(later, { action: "list" })).toMatchObject({
+			notes: [{ id: note.id, open: 2, total: 3, next: ["Book a train", "Buy tea"] }],
+		});
+		await exec(later, {
+			action: "replace_range", id: note.id, what: "Booked", reason: "Confirmed",
+			edits: [{ expected: "- [ ] **Book** a train", text: "- [x] **Book** a train" }],
+		});
+		expect(await exec(tool, { action: "list" })).toMatchObject({
+			notes: [{ id: note.id, rev: 2, open: 1, total: 3, next: ["Buy tea"] }],
+		});
+		expect(deps.notes.get(note.id)?.body).toBe(body.replace("[ ]", "[x]"));
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

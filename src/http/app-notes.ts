@@ -114,6 +114,7 @@ function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummar
 		archivedAt: s.archivedAt,
 		updatedAt: s.updatedAt,
 		preview: s.preview,
+		...(s.checklist && { checklist: s.checklist }),
 	};
 }
 

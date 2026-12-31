@@ -8,6 +8,7 @@ import type { ConversationStore } from "./conversation.ts";
 import { toFtsQuery } from "./conversation-events.ts";
 import { flatLine } from "./flat-line.ts";
 import { log } from "./log.ts";
+import { noteChecklist, type NoteChecklist } from "./note-checklist.ts";
 import { noteBodyChange } from './note-edit.ts';
 import type { NoteEdit, NoteEditMessage, NoteEditMeta, NoteEditPage } from './note-edit.ts';
 import { LITTLE_GOBLIN_NOTE_OWNER, noteAccess } from './note-owner.ts';
@@ -94,6 +95,7 @@ export interface NoteSummary {
 	archivedAt: string | null;
 	updatedAt: string;
 	preview: string;
+	checklist?: NoteChecklist;
 }
 
 export interface NoteVersionMeta {
@@ -492,6 +494,18 @@ export function openNotes(
 	const db = store.db;
 	const now = deps.now ?? (() => new Date());
 	const qGet = db.query<NoteRow, [string]>("SELECT * FROM notes WHERE id = ?");
+	const longLists = new Map<string, { rev: number; checklist: NoteChecklist | undefined }>();
+	function checklistFor(row: NoteListRow) {
+		if (row.body_md.length < LIST_PREVIEW_SOURCE_CHARS) return noteChecklist(row.body_md);
+		const cached = longLists.get(row.id);
+		if (cached?.rev === row.rev) return cached.checklist;
+		const note = get(row.id);
+		if (note?.rev !== row.rev) return undefined;
+		const checklist = noteChecklist(note.body);
+		if (longLists.size >= 1024) longLists.clear();
+		longLists.set(row.id, { rev: row.rev, checklist });
+		return checklist;
+	}
 	const qExists = db.query<{ ok: number }, [string]>("SELECT 1 AS ok FROM notes WHERE id = ?");
 	const qNewestVersion = db.query<{ at: string }, [string]>(
 		"SELECT at FROM note_versions WHERE note_id = ? ORDER BY rev DESC LIMIT 1",
@@ -782,18 +796,22 @@ export function openNotes(
 					 LIMIT ?`,
 				)
 				.all(...params);
-			return rows.map((r) => ({
-				id: r.id,
-				projectId: r.project_id,
-				botId: r.bot_id,
-				title: r.title,
-				rev: r.rev,
-				stateRev: r.state_rev,
-				pinnedAt: r.pinned_at,
-				archivedAt: r.archived_at,
-				updatedAt: r.updated_at,
-				preview: headOf(flatLine(r.body_md), 200),
-			}));
+			return rows.map((r) => {
+				const checklist = r.archived_at === null ? checklistFor(r) : undefined;
+				return {
+					id: r.id,
+					projectId: r.project_id,
+					botId: r.bot_id,
+					title: r.title,
+					rev: r.rev,
+					stateRev: r.state_rev,
+					pinnedAt: r.pinned_at,
+					archivedAt: r.archived_at,
+					updatedAt: r.updated_at,
+					preview: headOf(flatLine(r.body_md), 200),
+					...(checklist && { checklist }),
+				};
+			});
 		},
 		write,
 		patch,

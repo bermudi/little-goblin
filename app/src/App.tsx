@@ -496,6 +496,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// The deep link applies once — after the first list load — so an
 	// operator's own navigation is never overridden later.
 	const deepApplied = useRef(false);
+	const [startedChat, setStartedChat] = useState<{ id: string; botId: string | undefined } | null>(null);
 	const [fetchedConversation, setFetchedConversation] = useState<AppConversationItem | null>(null);
 	const [deletedChat, setDeletedChat] = useState<string | null>(null);
 	const [skillFocus, setSkillFocus] = useState<{ name: string } | null>(null);
@@ -745,6 +746,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					if (!stillHome()) return;
 					if (!(err instanceof ApiError) || err.status !== 404) return;
 					window.history.replaceState(window.history.state, "", "/app/");
+					const home: Route = { kind: "home", composing: false };
+					routeRef.current = home;
+					setRoute(home);
 				},
 			);
 		}
@@ -1215,6 +1219,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				console.error("Couldn't save the first message as a draft", err);
 			}
 			setSeed({ id: created.id, parts });
+			setStartedChat({ id: created.id, botId });
 			// The guard above already asked — select's own check would
 			// confirm the still-dirty page a second time.
 			void select(created.id, { skipDirtyGuard: true });
@@ -1256,6 +1261,23 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		.sort((a, b) => Date.parse(b.archivedAt) - Date.parse(a.archivedAt));
 
 	const currentConv = all.find((c) => c.id === current);
+	const started = startedChat !== null && startedChat.id === current ? startedChat : null;
+	const chatPlace = currentMainBot !== undefined
+		? composerPlace({ kind: "main" }, currentMainBot)
+		: currentConv !== undefined
+			? composerPlace({ kind: "listed", conv: currentConv }, currentBot)
+			: started !== null
+				? composerPlace(
+					{ kind: "listed", conv: { title: null, parentId: null, archivedAt: null } },
+					bots.find((bot) => bot.id === started.botId),
+				)
+				: composerPlace({ kind: "unknown" }, currentBot);
+	const linkOpening = !composeStaged && routeFromPath(window.location.pathname).kind === "conversation";
+	const homePlace = linkOpening
+		? composerPlace({ kind: "unknown" }, undefined)
+		: stagedBotId !== undefined && stagedBot === undefined
+			? { label: "New side chat", placeholder: "Message bot" }
+			: composerPlace({ kind: "new" }, stagedBot);
 	const rowActionCallbacks = (c: AppConversationList["conversations"][number]) => ({
 		onToggleArchived: (id: string, isArchived: boolean) => {
 			if (isArchived) {
@@ -1970,7 +1992,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								token={token}
 								shared={sharedFor({ kind: "new" })}
 								onSharedApplied={sharedApplied}
-											place={composerPlace({ kind: "new" }, stagedBotId === undefined ? undefined : { name: stagedBot?.name ?? "bot" })}
+											place={homePlace}
 											draftScope={stagedBotId === undefined ? "new" : stagedChatScope}
 											newBotId={stagedBotId}
 											notes={stagedBotId === undefined ? stagedNotes("chat") : undefined}
@@ -2001,12 +2023,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								shared={sharedFor({ kind: "conversation", id: current })}
 								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
-								place={composerPlace(
-									currentMainBot !== undefined ? { kind: "main" }
-										: currentConv === undefined ? { kind: "unknown" }
-											: { kind: "listed", conv: currentConv },
-									currentBot,
-								)}
+								place={chatPlace}
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
 								onSendAccepted={() => void acted("conversations")}

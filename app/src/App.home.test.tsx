@@ -601,6 +601,68 @@ describe("home screen", () => {
 		expect(box()).toEqual(["New side chat with Workshop", "Message Workshop"]);
 	});
 
+	const openBeforeList = async (path: string) => {
+		const list = Promise.withResolvers<void>();
+		intercept = (method, url) => {
+			if (method !== "GET" || url !== "/api/app/conversations" || listGets === 0) return null;
+			return list.promise.then(() =>
+				Response.json({ conversations, rolling: { chain }, bots } satisfies AppConversationList));
+		};
+		win.history.replaceState(LIST_ENTRY, "", path);
+		root = createRoot(container);
+		await act(async () => root?.render(<App />));
+		await waitFor(() => container.querySelector("form.composer") !== null, "the message box");
+		return () => act(async () => list.resolve());
+	};
+	const label = () => container.querySelector(".composer-place")?.textContent ?? null;
+
+	test("a linked chat's box has no label until the chat is known", async () => {
+		conversations = [conv("workshop"), conv("shelved", { archivedAt: "2026-11-01T00:00:00Z" })];
+		bots = [workshopBot()];
+		const arrive = await openBeforeList("/app/c/shelved");
+		expect(label()).toBeNull();
+		await arrive();
+		await waitFor(() => label() === "Archived chat", "the archived chat's label");
+	});
+
+	test("a new bot side chat's label waits for the bot's name", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		const arrive = await openBeforeList("/app/b/bot-1/new");
+		expect(label()).toBe("New side chat");
+		await arrive();
+		await waitFor(() => label() === "New side chat with Workshop", "the bot's name");
+	});
+
+	test("a dead chat link leaves a new side chat's box", async () => {
+		await openBeforeList("/app/c/gone").then((arrive) => {
+			const before = intercept;
+			intercept = (method, url) => url === "/api/app/conversations/gone"
+				? Response.json({ error: "not found" }, { status: 404 }) : before(method, url);
+			return arrive();
+		});
+		await waitFor(() => win.location.pathname === "/app/", "the root address");
+		await waitFor(() => label() === "New side chat", "the new side chat's label");
+	});
+
+	test("a chat just started keeps its label while the list is slow", async () => {
+		conversations = [conv("workshop")];
+		bots = [workshopBot()];
+		saveComposerDraft("bot-chat:bot-1", textDraft("Order drill bits"));
+		await open("/app/b/bot-1/new");
+		const list = Promise.withResolvers<Response>();
+		intercept = (method, url) => {
+			if (url !== "/api/app/conversations") return null;
+			return method === "POST"
+				? Response.json({ id: "app/fresh", title: null, createdAt: "2026-12-31T00:00:00Z" }, { status: 201 })
+				: list.promise;
+		};
+		await click('button[aria-label="Send"]');
+		await waitFor(() => win.location.pathname === "/app/c/fresh", "the started chat");
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "its message box");
+		expect(label()).toBe("Side chat with Workshop");
+	});
+
 	test("a side chat's label stays when the box has a draft", async () => {
 		conversations = [conv("plain", { title: "Tomato plan" })];
 		saveComposerDraft("app/plain", textDraft("Two bags of soil"));

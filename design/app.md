@@ -560,8 +560,10 @@ the main chat; the title and the list row are not where the eyes are. Every
 chat but a main chat has a small label on the box's top edge and a dashed
 edge. The label says "Side chat", "Side chat with <bot>", "New side chat",
 "Archived chat" or "Subagent chat"; the empty box also names the chat. A main
-chat has no label, so its box does not change. A chat the list does not hold
-yet has no label: no label is better than a wrong one. The words stay after
+chat has no label, so its box does not change. While the app does
+not know the chat yet, as when a link opens, there is no label: no label is
+better than a wrong one. A side chat you just started keeps its label while
+the list reloads. The words stay after
 text is typed, and the label and dashes do not need colour. The label takes no
 height, so the transcript does not move. Not chosen: a strip inside the box
 with the label and the chat's name. It says more, but takes a line of the

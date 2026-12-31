@@ -531,8 +531,8 @@ export class Runtime {
 		}));
 	}
 
-	withdrawnPending(convId: string): string[] {
-		return this.lanes.withdrawnIds(convId);
+	removedPending(convId: string): string[] {
+		return this.lanes.removedIds(convId);
 	}
 
 	dequeuePending(convId: string, pendingId: string): Message | null {
@@ -549,6 +549,7 @@ export class Runtime {
 				});
 				return null;
 			}
+			this.lanes.noteRemoved(convId, pendingId);
 			this.lanes.emitConversation(convId, { type: "pending" });
 			log.info("app pending input dequeued", {
 				conversation: convId,
@@ -565,7 +566,7 @@ export class Runtime {
 			this.lanes.restorePending(convId, removed.turn, removed.index);
 			throw err;
 		}
-		this.lanes.noteWithdrawn(convId, pendingId);
+		this.lanes.noteRemoved(convId, pendingId);
 		this.lanes.emitConversation(convId, { type: "pending" });
 		log.info("app pending input dequeued", {
 			conversation: convId,

@@ -85,7 +85,7 @@ export async function handleTurnsRoute(
 					createdAt,
 					status,
 				})),
-				removed: runtime.withdrawnPending(convId.id),
+				removed: runtime.removedPending(convId.id),
 			} satisfies AppPendingList,
 			{ headers: NO_STORE },
 		);

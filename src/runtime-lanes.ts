@@ -37,7 +37,6 @@ export type ConversationEvent =
 
 interface Lane {
 	pending: QueuedTurn[];
-	withdrawn: string[];
 	compacts: QueuedCompact[];
 	running: boolean;
 	controller: AbortController | null;
@@ -83,8 +82,11 @@ function hasClaimable(lane: Lane, headStreams: boolean): boolean {
 		.some((turn) => turn.pending?.mode !== "followUp");
 }
 
+const REMOVED_KEPT = 100;
+
 export class LaneRegistry {
 	private lanes = new Map<string, Lane>();
+	private removed = new Map<string, string[]>();
 	private subscribers = new Map<string, Set<(event: ConversationEvent) => void>>();
 
 	subscribeConversation(convId: string, listener: (event: ConversationEvent) => void): () => void {
@@ -120,7 +122,6 @@ export class LaneRegistry {
 		if (!l) {
 			l = {
 				pending: [],
-				withdrawn: [],
 				compacts: [],
 				running: false,
 				controller: null,
@@ -267,12 +268,12 @@ export class LaneRegistry {
 		return turn === undefined ? null : { turn, index };
 	}
 
-	noteWithdrawn(convId: string, id: string): void {
-		this.lanes.get(convId)?.withdrawn.push(id);
+	noteRemoved(convId: string, id: string): void {
+		this.removed.set(convId, [...this.removedIds(convId), id].slice(-REMOVED_KEPT));
 	}
 
-	withdrawnIds(convId: string): string[] {
-		return [...(this.lanes.get(convId)?.withdrawn ?? [])];
+	removedIds(convId: string): string[] {
+		return this.removed.get(convId) ?? [];
 	}
 
 	restorePending(convId: string, turn: QueuedTurn, index: number): void {

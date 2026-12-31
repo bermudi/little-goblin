@@ -7083,8 +7083,9 @@ select.ui-input option {
 
 /* ---------- live chat state (t3code mechanisms, goblin styling) ----------
    Blocks arriving in a streaming message fade in once; history never
-   animates because the class only exists while the message streams. */
-.msg.assistant.streaming > *,
+   animates because the class only exists while the message streams. A
+   taken steer was on screen already, so it does not fade in again. */
+.msg.assistant.streaming > :not(.steer-row),
 .msg.assistant.streaming > .md-prose > * {
 	animation: stream-in 600ms ease-out both;
 }

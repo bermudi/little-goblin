@@ -1038,7 +1038,7 @@ function Chat({
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
   const refreshPendingSteer = useEffectEvent(() => refreshTranscript());
-  useEffect(() => {
+  useLayoutEffect(() => {
     const previous = prevPendingRef.current;
     prevPendingRef.current = pendingItems;
     if (!busy) {

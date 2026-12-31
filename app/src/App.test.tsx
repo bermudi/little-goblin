@@ -4824,6 +4824,61 @@ describe("app notes and chat navigation", () => {
 		});
 	}
 
+	test("Activity renders named links with escapes and formatting before and after expanding", async () => {
+		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
+		const saved = url.replaceAll("&", "\\&");
+		const body = [
+			`- [ ] Name\n  [Frame \\*A\\* order](${url}) after`,
+			`- [ ] Saved\n  [framer order](${saved}) after`,
+			`- [ ] Strike\n  **[~~${saved}~~](${saved})**'s page`,
+			`- [ ] Other\n  [**A \\& B** and \\*C\\*](${saved}) after`,
+		].join("\n");
+		notes = [noteRow("Escapes", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-escapes": body };
+		await mount();
+		await openTaskDetailByFooter("n-escapes");
+		await waitFor(() => container.querySelectorAll(".task-step-context").length === 4, "contexts");
+		for (const expanded of [false, true, false]) {
+			const rows = [...container.querySelectorAll(".task-step-context p")];
+			const links = rows.map((row) => row.querySelector("a"));
+			const suffix = expanded ? "" : "…";
+			expect(links[0]?.textContent).toBe("Frame *A* order" + suffix);
+			expect(links[0]?.querySelector("em")).toBeNull();
+			expect(links[1]?.textContent).toBe("framer order" + suffix);
+			expect(links[3]?.textContent).toBe("A & B and *C*" + suffix);
+			expect(links[3]?.querySelector("strong")?.textContent).toBe("A & B");
+			expect(rows[2]?.querySelector("strong a s")?.textContent).toStartWith(url.slice(0, 55));
+			expect(links[2]?.textContent).not.toMatch(/[~\uE000\uE001]/);
+			if (expanded) expect(links[2]?.textContent).toBe(url);
+			else expect(links[2]?.textContent?.length).toBeLessThanOrEqual(231);
+			expect(links.map((a) => a?.getAttribute("href"))).toEqual([url, url, url, url]);
+			for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
+				await click(button);
+			}
+		}
+	});
+
+	test("Activity keeps the literal star from an editor-saved step in the draft and toast", async () => {
+		const body = "* [ ] Rate \\*best <https://example.org/glob/*.js> today\n* [x] Rate \\*best frame";
+		const label = "Rate *best https://example.org/glob/*.js today";
+		notes = [noteRow("Rate", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-rate": body };
+		await mount();
+		expect(container.querySelector(".panel-todo-text")?.textContent).toBe(label);
+		await openTaskDetail(label);
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "completed");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(() => container.querySelector('[aria-label="Reopen Rate *best frame"]') !== null, "saved label");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Rate"), "reply draft");
+		expect(composerText()).toBe(`Re: Rate — ${label}\n`);
+		await click(container.querySelector(`[aria-label="Complete ${label}"]`));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo");
+		expect(container.querySelector(".undo-message")?.textContent).toBe(`Done · ${label}`);
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-rate"] === body, "restored source");
+	});
+
 	test("Activity preserves emphasis before long links and keeps named links with spaces intact", async () => {
 		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
 		const body = [

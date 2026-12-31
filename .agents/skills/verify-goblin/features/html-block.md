@@ -41,8 +41,7 @@ still renders, works and fits its height there.
 ## Gotchas
 
 - Chromium or Android WebView before 152 has no `Connection-Allowlist`, so
-  a page's script can still make it look up a host name there and open a
-  connection to it, though no page request leaves (design/app.md, Escape hatch).
+  only the page policy guards navigation there (design/app.md, Escape hatch).
 - On a plain http address, when a page puts focus on a link, Firefox looks up
   the link's host; not on https (`tailscale serve`).
 - A block has no link elements and no `XSLTProcessor`, declarative shadow

@@ -50,10 +50,10 @@ over the socket.
 The command runs as the broker account with `GOBLIN_SECRET` resolved by
 [pass-cli run](https://developer.proton.me/pass-cli/reference/run). Trust
 it as much as the broker. Use a fixed, short-lived program with a fixed
-destination. It must not persist credentials or accept Goblin-controlled
-code, paths or arguments. Do not use an interactive interpreter. Protect
-the entire installation and working directory against modification.
-Revoke grants before replacing a program in place.
+destination. It must stay in its process group, avoid persisting credentials
+and reject Goblin-controlled code, paths and arguments. Do not use an
+interactive interpreter. Protect the installation and working directory
+against modification. Revoke grants before replacing a program in place.
 
 From the trusted checkout as the broker user, start one console, replacing
 the last argument with the Goblin account's numeric UID.
@@ -79,9 +79,12 @@ for automatic execution. Any process with socket access can use the grant.
 | `quit` | Stop serving requests |
 
 Session means the broker console session. All modes require valid Proton
-access. A failed or timed-out launch may have had side effects. Check the
-destination before approving another attempt. Revoking a grant does not
-log out a website or terminate an already launched program.
+access. On Linux, the broker uses `flock` to guard its state and socket
+directory, and reclaims its stale socket after an unclean exit. A running
+command keeps the state locked until it exits or GNU `timeout` kills its
+process group at 120 seconds. A failed or timed-out launch may have had side
+effects. Check the destination before approving another attempt. Revoking a
+grant does not log out a website or terminate an already launched program.
 
 The [seeded skill](../deploy/skills/pass-cli/SKILL.md) contains the socket
 calls. Existing installations require a separately reviewed workspace

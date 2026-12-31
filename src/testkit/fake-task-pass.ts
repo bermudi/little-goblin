@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-import { createCipheriv, createDecipheriv, randomBytes, randomUUID } from "node:crypto";
+import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { appendFileSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -11,7 +11,7 @@ const log = join(state, "fake-task-pass.log");
 const modePath = join(state, "fake-task-pass-mode");
 const mode = existsSync(modePath) ? readFileSync(modePath, "utf8").trim() : "";
 const args = Bun.argv.slice(2);
-const ref = new RegExp(`^pass://${fakeTaskShare}/([a-f0-9-]{36})/api_key$`);
+const ref = new RegExp(`^pass://${fakeTaskShare}/([A-Za-z0-9_-]{16,256}={0,2})/api_key$`);
 const wrapKey = () => readFileSync(join(session, fakeTaskWrapKey));
 const itemPath = (id: string) => join(session, `item-${id}`);
 
@@ -89,7 +89,7 @@ async function main(): Promise<number> {
 		process.stdout.write(value);
 		return 0;
 	}
-	const id = randomUUID();
+	const id = randomBytes(64).toString("base64url") + "==";
 	const iv = randomBytes(12);
 	const cipher = createCipheriv("aes-256-gcm", wrapKey(), iv);
 	const encrypted = Buffer.concat([cipher.update(value, "utf8"), cipher.final()]);

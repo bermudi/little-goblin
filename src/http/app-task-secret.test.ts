@@ -18,7 +18,7 @@ const headers = { "content-type": "application/json" };
 const makeKey = () => randomBytes(30).toString("hex");
 const digest = (value: string) => createHash("sha256").update(value).digest("hex");
 const post = (body: unknown): RequestInit => ({ method: "POST", headers, body: JSON.stringify(body) });
-const reference = new RegExp(`pass://${fakeTaskShare}/[A-Za-z0-9_-]{16,256}/api_key`, "g");
+const reference = new RegExp(`pass://${fakeTaskShare}/[A-Za-z0-9_-]{86}==/api_key`, "g");
 const stubRef = `pass://${fakeTaskShare}/stub-item-1011-aa/api_key`;
 const unusedTaskPassMethods = {
 	listKeys: async () => [],
@@ -166,6 +166,17 @@ test("private keys resume as distinct references and reach only the command; rea
 		}
 		expect(readFileSync(cliLog, "utf8").match(/^create Weather service /gm)).toHaveLength(4);
 		expect(app.model.calls()).toBe(12);
+		const reuseConv = app.store.resolve(appAddress("weather-reuse"), "/");
+		const reusePath = await app.request("reuse-padded-id", reuseConv);
+		const choices = z.object({ candidates: z.array(z.object({ id: z.string() })).length(2) })
+			.parse(await (await app.call(reusePath, post({ action: "list" }))).json());
+		app.model.script({ kind: "reply", parts: [{ type: "text", text: "Reusing the saved key." }] });
+		const selection = await app.call(reusePath, post({ action: "choose", candidateId: choices.candidates[0]!.id }));
+		expect(await selection.json()).toEqual({ state: "saved" });
+		await waitUntil(() => app.model.calls() === 15 && !app.runtime.busy(reuseConv.id), "padded reference resumes chat");
+		const reused = z.string().parse(app.model.requests()[14]?.match(reference)?.at(-1));
+		expect([ref, ref2]).toContain(reused);
+		expect(readFileSync(cliLog, "utf8").match(/^create Weather service /gm)).toHaveLength(4);
 
 		const chat = await app.call("/api/app/conversations/weather-command/messages");
 		expect(chat.status).toBe(200);

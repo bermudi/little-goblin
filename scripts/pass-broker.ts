@@ -1,4 +1,5 @@
-import { chmodSync, lstatSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
+import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
+import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { brokerPassCli } from "../src/broker-pass-cli.ts";
@@ -24,9 +25,45 @@ const shared = lstatSync(directory);
 if (!shared.isDirectory() || shared.uid !== uid || (shared.mode & 0o2077) !== 0o2010) {
 	throw new Error("Use a broker-owned setgid directory with group traversal and no group write or public access");
 }
+function lockDirectory(path: string) {
+	const fd = openSync(path, constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW);
+	try {
+		const result = Bun.spawnSync(["/usr/bin/flock", "-xn", "0"], { stdin: fd, stdout: "ignore", stderr: "inherit" });
+		if (result.exitCode !== 0) throw new Error("Could not lock broker directory: " + path);
+	} catch (error) {
+		closeSync(fd);
+		throw error;
+	}
+	return { fd, [Symbol.dispose]: () => closeSync(fd) };
+}
+
+using stateLock = lockDirectory(state);
+using socketLock = lockDirectory(directory);
 const operations = brokerOperations.parse(JSON.parse(readFileSync(join(state, "operations.json"), "utf8")));
 const socket = join(directory, "broker.sock");
-const broker = makePassBroker(join(state, "approvals.sqlite"), operations, brokerPassCli(home, executable));
+const existing = lstatSync(socket, { throwIfNoEntry: false });
+if (existing !== undefined) {
+	if (!existing.isSocket() || existing.uid !== uid) throw new Error("Unsafe existing broker socket path");
+	await new Promise<void>((resolve, reject) => {
+		const probe = createConnection(socket);
+		probe.once("connect", () => {
+			probe.destroy();
+			reject(new Error("A broker is already listening"));
+		});
+		probe.once("error", (error: NodeJS.ErrnoException) => {
+			if (error.code === "ECONNREFUSED") resolve();
+			else reject(new Error("Could not check the existing broker socket", { cause: error }));
+		});
+		probe.setTimeout(1_000, () => {
+			probe.destroy();
+			reject(new Error("Timed out checking the existing broker socket"));
+		});
+	});
+	unlinkSync(socket);
+	log.info("Removed stale Pass broker socket");
+}
+const adapter = brokerPassCli(home, executable, { stateLockFd: stateLock.fd });
+const broker = makePassBroker(join(state, "approvals.sqlite"), operations, adapter);
 const server = Bun.serve({
 	unix: socket,
 	maxRequestBodySize: 1024,
@@ -40,6 +77,9 @@ const server = Bun.serve({
 	},
 });
 const terminal = createInterface({ input: process.stdin, output: process.stdout });
+const closeTerminal = () => terminal.close();
+for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) process.on(signal, closeTerminal);
+terminal.on("SIGINT", closeTerminal);
 const print = (line: string) => process.stdout.write(line + "\n");
 function show() {
 	for (const { op, grant } of broker.list()) {
@@ -74,4 +114,5 @@ try {
 	broker.stop();
 	await server.stop(false);
 	broker.close();
+	for (const signal of ["SIGHUP", "SIGINT", "SIGTERM"] as const) process.off(signal, closeTerminal);
 }

@@ -2,15 +2,15 @@ import { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { log } from "./log.ts";
+import { passId } from "./pass-id.ts";
 
-const identifier = z.string().regex(/^[A-Za-z0-9_-]{16,256}$/);
 const operation = z.strictObject({
 	name: z.string().regex(/^[a-z][a-z0-9-]{0,62}$/),
 	command: z.tuple([z.string().startsWith("/")], z.string()).refine(
 		(args) => args.every((arg) => !arg.includes("\0") && !arg.includes("pass://")),
 	),
-	share: identifier,
-	item: identifier,
+	share: passId,
+	item: passId,
 	field: z.string().regex(/^[A-Za-z0-9_-]{1,64}$/),
 });
 export const brokerOperations = z.array(operation).min(1).refine(

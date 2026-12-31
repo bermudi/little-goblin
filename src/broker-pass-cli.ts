@@ -4,7 +4,11 @@ import type { PassOperation } from "./pass-broker.ts";
 
 const info = z.object({ personal_access_token_name: z.literal("[Agent] goblin-broker") });
 
-export function brokerPassCli(home: string, executable: string) {
+export function brokerPassCli(
+	home: string,
+	executable: string,
+	{ operationTimeoutSeconds = 120, stateLockFd }: { operationTimeoutSeconds?: number; stateLockFd?: number } = {},
+) {
 	const env = {
 		HOME: home,
 		PATH: "/usr/bin:/bin",
@@ -25,13 +29,16 @@ export function brokerPassCli(home: string, executable: string) {
 			}
 		},
 		async run(op: PassOperation) {
-			const child = Bun.spawn([executable, "run", "--", ...op.command], {
+			const child = Bun.spawn([
+				"/usr/bin/timeout", "--signal=KILL", `${operationTimeoutSeconds}s`, executable, "run", "--", ...op.command,
+			], {
 				env: {
 					...env,
 					PROTON_PASS_AGENT_REASON: "Goblin approved operation " + op.name,
 					GOBLIN_SECRET: `pass://${op.share}/${op.item}/${op.field}`,
 				},
-				cwd: home, stdin: "ignore", stdout: "ignore", stderr: "ignore", timeout: 120000,
+				cwd: home,
+				stdio: ["ignore", "ignore", "ignore", ...(stateLockFd === undefined ? [] : [stateLockFd])],
 			});
 			return await child.exited === 0;
 		},

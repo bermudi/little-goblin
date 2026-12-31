@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { goblinHome } from "./goblin-home.ts";
 import { log } from "./log.ts";
+import { passId } from "./pass-id.ts";
 import { deadline } from "./timing.ts";
 
-const passId = z.string().regex(/^[A-Za-z0-9_-]{16,256}$/);
 export const taskVaultShareId = passId;
 
 const agentInfo = z.object({ personal_access_token_name: z.literal("[Agent] goblin-dev") });
@@ -242,10 +242,10 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		return true;
 	}
 	function itemRef(ref: string): { share: string; item: string } | null {
-		const parsed = /^pass:\/\/([A-Za-z0-9_-]{16,256})\/([A-Za-z0-9_-]{16,256})(?:\/[A-Za-z0-9_-]{1,64})?$/.exec(ref);
-		const share = parsed?.[1];
-		const item = parsed?.[2];
-		return share === undefined || item === undefined ? null : { share, item };
+		const [, share, item] = /^pass:\/\/([^/]+)\/([^/]+)(?:\/[A-Za-z0-9_-]{1,64})?$/.exec(ref) ?? [];
+		const parsedShare = passId.safeParse(share);
+		const parsedItem = passId.safeParse(item);
+		return parsedShare.success && parsedItem.success ? { share: parsedShare.data, item: parsedItem.data } : null;
 	}
 	async function readField(ref: string, field: string): Promise<string | null> {
 		const item = itemRef(ref);

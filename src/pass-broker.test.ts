@@ -1,12 +1,15 @@
 import { expect, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brokerOperations, makePassBroker } from "./pass-broker.ts";
 import { brokerPassCli } from "./broker-pass-cli.ts";
+import { waitUntil } from "./testkit.ts";
 
+const share = "s".repeat(85) + "A==";
+const item = "i".repeat(85) + "A==";
 const operations = brokerOperations.parse([{
-	name: "check", command: ["/bin/true"], share: "s".repeat(16), item: "i".repeat(16), field: "password",
+	name: "check", command: ["/bin/true"], share, item, field: "password",
 }]);
 const request = () => new Request("http://localhost/run/check", { method: "POST" });
 const adapter = { ready: async () => true, run: async () => true };
@@ -81,7 +84,7 @@ test("only broker agent may run a fixed consumer and its output stays private", 
 		const fake = (agent: string) => writeFileSync(cli, `#!/bin/sh
 if [ "$1" = info ]; then echo '{"personal_access_token_name":"[Agent] ${agent}"}'; exit; fi
 echo private-output
-test "$*" = "run -- /bin/true" && test "$GOBLIN_SECRET" = pass://ssssssssssssssss/iiiiiiiiiiiiiiii/password
+test "$*" = "run -- /bin/true" && test "$GOBLIN_SECRET" = pass://${share}/${item}/password
 `, { mode: 0o700 });
 		fake("goblin-dev");
 		expect((await broker.handle(request())).status).toBe(503);
@@ -91,6 +94,42 @@ test "$*" = "run -- /bin/true" && test "$GOBLIN_SECRET" = pass://sssssssssssssss
 		expect(JSON.stringify(broker.history())).not.toContain("private-output");
 		broker.close();
 	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a timed-out operation stops its credential-holding consumer before another launch", async () => {
+	const dir = mkdtempSync(join(tmpdir(), "pass-broker-timeout-"));
+	const cli = join(dir, "pass-cli");
+	const pidFile = join(dir, "consumer.pid");
+	writeFileSync(cli, `#!/bin/sh
+if [ "$1" = info ]; then echo '{"personal_access_token_name":"[Agent] goblin-broker"}'; exit; fi
+if [ -f consumer.pid ]; then exit 0; fi
+GOBLIN_SECRET=throwaway /bin/sh -c 'printf "%s\\n" "$$" > consumer.pid; exec /bin/sleep 60' &
+wait
+`, { mode: 0o700 });
+	const broker = makePassBroker(":memory:", operations, brokerPassCli(dir, cli, { operationTimeoutSeconds: 2 }));
+	try {
+		broker.allow("check", "session");
+		const first = broker.handle(request());
+		await waitUntil(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), "consumer started");
+		const pid = Number(readFileSync(pidFile, "utf8"));
+		expect(Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff).toBe(true);
+		const stat = Bun.file(`/proc/${pid}/stat`);
+		await waitUntil(async () => /\(sleep\) [RS]/.test(await stat.text()), "consumer running");
+		expect((await broker.handle(request())).status).toBe(409);
+		expect((await first).status).toBe(502);
+		await waitUntil(async () => {
+			try {
+				return /\) Z /.test(await stat.text());
+			} catch (error) {
+				if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
+				throw error;
+			}
+		}, "consumer stopped", 500);
+		expect((await broker.handle(request())).status).toBe(200);
+	} finally {
+		broker.close();
 		rmSync(dir, { recursive: true, force: true });
 	}
 });

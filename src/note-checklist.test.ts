@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checklistDetail, noteChecklist } from "./note-checklist.ts";
+import { checklistDetail, noteChecklist, taskProseMarkdown } from "./note-checklist.ts";
 
 const steps = (body: string) => checklistDetail(body).steps;
 
@@ -461,6 +461,34 @@ describe("note checklist parsing", () => {
 			{ offset: 22, text: "b", done: false, start: 19, end: 26 },
 		]);
 		expect(steps("```\n- [ ] unfinished")).toEqual([]);
+	});
+});
+
+describe("note checklist prose display", () => {
+	test("turns standalone editor blank paragraphs into blank space without touching code, inline or escaped examples", () => {
+		expect(taskProseMarkdown("The gallery opens on Friday.\n\n<br />\n\nExtra line.")).toBe(
+			"The gallery opens on Friday.\n\n\nExtra line.",
+		);
+		expect(taskProseMarkdown("<br />")).toBe("");
+		expect(taskProseMarkdown("```\n<br />\n```")).toBe("```\n<br />\n```");
+		expect(taskProseMarkdown("Use `<br />` here.")).toBe("Use `<br />` here.");
+		expect(taskProseMarkdown("The tag <br /> stays.")).toBe("The tag <br /> stays.");
+		expect(taskProseMarkdown("\\<br />")).toBe("\\<br />");
+	});
+
+	test("turns list-item blank paragraphs and bullet fences into clean fenced code", () => {
+		expect(taskProseMarkdown("* <br />\n  ```\n  - [ ] example in a fence\n  ```")).toBe(
+			"  ```\n  - [ ] example in a fence\n  ```",
+		);
+		expect(taskProseMarkdown("- ```\n  - [ ] example in a fence\n  ```")).toBe(
+			"  ```\n  - [ ] example in a fence\n  ```",
+		);
+		expect(taskProseMarkdown("- ```\n  wall: brick\n  ```")).toBe("  ```\n  wall: brick\n  ```");
+		expect(taskProseMarkdown("1. ```\n   code\n   ```")).toBe("   ```\n   code\n   ```");
+		expect(taskProseMarkdown("* <br />")).toBe("");
+		expect(taskProseMarkdown("- [ ] ```\n  code\n  ```")).toBe("- [ ] ```\n  code\n  ```");
+		expect(taskProseMarkdown("* <br />\n  text")).toBe("* <br />\n  text");
+		expect(taskProseMarkdown("The gallery opens on Friday.")).toBe("The gallery opens on Friday.");
 	});
 });
 

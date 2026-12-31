@@ -24,6 +24,7 @@ export interface ChecklistDetail {
 }
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
+const LIST_FENCE_HINT = /(?:^|\n)[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+(?:`{3,}|~{3,})/;
 const TAB_WIDTH = 4;
 
 interface Task {
@@ -156,6 +157,67 @@ export function checklistDetail(body: string): ChecklistDetail {
 	}
 	while (active.length) finishStep();
 	return { steps, intro: intro.join("\n").trim(), updates: updates.join("\n").trim() };
+}
+
+export function taskProseMarkdown(text: string): string {
+	if (!text.includes("<br />") && !LIST_FENCE_HINT.test(text)) return text;
+	const edits: { from: number; to: number; text: string }[] = [];
+	CHECKLIST_PARSER.parse(text).iterate({
+		enter(ref) {
+			if (ref.name === "Paragraph" && text.slice(ref.from, ref.to) === "<br />") {
+				const parent = ref.node.parent;
+				const mark = parent?.name === "ListItem" ? parent.firstChild : null;
+				const next = mark?.name === "ListMark" ? mark.nextSibling : null;
+				const lineStart = text.lastIndexOf("\n", ref.from - 1) + 1;
+				const newline = text.indexOf("\n", ref.to);
+				const lineEnd = newline < 0 ? text.length : newline + 1;
+				if (
+					next?.name === "Paragraph" &&
+					next.from === ref.from &&
+					next.to === ref.to &&
+					text.slice(lineStart, ref.from).indexOf("\n") < 0
+				) {
+					edits.push({ from: lineStart, to: lineEnd, text: "" });
+				} else {
+					const lineTail = newline < 0 ? text.length : newline;
+					if (
+						/^[ \t]*$/.test(text.slice(lineStart, ref.from)) &&
+						/^[ \t]*$/.test(text.slice(ref.to, lineTail))
+					) {
+						edits.push({ from: lineStart, to: lineEnd, text: "" });
+					} else {
+						edits.push({ from: ref.from, to: ref.to, text: "" });
+					}
+				}
+			} else if (ref.name === "FencedCode") {
+				const parent = ref.node.parent;
+				const mark = parent?.name === "ListItem" ? parent.firstChild : null;
+				const next = mark?.name === "ListMark" ? mark.nextSibling : null;
+				const gap = mark?.name === "ListMark" ? text.slice(mark.to, ref.from) : "";
+				if (
+					mark?.name === "ListMark" &&
+					next?.name === "FencedCode" &&
+					next.from === ref.from &&
+					next.to === ref.to &&
+					gap.indexOf("\n") < 0 &&
+					/^[ \t]*$/.test(gap)
+				) {
+					edits.push({ from: mark.from, to: mark.to, text: " ".repeat(mark.to - mark.from) });
+				}
+			}
+		},
+	});
+	if (edits.length === 0) return text;
+	edits.sort((a, b) => a.from - b.from || a.to - b.to);
+	let out = "";
+	let last = 0;
+	for (const edit of edits) {
+		if (edit.from < last) continue;
+		out += text.slice(last, edit.from) + edit.text;
+		last = edit.to;
+	}
+	out += text.slice(last);
+	return out.trim() === "" ? "" : out;
 }
 
 export function noteChecklist(body: string): NoteChecklist | undefined {

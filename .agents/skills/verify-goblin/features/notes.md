@@ -110,13 +110,19 @@ Try a tab before a child checkbox, then a child after a fenced code
 block in a list. Each child should count, and checkbox examples inside
 the fence should stay out of the count. Start the fence on the same
 line as a bullet, put a sample checkbox in it, then add a real task
-after it. Tick that task and check the sample stays untouched in the
-saved note. Put a reason below a child task, indented to match the
+after it. Check that the sample appears inside a single code block.
+Tick the real task and check the sample stays untouched in the saved
+note. Save a blank paragraph between two updates in the editor. Check
+that Activity still shows the code block and both updates, with no
+literal `<br />` between them. Keep a literal `<br />` inside a code
+sample and check it survives.
+
+Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it
 while the child stays open.
 
-Try the waiting reason aligned
-under the label, as an indented paragraph, and as a nested bullet.
+Try the waiting reason aligned under the label, as an indented
+paragraph, and as a nested bullet.
 In the editor, press Shift+Enter at the end of a step and type a reason.
 After it saves, check that the step, its checkbox label, the reply draft
 and the note tool’s next item all omit the Markdown line break marker.

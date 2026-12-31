@@ -3,7 +3,7 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
 import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
-import { checklistDetail } from "../../src/note-checklist.ts";
+import { checklistDetail, taskProseMarkdown } from "../../src/note-checklist.ts";
 import type { ChecklistDetail, ChecklistStep } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
@@ -220,6 +220,21 @@ export function TaskDetail({
 		() => (full === null ? { steps: [], intro: "", updates: "" } : checklistDetail(full.body)),
 		[full],
 	);
+	const prose = useMemo(() => {
+		const contexts = new Map<number, string>();
+		for (const step of steps) {
+			if (step.context === undefined) continue;
+			const text = taskProseMarkdown(step.context);
+			if (text.trim() !== "") contexts.set(step.offset, text);
+		}
+		const shownIntro = intro === "" ? "" : taskProseMarkdown(intro);
+		const shownUpdates = updates === "" ? "" : taskProseMarkdown(updates);
+		return {
+			intro: shownIntro.trim() === "" ? "" : shownIntro,
+			updates: shownUpdates.trim() === "" ? "" : shownUpdates,
+			contexts,
+		};
+	}, [steps, intro, updates]);
 	const openSteps = useMemo(() => steps.filter((step) => !step.done), [steps]);
 	const doneSteps = useMemo(() => steps.filter((step) => step.done), [steps]);
 	const selectedStep = stale || selectedOffset === null
@@ -286,6 +301,7 @@ export function TaskDetail({
 	function stepLabel(step: ChecklistStep) {
 		const { label, truncated } = stepDisplay(step.text);
 		const text = truncated ? `${label}…` : label;
+		const context = prose.contexts.get(step.offset);
 		return (
 			<div className="task-step-body">
 				{step.done ? (
@@ -309,9 +325,9 @@ export function TaskDetail({
 						Open note for the full step
 					</button>
 				)}
-				{step.context !== undefined && (
+				{context !== undefined && (
 					<LongProse
-						text={step.context}
+						text={context}
 						className="task-step-context"
 						onOpenNote={() => onOpenNote(note.id)}
 					/>
@@ -333,8 +349,8 @@ export function TaskDetail({
 			</div>
 			<div className="task-detail-scroll">
 				<h2 className="task-detail-title" ref={headingRef} tabIndex={-1}>{title}</h2>
-				{full !== null && ownerMatches && intro !== "" && (
-					<LongProse text={intro} className="task-detail-intro" onOpenNote={() => onOpenNote(note.id)} />
+				{full !== null && ownerMatches && prose.intro !== "" && (
+					<LongProse text={prose.intro} className="task-detail-intro" onOpenNote={() => onOpenNote(note.id)} />
 				)}
 				{full !== null && ownerMatches && (
 					<div className="task-detail-meta">
@@ -398,9 +414,9 @@ export function TaskDetail({
 								</CollapsiblePanel>
 							</Collapsible>
 						)}
-						{updates !== "" && (
+						{prose.updates !== "" && (
 							<LongProse
-								text={updates}
+								text={prose.updates}
 								className="task-detail-update"
 								onOpenNote={() => onOpenNote(note.id)}
 							/>

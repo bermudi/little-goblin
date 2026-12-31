@@ -4257,6 +4257,136 @@ describe("app notes and chat navigation", () => {
 		await waitFor(() => noteBodies["n-shelf"] === body, "original Markdown restored");
 	});
 
+	test("Activity task detail renders editor blank paragraphs without literal markup", async () => {
+		const body = [
+			"- [ ] Collect the order",
+			"",
+			"  ```",
+			"  ref 4417",
+			"  ```",
+			"",
+			"  Waiting for the pickup text",
+			"",
+			"The gallery opens on Friday.",
+			"",
+			"<br />",
+			"",
+			"Extra line.",
+		].join("\n");
+		notes = [noteRow("Pickup", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-pickup": body };
+		await mount();
+		await openTaskDetailByFooter("n-pickup");
+		await waitFor(() => container.querySelector(".task-detail-update") !== null, "update");
+		const update = container.querySelector(".task-detail-update");
+		expect([...update?.querySelectorAll("p") ?? []].map((p) => p.textContent)).toEqual([
+			"The gallery opens on Friday.",
+			"Extra line.",
+		]);
+		expect(update?.textContent).not.toContain("<br />");
+		expect(update?.querySelector("br")).toBeNull();
+		expect(container.querySelector(".task-step-context .codeblock code")?.textContent).toBe("ref 4417");
+	});
+
+	test("Activity task detail hides blank-only intro, context and update bubbles", async () => {
+		const body = "<br />\n\n- [ ] Collect the order\n  <br />\n\n<br />";
+		notes = [noteRow("Collect", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-collect": body };
+		await mount();
+		await openTaskDetailByFooter("n-collect");
+		await waitFor(
+			() => container.querySelector('[aria-label="Complete Collect the order"]') !== null,
+			"detail loaded",
+		);
+		expect(container.querySelector(".task-detail-intro")).toBeNull();
+		expect(container.querySelector(".task-step-context")).toBeNull();
+		expect(container.querySelector(".task-detail-update")).toBeNull();
+		expect(container.querySelector(".task-detail")?.textContent).not.toContain("<br />");
+	});
+
+	test("Activity task detail shows bullet fenced examples as real code blocks", async () => {
+		const body = [
+			"- [x] Sand",
+			"- ```",
+			"  - [ ] example in a fence",
+			"  ```",
+			"- [ ] Varnish the shelf",
+			"- [x] Hang",
+			"  - ```",
+			"    wall: brick",
+			"    ```",
+			"  - [ ] Buy picture rail",
+		].join("\n");
+		notes = [noteRow("Fixtures", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-fixtures": body };
+		await mount();
+		await openTaskDetailByFooter("n-fixtures");
+		await waitFor(() => container.querySelector(".task-detail-update") !== null, "update");
+		const update = container.querySelector(".task-detail-update");
+		expect(update?.querySelector(".codeblock code")?.textContent).toBe("- [ ] example in a fence");
+		expect(update?.querySelector(".md-list")).toBeNull();
+		expect(update?.querySelector(".md-check")).toBeNull();
+		expect(update?.textContent).not.toContain("```");
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "completed steps");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(
+			() => container.querySelector(".task-steps-done .task-step-context .codeblock code") !== null,
+			"context code",
+		);
+		const context = container.querySelector(".task-steps-done .task-step-context");
+		expect(context?.querySelector(".codeblock code")?.textContent).toBe("wall: brick");
+		expect(context?.querySelector(".md-list")).toBeNull();
+		expect(context?.querySelector(".md-check")).toBeNull();
+		expect(context?.textContent).not.toContain("```");
+		expect([...container.querySelectorAll(".task-detail .md-check")]).toHaveLength(0);
+		expect(
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].map(
+				(label) => label.textContent,
+			),
+		).toEqual(["Varnish the shelf", "Buy picture rail"]);
+	});
+
+	test("Activity task detail shows editor-saved blank bullets and fences as code", async () => {
+		const body = [
+			"* [x] Sand",
+			"* <br />",
+			"  ```",
+			"  - [ ] example in a fence",
+			"  ```",
+			"* [ ] Varnish the shelf",
+			"* [x] Hang",
+			"  * <br />",
+			"    ```",
+			"    wall: brick",
+			"    ```",
+			"  * [ ] Buy picture rail",
+		].join("\n");
+		notes = [noteRow("Saved", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-saved": body };
+		await mount();
+		await openTaskDetailByFooter("n-saved");
+		await waitFor(() => container.querySelector(".task-detail-update") !== null, "update");
+		const update = container.querySelector(".task-detail-update");
+		expect(update?.querySelector(".codeblock code")?.textContent).toBe("- [ ] example in a fence");
+		expect(update?.querySelector(".md-list")).toBeNull();
+		expect(update?.querySelector(".md-check")).toBeNull();
+		expect(update?.textContent).not.toContain("```");
+		expect(update?.textContent).not.toContain("<br />");
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "completed steps");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(
+			() => container.querySelector(".task-steps-done .task-step-context .codeblock code") !== null,
+			"context code",
+		);
+		const context = container.querySelector(".task-steps-done .task-step-context");
+		expect(context?.querySelector(".codeblock code")?.textContent).toBe("wall: brick");
+		expect(context?.querySelector(".md-list")).toBeNull();
+		expect(context?.querySelector(".md-check")).toBeNull();
+		expect(context?.textContent).not.toContain("```");
+		expect(context?.textContent).not.toContain("<br />");
+		expect([...container.querySelectorAll(".task-detail .md-check")]).toHaveLength(0);
+	});
+
 	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {
 		const body = [
 			"- [ ] Frame the prints",

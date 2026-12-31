@@ -210,6 +210,9 @@ export function ensureConversationSchema(db: Database): void {
 			"ALTER TABLE conversations ADD COLUMN parent_conversation_id TEXT REFERENCES conversations(id) ON DELETE SET NULL",
 		);
 	}
+	if (!convCols.has("copied_from")) {
+		db.run("ALTER TABLE conversations ADD COLUMN copied_from TEXT");
+	}
 	if (!convCols.has("agent_type")) {
 		db.run("ALTER TABLE conversations ADD COLUMN agent_type TEXT");
 	}

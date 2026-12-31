@@ -292,6 +292,16 @@ async function install(): Promise<void> {
 	if (selected.keys && !passKeys) fail("pass-keys: configured-but-missing");
 	if (passKeys) safePath(passKeys);
 	await command([bun, "run", "app:build"], "build app assets", 300_000);
+	try {
+		await command(
+			[bun, "--no-install", "run", "scripts/build-hand.ts"],
+			"build hand exe",
+			300_000,
+		);
+	} catch (error) {
+		if (!(error instanceof InstallFailure) || cancellation.signal.aborted) throw error;
+		signal(`warning: ${error.message}; continuing without a Windows hand program`);
+	}
 	await command(
 		[bun, "--no-install", "run", "scripts/check-app-assets.ts", repo],
 		"verify built assets",

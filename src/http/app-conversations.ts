@@ -1235,6 +1235,9 @@ export async function handleConversationsRoute(
 				...(parsed.data.archived !== undefined ? { archived: parsed.data.archived } : {}),
 				...(parsed.data.pinned !== undefined ? { pinned: parsed.data.pinned } : {}),
 			});
+			if (parsed.data.archived === true) {
+				deps.hands?.screenConversationArchived(convId.id);
+			}
 			if (parsed.data.title !== undefined) {
 				log.info("app conversation renamed", { conversation: convId.id });
 			}

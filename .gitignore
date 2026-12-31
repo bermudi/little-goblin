@@ -4,3 +4,4 @@ google-services.json
 __pycache__/
 app/dist*
 bench-records/
+goblin-hand.exe

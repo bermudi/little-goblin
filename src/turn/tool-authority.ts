@@ -4,6 +4,7 @@ import type { Tools } from "../tool.ts";
 import type { OutgoingFile } from "../agent/tools/send.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { log } from "../log.ts";
+import type { Message } from "../message.ts";
 import type { TurnCheckpointPatch, TurnJournal } from "../turn-journal.ts";
 import type { SinkDelivery } from "./delivery.ts";
 import { buildRetryGuard } from "./retry-guard.ts";
@@ -27,6 +28,7 @@ export type TurnToolMaker = (
 		inputSeqs(): ReadonlySet<number>;
 		contextFill: () => { used: number; limit: number } | null;
 		noteSkillWrite?: (skill: string) => void;
+		unfinishedReply?: Message | null;
 	},
 ) => Tools;
 
@@ -60,6 +62,7 @@ export interface ToolAuthorityDeps {
 	steerWaiting?: (() => boolean) | undefined;
 	contextFill?: () => { used: number; limit: number } | null;
 	noteSkillWrite?: (skill: string) => void;
+	unfinishedReply: Message | null;
 	sources: SourceStore;
 	policyOf?: (name: string) => ToolPolicy;
 	fileActionRequest?: NonNullable<Parameters<typeof fenceTools>[0]["fileActionRequest"]>;
@@ -91,6 +94,7 @@ export function openToolAuthority(deps: ToolAuthorityDeps): ToolAuthority {
 			sourceInputSeq: record.sourceInputSeq,
 			inputSeqs: () => record.ownedInputSeqs,
 			contextFill: deps.contextFill ?? (() => null),
+			unfinishedReply: deps.unfinishedReply,
 			...(deps.noteSkillWrite ? { noteSkillWrite: deps.noteSkillWrite } : {}),
 		},
 	);

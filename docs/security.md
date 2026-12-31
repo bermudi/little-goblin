@@ -303,6 +303,24 @@ Telegram. The mode resolves once at boot (`src/http/app-auth.ts`
   rule: Telegram's web clients open it in a frame, and Telegram publishes
   no list of their origins. A framed `/t` still needs signed `initData`.
 
+### Hands on other computers
+
+When the `hands` block is configured, one more listener accepts connections
+from the internet ([decision](../design/decisions/hands.md)). It binds
+loopback, and a tunnel or proxy makes it public.
+
+- It serves four things: pairing, the hand connection, the install script and
+  the Windows program. Pairing, the script and the program need a one-use
+  code that lasts ten minutes. The connection needs the hand's own key.
+- It never serves the app or its API. Requests with an `Origin` header are
+  refused, so a web page cannot use it.
+- `state/hands.json` holds hashes of the keys, not the keys. Codes live in
+  memory and never reach the log.
+- A paired computer trusts Goblin fully: commands run there as the operator's
+  user. Text and files that come back count as untrusted content.
+- The question before screen use is a courtesy, not a wall, because a command
+  could take a picture itself.
+
 ### The sandbox tool's egress
 
 When the `sandbox` block is configured, the model can run code inside a

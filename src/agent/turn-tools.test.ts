@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Config } from "../config-schema.ts";
@@ -8,9 +8,10 @@ import type { Conversation } from "../conversation-read.ts";
 import { appAddress } from "../conversation-address.ts";
 import type { JSONObject, Message } from "../message.ts";
 import { declarationsOf, TOOLS_PART } from "./tool-declarations.ts";
-import { BOT_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
+import { BOT_TOOL_SOURCE, HAND_SCREEN_TOOL_SOURCE, HAND_TOOL_SOURCE, HANDOVER_TOOL_SOURCE, NOTE_HISTORY_SOURCE, NOTE_PROJECT_RETIREMENT_SOURCE, PUBLIC_LOOKUP_TOOL_SOURCE, REQUEST_SECRET_TOOL_SOURCE, ASK_CARD_SOURCE } from "./frozen-tools.ts";
 import type { PublicLookupDeps } from "./tools/public-lookup.ts";
 import { openStore, type ConversationStore } from "../conversation.ts";
+import { unlandedProgressEvent } from "../turn/unlanded-progress.ts";
 import { persistableToolSet } from "../turn/ai-sdk-tools.ts";
 import { readFileTool } from "./tools/read.ts";
 import { writeFileTool } from "./tools/write.ts";
@@ -141,6 +142,7 @@ describe("hosted web_search remains unmounted", () => {
 			childAllow?: string[];
 			requestApproval?: ProgramApproval["requestApproval"];
 			delegate?: Omit<DelegateToolDeps, "owns">;
+			hands?: TurnToolsDeps["hands"];
 		},
 	) => {
 		const selectedStore = options?.store ?? {
@@ -182,6 +184,7 @@ describe("hosted web_search remains unmounted", () => {
 			visionDepsFor: () => options?.vision,
 			sandboxes: {} as unknown as Sandboxes,
 			desktops: null,
+			...(options?.hands === undefined ? {} : { hands: options.hands }),
 			agents: conv.agentType === null
 				? null
 				: { allowlistFor: () => options?.childAllow ?? [], desktopFor: () => null } as unknown as AgentChildren,
@@ -1088,6 +1091,247 @@ describe("hosted web_search remains unmounted", () => {
 		const telegram = conv("zai/glm-5");
 		expect("post" in rigTools(config, telegram)(telegram)).toBe(true);
 		expect(policyOf("post")).toMatchObject({ guestChannel: false, guestSandbox: false, replay: "unsafe" });
+	});
+
+	test("hand mounts only with configured hands, never for guests or agent children", () => {
+		const config = cfgFor("off");
+		const parent = conv("zai/glm-5");
+		const appParent = { ...parent, id: "app/main", parentId: null } as unknown as Conversation;
+		const guest = { ...parent, persona: "guest", parentId: null } as unknown as Conversation;
+		const guestChannel = { ...parent, id: "guest:1:2", parentId: null } as unknown as Conversation;
+		const child = { ...appParent, agentType: "general", parentId: "app/main" } as unknown as Conversation;
+		const hands = {
+			list: () => [],
+			run: async () => ({ exitCode: 0, output: "", timedOut: false, truncated: null }),
+			holdCopy: () => () => {},
+			put: async () => {},
+			get: async () => new Uint8Array(),
+			revoke: () => false,
+			stop: () => {},
+		};
+		expect("hand" in rigTools(config, parent, null, undefined, { hands: null })(parent)).toBe(false);
+		expect("hand" in rigTools(config, parent, null, undefined, { hands: undefined })(parent)).toBe(false);
+		expect("hand" in rigTools(config, parent, null, undefined, { hands })(parent)).toBe(true);
+		expect("hand" in rigTools(config, appParent, null, undefined, { hands })(appParent)).toBe(true);
+		expect("hand" in rigTools(config, guest, null, undefined, { hands })(guest)).toBe(false);
+		expect("hand" in rigTools(config, guestChannel, null, undefined, { hands })(guestChannel)).toBe(false);
+		expect("hand" in rigTools(config, child, null, undefined, { hands, childAllow: ["hand"] })(child)).toBe(false);
+		const oldSnapshot = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
+		expect("hand" in rigTools(config, parent, oldSnapshot, undefined, { hands })(parent)).toBe(false);
+		const keptSnapshot = { text: "frozen", sources: ["SOUL.md", HAND_TOOL_SOURCE], toolsJson: null };
+		expect("hand" in rigTools(config, parent, keptSnapshot, undefined, { hands })(parent)).toBe(true);
+		const codex = { ...parent, model: "codex/gpt" } as Conversation;
+		expect("hand" in rigTools(config, codex, oldSnapshot, undefined, { hands })(codex)).toBe(true);
+		expect(policyOf("hand")).toMatchObject({
+			guestChannel: false,
+			guestSandbox: false,
+			approvable: false,
+			output: "untrusted",
+		});
+	});
+
+	test("hand_screen mounts only with hands, an image-capable model, conversation rules and its frozen marker", () => {
+		const baseConfig = cfgFor("off");
+		const config = {
+			...baseConfig,
+			providers: {
+				...baseConfig.providers,
+				or: { kind: "openrouter", auth: "x" },
+			},
+		} as unknown as Config;
+		const hands = {
+			list: () => [],
+			run: async () => ({ exitCode: 0, output: "", timedOut: false, truncated: null }),
+			holdCopy: () => () => {},
+			put: async () => {},
+			get: async () => new Uint8Array(),
+			revoke: () => false,
+			stop: () => {},
+		};
+		const screenHands = {
+			...hands,
+			screenStart: async () => ({ sessionId: "s1", hand: "desk" }),
+			screenLook: async () => ({
+				observationId: "o1",
+				png: new Uint8Array(),
+				size: { width: 1, height: 1 },
+				monitors: [],
+				scale: 1,
+			}),
+			screenAct: async () => ({
+				observationId: "o2",
+				png: new Uint8Array(),
+				size: { width: 1, height: 1 },
+				monitors: [],
+				scale: 1,
+			}),
+			screenEnd: async () => {},
+		};
+		_primeModelsDevForTest({
+			or: { models: { seer: { modalities: { input: ["text", "image"] } } } },
+		});
+		try {
+			const capable = { ...conv("or/seer"), id: "app/main", parentId: null } as unknown as Conversation;
+			const plain = conv("zai/glm-5");
+			const guest = { ...capable, persona: "guest" } as unknown as Conversation;
+			const child = { ...capable, agentType: "general", parentId: "app/main" } as unknown as Conversation;
+			expect("hand_screen" in rigTools(config, capable, null, undefined, { hands: screenHands })(capable)).toBe(true);
+			expect("hand_screen" in rigTools(config, capable, null, undefined, { hands })(capable)).toBe(false);
+			expect("hand_screen" in rigTools(config, plain, null, undefined, { hands: screenHands })(plain)).toBe(false);
+			expect("hand_screen" in rigTools(config, guest, null, undefined, { hands: screenHands })(guest)).toBe(false);
+			expect("hand_screen" in rigTools(config, child, null, undefined, { hands: screenHands, childAllow: ["hand_screen"] })(child)).toBe(false);
+			const oldSnapshot = { text: "frozen", sources: ["SOUL.md"], toolsJson: null };
+			expect("hand_screen" in rigTools(config, capable, oldSnapshot, undefined, { hands: screenHands })(capable)).toBe(false);
+			const keptSnapshot = { text: "frozen", sources: ["SOUL.md", HAND_SCREEN_TOOL_SOURCE], toolsJson: null };
+			expect("hand_screen" in rigTools(config, capable, keptSnapshot, undefined, { hands: screenHands })(capable)).toBe(true);
+			expect(policyOf("hand_screen")).toMatchObject({
+				guestChannel: false,
+				guestSandbox: false,
+				approvable: false,
+				output: "untrusted",
+			});
+		} finally {
+			_resetModelsDevForTest();
+		}
+	});
+
+	async function screenLooks(store: ConversationStore, id: string, looks: number, unfinishedReply: Message | null) {
+		const baseConfig = cfgFor("off");
+		const config = {
+			...baseConfig,
+			providers: { ...baseConfig.providers, or: { kind: "openrouter", auth: "x" } },
+		} as unknown as Config;
+		const target = { ...conv("or/seer"), id, parentId: null } as unknown as Conversation;
+		let shot = 0;
+		const picture = async () => ({
+			observationId: `o${++shot}`,
+			png: new Uint8Array([1]),
+			size: { width: 1, height: 1 },
+			monitors: [],
+			scale: 1,
+		});
+		const hands = {
+			screenStart: async () => ({ sessionId: "s1", hand: "desk" }),
+			screenLook: picture,
+			screenAct: picture,
+			screenEnd: async () => {},
+		} as unknown as TurnToolsDeps["hands"];
+		_primeModelsDevForTest({ or: { models: { seer: { modalities: { input: ["text", "image"] } } } } });
+		try {
+			const tools = rigTools(config, target, null, undefined, { store, hands })(target, undefined, undefined, undefined, {
+				runId: "run-1",
+				sourceMessageId: () => "m1",
+				sourceInputSeq: () => 1,
+				inputSeqs: () => new Set([1]),
+				contextFill: () => null,
+				unfinishedReply,
+			});
+			const screen = tools.hand_screen;
+			if (screen === undefined || !("execute" in screen)) throw new Error("Expected hand_screen");
+			for (let i = 0; i < looks; i++) {
+				await screen.execute({ action: "look", hand: "desk" }, { toolCallId: `c${i}` });
+			}
+		} finally {
+			_resetModelsDevForTest();
+		}
+	}
+
+	function savedPictures(home: string, id: string) {
+		const shots = join(home, "state", "desktops", "hands", "desk", "shots", encodeURIComponent(id));
+		mkdirSync(shots, { recursive: true });
+		const files = Array.from({ length: 200 }, (_, i) => join(shots, `${i}.png`));
+		for (const [i, file] of files.entries()) {
+			writeFileSync(file, "x");
+			utimesSync(file, i + 1, i + 1);
+		}
+		const output = (i: number) =>
+			JSON.stringify({ v: 1, observation_id: `o${i}`, path: files[i], bytes: 1, tool: "hand_screen" });
+		const reply = (i: number) =>
+			({
+				id: `r${i}`,
+				role: "assistant",
+				parts: [{ type: "tool-hand_screen", toolCallId: `c${i}`, state: "output-available", input: {}, output: output(i) }],
+			}) as unknown as Message;
+		return { output, reply, left: (count: number) => files.slice(0, count).map((file) => existsSync(file)) };
+	}
+
+	test("a picture held only by the unfinished reply survives a rebuild of the tools", async () => {
+		const pictures = savedPictures(useHome("goblin-unfinished-frames-"), "app/main");
+		const store = {
+			promptSnapshot: () => null,
+			lastTurnTools: () => null,
+			fixedWorkdir: () => null,
+			modelEntries: () => [],
+			copiesMentioning: () => [],
+			bots: { membership: () => null, get: () => null },
+		} as unknown as ConversationStore;
+		await screenLooks(store, "app/main", 1, pictures.reply(0));
+		expect(pictures.left(3)).toEqual([true, false, true]);
+	});
+
+	test("pictures named by a stopped turn or still sent by a copied chat survive, folded ones do not", async () => {
+		const home = useHome("goblin-shared-frames-");
+		const { store } = openTestStore();
+		const source = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const pictures = savedPictures(home, source.id);
+		const fold = (boundarySeq: number) =>
+			store.setCompaction(source.id, {
+				boundarySeq,
+				summary: "folded",
+				tokensBefore: 1,
+				model: "m",
+				createdAt: "2026-01-01T00:00:00Z",
+			});
+		store.append(source.id, [userMessage([{ type: "text", text: "look at the desk" }]), pictures.reply(1)]);
+		fold(2);
+		store.append(source.id, [pictures.reply(2)]);
+		store.forkToApp(source.id, "copy", "/w", "copy");
+		fold(3);
+		store.append(source.id, [
+			unlandedProgressEvent(`Tool calls:\n1. hand_screen — completed: ${pictures.output(4)}`, {
+				kind: "aborted",
+				runId: "run-0",
+				reply: null,
+			}),
+		]);
+		await screenLooks(store, source.id, 4, null);
+		expect(pictures.left(7)).toEqual([false, false, true, false, true, false, true]);
+	});
+
+	test("editing the first message of a chat keeps the pictures its copies still send", async () => {
+		const home = useHome("goblin-edited-source-frames-");
+		const { store } = openTestStore();
+		const source = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const pictures = savedPictures(home, source.id);
+		const first = userMessage([{ type: "text", text: "look at the desk" }]);
+		store.append(source.id, [first, pictures.reply(1)]);
+		const copy = store.forkToApp(source.id, "copy", "/w", "copy");
+		store.append(copy.id, [pictures.reply(2)]);
+		store.forkToApp(copy.id, "second-copy", "/w", "second copy");
+		store.deleteConversation(copy.id);
+		store.editUserMessage(source.id, first.id, userMessage([{ type: "text", text: "never mind" }]));
+		await screenLooks(store, source.id, 2, null);
+		expect(pictures.left(5)).toEqual([false, true, true, false, true]);
+	});
+
+	test("a copy keeps a picture its summary or split reply still names, and not one it folded", async () => {
+		const home = useHome("goblin-copy-view-frames-");
+		const { store } = openTestStore();
+		const source = store.resolve({ kind: "dm", chatId: 1 }, "/w");
+		const pictures = savedPictures(home, source.id);
+		const fold = { boundarySeq: 2, summary: "folded", tokensBefore: 1, model: "m", createdAt: "2026-01-01T00:00:00Z" };
+		const both = pictures.reply(0);
+		store.append(source.id, [
+			userMessage([{ type: "text", text: "look at the desk" }]),
+			{ ...both, parts: [...both.parts, ...pictures.reply(1).parts] },
+		]);
+		const split = store.forkToApp(source.id, "split", "/w", "split");
+		store.setCompaction(split.id, { ...fold, split: { seq: 2, part: 1 } });
+		const summed = store.forkToApp(source.id, "summed", "/w", "summed");
+		store.setCompaction(summed.id, { ...fold, summary: "the desk is in 2.png" });
+		store.setCompaction(source.id, fold);
+		await screenLooks(store, source.id, 2, null);
+		expect(pictures.left(5)).toEqual([false, true, true, false, true]);
 	});
 
 	test("ask mounts only on app parent turns", () => {

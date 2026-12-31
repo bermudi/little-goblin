@@ -268,6 +268,24 @@ export const desktopsConfigSchema = z
 	.strict();
 export type DesktopsConfig = z.infer<typeof desktopsConfigSchema>;
 
+export const handsConfigSchema = z
+	.object({
+		port: z.number().int().min(1).max(65535),
+		publicUrl: z.url().refine(
+			(value) => {
+				const url = URL.parse(value);
+				if (!url || url.username || url.password || /[?#]/.test(value)) return false;
+				return (
+					url.protocol === "https:" ||
+					(url.protocol === "http:" && ["127.0.0.1", "[::1]", "localhost"].includes(url.hostname))
+				);
+			},
+			"Expected an HTTPS URL (HTTP only on loopback) without credentials, query, or fragment",
+		),
+	})
+	.strict();
+export type HandsConfig = z.infer<typeof handsConfigSchema>;
+
 // Native subagents (design/agents.md → `agent`): the cap is the only
 // knob — a child rides goblin's own providers through the parent's
 // turn, so there is nothing else to configure. Absent block = defaults.
@@ -774,6 +792,7 @@ export const configSchema = z
 			.optional(),
 		// The managed desktop pool — hand-edited only, like delegation.
 		desktops: desktopsConfigSchema.optional(),
+		hands: handsConfigSchema.optional(),
 		// Native subagents — live-read per turn; the agent tool itself
 		// mounts regardless (it needs no provider of its own).
 		agents: agentsConfigSchema.optional(),
@@ -838,6 +857,14 @@ export const configSchema = z
 				code: "custom",
 				path: ["operators"],
 				message: "at least one Telegram operator id is required while telegram is enabled",
+				params: { public: true },
+			});
+		}
+		if (cfg.hands !== undefined && cfg.hands.port === cfg.http.port) {
+			ctx.addIssue({
+				code: "custom",
+				path: ["hands", "port"],
+				message: "hands.port must differ from http.port",
 				params: { public: true },
 			});
 		}

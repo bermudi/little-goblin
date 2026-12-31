@@ -88,25 +88,23 @@ describe("chipKey", () => {
 describe("normalizeDraft", () => {
 	const shelfPng = (name: string) => imageChip({ path: `attachments/${name}`, filename: name });
 
-	test("merges adjacent text, drops empty text, and lifts every file to the shelf once", () => {
+	test("merges adjacent text, drops empty text, and keeps every chip in its place", () => {
 		const out = normalizeDraft(
-			draft([text("a"), text(""), text("b"), chip(noteChip), chip(pdfChip())], [shelfPng("c.png"), pdfChip()]),
+			draft([text("a"), text(""), text("b"), chip(imageChip()), text(" "), chip(pdfChip())], [shelfPng("c.png"), imageChip()]),
 		);
-		expect(out).toEqual(draft([text("ab"), chip(noteChip), text(" report.pdf")], [shelfPng("c.png"), pdfChip()]));
+		expect(out).toEqual(draft([text("ab"), chip(imageChip()), text(" "), chip(pdfChip())], [shelfPng("c.png"), imageChip()]));
 		expect(normalizeDraft(out)).toEqual(out);
 	});
 
-	test.each<[string, Draft["items"], Draft["items"]]>([
-		["alone with its trailing space", [chip(imageChip()), text(" ")], []],
-		["ahead of the words", [chip(imageChip()), text(" what is this?")], [text("what is this?")]],
-		["two in a row", [chip(imageChip()), text(" "), chip(pdfChip()), text(" compare")], [text("compare")]],
-		["on its own line", [text("see\n"), chip(imageChip()), text("\nnow")], [text("see\n\nnow")]],
-		["inside a sentence", [text("compare "), chip(imageChip()), text(" with "), chip(pdfChip())], [text("compare a.png with report.pdf")]],
-		["against a word", [text("see"), chip(imageChip()), text("!")], [text("see a.png!")]],
-	])("a file saved in the text by an older version: %s", (_name, items, expected) => {
-		const out = normalizeDraft(draft(items));
-		expect(out.items).toEqual(expected);
-		expect(out.shelf[0]).toEqual(imageChip());
+	test("an image in the text is also above it, once", () => {
+		const out = normalizeDraft(draft([chip(imageChip()), text(" or "), chip(imageChip())]));
+		expect(out).toEqual(draft([chip(imageChip()), text(" or "), chip(imageChip())], [imageChip()]));
+	});
+
+	test("a file saved above the text goes after the words, once", () => {
+		const out = normalizeDraft(draft([text("see")], [pdfChip(), imageChip(), pdfChip()]));
+		expect(out).toEqual(draft([text("see "), chip(pdfChip())], [imageChip()]));
+		expect(normalizeDraft(out)).toEqual(out);
 	});
 });
 
@@ -148,16 +146,16 @@ describe("what counts as a changed draft", () => {
 });
 
 describe("draftToParts", () => {
-	test("trims the ends, keeps inner whitespace, flags chips, and puts files after the text", () => {
+	test("trims the ends, keeps inner whitespace, flags chips, and puts images nobody mentions last", () => {
 		const parts = draftToParts(
-			draft([text(" look at "), chip(noteChip), text(" please ")], [imageChip(), pdfChip()]),
+			draft([text(" look at "), chip(noteChip), text(" please "), chip(pdfChip())], [imageChip()]),
 		);
 		expect(parts).toEqual([
 			{ type: "text", text: "look at " },
 			{ type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
-			{ type: "text", text: " please" },
+			{ type: "text", text: " please " },
+			{ type: "data-attachment", data: { path: "attachments/r.pdf", mediaType: "application/pdf", filename: "report.pdf", size: 20, inline: true } },
 			{ type: "data-attachment", data: imageRef() },
-			{ type: "data-attachment", data: { path: "attachments/r.pdf", mediaType: "application/pdf", filename: "report.pdf", size: 20 } },
 		]);
 	});
 
@@ -205,8 +203,8 @@ describe("unsentRemainder", () => {
 
 	test("an item prefix leaves the rest and drops the sent files", () => {
 		const kept = imageChip({ path: "attachments/z.png", filename: "z.png" });
-		const current = draft([text("hi "), chip(noteChip), text(" and more")], [imageChip(), pdfChip(), kept]);
-		const sent = draft([text("hi "), chip(noteChip)], [imageChip(), pdfChip()]);
+		const current = draft([text("hi "), chip(noteChip), text(" and more")], [imageChip(), kept]);
+		const sent = draft([text("hi "), chip(noteChip)], [imageChip()]);
 		expect(unsentRemainder(current, sent)).toEqual(draft([text(" and more")], [kept]));
 	});
 
@@ -229,7 +227,7 @@ describe("draftFromMessages", () => {
 		expect(out).toEqual(draft([text("a\n\nb\n\nc")]));
 	});
 
-	test("unflagged files go to the shelf, other unflagged chips follow the text with a space", () => {
+	test("unflagged images go to the shelf, other unflagged chips follow the text with a space", () => {
 		const out = draftFromMessages([
 			message([
 				{ type: "text", text: "see this" },
@@ -243,10 +241,11 @@ describe("draftFromMessages", () => {
 			draft(
 				[
 					text("see this "),
+					chip(pdfChip()),
 					chip(noteChip),
 					chip(tempSkillChip),
 				],
-				[imageChip(), pdfChip()],
+				[imageChip()],
 			),
 		);
 	});
@@ -262,7 +261,7 @@ describe("draftFromMessages", () => {
 		expect(out).toEqual(draft([text("ends space "), chip(noteChip), chip(skillChip)]));
 	});
 
-	test("flagged notes become chips in place, and a flagged file leaves its name", () => {
+	test("flagged parts become chips in place", () => {
 		const out = draftFromMessages([
 			message([
 				{ type: "text", text: "look " },
@@ -272,10 +271,10 @@ describe("draftFromMessages", () => {
 				{ type: "text", text: "please" },
 			]),
 		]);
-		expect(out).toEqual(draft([text("look a.png and "), chip(noteChip), text("please")], [imageChip()]));
+		expect(out).toEqual(draft([text("look "), chip(imageChip()), text(" and "), chip(noteChip), text("please")], [imageChip()]));
 	});
 
-	test("files keep the order they were sent in, inside the text or after it", () => {
+	test("images keep the order they were sent in, inside the text or after it", () => {
 		const second = imageRef({ path: "attachments/b.png", filename: "b.png" });
 		const out = draftFromMessages([
 			message([
@@ -313,8 +312,10 @@ describe("draftFromMessages", () => {
 					chip(noteChip),
 					chip(skillChip),
 					chip(tempSkillChip),
+					chip(pdfChip({ sha256: "a".repeat(64) })),
+					chip(imageChip()),
 				],
-				[pdfChip({ sha256: "a".repeat(64) }), imageChip()],
+				[imageChip(), imageChip({ path: "attachments/z.png", filename: "z.png" })],
 			),
 		);
 		expect(draftToParts(d)[0]).toEqual({ type: "text", text: "look and\n" });

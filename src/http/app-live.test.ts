@@ -150,6 +150,43 @@ describe("app live feed", () => {
 		}
 	});
 
+	test("hand screen state changes move the attention live topic", async () => {
+		let version = 0;
+		let state: "asking" | "active" = "asking";
+		const screen = {
+			sessionId: "s1",
+			handId: "h1",
+			handName: "desk",
+			toolCallId: "call-1",
+			conversationId: "app/chat",
+			state,
+			reason: "check the page",
+			cause: null,
+			createdAt: "2026-12-29T10:00:00.000Z",
+		};
+		const hands = {
+			screenAttention: () => [{ ...screen, state }],
+			screenVersion: () => String(version),
+		} as never;
+		const { http, call } = setup({
+			token: APP_TOKEN_NAME,
+			liveTickMs: 10,
+			liveSweepMs: 60_000,
+			hands,
+		});
+		try {
+			const { events, reader, pump } = await liveStream(call);
+			const baseline = events[0]!.versions.attention;
+			version = 1;
+			state = "active";
+			await moved(events, 1, "attention", baseline, "screen state changed attention");
+			await reader.cancel();
+			await pump;
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("announces a complete version map matching every wired GET's version header", async () => {
 		const { http, call, home, appDeps } = setup({ token: APP_TOKEN_NAME, liveSweepMs: 60_000 });
 		const dbPath = join(home, "goblin.sqlite");

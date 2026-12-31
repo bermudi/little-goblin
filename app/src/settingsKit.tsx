@@ -38,6 +38,7 @@ export type Section =
 	| "access"
 	| "capabilities"
 	| "delegation"
+	| "computers"
 	| "system"
 	| "prompt-review";
 export type SheetMode = "model" | "telegram" | "title" | "vision" | "image" | "fallback";

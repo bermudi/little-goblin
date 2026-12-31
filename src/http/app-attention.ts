@@ -46,11 +46,12 @@ export function proposedSkills(
 }
 
 export function attentionBody(
-	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks" | "taskSecrets" | "browserSignins">,
+	deps: Pick<AppChannelDeps, "approvals" | "operator" | "asks" | "taskSecrets" | "browserSignins" | "hands">,
 	proposed = proposedSkills(deps),
 ): AppAttentionResponse {
 	const items: AppAttentionItem[] = [];
 	const unavailable: string[] = [];
+	const screens = deps.hands?.screenAttention() ?? [];
 
 	if (deps.asks === undefined) {
 		unavailable.push("asks");
@@ -92,6 +93,18 @@ export function attentionBody(
 			childConversationId: request.childConversationId,
 			desktop: request.desktop,
 			target: { kind: "conversation", conversationId: request.parentConversationId },
+		});
+	}
+	for (const screen of screens) {
+		if (screen.state !== "asking") continue;
+		items.push({
+			id: `hand-screen:${screen.sessionId}`,
+			kind: "hand-screen",
+			title: `Goblin wants to use the screen of ${screen.handName}`,
+			detail: screen.reason,
+			createdAt: screen.createdAt,
+			conversationId: screen.conversationId,
+			target: { kind: "conversation", conversationId: screen.conversationId },
 		});
 	}
 
@@ -291,7 +304,7 @@ export function attentionBody(
 		const bt = b.createdAt === null ? "" : b.createdAt;
 		return at.localeCompare(bt) || a.id.localeCompare(b.id);
 	});
-	return { items, unavailable };
+	return { items, unavailable, ...(screens.length > 0 ? { screens } : {}) };
 }
 
 export async function handleAttentionRoute(

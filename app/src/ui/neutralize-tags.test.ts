@@ -37,6 +37,14 @@ function scriptBody(html: string): string {
 }
 
 const table: Array<[string, string]> = [
+	[
+		'<script>const a="</scriptx><link>";</script>',
+		'<script>const a="</scriptx><\\u006cink>";</script>',
+	],
+	[
+		'<script type="text/java&#115;cript">const a="<link>";</script>',
+		'<script type="text/java&#115;cript">const a="<\\u006cink>";</script>',
+	],
 	['<link rel="preconnect" href="x">', '<bgsound rel="preconnect" href="x">'],
 	["<LINK/rel=x><template t=1>", "<bgsound/rel=x><template shadowrootmode=x t=1>"],
 	["<!--<link><template>-->", "<!--<bgsound><template shadowrootmode=x>-->"],

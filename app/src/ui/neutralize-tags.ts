@@ -4,7 +4,12 @@ export function tagNeutralizer(
 	lower: (text: string) => string,
 ): (html: string) => string {
 	const tags = /<(?:(?:[^\s<>\/:]*:)?(link)|(template)|!(entity))(?=[\s\/>])/gi;
-	const closePatterns = [/<\/script/gi, /<\/style/gi, /<\/textarea/gi, /<\/title/gi];
+	const closePatterns = [
+		/<\/script(?=[\s/>])/gi,
+		/<\/style(?=[\s/>])/gi,
+		/<\/textarea(?=[\s/>])/gi,
+		/<\/title(?=[\s/>])/gi,
+	];
 	const tagKinds = [1, 2, 3, 3];
 	const jsTypes = [
 		"application/ecmascript",
@@ -69,6 +74,9 @@ export function tagNeutralizer(
 		const t = lower(cut(v, i, j));
 		if (t === "") return true;
 		if (t === "module" || t === "importmap" || t === "speculationrules") return true;
+		for (let k = 0; k < t.length; k++) {
+			if (t[k] === "&") return true;
+		}
 		for (let k = 0; k < jsTypes.length; k++) {
 			if (jsTypes[k] === t) return true;
 		}

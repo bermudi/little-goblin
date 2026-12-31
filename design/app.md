@@ -1960,8 +1960,12 @@ Web components, `document.write`, `setHTMLUnsafe` and `parseHTMLUnsafe` still
 work. **Remaining costs:** no link elements, no `XSLTProcessor`, no
 declarative shadow roots, and a nested frame is removed. Markup read back
 through `innerHTML` shows the extra attribute, script source read back shows
-the escapes, and `String.raw` sees the escape. Tag text inside comments, `xmp` and
-other old raw-text elements still changes. The guard also removes newer
+the escapes, and `String.raw` sees the escape. The clean-up guesses where text sits from
+one string alone, and when it cannot tell, it replaces the tag, because a
+wrong guess must cost a changed word and never a leak. So a page can still
+see `<bgsound` where it wrote `<link` in text it writes in pieces over
+several `document.write` calls, in SVG CDATA, in comments, and in `xmp` and
+other old raw-text elements. The guard also removes newer
 HTML-string methods it does not know, such as `appendHTML`. The app hands the
 document to the frame with a `postMessage` ready handshake and sets
 `frame-src 'self'` on its own pages; that closes the 2026-10-10 `location`

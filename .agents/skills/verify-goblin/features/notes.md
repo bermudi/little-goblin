@@ -92,6 +92,16 @@ before opening Activity. Reply to a task in that same chat and type
 and `yes` appears on the line after the reference. Repeat with a draft
 and a selected step. Check that the draft still comes first.
 
+Create a checklist in a [custom bot's main chat](rolling.md#a-custom-bots-main-chat),
+start a new conversation and type a draft there. Open chat should take you
+back to the original conversation. Reply should take you to the latest
+conversation with the draft intact and the reference appended.
+
+Expand enough lists to scroll past the first screen. Use Enter to open
+a step near the bottom, then Back. Check that the focused step is visible
+in both the column and the phone sheet. With 1,000 newer plain notes,
+check that the same lists still count, open and update in Activity.
+
 Save this note and check that Activity and Library show two of three
 done. Ask Goblin to list notes and check that one step is open.
 

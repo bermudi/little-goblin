@@ -1,10 +1,10 @@
 import { expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { brokerOperations, makePassBroker } from "./pass-broker.ts";
 import { brokerPassCli } from "./broker-pass-cli.ts";
-import { waitUntil } from "./testkit.ts";
+import { tmpDir, waitUntil } from "./testkit.ts";
 
 const share = "s".repeat(85) + "A==";
 const item = "i".repeat(85) + "A==";
@@ -99,37 +99,37 @@ test "$*" = "run -- /bin/true" && test "$GOBLIN_SECRET" = pass://${share}/${item
 });
 
 test("a timed-out operation stops its credential-holding consumer before another launch", async () => {
-	const dir = mkdtempSync(join(tmpdir(), "pass-broker-timeout-"));
+	const dir = tmpDir("pass-broker-timeout-");
 	const cli = join(dir, "pass-cli");
-	const pidFile = join(dir, "consumer.pid");
+	const consumer = join(dir, "consumer");
+	const started = join(dir, "started");
+	const lock = join(dir, "consumer.lock");
 	writeFileSync(cli, `#!/bin/sh
 if [ "$1" = info ]; then echo '{"personal_access_token_name":"[Agent] goblin-broker"}'; exit; fi
-if [ -f consumer.pid ]; then exit 0; fi
-GOBLIN_SECRET=throwaway /bin/sh -c 'printf "%s\\n" "$$" > consumer.pid; exec /bin/sleep 60' &
-wait
+shift 2
+GOBLIN_SECRET=throwaway "$@"
 `, { mode: 0o700 });
-	const broker = makePassBroker(":memory:", operations, brokerPassCli(dir, cli, { operationTimeoutSeconds: 2 }));
+	writeFileSync(consumer, `#!/bin/sh
+test "$GOBLIN_SECRET" = throwaway || exit 2
+exec 9>consumer.lock
+/usr/bin/flock -xn 9 || exit 3
+if [ -f started ]; then exit 0; fi
+: >started
+while [ ! -f release ]; do /bin/sleep 0.05; done
+`, { mode: 0o700 });
+	const timedOperations = brokerOperations.parse([{ ...operations[0], command: [consumer] }]);
+	const broker = makePassBroker(":memory:", timedOperations, brokerPassCli(dir, cli, { operationTimeoutSeconds: 2 }));
 	try {
 		broker.allow("check", "session");
 		const first = broker.handle(request());
-		await waitUntil(() => existsSync(pidFile) && readFileSync(pidFile, "utf8").endsWith("\n"), "consumer started");
-		const pid = Number(readFileSync(pidFile, "utf8"));
-		expect(Number.isInteger(pid) && pid > 1 && pid <= 0x7fffffff).toBe(true);
-		const stat = Bun.file(`/proc/${pid}/stat`);
-		await waitUntil(async () => /\(sleep\) [RS]/.test(await stat.text()), "consumer running");
+		await waitUntil(() => existsSync(started), "consumer started with lock held");
 		expect((await broker.handle(request())).status).toBe(409);
 		expect((await first).status).toBe(502);
-		await waitUntil(async () => {
-			try {
-				return /\) Z /.test(await stat.text());
-			} catch (error) {
-				if (error instanceof Error && "code" in error && error.code === "ENOENT") return true;
-				throw error;
-			}
-		}, "consumer stopped", 500);
+		const unlocked = Bun.spawnSync(["/usr/bin/flock", "-xw", "1", lock, "/bin/true"]);
+		expect(unlocked.exitCode).toBe(0);
 		expect((await broker.handle(request())).status).toBe(200);
 	} finally {
+		writeFileSync(join(dir, "release"), "");
 		broker.close();
-		rmSync(dir, { recursive: true, force: true });
 	}
 });

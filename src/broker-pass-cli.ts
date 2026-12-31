@@ -38,6 +38,7 @@ export function brokerPassCli(
 					GOBLIN_SECRET: `pass://${op.share}/${op.item}/${op.field}`,
 				},
 				cwd: home,
+				detached: true,
 				stdio: ["ignore", "ignore", "ignore", ...(stateLockFd === undefined ? [] : [stateLockFd])],
 			});
 			return await child.exited === 0;

@@ -1,5 +1,4 @@
 import { chmodSync, closeSync, constants, lstatSync, mkdirSync, openSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
-import { createConnection } from "node:net";
 import { join } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { brokerPassCli } from "../src/broker-pass-cli.ts";
@@ -44,21 +43,14 @@ const socket = join(directory, "broker.sock");
 const existing = lstatSync(socket, { throwIfNoEntry: false });
 if (existing !== undefined) {
 	if (!existing.isSocket() || existing.uid !== uid) throw new Error("Unsafe existing broker socket path");
-	await new Promise<void>((resolve, reject) => {
-		const probe = createConnection(socket);
-		probe.once("connect", () => {
-			probe.destroy();
-			reject(new Error("A broker is already listening"));
-		});
-		probe.once("error", (error: NodeJS.ErrnoException) => {
-			if (error.code === "ECONNREFUSED") resolve();
-			else reject(new Error("Could not check the existing broker socket", { cause: error }));
-		});
-		probe.setTimeout(1_000, () => {
-			probe.destroy();
-			reject(new Error("Timed out checking the existing broker socket"));
-		});
+	const probe = await Bun.connect({ unix: socket, socket: { data() {} } }).catch((error: unknown) => {
+		if (error instanceof Error && "code" in error && error.code === "ECONNREFUSED") return null;
+		throw new Error("Could not check the existing broker socket", { cause: error });
 	});
+	if (probe !== null) {
+		probe.end();
+		throw new Error("A broker is already listening");
+	}
 	unlinkSync(socket);
 	log.info("Removed stale Pass broker socket");
 }

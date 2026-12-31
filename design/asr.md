@@ -91,9 +91,11 @@ are pinned and digest-verified; audio never leaves the box.
   on every platform and pre-seeded cache files pass the same check.
 - **Language:** TinyASR recognizes exactly one language per pass and never
   guesses. With `language` unset, `tinylid` picks it from VAD-gated speech
-  before the language pack is fetched; a pinned code (or alias such as
-  `zh` → `zh-Hans`) skips detection and fetches only that pack. Packs are
-  per language group; aliases route variant families to their pack.
+  before the language pack is fetched, scanning the segment in bounded
+  five-minute windows until speech appears (so a long silent lead-in still
+  finds later speech); a pinned code (or alias such as `zh` → `zh-Hans`)
+  skips detection and fetches only that pack. Packs are per language group;
+  aliases route variant families to their pack.
 - **Audio:** wav profile (16 kHz mono pcm_s16le), with 1 s of zero padding
   added on both sides for the VAD (a leading zero pad alone gets dropped if
   the engine drains before speech arrives). The orchestrator segments at

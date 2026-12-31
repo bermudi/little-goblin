@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, ftruncateSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from "node:fs";
 import { join } from "node:path";
 import { gzipSync } from "node:zlib";
 import { TINYASR_LID_CANDIDATES } from "../tinyasr-catalog.ts";
@@ -205,6 +205,126 @@ describe("tinyasrEngine", () => {
 		);
 		expect(fetched.fetches.some((url) => url.endsWith("/tinylid.bin.gz"))).toBe(true);
 		expect(fetched.fetches.some((url) => url.endsWith("/en-ru-uk.tzf.gz"))).toBe(false);
+	});
+
+	test("auto language scans later windows when the segment opens with silence", async () => {
+		const dir = tmpDir("goblin-tinyasr-");
+		const path = join(dir, "delayed.wav");
+		const sampleRate = 16_000;
+		const totalSamples = 320 * sampleRate;
+		const markerAt = 310 * sampleRate;
+		const bytes = Buffer.alloc(44);
+		bytes.write("RIFF", 0, "latin1");
+		bytes.writeUInt32LE(36 + totalSamples * 2, 4);
+		bytes.write("WAVE", 8, "latin1");
+		bytes.write("fmt ", 12, "latin1");
+		bytes.writeUInt32LE(16, 16);
+		bytes.writeUInt16LE(1, 20);
+		bytes.writeUInt16LE(1, 22);
+		bytes.writeUInt32LE(sampleRate, 24);
+		bytes.writeUInt32LE(sampleRate * 2, 28);
+		bytes.writeUInt16LE(2, 32);
+		bytes.writeUInt16LE(16, 34);
+		bytes.write("data", 36, "latin1");
+		bytes.writeUInt32LE(totalSamples * 2, 40);
+		const fd = openSync(path, "w");
+		try {
+			writeSync(fd, bytes, 0, 44, 0);
+			ftruncateSync(fd, 44 + totalSamples * 2);
+			const marker = Buffer.alloc(2);
+			marker.writeInt16LE(12_000, 0);
+			writeSync(fd, marker, 0, 2, 44 + markerAt * 2);
+		} finally {
+			closeSync(fd);
+		}
+		const payloads = basePayloads("en-ru-uk.tzf.gz");
+		const fetched = fixtureFetch(payloads);
+		const windows: Float32Array[] = [];
+		const runtime: TinyAsrRuntimeFactory = () => ({
+			detectLanguage(input) {
+				windows.push(input.pcm);
+				return input.pcm.some((sample) => Math.abs(sample) > 0.1) ? "en" : null;
+			},
+			async transcribe(input) {
+				for await (const chunk of input.pcmChunks()) void chunk;
+				return input.language === "en" ? "found later speech" : "wrong";
+			},
+		});
+		const engine = tinyasrEngine(
+			{},
+			{
+				cacheDir: join(dir, "cache"),
+				digests: digestsFor(payloads),
+				fetchFn: fetched.fetchFn,
+				runtime,
+			},
+		);
+		const result = await engine.transcribe({
+			path,
+			mediaType: "audio/wav",
+			filename: "delayed.wav",
+		});
+		expect(result).toEqual({ text: "found later speech", language: "en" });
+		expect(windows).toHaveLength(2);
+		expect(windows[0]).toHaveLength(300 * sampleRate + 32_000);
+		expect(windows[0]?.every((sample) => sample === 0)).toBe(true);
+		expect(windows[1]).toHaveLength(25 * sampleRate + 32_000);
+		expect(windows[1]?.some((sample) => Math.abs(sample) > 0.1)).toBe(true);
+		expect(fetched.fetches.some((url) => url.endsWith("/en-ru-uk.tzf.gz"))).toBe(true);
+	});
+
+	test("auto language returns empty after scanning every silent window", async () => {
+		const dir = tmpDir("goblin-tinyasr-");
+		const path = join(dir, "silent-long.wav");
+		const sampleRate = 16_000;
+		const totalSamples = 320 * sampleRate;
+		const bytes = Buffer.alloc(44);
+		bytes.write("RIFF", 0, "latin1");
+		bytes.writeUInt32LE(36 + totalSamples * 2, 4);
+		bytes.write("WAVE", 8, "latin1");
+		bytes.write("fmt ", 12, "latin1");
+		bytes.writeUInt32LE(16, 16);
+		bytes.writeUInt16LE(1, 20);
+		bytes.writeUInt16LE(1, 22);
+		bytes.writeUInt32LE(sampleRate, 24);
+		bytes.writeUInt32LE(sampleRate * 2, 28);
+		bytes.writeUInt16LE(2, 32);
+		bytes.writeUInt16LE(16, 34);
+		bytes.write("data", 36, "latin1");
+		bytes.writeUInt32LE(totalSamples * 2, 40);
+		const fd = openSync(path, "w");
+		try {
+			writeSync(fd, bytes, 0, 44, 0);
+			ftruncateSync(fd, 44 + totalSamples * 2);
+		} finally {
+			closeSync(fd);
+		}
+		const payloads = auxPayloads();
+		const fetched = fixtureFetch(payloads);
+		let detects = 0;
+		const runtime: TinyAsrRuntimeFactory = () => ({
+			detectLanguage() {
+				detects += 1;
+				return null;
+			},
+			async transcribe() {
+				throw new Error("transcribe must not run without a detected language");
+			},
+		});
+		const engine = tinyasrEngine(
+			{},
+			{
+				cacheDir: join(dir, "cache"),
+				digests: digestsFor(payloads),
+				fetchFn: fetched.fetchFn,
+				runtime,
+			},
+		);
+		expect(
+			await engine.transcribe({ path, mediaType: "audio/wav", filename: "silent-long.wav" }),
+		).toEqual({ text: "" });
+		expect(detects).toBe(2);
+		expect(fetched.fetches.some((url) => url.endsWith(".tzf.gz"))).toBe(false);
 	});
 
 	test("no speech from language detection is an empty transcript without fetching a model", async () => {

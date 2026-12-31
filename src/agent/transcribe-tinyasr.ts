@@ -32,6 +32,8 @@ const ARTIFACT_TIMEOUT_MS = 300_000;
 const PAD_SAMPLES = 16_000;
 const PUSH_CHUNK_SAMPLES = 80_000;
 const TINYASR_SEGMENT_SECONDS = 840;
+const DETECT_WINDOW_SECONDS = 300;
+const DETECT_OVERLAP_SECONDS = 5;
 const ERROR_BUFFER = 512;
 const WORD_CHUNK_LIMIT = 1_000_000;
 
@@ -223,15 +225,22 @@ function samplesFromBytes(bytes: Uint8Array): Float32Array {
 	return pcm;
 }
 
-function readPcmHead(path: string, info: WavInfo, maxSamples: number): Float32Array {
+function readPcmWindow(
+	path: string,
+	info: WavInfo,
+	startSample: number,
+	maxSamples: number,
+): Float32Array {
 	const totalSamples = Math.floor(info.dataLength / 2);
-	const count = Math.min(totalSamples, maxSamples);
+	const count = Math.max(0, Math.min(totalSamples - startSample, maxSamples));
 	const bytes = Buffer.allocUnsafeSlow(count * 2);
-	const fd = openSync(path, "r");
-	try {
-		readFully(fd, bytes, info.dataOffset, path);
-	} finally {
-		closeSync(fd);
+	if (count > 0) {
+		const fd = openSync(path, "r");
+		try {
+			readFully(fd, bytes, info.dataOffset + startSample * 2, path);
+		} finally {
+			closeSync(fd);
+		}
 	}
 	return samplesFromBytes(bytes);
 }
@@ -544,13 +553,22 @@ export function tinyasrEngine(cfg: TinyAsrCfg, deps: TinyAsrDeps = {}): SpeechEn
 			let route = pinned;
 			if (route === undefined) {
 				const lid = await gunzipArtifact(TINYASR_ARTIFACTS.lid, deps);
-				const pcm = padPcm(readPcmHead(file.path, wav, 300 * 16_000));
-				const detected = runtime.detectLanguage({
-					vad,
-					lid,
-					pcm,
-					candidates: TINYASR_LID_CANDIDATES,
-				});
+				const totalSamples = Math.floor(wav.dataLength / 2);
+				const windowSamples = DETECT_WINDOW_SECONDS * 16_000;
+				const stepSamples = windowSamples - DETECT_OVERLAP_SECONDS * 16_000;
+				let detected: string | null = null;
+				for (let start = 0; ; start += stepSamples) {
+					const pcm = padPcm(
+						readPcmWindow(file.path, wav, start, windowSamples),
+					);
+					detected = runtime.detectLanguage({
+						vad,
+						lid,
+						pcm,
+						candidates: TINYASR_LID_CANDIDATES,
+					});
+					if (detected !== null || start + windowSamples >= totalSamples) break;
+				}
 				if (detected === null) return { text: "" };
 				const next = tinyasrRoute(detected);
 				if (next === undefined) {

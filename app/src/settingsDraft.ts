@@ -14,6 +14,7 @@ import type {
 } from "../../src/config-schema.ts";
 import type { ConfigPostBody, ConfigResponse } from "../../src/http/operator-wire.ts";
 import { typedFromEntries } from "../../src/narrow.ts";
+import { TINYASR_LANGUAGE_SET } from "../../src/tinyasr-catalog.ts";
 
 // Mirrors src/config-schema.ts's capabilityNames — the server module isn't
 // bundle-safe, so the client keeps its own copy (a test pins parity).
@@ -182,6 +183,37 @@ export type TrKindStash = Partial<
 	Record<TranscriptionKind, { model: string; auth: string; language: string }>
 >;
 
+const MIMO_LANGUAGES = new Set(["auto", "zh", "en"]);
+const ONEMIN_LANGUAGE = /^(?:[a-z]{2}|fil|yue)(?:-[A-Z]{2})?$/;
+const ISO_LANGUAGE = /^[a-z]{2}$/;
+
+function baseLanguage(language: string): string {
+	const match = /^([a-z]{2})(?:[-_]|$)/.exec(language);
+	return match?.[1] ?? "";
+}
+
+function fitLanguage(kind: TranscriptionKind, language: string): string {
+	if (language === "") return "";
+	if (kind === "tinyasr") {
+		if (TINYASR_LANGUAGE_SET.has(language)) return language;
+		const base = baseLanguage(language);
+		return TINYASR_LANGUAGE_SET.has(base) ? base : "";
+	}
+	if (kind === "mimo") {
+		if (MIMO_LANGUAGES.has(language)) return language;
+		const base = baseLanguage(language);
+		return MIMO_LANGUAGES.has(base) ? base : "";
+	}
+	if (kind === "onemin") {
+		if (ONEMIN_LANGUAGE.test(language)) return language;
+		const base = baseLanguage(language);
+		return ONEMIN_LANGUAGE.test(base) ? base : "";
+	}
+	if (ISO_LANGUAGE.test(language)) return language;
+	const base = baseLanguage(language);
+	return ISO_LANGUAGE.test(base) ? base : "";
+}
+
 export function switchTranscriptionKind<T extends TrEntryDraft>(
 	t: T,
 	kind: TranscriptionKind,
@@ -190,26 +222,7 @@ export function switchTranscriptionKind<T extends TrEntryDraft>(
 	if (kind === t.kind) return t;
 	if (stash !== undefined) stash[t.kind] = { model: t.model, auth: t.auth, language: t.language };
 	const back = stash?.[kind];
-	let language = back?.language ?? t.language;
-	// MiMo has a closed vocabulary; its explicit auto is not an ISO code
-	// A stashed value is verbatim by construction — it was valid on
-	// that kind when it was stashed — so only carried text needs this.
-	if (back === undefined) {
-		// onemin accepts what other kinds reject: locales like "en-US"
-		// and qwen3's 3-letter codes. Carried text gets downgraded to
-		// the region-stripped ISO code (all cloud kinds take it) or
-		// blanked (nothing valid survives the strip); stashed values
-		// stay verbatim by construction.
-		if (t.kind === "onemin" && kind !== "onemin") {
-			if (/^[a-z]{2}-[A-Z]{2}$/.test(language)) language = language.slice(0, 2);
-			else if (!/^[a-z]{2}$/.test(language)) language = "";
-		}
-		if (
-			(kind === "mimo" && !["auto", "zh", "en"].includes(language)) ||
-			(t.kind === "mimo" && language === "auto")
-		)
-			language = "";
-	}
+	const language = back !== undefined ? back.language : fitLanguage(kind, t.language);
 	return { ...t, kind, model: back?.model ?? "", auth: back?.auth ?? "", language };
 }
 

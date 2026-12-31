@@ -854,6 +854,40 @@ describe("transcription block", () => {
 		expect(switchTranscriptionKind(groq, "groq")).toEqual(groq);
 	});
 
+	test("leaving TinyASR with a variant normalizes the carried language for cloud kinds", () => {
+		const c = baseConfig();
+		const { draft: d, providers } = draftFromConfig(c);
+		const cases: readonly (readonly [string, string])[] = [
+			["zh-Hant", "zh"],
+			["uz-Cyrl", "uz"],
+			["sr_latn", "sr"],
+			["no-Bokmål", "no"],
+			["yue", ""],
+		];
+		for (const [language, expected] of cases) {
+			const switched = switchTranscriptionKind({ ...emptyTranscription("tinyasr"), language }, "groq");
+			expect(switched.language).toBe(expected);
+			const body = bodyFromDraft({ ...d, transcription: switched }, providers, authDefaults);
+			expect(parseConfig({ ...c, ...body }).transcription).toEqual({
+				kind: "groq",
+				model: "whisper-large-v3-turbo",
+				auth: "groq",
+				...(expected === "" ? {} : { language: expected }),
+			});
+		}
+		expect(
+			switchTranscriptionKind({ ...emptyTranscription("tinyasr"), language: "zh-Hant" }, "onemin")
+				.language,
+		).toBe("zh");
+		expect(
+			switchTranscriptionKind({ ...emptyTranscription("tinyasr"), language: "zh-Hant" }, "mimo")
+				.language,
+		).toBe("zh");
+		expect(
+			switchTranscriptionKind({ ...emptyTranscription("groq"), language: "cy" }, "tinyasr").language,
+		).toBe("");
+	});
+
 	test("the stash restores a kind's own fields on the way back", () => {
 		const stash: TrKindStash = {};
 		const groq = {

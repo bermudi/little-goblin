@@ -476,6 +476,27 @@ describe("note checklist prose display", () => {
 		expect(taskProseMarkdown("\\<br />")).toBe("\\<br />");
 	});
 
+	test("normalizes whitespace entities only in real prose entities", () => {
+		const first = "* [ ] Seal the box\n* [ ] \\\n  &#x20;Send receipt\\\n  &#x20;For the buyer\n\nPost closes at four.\n";
+		const firstDetail = checklistDetail(first);
+		expect(firstDetail.steps[1]?.text).toBe("Send receipt");
+		expect(firstDetail.steps[1]?.context).toBe("&#x20;For the buyer");
+		expect(taskProseMarkdown(firstDetail.steps[1]?.context ?? "")).toBe(" For the buyer");
+		const second = "* [ ] Seal the box\\\n  &#x20;Keep a copy\\\n  &#x20;For the buyer\n\nPost closes at four.\n";
+		const secondDetail = checklistDetail(second);
+		expect(taskProseMarkdown(secondDetail.steps[0]?.context ?? "")).toBe(" Keep a copy\n For the buyer");
+		expect(taskProseMarkdown("A&#x20;B&#9;C&#32;D&#9;E")).toBe("A B\tC D\tE");
+		expect(taskProseMarkdown("&#x20;\n\n&#9;")).toBe("");
+		expect(taskProseMarkdown("&#x20;&#x20;A\n&#x9;B")).toBe("  A\n\tB");
+		const fenced = "```\n&#x20;x&#9;\n```";
+		expect(taskProseMarkdown(fenced)).toBe(fenced);
+		const indented = "    &#x20;x";
+		expect(taskProseMarkdown(indented)).toBe(indented);
+		expect(taskProseMarkdown("Use `&#x20;` and &#x20;now")).toBe("Use `&#x20;` and  now");
+		expect(taskProseMarkdown("[x](https://a.dev/&#x20;y)&#x20;done")).toBe("[x](https://a.dev/&#x20;y) done");
+		expect(taskProseMarkdown("\\&#x20; &amp; &#x20;word")).toBe("\\&#x20; &amp;  word");
+	});
+
 	test("turns list-item blank paragraphs and bullet fences into clean fenced code", () => {
 		expect(taskProseMarkdown("* <br />\n  ```\n  - [ ] example in a fence\n  ```")).toBe(
 			"  ```\n  - [ ] example in a fence\n  ```",

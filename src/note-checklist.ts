@@ -1,5 +1,6 @@
 import { parser, TaskList } from "@lezer/markdown";
 import { flatLine } from "./flat-line.ts";
+import { decodeHtmlEntities } from "./html-entities.ts";
 import { headOf } from "./text-head.ts";
 
 export interface NoteChecklist {
@@ -193,11 +194,14 @@ export function checklistDetail(body: string): ChecklistDetail {
 }
 
 export function taskProseMarkdown(text: string): string {
-	if (!/<br \/>|```|~{3}|\\\n/.test(text)) return text;
+	if (!/<br \/>|```|~{3}|\\\n|&#|&nbsp;/.test(text)) return text;
 	const edits: { from: number; to: number; text: string }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
-			if (ref.name === "HardBreak" && text[ref.from] === "\\") {
+			if (ref.name === "Entity") {
+				const space = decodeHtmlEntities(text.slice(ref.from, ref.to));
+				if (space === " " || space === "\t") edits.push({ from: ref.from, to: ref.to, text: space });
+			} else if (ref.name === "HardBreak" && text[ref.from] === "\\") {
 				edits.push({ from: ref.from, to: ref.from + 1, text: "" });
 			} else if (ref.name === "Paragraph" && text.slice(ref.from, ref.to) === "<br />") {
 				const parent = ref.node.parent;

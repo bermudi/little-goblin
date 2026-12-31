@@ -4462,6 +4462,53 @@ describe("app notes and chat navigation", () => {
 		expect(done?.textContent).toBe("After lunch");
 	});
 
+	test("Activity task detail decodes whitespace entities in a typed label's context", async () => {
+		const body = "* [ ] Seal the box\n* [ ] \\\n  &#x20;Send receipt\\\n  &#x20;For the buyer\n\nPost closes at four.\n";
+		notes = [noteRow("Receipt", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-receipt": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Seal the box",
+			"Send receipt",
+		]);
+		await openTaskDetailByFooter("n-receipt");
+		await waitFor(() => container.querySelector('[aria-label="Complete Send receipt"]') !== null, "step");
+		const steps = container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step');
+		expect(steps[1]?.querySelector(".task-step-context")?.textContent).toBe("For the buyer");
+		expect(container.querySelector(".task-detail")?.textContent).not.toContain("&#x20;");
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain("Post closes at four.");
+	});
+
+	test("Activity task detail keeps entity-prefixed explanation lines separate", async () => {
+		const body = "* [ ] Seal the box\\\n  &#x20;Keep a copy\\\n  &#x20;For the buyer\n\nPost closes at four.\n";
+		notes = [noteRow("Copy", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-copy": body };
+		await mount();
+		await openTaskDetailByFooter("n-copy");
+		await waitFor(() => container.querySelector('[aria-label="Complete Seal the box"]') !== null, "step");
+		const context = container.querySelector(".task-step-context");
+		expect(context?.textContent?.split("\n").map((line) => line.trim())).toEqual([
+			"Keep a copy",
+			"For the buyer",
+		]);
+		expect(context?.textContent).not.toContain("&#x20;");
+		expect(context?.querySelectorAll("p")).toHaveLength(1);
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain("Post closes at four.");
+	});
+
+	test("Activity task detail hides whitespace-only entity prose bubbles", async () => {
+		const body = "&#x20;\n\n- [ ] Seal the box\n  &#9;\n\n&#32;\n";
+		notes = [noteRow("Spaces", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-spaces": body };
+		await mount();
+		await openTaskDetailByFooter("n-spaces");
+		await waitFor(() => container.querySelector('[aria-label="Complete Seal the box"]') !== null, "step");
+		expect(container.querySelector(".task-detail-intro")).toBeNull();
+		expect(container.querySelector(".task-step-context")).toBeNull();
+		expect(container.querySelector(".task-detail-update")).toBeNull();
+		expect(container.querySelector(".task-detail")?.textContent).not.toContain("&#");
+	});
+
 	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {
 		const body = [
 			"- [ ] Frame the prints",

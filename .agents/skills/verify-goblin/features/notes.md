@@ -126,6 +126,9 @@ should still include the empty row. Repeat with Shift+Enter on the
 empty row. It should stay out of progress. Type a label after the
 break, then use Shift+Enter again for a reason. Check the label appears
 once, the reason sits below it, and Reply uses just the label.
+Start the reason with a space and add a second line with Shift+Enter.
+The two lines should stay separate in Activity. Check that neither
+shows `&#x20;` and that the same characters in a code sample stay literal.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

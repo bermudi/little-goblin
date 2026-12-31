@@ -83,8 +83,30 @@ disclosure, reopen, Open note and selected Reply label (`Reply about
 step` vs `Reply to task`) work. Open chat appears only for an existing,
 unarchived linked app chat in scope and opens old rolls at that roll.
 Reply fills the real composer after any existing draft with `Re: <title>
-— <step>`, does not send, and on phone closes the sheet with focus in the
-composer. Change a note's label while detail is open and check the
+— <step>` and leaves sending to you. On a phone, focus an empty composer
+before opening Activity. Reply to a task in that same chat and type
+`yes` without tapping the composer again. Check that the sheet closes
+and `yes` appears on the line after the reference. Repeat with a draft
+and a selected step. Check that the draft still comes first.
+
+Save this note and check that Activity and Library show two of three
+done. Ask Goblin to list notes and check that one step is open.
+
+```md
+- [x] Hang the print
+  - [x] Choose hooks
+    - [ ] Buy wall anchors
+      Waiting for the wall thickness.
+
+The gallery opens on Friday.
+```
+
+Open the list and complete the last step. Expand completed steps and
+check that the waiting reason follows the step there. Only the gallery
+opening should appear as an update. Undo and check the indentation and
+checkboxes in the stored Markdown.
+
+Change a note's label while detail is open and check the
 selection clears; mark the last open step, check detail stays, then Undo.
 Simulate an owner move or stale `stateRev` and check the 409-style "note
 changed" alert and Retry leave the body intact.

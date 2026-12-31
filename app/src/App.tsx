@@ -299,13 +299,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		share: PendingShare;
 		target: ShareTarget;
 		n: number;
+		deferred: boolean;
 	} | null>(null);
 	const shareWaits = pendingShare.share !== null || sendToShare !== null || shareDraft !== null;
 	useEffect(() => (shareWaits ? holdReload() : undefined), [shareWaits]);
 	useClearClosedAnswers();
 	const shareSequence = useRef(0);
 	const replyPendingRef = useRef(false);
-	const sheetReplyFocusRef = useRef(false);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
 	const conversations = conversationsLive.data?.conversations ?? null;
@@ -948,7 +948,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const desktopFlipRef = useFlip(home.orderSignature);
 	const phoneFlipRef = useFlip(home.orderSignature);
 
-	const applyShare = async (target: ShareTarget, share: PendingShare): Promise<boolean> => {
+	const applyShare = async (
+		target: ShareTarget,
+		share: PendingShare,
+		opts: { deferred?: boolean } = {},
+	): Promise<boolean> => {
 		const next: Route = target.kind === "rolling"
 			? { kind: "page", page: "rolling" }
 			: target.kind === "conversation"
@@ -963,7 +967,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		await navigate(next, { skipDirtyGuard: true });
 		if (!sameRoute(routeRef.current, next)) return false;
 		const n = ++shareSequence.current;
-		setShareDraft({ share, target, n });
+		setShareDraft({ share, target, n, deferred: opts.deferred === true });
 		return true;
 	};
 	const replyToTask = async (input: TaskDetailReplyInput): Promise<boolean> => {
@@ -985,29 +989,34 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			: currentBot !== undefined
 				? { kind: "conversation", id: currentBot.mainConversationId }
 				: { kind: "rolling" };
+		const fromSheet = phone && goblinSheetOpen;
 		replyPendingRef.current = true;
 		let applied = false;
 		try {
-			applied = await applyShare(target, { text, subject: null, files: [] });
+			applied = await applyShare(
+				target,
+				{ text, subject: null, files: [] },
+				{ deferred: fromSheet },
+			);
 			return applied;
 		} finally {
 			if (!applied) replyPendingRef.current = false;
-			else if (phone && goblinSheetOpen) {
-				sheetReplyFocusRef.current = true;
-				setGoblinSheetOpen(false);
-			}
+			else if (fromSheet) setGoblinSheetOpen(false);
 		}
 	};
-	const sheetFinalFocus = () => {
-		if (sheetReplyFocusRef.current) {
-			sheetReplyFocusRef.current = false;
-			const composer = document.querySelector<HTMLElement>("form.composer .message-box");
-			if (composer !== null) return composer;
-			queueMicrotask(() => document.querySelector<HTMLElement>("form.composer .message-box")?.focus());
-			return undefined;
-		}
-		return document.querySelector<HTMLElement>("main > header .goblin-panel-toggle, .chatlist-bar .goblin-panel-toggle") ?? undefined;
-	};
+	const sheetFinalFocus = () =>
+		document.querySelector<HTMLElement>("main > header .goblin-panel-toggle, .chatlist-bar .goblin-panel-toggle") ?? undefined;
+	useEffect(() => {
+		if (goblinSheetOpen || !shareDraft?.deferred) return;
+		const frame = requestAnimationFrame(() => {
+			setShareDraft((current) =>
+				current === shareDraft
+					? { ...current, deferred: false }
+					: current,
+			);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [goblinSheetOpen, shareDraft]);
 	const pickShareTarget = async (target: ShareTarget) => {
 		if (sendToShare === null || !(await applyShare(target, sendToShare))) return;
 		setSendToShare(null);
@@ -1015,6 +1024,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	};
 	const sharedFor = (target: ShareTarget) =>
 		shareDraft !== null &&
+		!shareDraft.deferred &&
 		shareDraft.target.kind === target.kind &&
 		(target.kind !== "conversation" ||
 			(shareDraft.target.kind === "conversation" && shareDraft.target.id === target.id))

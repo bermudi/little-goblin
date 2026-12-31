@@ -994,12 +994,28 @@ describe("goblin.json5", () => {
 			join(dir, "goblin.json5"),
 			`${base},transcription:{kind:"groq",fallbacks:[{kind:"whistle"}]}}`,
 		);
-		expect(() => loadConfig()).toThrow('was removed — use "tinyasr"');
+		expect(() => loadConfig()).toThrow(
+			'transcription.fallbacks[0].kind "whistle" was removed — use "tinyasr"',
+		);
+		writeFileSync(
+			join(dir, "goblin.json5"),
+			`${base},transcription:{kind:"groq",fallbacks:[{kind:"openai"},{kind:"whistle"}]}}`,
+		);
+		expect(() => loadConfig()).toThrow(
+			'transcription.fallbacks[1].kind "whistle" was removed — use "tinyasr"',
+		);
 		writeFileSync(
 			join(dir, "goblin.json5"),
 			`${base},parked:{transcription:{kind:"whistle"}}}`,
 		);
 		expect(() => loadConfig()).toThrow('parked.transcription.kind "whistle" was removed');
+		writeFileSync(
+			join(dir, "goblin.json5"),
+			`${base},parked:{transcription:{kind:"groq",fallbacks:[{kind:"whistle"}]}}}`,
+		);
+		expect(() => loadConfig()).toThrow(
+			'parked.transcription.fallbacks[0].kind "whistle" was removed',
+		);
 	});
 
 	test("desktops: absent block is off; block applies the design defaults", () => {

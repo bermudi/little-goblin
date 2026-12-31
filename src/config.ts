@@ -140,24 +140,27 @@ function retiredSubagentsKey(raw: unknown): string | null {
 	return null;
 }
 
-function isWhistleEntry(value: unknown): boolean {
-	if (!isObject(value) || Array.isArray(value)) return false;
-	if (value.kind === "whistle") return true;
-	const fallbacks = value.fallbacks;
-	return (
-		Array.isArray(fallbacks) &&
-		fallbacks.some((entry) => isObject(entry) && !Array.isArray(entry) && entry.kind === "whistle")
-	);
+function whistleEntryPath(entry: unknown): string | null {
+	if (!isObject(entry) || Array.isArray(entry)) return null;
+	if (entry.kind === "whistle") return "";
+	const fallbacks = entry.fallbacks;
+	if (!Array.isArray(fallbacks)) return null;
+	for (const [index, fallback] of fallbacks.entries()) {
+		if (isObject(fallback) && !Array.isArray(fallback) && fallback.kind === "whistle") {
+			return `.fallbacks[${index}]`;
+		}
+	}
+	return null;
 }
 
 function retiredWhistleTranscription(raw: unknown): string | null {
 	if (!isObject(raw) || Array.isArray(raw)) return null;
-	if (isWhistleEntry(raw.transcription)) return "transcription";
+	const top = whistleEntryPath(raw.transcription);
+	if (top !== null) return `transcription${top}`;
 	const parked = raw.parked;
-	if (isObject(parked) && !Array.isArray(parked) && isWhistleEntry(parked.transcription)) {
-		return "parked.transcription";
-	}
-	return null;
+	if (!isObject(parked) || Array.isArray(parked)) return null;
+	const parkedChain = whistleEntryPath(parked.transcription);
+	return parkedChain === null ? null : `parked.transcription${parkedChain}`;
 }
 
 let knownWords: Set<string> | undefined;

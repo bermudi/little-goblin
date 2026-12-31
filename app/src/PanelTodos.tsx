@@ -22,8 +22,8 @@ export function PanelTodos({ notes, token, expanded, onExpandedChange, onOpenDet
 	const shown = expanded ? lists : lists.slice(0, LISTS_SHOWN);
 	const remaining = lists.length - LISTS_SHOWN;
 
-	const complete = (note: AppNoteSummary, offset: number, text: string) =>
-		setStepDone({ id: note.id, stateRev: note.stateRev, offset, text, done: true });
+	const complete = (note: AppNoteSummary, offset: number, label: string) =>
+		setStepDone({ id: note.id, stateRev: note.stateRev, offset, label, done: true });
 
 	return (
 		<>

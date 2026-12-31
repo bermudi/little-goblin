@@ -930,7 +930,7 @@ describe("note checklist prose display", () => {
 		const typedDisplay = "Delete \\*.tmp and C:\\_old";
 		const backSource = `Back up C:${"\\".repeat(2)}temp before Friday`;
 		const backDisplay = "Back up C:\\temp before Friday";
-		const cases = [
+		const cases: [string, string][] = [
 			[typedSource, typedDisplay],
 			[backSource, backDisplay],
 			[`Type ${"\\".repeat(4)} twice`, `Type ${"\\".repeat(2)} twice`],

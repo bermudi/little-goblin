@@ -8,7 +8,7 @@ import { checklistDetail, flatTaskLine, taskProseInline, taskProseMarkdown } fro
 import type { ChecklistDetail, ChecklistStep, TaskProseInline } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
-import { inline as renderInline, inlineLinkHref, Markdown, previewLink, previewLinkContext } from "./markdown.tsx";
+import { inline as renderInline, inlineLinkHref, labelsIn, Markdown, previewLink, previewLinkContext } from "./markdown.tsx";
 import { relTime } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useUndoToast } from "./undoToast.tsx";
@@ -20,8 +20,8 @@ const STEP_LABEL_MAX = 500;
 const CONTROL_TEXT_MAX = 120;
 const TOAST_TEXT_MAX = 120;
 
-function boundedLine(text: string, max: number): string {
-	return headOf(flatTaskLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
+function stepLabelText(text: string): string {
+	return flatTaskLine(text) || text.replace(/\s+/g, " ").trim();
 }
 
 interface ProsePreview extends TaskProseInline {
@@ -46,8 +46,32 @@ function clipLabel(label: ReactNode, remaining: number): ReactNode {
 	return clip(label);
 }
 
+function tokenLabel(token: TaskProseInline["tokens"][number]): string {
+	return token === null ? "" : typeof token === "string" ? token : (token.label ?? token.href);
+}
+
 function longLinkPreview(text: string, limit: number): ProsePreview | null {
 	const bounded = headOf(text, PROSE_RENDER_MAX).trimStart();
+	const parsed = taskProseInline(bounded, limit);
+	const boundary = parsed.boundary ?? limit;
+	const bracket = parsed.text.lastIndexOf("[", boundary - 1);
+	if (bracket >= 0) {
+		const { source, closing, named } = previewLinkContext(parsed.text, bracket);
+		if (named && !/\s/.test(parsed.text.slice(named.end, boundary))) {
+			const prefix = source.slice(0, named.start);
+			const tail = source.slice(named.end);
+			const room = limit - labelsIn(prefix, parsed.tokens.map(tokenLabel)).length;
+			const punctuation = /^[\p{P}~]*$/u.test(tail) && tail.length < room ? tail : "";
+			const suffix = punctuation + closing;
+			const available = Math.max(1, room - suffix.length);
+			const href = inlineLinkHref(named.href, parsed.tokens);
+			return {
+				text: prefix + `\uE000${parsed.tokens.length}\uE001` + suffix,
+				tokens: parsed.tokens,
+				namedLink: { href, label: named.label, limit: available },
+			};
+		}
+	}
 	const start = bounded.search(/<?https?:\/\//i);
 	if (start < 0 || start >= limit) return null;
 	const word = bounded.slice(start).split(/\s/, 1)[0] ?? "";
@@ -66,7 +90,6 @@ function longLinkPreview(text: string, limit: number): ProsePreview | null {
 	if (exceedsCap) {
 		return { text: marker, tokens: [headOf(first.replace(/<(?=https?:\/\/)/i, ""), limit) + "…"] };
 	}
-	const parsed = taskProseInline(bounded);
 	const saved = parsed.tokens.findIndex((token) => token !== null && typeof token === "object");
 	const savedMarker = `\uE000${saved}\uE001`;
 	const savedAt = saved < 0 ? -1 : parsed.text.indexOf(savedMarker);
@@ -75,13 +98,11 @@ function longLinkPreview(text: string, limit: number): ProsePreview | null {
 	const at = useSaved ? savedAt : bareAt;
 	if (at < 0 || at >= limit) return null;
 	const { source, closing } = previewLinkContext(parsed.text, at);
-	const bracket = source.lastIndexOf("[", at);
-	const named = bracket >= 0 ? previewLink(source.slice(bracket), "start") : null;
-	const prefix = source.slice(0, named ? bracket : at);
+	const prefix = source.slice(0, at);
 	const token = parsed.tokens[saved];
-	const link = named ?? (useSaved && token && typeof token === "object"
+	const link = useSaved && token && typeof token === "object"
 		? { href: token.href, label: token.href, end: savedMarker.length }
-		: previewLink(source.slice(at), "start"));
+		: previewLink(source.slice(at), "start");
 	if (!link) return null;
 	const tail = source.slice(prefix.length + link.end);
 	const room = limit - prefix.length - closing.length;
@@ -90,7 +111,6 @@ function longLinkPreview(text: string, limit: number): ProsePreview | null {
 	const href = useSaved ? link.href : inlineLinkHref(link.href, parsed.tokens);
 	const available = limit - prefix.length - suffix.length;
 	parsed.text = prefix + `\uE000${parsed.tokens.length}\uE001` + suffix;
-	if (named) return { ...parsed, namedLink: { href, label: named.label, limit: available } };
 	parsed.tokens.push({ href, label: headOf(href, available) + "…" });
 	return parsed;
 }
@@ -100,7 +120,7 @@ function proseInline(text: string, expanded: boolean): ProsePreview {
 	if (text.length <= limit) return taskProseInline(text);
 
 	const head = headOf(text, limit);
-	if (/https?:\/\//i.test(head)) {
+	if (/https?:\/\/|\[/i.test(head)) {
 		const preview = longLinkPreview(text, limit);
 		if (preview) return preview;
 	}
@@ -118,7 +138,7 @@ function proseInline(text: string, expanded: boolean): ProsePreview {
 }
 
 function stepDisplay(text: string): { label: string; truncated: boolean } {
-	const line = flatTaskLine(text) || text.replace(/\s+/g, " ").trim();
+	const line = stepLabelText(text);
 	const label = headOf(line, STEP_LABEL_MAX).trim();
 	return { label, truncated: line.length > label.length };
 }
@@ -146,7 +166,7 @@ export function useTaskActions(token: string | null) {
 		id: string;
 		stateRev: number;
 		offset: number;
-		text: string;
+		label: string;
 		done: boolean;
 	}): Promise<void> => {
 		if (pending !== null) return;
@@ -169,7 +189,7 @@ export function useTaskActions(token: string | null) {
 			);
 			const original = data.body;
 			toast.show({
-				message: `${input.done ? "Done" : "Reopened"} · ${boundedLine(input.text, TOAST_TEXT_MAX) || "step"}`,
+				message: `${input.done ? "Done" : "Reopened"} · ${headOf(input.label, TOAST_TEXT_MAX).trim() || "step"}`,
 				undo: () => void undoBody(input.id, original, saved.data.rev, saved.data.stateRev),
 			});
 		} catch (err) {
@@ -199,9 +219,7 @@ function LongProse({
 	const beyondMax = text.length > PROSE_RENDER_MAX;
 	const inline = useMemo(() => {
 		const parsed = proseInline(text, expanded);
-		const chipLabels = parsed.tokens.map((token) =>
-			token === null ? "" : typeof token === "string" ? token : (token.label ?? token.href),
-		);
+		const chipLabels = parsed.tokens.map(tokenLabel);
 		const chips = parsed.tokens.map((token, index) => {
 			if (token === null) return <br />;
 			if (typeof token === "string") return token;
@@ -361,7 +379,7 @@ export function TaskDetail({
 			id: full.id,
 			stateRev: full.stateRev,
 			offset: step.offset,
-			text: step.text,
+			label: stepLabelText(step.text),
 			done,
 		});
 	}
@@ -387,7 +405,7 @@ export function TaskDetail({
 	function stepCheckbox(step: ChecklistStep) {
 		const key = `${note.id}:${step.offset}`;
 		const busy = pending === key;
-		const label = boundedLine(step.text, CONTROL_TEXT_MAX) || "step";
+		const label = headOf(stepLabelText(step.text), CONTROL_TEXT_MAX).trim() || "step";
 		const actionLabel = step.done ? `Reopen ${label}` : `Complete ${label}`;
 		return (
 			<Checkbox

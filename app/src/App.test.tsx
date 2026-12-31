@@ -4834,9 +4834,12 @@ describe("app notes and chat navigation", () => {
 			[lead.slice(0, 145), "Long name with \\*stars\\* and more words that keep going on and on to the end", url, "Long name with *stars* and more words that keep going on and on to the end"],
 			["[Earlier](https://example.org/first) " + lead.slice(0, 180), "the framer order page", short, "the framer order page"],
 			[lead, "the **framer** order page", url, "the framer order page"],
+			[lead.slice(0, 175), "the \\*framer\\* order", short, "the *framer* order"],
+			["<https://example.org/first> " + lead.slice(0, 186), "the framer order page", short, "the framer order page"],
 		] as const;
 		const body = examples.map(([prefix, name, href], index) => {
 			const link = `[${name}](${href})`;
+			if (index === 5) return `- [ ] Step ${index}\n  ${prefix}**${link}**—then ask again`;
 			return `- [ ] Step ${index}\n  ${prefix}${index === 2 ? `**${link}**` : link} today`;
 		}).join("\n");
 		notes = [noteRow("Boundary", { checklist: noteChecklist(body)! })];
@@ -4860,6 +4863,7 @@ describe("app notes and chat navigation", () => {
 			}
 			expect(rows[2]?.querySelector("strong a")?.textContent).toContain("*stars*");
 			expect(rows[4]?.querySelector("a strong")?.textContent).toBe("framer");
+			expect(rows[5]?.querySelector("strong a")?.textContent).toContain("*framer*");
 			for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
 				await click(button);
 			}
@@ -4897,6 +4901,25 @@ describe("app notes and chat navigation", () => {
 			for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
 				await click(button);
 			}
+		}
+	});
+
+	test("Activity preserves typed backslashes in the list and detail completion messages", async () => {
+		const body = "- [ ] Delete " + "\\".repeat(3) + "*.tmp and C:" + "\\".repeat(3) + "_old";
+		const label = "Delete \\*.tmp and C:\\_old";
+		notes = [noteRow("Paths", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-paths": body };
+		await mount();
+		for (const selector of [".panel-todo-row", ".task-step"]) {
+			if (selector === ".task-step") await openTaskDetailByFooter("n-paths");
+			const control = () => container.querySelector(selector + ' [role="checkbox"]');
+			await waitFor(() => control() !== null, "step control");
+			expect(control()?.getAttribute("aria-label")).toBe("Complete " + label);
+			await click(control());
+			await waitFor(() => container.querySelector(".undo-action") !== null, "undo");
+			expect(container.querySelector(".undo-message")?.textContent).toBe("Done · " + label);
+			await click(container.querySelector(".undo-action"));
+			await waitFor(() => noteBodies["n-paths"] === body, "restored source");
 		}
 	});
 

@@ -181,6 +181,10 @@ Try a named link with literal stars in its name and two query parameters.
 Edit a different line, then compare the name, formatting and full address
 before and after Show more and Show less. Check a literal star in a step
 label also survives the save, Reply, completion and Undo.
+Type a Windows path with a backslash before an underscore in the editor.
+Check that the step shows one backslash. Put a link name across the
+230-character preview cutoff, with its address after the cutoff. Check
+that the shortened name stays clickable and hides the Markdown brackets.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

@@ -29,6 +29,7 @@ export type TaskProseInlineToken = string | null | { href: string; label?: strin
 export interface TaskProseInline {
 	text: string;
 	tokens: TaskProseInlineToken[];
+	boundary?: number;
 }
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
@@ -332,7 +333,7 @@ function endsInBareUrl(text: string): boolean {
 	return start >= 0 && !/\s/.test(text.slice(start));
 }
 
-export function taskProseInline(text: string): TaskProseInline {
+export function taskProseInline(text: string, boundary?: number): TaskProseInline {
 	if (!/\\| {2}\n|\uE000|<https?:\/\//i.test(text)) return { text, tokens: [] };
 	const events: { from: number; to: number; value: TaskProseInlineToken }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
@@ -374,6 +375,7 @@ export function taskProseInline(text: string): TaskProseInline {
 	let out = "";
 	let last = 0;
 	let segmentStart = 0;
+	let mapped = boundary;
 	for (const event of events) {
 		if (event.from < last) continue;
 		const separatesLinks = typeof event.value !== "string";
@@ -382,10 +384,13 @@ export function taskProseInline(text: string): TaskProseInline {
 		const index = tokens.length;
 		tokens.push(event.value);
 		out += `${text.slice(last, event.from)}${pad ? " " : ""}\uE000${index}\uE001`;
+		if (boundary !== undefined && event.from < boundary) {
+			mapped = out.length + Math.max(0, boundary - event.to);
+		}
 		last = event.to;
 	}
 	out += text.slice(last);
-	return { text: out, tokens };
+	return mapped === undefined ? { text: out, tokens } : { text: out, tokens, boundary: mapped };
 }
 
 export function noteChecklist(body: string): NoteChecklist | undefined {

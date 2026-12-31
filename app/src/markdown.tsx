@@ -108,9 +108,16 @@ export function previewLinkContext(text: string, at: number) {
 	let body = text;
 	let from = 0;
 	let closing = "";
-	while (from < at) {
+	while (from <= at) {
 		const wrapper = inlineAt(body, at - from);
 		if (!wrapper) break;
+		if (wrapper[1] !== undefined && wrapper[2] !== undefined) {
+			const start = from + wrapper.index;
+			const end = start + wrapper[0].length;
+			const after = text.slice(end, from + body.length).split(/\s/, 1)[0] ?? "";
+			const named = { start, end, label: wrapper[1], href: wrapper[2] };
+			return { source: text.slice(0, end) + after, closing, named };
+		}
 		const inner = wrapper[4] ?? wrapper[5] ?? wrapper[6] ?? wrapper[7];
 		if (!inner) break;
 		const width = (wrapper[0].length - inner.length) / 2;
@@ -133,9 +140,6 @@ export function previewLink(text: string, edge: "start" | "end") {
 		if (match[8] !== undefined) {
 			const href = match[8].replace(URL_TRAIL, "");
 			return { href, label: href, start: match.index, end: match.index + href.length };
-		}
-		if (edge === "start" && match[1] !== undefined && match[2] !== undefined) {
-			return { href: match[2], label: match[1], start: match.index, end };
 		}
 		if (edge === "start") return null;
 	}
@@ -233,7 +237,7 @@ export function inline(
 	return out;
 }
 
-function labelsIn(text: string, labels?: readonly string[]): string {
+export function labelsIn(text: string, labels?: readonly string[]): string {
 	if (labels === undefined) return text;
 	return text.replace(/\uE000(\d+)\uE001/g, (_token, raw: string) => {
 		const index = Number(raw);

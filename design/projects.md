@@ -218,6 +218,12 @@ from a third party.
   there. A passing thought is not a task, and a timed reminder needs no list
   too. The prompt carries this rule, not a skill, because the failure was a
   false "noted": the chat rolls over and the item is gone.
+  “Put a pin in this” keeps the next step or decision in To-do. A chat
+  pin still attaches a note to one chat. The Markdown checkboxes in active
+  notes are the list. Both the tool and the [Goblin panel](app.md)
+  get counts and a few open items from those notes. A panel check or Undo
+  edits the original note at the revision the operator saw. No task copy
+  needs syncing and no changing list enters the frozen prompt.
 
 **Refresh without push.** No socket, no new push channel (Streaming members'
 "parked" ruling stands). In v1 a note and a chat never share a screen, so no

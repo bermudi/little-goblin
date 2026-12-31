@@ -31,6 +31,112 @@ describe("app notes", () => {
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
 
+	test("the active note list carries a bounded checklist with exact checkbox positions", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const body = [
+				"🎒 Trip", "~~~md", "- [ ] sample", "~~~~", "    - [ ] code", "> - [ ] quoted",
+				"* [X] done", "- [ ] First", "  * [ ] Second", "1. [ ] First", "+ [ ] Fourth",
+				"```", "- [ ] unfinished example",
+			].join("\r\n");
+			const note = notes.create({ title: "Packing", body });
+			const list = async () => (await (await call("/api/app/notes")).json()) as AppNoteList;
+			const first = (await list()).notes[0];
+			expect(first?.checklist).toEqual({
+				total: 6, open: 5,
+				items: [
+					{ text: "quoted", offset: body.indexOf("[ ] quoted") + 1 },
+					{ text: "First", offset: body.indexOf("[ ] First") + 1 },
+					{ text: "Second", offset: body.indexOf("[ ] Second") + 1 },
+				],
+			});
+			notes.setArchived(note.id, true);
+			expect((await list()).notes).toEqual([]);
+			notes.setArchived(note.id, false);
+			expect((await list()).notes[0]?.checklist).toEqual(first?.checklist);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("task markers accept tabs, stay within the item, and keep BOM offsets exact", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const tab = "- [\t] Parent task\n  - [ ] Child task";
+			const prose = "- [\t] pay rent, mark [ ] later";
+			const bom = "\ufeff- [ ] Keys\n- [ ] Passport";
+			notes.create({ title: "Tabnote", body: tab });
+			notes.create({ title: "Tabprose", body: prose });
+			notes.create({ title: "Bomnote", body: bom });
+			const list = async (q: string) =>
+				(await (await call(`/api/app/notes?q=${encodeURIComponent(q)}`)).json()) as AppNoteList;
+			expect((await list("Tabnote")).notes[0]?.checklist).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ text: "Parent task", offset: tab.indexOf("[\t] Parent task") + 1 },
+					{ text: "Child task", offset: tab.indexOf("[ ] Child task") + 1 },
+				],
+			});
+			expect((await list("Tabprose")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent, mark [ ] later", offset: prose.indexOf("[\t]") + 1 }],
+			});
+			expect((await list("Bomnote")).notes[0]?.checklist).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ text: "Keys", offset: bom.indexOf("[ ] Keys") + 1 },
+					{ text: "Passport", offset: bom.indexOf("[ ] Passport") + 1 },
+				],
+			});
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("multiline task markers report labels and exact offsets without touching prose", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const broken = "- [\n  ] pay rent, mark [ ] later";
+			const parentChild = "- [\n  ] Parent task\n  - [ ] Child task";
+			const crlf = "- [\r\n  ] pay rent";
+			const quotedCrlf = "> - [\r\n>   ] pay rent";
+			notes.create({ title: "Breaknote", body: broken });
+			notes.create({ title: "Breakparent", body: parentChild });
+			notes.create({ title: "Breakcrlf", body: crlf });
+			notes.create({ title: "Breakquote", body: quotedCrlf });
+			const list = async (q: string) =>
+				(await (await call(`/api/app/notes?q=${encodeURIComponent(q)}`)).json()) as AppNoteList;
+			expect((await list("Breaknote")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent, mark [ ] later", offset: broken.indexOf("[") + 1 }],
+			});
+			expect((await list("Breakparent")).notes[0]?.checklist).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ text: "Parent task", offset: parentChild.indexOf("[") + 1 },
+					{ text: "Child task", offset: parentChild.indexOf("[ ] Child task") + 1 },
+				],
+			});
+			expect((await list("Breakcrlf")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent", offset: crlf.indexOf("[") + 1 }],
+			});
+			expect((await list("Breakquote")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent", offset: quotedCrlf.indexOf("[") + 1 }],
+			});
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a refused note title or rewrite says why in plain words", async () => {
 		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
 		try {

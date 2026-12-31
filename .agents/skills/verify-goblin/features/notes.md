@@ -57,6 +57,23 @@ then change the note again and check that the next history row has that reason.
 sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select rev, author_bot_id, what, reason from note_edits order by note_id, rev'
 ```
 
+## To-dos in Activity
+
+In a chat, send `[tool note {"action":"create","title":"Packing","body":"- [x] Hat\n- [ ] Keys\n- [ ] Passport"}]`.
+In Activity, check that two items appear. Focus Keys and press Space.
+Check that Passport stays open and Packing shows two of three done.
+Choose Undo, then open Packing from the list and check the boxes in
+the editor. Repeat in the phone sheet. Check the stored Markdown after
+each change.
+
+```sh
+sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" "select rev,body_md from notes where title='Packing'"
+```
+
+With a test model, ask to put a pin in a decision, then ask what's
+on the to-do list in a fresh chat. Check the saved note and the panel.
+The scripted provider only checks the tool and app paths.
+
 ## Chat pins
 
 Create a fake note with a distinctive title and body. Send a message to

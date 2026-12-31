@@ -3,8 +3,8 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
 import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
-import { checklistSteps } from "../../src/note-checklist.ts";
-import type { ChecklistStep } from "../../src/note-checklist.ts";
+import { checklistDetail } from "../../src/note-checklist.ts";
+import type { ChecklistDetail, ChecklistStep } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
 import { flatLine } from "./flatText.ts";
@@ -97,20 +97,6 @@ export function useTaskActions(token: string | null) {
 	};
 
 	return { pending, error, setStepDone, toastView: toast.view };
-}
-
-function taskProse(body: string, steps: readonly ChecklistStep[]): { intro: string; updates: string } {
-	const first = steps[0];
-	if (first === undefined) return { intro: "", updates: body.trim() };
-	const parts: string[] = [];
-	for (let i = 0; i < steps.length; i++) {
-		const step = steps[i];
-		if (step === undefined) continue;
-		const next = steps[i + 1];
-		const part = body.slice(step.end, next === undefined ? body.length : next.start).trim();
-		if (part !== "") parts.push(part);
-	}
-	return { intro: body.slice(0, first.start).trim(), updates: parts.join("\n\n") };
 }
 
 function LongProse({
@@ -230,13 +216,12 @@ export function TaskDetail({
 	const ownerMatches = full !== null && (full.botId ?? null) === (note.botId ?? null);
 	const revisionMatches = full !== null && full.id === note.id && full.rev === note.rev && full.stateRev === note.stateRev;
 	const stale = refreshing || loadError !== null || !ownerMatches || !revisionMatches;
-	const steps = useMemo(() => (full === null ? [] : [...checklistSteps(full.body)]), [full]);
+	const { steps, intro, updates } = useMemo<ChecklistDetail>(
+		() => (full === null ? { steps: [], intro: "", updates: "" } : checklistDetail(full.body)),
+		[full],
+	);
 	const openSteps = useMemo(() => steps.filter((step) => !step.done), [steps]);
 	const doneSteps = useMemo(() => steps.filter((step) => step.done), [steps]);
-	const { intro, updates } = useMemo(
-		() => (full === null ? { intro: "", updates: "" } : taskProse(full.body, steps)),
-		[full, steps],
-	);
 	const selectedStep = stale || selectedOffset === null
 		? null
 		: openSteps.find((step) => step.offset === selectedOffset) ?? null;

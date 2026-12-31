@@ -227,6 +227,13 @@ from a third party.
   original note. They check both the content revision and the state
   revision because an owner move can leave the text unchanged.
 
+  The server and client use Lezer’s Markdown task list parser to locate
+  each checkbox in the original text. A line that looks like a task
+  inside a code example must never become an editable checkbox. A
+  step’s explanation can follow a nested list or include a code block,
+  so Activity uses list item boundaries to keep that material with the
+  step when it moves into completed work.
+
   The chat link belongs to the whole list. Creating a note from an app
   chat or editing it through the agent there sets the link. Manual edits
   preserve it. Moving the note to another owner or writing from another

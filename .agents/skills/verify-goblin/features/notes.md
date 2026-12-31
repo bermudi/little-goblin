@@ -108,7 +108,14 @@ checkboxes in the stored Markdown.
 
 Try a tab before a child checkbox, then a child after a fenced code
 block in a list. Each child should count, and checkbox examples inside
-the fence should stay out of Activity. Try the waiting reason aligned
+the fence should stay out of the count. Start the fence on the same
+line as a bullet, put a sample checkbox in it, then add a real task
+after it. Tick that task and check the sample stays untouched in the
+saved note. Put a reason below a child task, indented to match the
+parent’s text. Complete the parent and check the reason follows it
+while the child stays open.
+
+Try the waiting reason aligned
 under the label, as an indented paragraph, and as a nested bullet.
 In the editor, press Shift+Enter at the end of a step and type a reason.
 After it saves, check that the step, its checkbox label, the reply draft

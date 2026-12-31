@@ -4238,6 +4238,59 @@ describe("app notes and chat navigation", () => {
 		);
 	});
 
+	test("Activity can only tick the real task following a list item with a fenced example", async () => {
+		const body = "- [x] Sand\n- ```\n  - [ ] example in a fence\n  ```\n- [ ] Varnish the shelf";
+		notes = [noteRow("Shelf", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-shelf": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Varnish the shelf",
+		]);
+		await openTaskDetail("Varnish the shelf");
+		const checkbox = '[aria-label="Complete Varnish the shelf"]';
+		await waitFor(() => container.querySelector(checkbox) !== null, "real task");
+		expect(container.querySelectorAll('.task-step [role="checkbox"]')).toHaveLength(1);
+		await click(container.querySelector(checkbox));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo available");
+		expect(noteBodies["n-shelf"]).toBe(body.replace("[ ] Varnish", "[x] Varnish"));
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-shelf"] === body, "original Markdown restored");
+	});
+
+	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {
+		const body = [
+			"- [ ] Frame the prints",
+			"  - [ ] Order the glass",
+			"",
+			"  ```",
+			"  ref 4417",
+			"  ```",
+			"",
+			"  Waiting for the framer to reopen.",
+			"",
+			"The gallery opens on Friday.",
+		].join("\n");
+		notes = [noteRow("Prints", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-prints": body };
+		await mount();
+		await openTaskDetailByFooter("n-prints");
+		const parent = '[aria-label="Complete Frame the prints"]';
+		await waitFor(() => container.querySelector(parent) !== null, "parent step");
+		const update = () => container.querySelector(".task-detail-update")?.textContent?.trim();
+		expect(update()).toBe("The gallery opens on Friday.");
+		await click(container.querySelector(parent));
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "parent completed");
+		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("Waiting for the framer");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(() => container.querySelector(".task-step-done") !== null, "completed step");
+		const done = container.querySelector(".task-step-done");
+		expect(done?.textContent).toContain("Waiting for the framer to reopen.");
+		expect(done?.querySelector("code")?.textContent).toContain("ref 4417");
+		expect(done?.textContent).not.toContain("Order the glass");
+		expect(container.querySelector('[aria-label="Complete Order the glass"]')).not.toBeNull();
+		expect(update()).toBe("The gallery opens on Friday.");
+	});
+
 	test("Activity task detail shows a reply failure and can retry", async () => {
 		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
 		noteBodies = { "n-winter": winterTask };

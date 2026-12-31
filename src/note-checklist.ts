@@ -1,5 +1,5 @@
+import { parser, TaskList } from "@lezer/markdown";
 import { flatLine } from "./flat-line.ts";
-import { matchGroup } from "./match-group.ts";
 import { headOf } from "./text-head.ts";
 
 export interface NoteChecklist {
@@ -17,180 +17,159 @@ export interface ChecklistStep {
 	context?: string;
 }
 
-const FENCE_OPEN = /^[ \t]*(`{3,}(?!`)(?=[^`]*$)|~{3,})/;
-const LIST_MARKER = /^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+|$)/;
-const CHECKBOX_CONTENT = /^\[([ xX])\][ \t]+(\S.*)$/;
+export interface ChecklistDetail {
+	steps: ChecklistStep[];
+	intro: string;
+	updates: string;
+}
+
+const CHECKLIST_PARSER = parser.configure(TaskList);
 const TAB_WIDTH = 4;
 
-interface ListMarker {
-	indent: number;
-	contentStart: number;
-	sourceStart: number;
+interface Task {
+	offset: number;
+	text: string;
+	done: boolean;
+	itemEnd: number;
+	proseEnd: number;
 }
 
-interface PendingStep extends Omit<ChecklistStep, "context"> {
-	contentStart: number;
-	context: string[];
-	blankPending: boolean;
+function visitTasks(body: string, visit: (task: Task) => void): void {
+	if (!/\[[ xX]\]/.test(body)) return;
+	CHECKLIST_PARSER.parse(body).iterate({
+		enter(ref) {
+			if (ref.name === "Blockquote") return false;
+			if (ref.name !== "ListItem") return;
+			const bullet = ref.node.firstChild;
+			const task = bullet?.nextSibling;
+			const marker = task?.firstChild;
+			if (
+				bullet?.name !== "ListMark" ||
+				task?.name !== "Task" ||
+				marker?.name !== "TaskMarker" ||
+				!/^[ \t]*$/.test(body.slice(bullet.to, marker.from)) ||
+				!/^\[[ xX]\]$/.test(body.slice(marker.from, marker.to))
+			) return;
+			const newline = body.indexOf("\n", marker.to);
+			let text = body.slice(marker.to, newline < 0 ? body.length : newline).replace(/\r$/, "").trimStart();
+			if (!text) return;
+			if (task.to > newline + 1 && newline >= 0 && trailingBackslashes(text) % 2 === 1) {
+				text = text.slice(0, -1);
+			}
+			const offset = marker.from + 1;
+			visit({ offset, text, done: body[offset] !== " ", itemEnd: ref.to, proseEnd: task.to });
+		},
+	});
 }
 
-function closesFence(raw: string, fence: string): boolean {
-	const line = raw.trim();
-	const char = fence.charAt(0);
-	let run = 0;
-	while (line.charAt(run) === char) run++;
-	return run >= fence.length && run === line.length;
-}
-
-function advanceColumns(text: string, start: number): number {
-	let column = start;
-	for (let i = 0; i < text.length; i++) {
-		column += text.charCodeAt(i) === 9 ? TAB_WIDTH - (column % TAB_WIDTH) : 1;
+function columnsUpTo(body: string, from: number, to: number): number {
+	let column = 0;
+	for (let i = from; i < to; i++) {
+		const code = body.charCodeAt(i);
+		column += code === 9 ? TAB_WIDTH - (column % TAB_WIDTH) : 1;
 	}
 	return column;
 }
 
-function leadingColumns(raw: string): number {
-	let end = 0;
-	while (end < raw.length) {
-		const code = raw.charCodeAt(end);
-		if (code !== 32 && code !== 9) break;
-		end++;
+function dedentLine(text: string, columns: number): string {
+	let width = 0;
+	let i = 0;
+	while (i < text.length && width < columns) {
+		const code = text.charCodeAt(i);
+		if (code === 32) {
+			width++;
+			i++;
+		} else if (code === 9) {
+			const next = width + TAB_WIDTH - (width % TAB_WIDTH);
+			if (next <= columns) {
+				width = next;
+				i++;
+			} else {
+				return " ".repeat(next - columns) + text.slice(i + 1);
+			}
+		} else {
+			break;
+		}
 	}
-	return advanceColumns(raw.slice(0, end), 0);
+	return text.slice(i);
 }
 
-function listMarker(raw: string): ListMarker | null {
-	const match = LIST_MARKER.exec(raw);
-	if (match === null) return null;
-	const lead = matchGroup(match, 1);
-	const marker = matchGroup(match, 2);
-	const gap = matchGroup(match, 3);
-	const indent = advanceColumns(lead, 0);
-	const column = indent + marker.length;
-	const contentStart = gap === "" ? column + 1 : advanceColumns(gap, column);
-	return {
-		indent,
-		contentStart,
-		sourceStart: lead.length + marker.length + gap.length,
-	};
+function trailingBackslashes(text: string): number {
+	let count = 0;
+	for (let i = text.length - 1; i >= 0 && text.charCodeAt(i) === 92; i--) count++;
+	return count;
 }
 
-function parentColumn(contentColumns: number[], indent: number): number {
-	for (;;) {
-		const top = contentColumns.at(-1);
-		if (top === undefined) return 0;
-		if (top <= indent) return top;
-		contentColumns.pop();
+interface StepContext {
+	step: ChecklistStep;
+	indent: number;
+	itemEnd: number;
+	proseEnd: number;
+	lines: string[];
+}
+
+export function checklistDetail(body: string): ChecklistDetail {
+	const tasks: Task[] = [];
+	visitTasks(body, (task) => tasks.push(task));
+	if (!tasks.length) return { steps: [], intro: "", updates: body.trim() };
+
+	const steps: ChecklistStep[] = [];
+	const active: StepContext[] = [];
+	const intro: string[] = [];
+	const updates: string[] = [];
+	let previous: string[] | undefined;
+	function finishStep() {
+		const owner = active.pop();
+		if (owner?.lines.length) owner.step.context = owner.lines.join("\n");
 	}
-}
 
-function stripHardBreak(text: string): string {
-	let backslashes = 0;
-	for (let i = text.length - 1; i >= 0 && text.charCodeAt(i) === 92; i--) {
-		backslashes++;
-	}
-	return backslashes % 2 === 1 ? text.slice(0, -1) : text;
-}
-
-function stepOf(pending: PendingStep): ChecklistStep {
-	return {
-		offset: pending.offset,
-		text: pending.text,
-		done: pending.done,
-		start: pending.start,
-		end: pending.end,
-		...(pending.context.length === 0 ? {} : { context: pending.context.join("\n") }),
-	};
-}
-
-function appendContext(pending: PendingStep, text: string, end: number, prose: boolean): void {
-	if (pending.context.length === 0) {
-		if (prose && !pending.blankPending) pending.text = stripHardBreak(pending.text);
-	} else if (pending.blankPending) {
-		pending.context.push("");
-	}
-	pending.context.push(text);
-	pending.end = end;
-	pending.blankPending = false;
-}
-
-export function* checklistSteps(body: string): Generator<ChecklistStep> {
-	let fence = "";
-	const contentColumns: number[] = [];
-	let pending: PendingStep | null = null;
-	for (const line of body.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
-		const raw = matchGroup(line, 1);
+	for (const line of body.matchAll(/([^\n]*)(?:\n|$)/g)) {
 		const start = line.index;
+		const raw = (line[1] ?? "").replace(/\r$/, "");
+		if (!raw.trim()) {
+			previous = undefined;
+			continue;
+		}
+		while (active.length && (active.at(-1)?.itemEnd ?? 0) <= start) finishStep();
+		const task = tasks[steps.length];
 		const end = start + raw.length;
+		if (task && task.offset < end) {
+			const { offset, text, done, itemEnd, proseEnd } = task;
+			const step = { offset, text, done, start, end };
+			steps.push(step);
+			active.push({ step, itemEnd, proseEnd, indent: columnsUpTo(body, start, offset - 1), lines: [] });
+			previous = undefined;
+			continue;
+		}
 
-		if (fence !== "") {
-			if (closesFence(raw, fence)) {
-				fence = "";
-				parentColumn(contentColumns, leadingColumns(raw));
-			}
-			continue;
+		const owner = active.at(-1);
+		let target = steps.length ? updates : intro;
+		let content = raw;
+		if (owner && columnsUpTo(raw, 0, raw.search(/\S/)) >= owner.indent) {
+			owner.step.end = end;
+			target = owner.lines;
+			content = start < owner.proseEnd ? raw.trimStart() : dedentLine(raw, owner.indent);
 		}
-		const open = FENCE_OPEN.exec(raw);
-		if (open !== null) {
-			if (pending !== null) {
-				yield stepOf(pending);
-				pending = null;
-			}
-			parentColumn(contentColumns, leadingColumns(raw));
-			fence = matchGroup(open, 1);
-			continue;
-		}
-		if (raw.trim() === "") {
-			if (pending !== null) pending.blankPending = true;
-			continue;
-		}
-		const marker = listMarker(raw);
-		const columns = marker?.indent ?? leadingColumns(raw);
-		const parent = parentColumn(contentColumns, columns);
-		const listItem = marker !== null && columns <= parent + 3;
-		if (listItem) contentColumns.push(marker.contentStart);
-		const check = listItem ? CHECKBOX_CONTENT.exec(raw.slice(marker.sourceStart)) : null;
-		if (pending !== null) {
-			const prose = marker === null &&
-				!raw.trimStart().startsWith(">") &&
-				(!pending.blankPending || columns < pending.contentStart + 4);
-			if (columns >= pending.contentStart && (prose || (listItem && check === null))) {
-				appendContext(pending, raw.trim(), end, prose);
-				continue;
-			}
-			yield stepOf(pending);
-			pending = null;
-		}
-		if (marker !== null && check !== null) {
-			pending = {
-				offset: start + marker.sourceStart + 1,
-				text: matchGroup(check, 2),
-				done: matchGroup(check, 1) !== " ",
-				start,
-				end,
-				contentStart: marker.contentStart,
-				context: [],
-				blankPending: false,
-			};
-		}
+		if (target.length && previous !== target) target.push("");
+		target.push(content);
+		previous = target;
 	}
-	if (pending !== null) yield stepOf(pending);
+	while (active.length) finishStep();
+	return { steps, intro: intro.join("\n").trim(), updates: updates.join("\n").trim() };
 }
 
 export function noteChecklist(body: string): NoteChecklist | undefined {
-	if (!/\[[ xX]\]/.test(body)) return undefined;
 	const items: NoteChecklist["items"] = [];
 	let total = 0;
 	let open = 0;
-	for (const step of checklistSteps(body)) {
+	visitTasks(body, (step) => {
 		total++;
-		if (step.done) continue;
+		if (step.done) return;
 		open++;
 		if (items.length < 3) {
 			const text = headOf(step.text, 512);
 			items.push({ offset: step.offset, text: headOf(flatLine(text) || text, 160) });
 		}
-	}
+	});
 	return total === 0 ? undefined : { total, open, items };
 }

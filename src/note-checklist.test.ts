@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { checklistSteps, noteChecklist } from "./note-checklist.ts";
+import { checklistDetail, noteChecklist } from "./note-checklist.ts";
 
-const steps = (body: string) => [...checklistSteps(body)];
+const steps = (body: string) => checklistDetail(body).steps;
 
 describe("note checklist parsing", () => {
 	test("yields every real checkbox line with exact bounds, mark offsets and raw labels", () => {
@@ -108,24 +108,59 @@ describe("note checklist parsing", () => {
 			"- [ ] After",
 		].join("\n");
 		expect(steps(listCode)).toEqual([
-			{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
+			{ offset: 3, text: "Parent", done: false, start: 0, end: 29, context: "- [ ] code" },
 			{ offset: 37, text: "Nested", done: false, start: 30, end: 46 },
 			{ offset: 50, text: "After", done: false, start: 47, end: 58 },
 		]);
+		expect(noteChecklist(listCode)?.total).toBe(3);
 
 		const reset = [
 			"- [ ] Parent",
+			"",
 			"unrelated prose",
 			"    - [ ] code",
 			"- [ ] Next",
 		].join("\n");
-		expect(steps(reset)).toEqual([
-			{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
-			{ offset: 47, text: "Next", done: false, start: 44, end: 54 },
-		]);
+		expect(checklistDetail(reset)).toEqual({
+			steps: [
+				{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
+				{ offset: 48, text: "Next", done: false, start: 45, end: 55 },
+			],
+			intro: "",
+			updates: "unrelated prose\n    - [ ] code",
+		});
 
 		const standalone = ["    - [ ] indent", "\t- [ ] tab", "> - [ ] quote"].join("\n");
 		expect(steps(standalone)).toEqual([]);
+	});
+
+	test("splits intro before the first step from updates after the last context", () => {
+		const body = [
+			"Intro first line",
+			"Intro second line",
+			"",
+			"- [ ] One",
+			"",
+			"  Context one",
+			"",
+			"Update one",
+			"",
+			"Update two",
+		].join("\n");
+		expect(checklistDetail(body)).toEqual({
+			steps: [
+				{
+					offset: 39,
+					text: "One",
+					done: false,
+					start: 36,
+					end: 60,
+					context: "Context one",
+				},
+			],
+			intro: "Intro first line\nIntro second line",
+			updates: "Update one\n\nUpdate two",
+		});
 	});
 
 	test("keeps indented step context separate from updates and nested steps", () => {
@@ -230,11 +265,22 @@ describe("note checklist parsing", () => {
 	});
 
 	test("tracks list parents across tabs and fences without changing source offsets", () => {
-		for (const prefix of ["\t", "  ```\n  wall: brick\n  ```\n    ", "  ```\n  - [ ] hidden\n  ```\n    "]) {
+		for (const [prefix, context, end] of [
+			["\t", undefined, 10],
+			["  ```\n  wall: brick\n  ```\n    ", "```\nwall: brick\n```", 36],
+			["  ```\n  - [ ] hidden\n  ```\n    ", "```\n- [ ] hidden\n```", 37],
+		] as const) {
 			const body = `- [x] Hang\n${prefix}- [ ] Buy anchors`;
 			const offset = body.lastIndexOf("[ ]") + 1;
 			expect(steps(body), body).toEqual([
-				{ offset: 3, text: "Hang", done: true, start: 0, end: 10 },
+				{
+					offset: 3,
+					text: "Hang",
+					done: true,
+					start: 0,
+					end,
+					...(context === undefined ? {} : { context }),
+				},
 				{ offset, text: "Buy anchors", done: false, start: body.lastIndexOf("\n") + 1, end: body.length },
 			]);
 			expect(noteChecklist(body)).toEqual({ total: 2, open: 1, items: [{ offset, text: "Buy anchors" }] });
@@ -269,14 +315,118 @@ describe("note checklist parsing", () => {
 		expect(noteChecklist("- [ ] Task\\\\\n  Context")?.items).toEqual([{ offset: 3, text: "Task\\\\" }]);
 	});
 
-	test("keeps code, quotes and fences out of step context", () => {
-		for (const middle of ["  ```\n  - [ ] hidden\n  ```", "\n      code block", "  > quoted"]) {
+	test("keeps owned code, quotes and fences as context without counting hidden checkboxes", () => {
+		for (const [middle, context] of [
+			["  ```\n  - [ ] hidden\n  ```", "```\n- [ ] hidden\n```"],
+			["\n      code block", "    code block"],
+			["  > quoted", "> quoted"],
+		] as const) {
 			const body = ["- [ ] Task", middle, "  - [ ] Next"].join("\n");
-			expect(steps(body).map(({ text, context }) => ({ text, context }))).toEqual([
-				{ text: "Task", context: undefined },
+			const detail = checklistDetail(body);
+			expect(detail.steps.map(({ text, context }) => ({ text, context }))).toEqual([
+				{ text: "Task", context },
 				{ text: "Next", context: undefined },
 			]);
+			expect(detail.updates).toBe("");
+			expect(noteChecklist(body)).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ offset: 3, text: "Task" },
+					{ offset: body.lastIndexOf("[ ]") + 1, text: "Next" },
+				],
+			});
 		}
+	});
+
+	test("counts a child step after a fenced example under a completed step", () => {
+		const body = "- [x] Hang\n  - ```\n    wall: brick\n    ```\n  - [ ] Buy picture rail";
+		const offset = body.indexOf("[ ]") + 1;
+		const detail = checklistDetail(body);
+		expect(detail.steps.map(({ text, done, context }) => ({ text, done, context }))).toEqual([
+			{ text: "Hang", done: true, context: "- ```\n  wall: brick\n  ```" },
+			{ text: "Buy picture rail", done: false, context: undefined },
+		]);
+		expect(detail.steps[1]?.offset).toBe(offset);
+		expect(detail.intro).toBe("");
+		expect(detail.updates).toBe("");
+		expect(noteChecklist(body)).toEqual({
+			total: 2,
+			open: 1,
+			items: [{ offset, text: "Buy picture rail" }],
+		});
+	});
+
+	test("ignores a checkbox example inside a top-level fence between steps", () => {
+		const body = "- [x] Sand\n- ```\n  - [ ] example in a fence\n  ```\n- [ ] Varnish the shelf";
+		const offset = body.lastIndexOf("[ ]") + 1;
+		const detail = checklistDetail(body);
+		expect(detail.steps.map((step) => ({ offset: step.offset, text: step.text, done: step.done }))).toEqual([
+			{ offset: 3, text: "Sand", done: true },
+			{ offset, text: "Varnish the shelf", done: false },
+		]);
+		expect(detail.steps.map((step) => step.context)).toEqual([undefined, undefined]);
+		expect(detail.updates).toBe("- ```\n  - [ ] example in a fence\n  ```");
+		expect(noteChecklist(body)).toEqual({
+			total: 2,
+			open: 1,
+			items: [{ offset, text: "Varnish the shelf" }],
+		});
+	});
+
+	test("assigns a parent paragraph after a child step and leaves later prose as updates", () => {
+		const body = "- [ ] Frame the prints\n  - [ ] Order the glass\n\n  Waiting for the framer to reopen\n\nThe gallery opens on Friday.";
+		const detail = checklistDetail(body);
+		expect(detail.steps.map(({ text, context }) => ({ text, context }))).toEqual([
+			{ text: "Frame the prints", context: "Waiting for the framer to reopen" },
+			{ text: "Order the glass", context: undefined },
+		]);
+		expect(detail.intro).toBe("");
+		expect(detail.updates).toBe("The gallery opens on Friday.");
+		expect(noteChecklist(body)?.total).toBe(2);
+		expect(noteChecklist(body)?.open).toBe(2);
+	});
+
+	test("keeps owned code and a following reason with the step and only later prose as updates", () => {
+		const body = "- [ ] Collect the order\n\n  ```\n  ref 4417\n  ```\n\n  Waiting for the pickup text\n\nThe gallery opens on Friday.";
+		const detail = checklistDetail(body);
+		expect(detail.steps.map(({ offset, text, done, context }) => ({ offset, text, done, context }))).toEqual([
+			{
+				offset: 3,
+				text: "Collect the order",
+				done: false,
+				context: "```\nref 4417\n```\n\nWaiting for the pickup text",
+			},
+		]);
+		expect(detail.intro).toBe("");
+		expect(detail.updates).toBe("The gallery opens on Friday.");
+		expect(noteChecklist(body)).toEqual({
+			total: 1,
+			open: 1,
+			items: [{ offset: 3, text: "Collect the order" }],
+		});
+	});
+
+	test("keeps plain nested bullets and parent notes as context across blank lines", () => {
+		const body = [
+			"- [ ] Parent",
+			"  - Waiting for the depot",
+			"",
+			"  - [ ] Child",
+			"",
+			"  - Call the framer",
+			"",
+			"Gallery update",
+		].join("\n");
+		const detail = checklistDetail(body);
+		expect(detail.steps.map(({ text, context }) => ({ text, context }))).toEqual([
+			{ text: "Parent", context: "- Waiting for the depot\n\n- Call the framer" },
+			{ text: "Child", context: undefined },
+		]);
+		expect(detail.steps[0]?.context).not.toContain("Child");
+		expect(detail.updates).toBe("Gallery update");
+		expect(noteChecklist(body)?.total).toBe(2);
+		expect(noteChecklist(body)?.open).toBe(2);
 	});
 
 	test("ignores checkboxes inside fences closed only by a matching fence", () => {

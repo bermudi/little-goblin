@@ -6,6 +6,18 @@ import { Document as HappyDocument, DocumentFragment as HappyDocumentFragment, W
 import { FRAME_PATH, FRAME_POLICY } from "../../../src/frame-policy.ts";
 import { HtmlFrame, SandboxFrame, srcdoc } from "./HtmlFrame.tsx";
 
+function expectSafeTags(output: string): void {
+	expect(output.toLowerCase()).not.toContain("<link");
+	expect(output.replace(/<template shadowrootmode=x/gi, "").toLowerCase()).not.toContain(
+		"<template",
+	);
+}
+
+function scriptBody(html: string): string {
+	const match = /<script[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+	return match?.[1] ?? "";
+}
+
 function scriptWith(doc: string, needle: string): string {
 	const script = (doc.match(/<script>([\s\S]*?)<\/script>/g) ?? [])
 		.map((s) => s.replace(/<\/?script>/g, ""))
@@ -21,10 +33,13 @@ function runIsolationGuard(doc: string, dom: Window): void {
 		"window",
 		"document",
 		"Element",
+		"HTMLElement",
 		"ShadowRoot",
 		"Document",
 		"MutationObserver",
 		"DocumentFragment",
+		"CharacterData",
+		"Node",
 		"DOMParser",
 		"Range",
 		"DOMImplementation",
@@ -34,10 +49,13 @@ function runIsolationGuard(doc: string, dom: Window): void {
 		dom,
 		dom.document,
 		dom.Element,
+		Reflect.get(dom, "HTMLElement"),
 		dom.ShadowRoot,
 		HappyDocument,
 		dom.MutationObserver,
 		HappyDocumentFragment,
+		Reflect.get(dom, "CharacterData"),
+		Reflect.get(dom, "Node"),
 		dom.DOMParser,
 		Reflect.get(dom, "Range"),
 		implementation.constructor,
@@ -225,6 +243,9 @@ describe("srcdoc", () => {
 			]) {
 				Reflect.set(dom, key, function () {});
 			}
+			for (const key of ["appendHTMLUnsafe", "streamHTMLUnsafe"]) {
+				Reflect.set(dom.Element.prototype, key, function () {});
+			}
 			runIsolationGuard(doc, dom);
 
 			for (const key of [
@@ -240,6 +261,12 @@ describe("srcdoc", () => {
 				expect(desc?.configurable).toBe(false);
 				expect(Reflect.set(dom, key, function () {})).toBe(false);
 				expect(() => Object.defineProperty(dom, key, { value: function () {} })).toThrow();
+			}
+			for (const key of ["appendHTMLUnsafe", "streamHTMLUnsafe"]) {
+				expect(Reflect.get(dom.Element.prototype, key)).toBeUndefined();
+				const desc = Object.getOwnPropertyDescriptor(dom.Element.prototype, key);
+				expect(desc?.writable).toBe(false);
+				expect(desc?.configurable).toBe(false);
 			}
 
 			expect(Reflect.get(HappyDocument.prototype, "open")).toBe(openStub);
@@ -438,6 +465,88 @@ describe("srcdoc", () => {
 				"BGSOUND",
 			);
 
+			const runtimeCases: Array<[string, string]> = [
+				[
+					'<link rel="preconnect" href="https://a.test">',
+					'<bgsound rel="preconnect" href="https://a.test">',
+				],
+				["<!--<link><template>-->", "<!--<bgsound><template shadowrootmode=x>-->"],
+				[
+					'<script>const s="<link><template>";</script>',
+					'<script>const s="<\\u006cink><\\u0074emplate>";</script>',
+				],
+				[
+					'<script type="application/ld+json">{"x":"<link><template>"}</script>',
+					'<script type="application/ld+json">{"x":"<\\u006cink><\\u0074emplate>"}</script>',
+				],
+				[
+					'<script type="text/html"><style><link></style></script>',
+					'<script type="text/html"><style><bgsound></style></script>',
+				],
+				["<style><link><template></style>", "<style><\\00006cink><\\000074emplate></style>"],
+				[
+					"<textarea><link><template></textarea>",
+					"<textarea>&lt;link>&lt;template></textarea>",
+				],
+				["<title><link><template></title>", "<title>&lt;link>&lt;template></title>"],
+				[
+					'<div data-x="<link>" title=\'<template>\'>',
+					'<div data-x="&lt;link>" title=\'&lt;template>\'>',
+				],
+				["<svg><style><link x></style>", "<svg><style><\\00006cink x></style>"],
+				["<script><link x>", "<script><\\u006cink x>"],
+				['<div title="<link x>', '<div title="&lt;link x>'],
+				['<!--"<link>-->', '<!--"<bgsound>-->'],
+				["<!--<script><link></script>-->", "<!--<script><bgsound></script>-->"],
+			];
+			for (const [input, expected] of runtimeCases) {
+				writes.length = 0;
+				pageDoc.write(input);
+				const runtime = writes.join("");
+				expect(runtime).toBe(expected);
+				expectSafeTags(runtime);
+			}
+
+			const entityCases: Array<[string, string]> = [
+				["<div><!entity></div>", "<div><!x></div>"],
+				['<script>const s="<!entity>";</script>', '<script>const s="<!\\u0065ntity>";</script>'],
+				['<style>a{content:"<!entity>"}</style>', '<style>a{content:"<!\\000065ntity>"}</style>'],
+				["<textarea><!entity ></textarea>", "<textarea>&lt;!entity ></textarea>"],
+				["<title><!entity ></title>", "<title>&lt;!entity ></title>"],
+				['<div data-x="<!entity>">', '<div data-x="&lt;!entity>">'],
+			];
+			for (const [input, expected] of entityCases) {
+				writes.length = 0;
+				pageDoc.write(input);
+				const runtime = writes.join("");
+				expect(runtime).toBe(expected);
+				expectSafeTags(runtime);
+			}
+
+			const jsInput =
+				'<script>const s="<link><template>";const r=/<link><template>/;const t=`<link><template>`;return JSON.stringify([s,r.test("<link><template>"),t]);</script>';
+			const jsExpected = JSON.stringify(["<link><template>", true, "<link><template>"]);
+			writes.length = 0;
+			pageDoc.write(jsInput);
+			const jsRuntime = writes.join("");
+			expect(jsRuntime).toContain("<\\u006cink><\\u0074emplate>");
+			expect(new Function(scriptBody(jsRuntime))() as string).toBe(jsExpected);
+
+			const preserved = dom.document.createElement("div");
+			preserved.innerHTML =
+				'<textarea id="ta"><link></textarea><div id="attr" data-x="<template>"></div>';
+			expect(Reflect.get(preserved.querySelector("#ta")!, "value")).toBe("<link>");
+			expect(preserved.querySelector("#attr")?.getAttribute("data-x")).toBe("<template>");
+
+			for (const unit of ["<script>", '<a "', "<!--"]) {
+				const hostile = unit.repeat(Math.ceil((100 * 1024) / unit.length));
+				writes.length = 0;
+				const started = performance.now();
+				pageDoc.write(hostile);
+				expect(performance.now() - started).toBeLessThan(200);
+				expect(writes.join("")).toBe(hostile);
+			}
+
 			const originals = {
 				remove: Reflect.get(dom.Element.prototype, "remove"),
 				docQuery: Reflect.get(HappyDocument.prototype, "querySelector"),
@@ -523,6 +632,7 @@ describe("srcdoc", () => {
 		expect(withoutScripts).toContain("<TEMPLATE shadowrootmode=x data-x=1>");
 		expect(withoutScripts).toContain('<p id="m">shadowrootmode &lt;link> &lt;LINK rel=x></p>');
 	});
+
 });
 
 describe("SandboxFrame", () => {

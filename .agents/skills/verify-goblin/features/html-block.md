@@ -41,7 +41,7 @@ still renders, works and fits its height there.
 ## Gotchas
 
 - Chromium or Android WebView before 152 has no `Connection-Allowlist`, so
-  prerender is still open there (design/app.md, Escape hatch).
+  prerender and the lookup of a link that script clicks are still open there (design/app.md, Escape hatch).
 - On a plain http address, when a page puts focus on a link, Firefox looks up
   the link's host; not on https (`tailscale serve`).
 - A block has no link elements and no `XSLTProcessor`, declarative shadow

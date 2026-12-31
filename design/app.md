@@ -1945,15 +1945,24 @@ cannot tamper with them. It never lets a `link` element exist, because Firefox
 connects the moment one enters the page and no policy covers it: the `link`
 tag is renamed to `bgsound`, which the parser treats the same way but does
 nothing. It gives `<template` an inert first `shadowrootmode=x` attribute; the
-parser ignores a second one, so page text is never changed. An unfinished tag
-name at the end of a `document.write` is held back until the next write. It
+parser ignores a second one. Tag-looking text is still replaced wherever it
+appears, chosen by where it sits: JS or JSON script text escapes the first
+letter with `\u` (`<\u006cink`), style text uses a six-digit CSS escape,
+`textarea`/`title` text and attribute values use `&lt;`, and markup uses the
+`bgsound` or inert-template replacement, so page strings keep their value and
+no replacement leaves a parseable tag. An unfinished tag name at the end of a
+`document.write` is held back until the next write. It
 watches the document and every shadow root it hands out, closed ones too, with
 a `MutationObserver` on each, and removes nested frames. It makes sure there
 is stack room before it makes a root, so a root cannot exist unwatched. It
 drops `clonable` and `serializable`, because a cloned root would be unwatched.
 Web components, `document.write`, `setHTMLUnsafe` and `parseHTMLUnsafe` still
 work. **Remaining costs:** no link elements, no `XSLTProcessor`, no
-declarative shadow roots, and a nested frame is removed. The app hands the
+declarative shadow roots, and a nested frame is removed. Markup read back
+through `innerHTML` shows the extra attribute, script source read back shows
+the escapes, and `String.raw` sees the escape. Tag text inside comments, `xmp` and
+other old raw-text elements still changes. The guard also removes newer
+HTML-string methods it does not know, such as `appendHTML`. The app hands the
 document to the frame with a `postMessage` ready handshake and sets
 `frame-src 'self'` on its own pages; that closes the 2026-10-10 `location`
 residual — a direct `location` assignment from script can no longer navigate
@@ -1967,7 +1976,7 @@ anchor clicks (`#fragment` hrefs become the document's own `location.hash`,
 in-place, never through `<base>` or the embedding URL); popups and forms are
 dead under the sandbox flags. **Remaining limits:** (a) Chromium or Android
 WebView before 152 has no `Connection-Allowlist`, so prerender is still open
-there; (b) on a plain http address, when a page puts focus on a link, Firefox
+there, and so is the host lookup of a link that script clicks; (b) on a plain http address, when a page puts focus on a link, Firefox
 looks up the link's host — not on https, which is how `tailscale serve`
 serves the app.
 

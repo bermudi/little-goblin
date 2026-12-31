@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import type { UiLeafProps } from "../../../src/agent/tools/ui-schema.ts";
 import { FRAME_PATH, FRAME_POLICY } from "../../../src/frame-policy.ts";
 import { isObject } from "../../../src/narrow.ts";
+import { neutralizeTags, tagNeutralizer } from "./neutralize-tags.ts";
 
 // base-uri 'none' pins resolution as belt: the click guard sets
 // location.hash verbatim without resolving hrefs, but no static or
@@ -15,15 +16,32 @@ const ISOLATION_GUARD = `<script>(function(){
 var D=Object.defineProperty,G=Object.getOwnPropertyDescriptor,U=Function.prototype.call.bind.bind(Function.prototype.call);
 function put(o,k,v){if(o&&k in o)D(o,k,{value:v,writable:false,configurable:false})}
 put(window,"RTCPeerConnection");put(window,"webkitRTCPeerConnection");put(window,"mozRTCPeerConnection");put(window,"XSLTProcessor");
+var exec=U(RegExp.prototype.exec),cut=U(String.prototype.slice),lower=U(String.prototype.toLowerCase);
+var hasHtml=/html/i;
+function hide(o){
+	if(!o)return;
+	var ns=Object.getOwnPropertyNames(o);
+	for(var i=0;i<ns.length;i++){
+		var k=ns[i];
+		if(!exec(hasHtml,k))continue;
+		var l=lower(k);
+		if(l==="innerhtml"||l==="outerhtml"||l==="insertadjacenthtml")continue;
+		if(l==="sethtml"||l==="sethtmlunsafe"||l==="parsehtml"||l==="parsehtmlunsafe"||l==="gethtml")continue;
+		put(o,k);
+	}
+}
+hide(Element.prototype);hide(HTMLElement.prototype);hide(ShadowRoot.prototype);
+hide(Document.prototype);hide(DocumentFragment.prototype);hide(CharacterData.prototype);
+hide(Node.prototype);hide(Range.prototype);hide(Document);hide(Element);hide(ShadowRoot);
 var E=Element.prototype,S=ShadowRoot.prototype,P=Document.prototype,M=MutationObserver;
 var observe=U(M.prototype.observe),drop=U(E.remove),findIn=U(DocumentFragment.prototype.querySelector),findDoc=U(P.querySelector);
 function watch(root,find){observe(new M(function(){for(var f;(f=find(root,"iframe,frame"))!==null;)drop(f)}),root,{__proto__:null,childList:true,subtree:true})}
 watch(document,findDoc);
 function room(n){return n?room(n-1)+1:0}
 if(E.attachShadow){var attach=U(E.attachShadow);put(E,"attachShadow",function attachShadow(o){room(200);var r=attach(this,{__proto__:null,mode:o.mode,delegatesFocus:!!o.delegatesFocus,slotAssignment:o.slotAssignment==="manual"?"manual":"named"});watch(r,findIn);return r})}
-var exec=U(RegExp.prototype.exec),cut=U(String.prototype.slice),lower=U(String.prototype.toLowerCase);
-var tags=/<(?:(?:[^\\s<>\\/:]*:)?(link)|(template)|!(entity))(?=[\\s\\/>])/gi,open=/<[a-z]*$/i;
-function clean(h){var s=""+h,out="",at=0,m;tags.lastIndex=0;while((m=exec(tags,s))!==null){var end=tags.lastIndex;out+=cut(s,at,m.index)+(m[1]?"<bgsound":m[2]?m[0]+' shadowrootmode=x':"<!x");at=end}return out+cut(s,at)}
+var open=/<[a-z]*$/i;
+var clean0=(${tagNeutralizer.toString()})(exec,cut,lower);
+function clean(h){return clean0(""+h)}
 function text(h){return h===null?"":clean(h)}
 function setter(o,k){var d=o&&G(o,k);if(!d||!d.set)return;var set=U(d.set);D(o,k,{get:d.get,set:function(h){set(this,text(h))},enumerable:true,configurable:false})}
 setter(E,"innerHTML");setter(E,"outerHTML");setter(S,"innerHTML");
@@ -78,12 +96,6 @@ function baseStyle(): string {
 	}
 	return `<style>:root{color-scheme:light dark}*{box-sizing:border-box}html,body{margin:0;padding:0;height:auto;background:transparent;color:CanvasText;font-family:${vars.font};font-size:13px;line-height:1.45}body{display:flow-root}a{color:${vars.accent}}button,input,select,textarea{font:inherit;color:inherit}</style>`;
 }
-
-const neutralizeTags = (html: string) =>
-	html.replace(
-		/<(?:(?:[^\s<>/:]*:)?(link)|(template))(?=[\s/>])/gi,
-		(tag: string, link: string | undefined) => (link ? "<bgsound" : `${tag} shadowrootmode=x`),
-	);
 
 export function srcdoc(html: string): string {
 	// The CSP meta leads — anything before it would execute ungated.

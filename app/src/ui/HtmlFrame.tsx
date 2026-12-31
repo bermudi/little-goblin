@@ -54,29 +54,32 @@ put(P,"createElementNS",function createElementNS(s,n,o){return o===undefined?mak
 var I=DOMImplementation.prototype,makeDoc=U(I.createDocument);put(I,"createDocument",function createDocument(s,n,t){return makeDoc(this,s,n===null?n:name(n),t===undefined?null:t)});
 if(window.CustomElementRegistry){var R=CustomElementRegistry.prototype,define=U(R.define);put(R,"define",function(n,c,o){var x=o==null?undefined:o.extends;if(x!==undefined)x=name(x);return x===undefined?define(this,n,c):define(this,n,c,{__proto__:null,extends:x})})}
 var N=Node.prototype;function getter(o,k){return U(G(o,k).get)}
-var write=U(P.write),shut=U(P.close),running=getter(P,"currentScript"),bodyOf=getter(P,"body"),headOf=getter(P,"head"),parentOf=getter(N,"parentNode"),lastOf=getter(N,"lastChild"),nextOf=getter(N,"nextSibling"),firstOf=getter(N,"firstChild"),kindOf=getter(N,"nodeType"),insert=U(N.insertBefore),newText=U(P.createTextNode),read=getter(CharacterData.prototype,"data"),fill=U(CharacterData.prototype.insertData),held=null;
+var write=U(P.write),shut=U(P.close),running=getter(P,"currentScript"),bodyOf=getter(P,"body"),headOf=getter(P,"head"),parentOf=getter(N,"parentNode"),lastOf=getter(N,"lastChild"),firstOf=getter(N,"firstChild"),kindOf=getter(N,"nodeType"),insert=U(N.insertBefore),newText=U(P.createTextNode),read=getter(CharacterData.prototype,"data"),fill=U(CharacterData.prototype.insertData),nameOf=getter(N,"nodeName"),rows=/^(?:table|tbody|thead|tfoot|tr)$/i,held=null;
 function risky(s){var p=s.length;for(;;){var k=p-1;while(k>=0&&p-k<=9&&s[k]!=="<")k--;if(k<0||s[k]!=="<")return p;var w=lower(cut(s,k+1,p)),n=w.length;if(w!==cut("link",0,n)&&w!==cut("template",0,n))return p;p=k}}
 function escaped(t){var o="";for(var i=0;i<t.length;i++)o+=t[i]==="<"?"&lt;":t[i];return o}
 function place(h,s){
 	var box=h.by&&parentOf(h.by);if(!box||box===headOf(document))box=bodyOf(document);
 	if(!box)return;
-	var last=lastOf(box),deep=last;
-	if(s!==""&&s[s.length-1]!==">"){while(deep&&kindOf(deep)===1)deep=lastOf(deep);if(deep&&kindOf(deep)===3)last=deep}
-	h.after=last;h.box=last?parentOf(last):box;h.size=last&&kindOf(last)===3?read(last).length:-1;
+	var out=box;while(out&&exec(rows,nameOf(out))!==null)out=parentOf(out);
+	if(out&&out!==box){for(var t=box;parentOf(t)!==out;)t=parentOf(t);h.spot=insert(out,newText(document,""),t);return}
+	var spot=lastOf(box),deep=spot;
+	if(s!==""&&s[s.length-1]!==">"){while(deep&&kindOf(deep)===1)deep=lastOf(deep);if(deep&&kindOf(deep)===3)spot=deep}
+	if(!spot||kindOf(spot)!==3)spot=insert(box,newText(document,""),null);
+	h.spot=spot;h.at=read(spot).length;
 }
 function settle(){
 	var h=held;held=null;if(h===null)return;
-	if(h.doc!==document){write(h.doc,escaped(h.tail));return}
-	if(h.size>=0&&read(h.after).length>=h.size){fill(h.after,h.size,h.tail);return}
-	var box=h.box||bodyOf(document);if(!box)return;
-	var next=h.after?parentOf(h.after)===box?nextOf(h.after):null:h.box?null:firstOf(box);
-	insert(box,newText(document,h.tail),next);
+	if(h.spot){var n=read(h.spot).length;fill(h.spot,h.at<n?h.at:n,h.tail);return}
+	var body=h.doc===document?bodyOf(document):null;
+	if(body)insert(body,newText(document,h.tail),firstOf(body));else write(h.doc,escaped(h.tail));
 }
 function writer(k,end){put(P,k,function(){
 	var s="",i,by=running(document);for(i=0;i<arguments.length;i++)s+=arguments[i];
 	if(held!==null&&held.doc===this&&held.by===by){s=held.tail+s;held=null}else settle();
-	s=clean(s+end);var p=risky(s),tail=cut(s,p);s=cut(s,0,p);write(this,s);
-	if(tail!==""){settle();var h={doc:this,by:by,tail:tail,box:null,after:null,size:-1};if(this===document)place(h,s);held=h}
+	s=clean(s+end);var p=risky(s),q=p;
+	if(by===null&&this===document&&p<s.length){q=s.length-1;while(s[q]!=="<")q--}
+	var tail=cut(s,q);s=cut(s,0,p)+escaped(cut(s,p,q));write(this,s);
+	if(tail!==""){settle();var h={doc:this,by:by,tail:tail,spot:null,at:0};if(this===document)place(h,s);held=h}
 })}
 put(P,"close",function close(){settle();shut(this)});
 writer("write","");writer("writeln","\\n");

@@ -332,19 +332,20 @@ describe("srcdoc", () => {
 			expect(writes).toEqual(["", '<bgsound rel=preconnect href="https://a.test">']);
 			writes.length = 0;
 			pageDoc.write("<p>a</p><lin<");
-			expect(writes).toEqual(["<p>a</p>"]);
+			expect(writes).toEqual(["<p>a</p>&lt;lin"]);
 			pageDoc.write("b>c");
-			expect(writes.at(-1)).toBe("<lin<b>c");
+			expect(writes.at(-1)).toBe("<b>c");
 			writes.length = 0;
 			const pager = dom.document.createElement("p");
 			dom.document.body.append(pager);
-			const runs = (label: string) => {
+			const runs = (label: string, removed = false) => {
 				const script = dom.document.createElement("script");
 				script.type = "text/plain";
 				pager.append(script);
 				Reflect.set(dom.document, PropertySymbol.currentScript, script);
 				pageDoc.write(label);
 				Reflect.set(dom.document, PropertySymbol.currentScript, null);
+				if (removed) script.remove();
 			};
 			runs("<<");
 			pager.append(" page 2 ");
@@ -354,6 +355,11 @@ describe("srcdoc", () => {
 			runs("<");
 			pageDoc.close();
 			expect(pager.textContent).toBe("<< page 2 <");
+			pager.append(dom.document.createElement("i"));
+			runs("<<", true);
+			pager.append(dom.document.createElement("b"));
+			pageDoc.close();
+			expect(pager.innerHTML.endsWith("<i></i>&lt;&lt;<b></b>")).toBe(true);
 			const otherDoc = dom.document.implementation.createHTMLDocument() as unknown as {
 				write(...parts: string[]): void;
 			};

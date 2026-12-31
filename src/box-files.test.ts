@@ -117,6 +117,32 @@ describe("readImport", () => {
 			fault.mockRestore();
 		}
 	});
+
+	test("the size offered for admission is that of the opened file", () => {
+		const { workspace } = ws();
+		const source = join(workspace, "in.txt");
+		writeFileSync(source, "small");
+		const open = fs.openSync;
+		const fault = spyOn(fs, "openSync").mockImplementation((...args: Parameters<typeof open>) => {
+			if (args[0] === source) fs.appendFileSync(source, " and then grown");
+			return open(...args);
+		});
+		const read = spyOn(fs, "readSync");
+		const sizes: number[] = [];
+		try {
+			expect(() =>
+				readImport(workspace, "in.txt", undefined, (bytes) => {
+					sizes.push(bytes);
+					throw new Error("no room");
+				}),
+			).toThrow("no room");
+			expect(sizes).toEqual([20]);
+			expect(read).not.toHaveBeenCalled();
+		} finally {
+			read.mockRestore();
+			fault.mockRestore();
+		}
+	});
 });
 
 describe("resolveExport", () => {

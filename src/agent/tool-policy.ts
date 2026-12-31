@@ -9,6 +9,7 @@
 // replay-unsafe, untrusted, not scriptable, not offered to any guest.
 
 import { z } from "zod";
+import { isObject } from "../narrow.ts";
 import { parsePublicLookupArgs } from "../public-brief.ts";
 import type { ToolPolicyContext } from "../tool.ts";
 
@@ -108,6 +109,8 @@ export const TOOL_NAMES = [
 	"note",
 	"sandbox",
 	"desktop",
+	"hand",
+	"hand_screen",
 	"ui",
 	"ask",
 	"request_secret",
@@ -244,6 +247,28 @@ export const TOOL_POLICY: Record<ToolName, ToolPolicy> = {
 			network: action, import: action, export: action, destroy: action,
 		}),
 	}),
+	hand: P({
+		guestChannel: false,
+		approvable: false,
+		output: "untrusted",
+		rule: actionRule({
+			list: NONE,
+			run: boundedOutsideAction,
+			get: boundedOutsideAction,
+			put: action,
+		}),
+	}),
+	hand_screen: P({
+		guestChannel: false,
+		approvable: false,
+		output: "untrusted",
+		rule: actionRule({
+			start: action,
+			look: untrustedRead,
+			act: action,
+			end: NONE,
+		}),
+	}),
 	ui: P({ approvable: false, rule: fixedRule(action) }),
 	ask: P({
 		guestChannel: false, approvable: false,
@@ -298,11 +323,25 @@ function carriesMail(name: string, text: string): boolean {
 	return (name === "bash" || name === "script") && /\bgoblin\b.*\bmail\b/.test(text.replace(/\\+[nrt]/g, " "));
 }
 
+const SCREEN_LOG_ACTIONS = new Set(["start", "look", "act", "end"]);
+const SCREEN_LOG_INPUTS = new Set(["click", "move", "drag", "scroll", "type", "key", "wait"]);
+
+function screenLogArgument(input: unknown): string {
+	if (!isObject(input)) return OMITTED;
+	const known = (names: ReadonlySet<string>, value: unknown) =>
+		typeof value === "string" && names.has(value) ? value : undefined;
+	return JSON.stringify({
+		action: known(SCREEN_LOG_ACTIONS, input.action),
+		input: isObject(input.input) ? known(SCREEN_LOG_INPUTS, input.input.type) : undefined,
+	});
+}
+
 export function toolLogArgument(name: string, input: unknown): string {
+	if (name === "hand_screen") return screenLogArgument(input);
 	const text = JSON.stringify(input ?? null);
 	return carriesMail(name, text) ? OMITTED : text.slice(0, 200);
 }
 
 export function rejectedCallLogError(name: string, input: unknown, errorText: string): string {
-	return carriesMail(name, JSON.stringify(input ?? null)) ? OMITTED : errorText.slice(0, 300);
+	return name === "hand_screen" || carriesMail(name, JSON.stringify(input ?? null)) ? OMITTED : errorText.slice(0, 300);
 }

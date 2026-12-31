@@ -4285,6 +4285,118 @@ button.pathchip:hover svg {
 	min-height: 2.8rem;
 	line-height: 1.35;
 }
+.hand-card {
+	display: flex;
+	flex-direction: column;
+}
+.hand-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+	padding: 0.8rem 0.9rem;
+	border-top: 1px solid var(--app-border);
+	min-width: 0;
+}
+.hand-row:first-child {
+	border-top: 0;
+}
+.hand-row .rstack {
+	min-width: 0;
+	flex: 1 1 11rem;
+}
+.hand-row .rlabel,
+.hand-meta {
+	overflow-wrap: anywhere;
+}
+.hand-add {
+	padding: 0.8rem 0.9rem;
+	border-top: 1px solid var(--app-border);
+	min-width: 0;
+}
+.hand-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	min-width: 0;
+}
+.hand-command {
+	display: block;
+	max-width: 100%;
+	width: 100%;
+	box-sizing: border-box;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+	font-size: 12px;
+	line-height: 1.4;
+	background: var(--app-control-bg);
+	border: 1px solid var(--app-control-border);
+	border-radius: 8px;
+	padding: 0.5rem 0.6rem;
+	color: var(--app-fg);
+}
+.hand-actions {
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.hand-actions .ghost {
+	margin-top: 0;
+	align-self: center;
+}
+.hand-connected {
+	margin-bottom: 0.5rem;
+}
+.hand-screen-in-use {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.35rem;
+}
+.hand-screen-in-use .ghost {
+	margin-top: 0;
+	align-self: center;
+}
+.hand-screen-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+}
+.hand-screen-card .ask-context {
+	margin-top: 0;
+}
+.hand-screen-status {
+	font-weight: 600;
+	color: var(--app-fg);
+}
+.hand-screen-note {
+	color: var(--app-fg-muted);
+	font-size: 13px;
+	padding: 0.15rem 0;
+}
+.hand-screen-detail {
+	color: var(--app-fg-muted);
+	font-size: 12.5px;
+	overflow-wrap: anywhere;
+}
+.hand-screen-card .ask-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: nowrap;
+	gap: 0.5rem;
+}
+.hand-screen-card .ask-actions .ui-choice,
+.hand-screen-card .ask-actions .ask-dismiss {
+	margin-top: 0;
+	align-self: center;
+	min-height: 2rem;
+}
+.hand-screen-card .ask-actions .ui-choice {
+	white-space: nowrap;
+}
 .del-harness {
 	border-top: 1px solid var(--app-border);
 	padding-block: 0.7rem;

@@ -4,6 +4,7 @@ import type { AuthStore } from "../auth.ts";
 import { artifactTool } from "../agent/tools/artifact.ts";
 import { computerTools } from "../agent/tools/computer.ts";
 import { fetchTool } from "../agent/tools/fetch.ts";
+import { handScreenTool } from "../agent/tools/hand-screen.ts";
 import { withScript } from "../agent/tools/script.ts";
 import type { Config } from "../config-schema.ts";
 import type { ConversationStore } from "../conversation.ts";
@@ -26,7 +27,7 @@ export function writeFrame(dir: string): string {
 	return path;
 }
 
-export const RESULT_TOOLS = ["artifact", "fetch", "screenshot", "script"] as const;
+export const RESULT_TOOLS = ["artifact", "fetch", "hand_screen", "screenshot", "script"] as const;
 export type ResultToolName = (typeof RESULT_TOOLS)[number];
 
 function resultTools(dir: string, names: readonly ResultToolName[]): Tools {
@@ -43,12 +44,23 @@ function resultTools(dir: string, names: readonly ResultToolName[]): Tools {
 			},
 		},
 		fetch: { pdf: { url: "https://example.com/a.pdf", path: "/files/a.pdf", size: 9 }, hint: "Read it." },
+		hand_screen: JSON.stringify({
+			v: 1,
+			observation_id: "obs-hand-1",
+			path: frame,
+			bytes: PNG.byteLength,
+			tool: "hand_screen",
+		}),
 		screenshot: JSON.stringify({ v: 1, observation_id: "obs-1", path: frame, bytes: PNG.byteLength }),
 		script: { text: "script answer", calls: [{ id: "c/1", tool: "bash", ok: true, ms: 1 }] },
 	};
 	const real: Tools = {
 		artifact: artifactTool({ conversation: "app/a", workspace: dir }),
 		fetch: fetchTool({ configRef: { current: {} as Config }, auth: {} as AuthStore }),
+		hand_screen: handScreenTool({
+			conversation: "app/a",
+			hands: {} as never,
+		}),
 		...computerTools({
 			conversation: "app/a",
 			desktop: "desk",
@@ -71,6 +83,7 @@ function resultTools(dir: string, names: readonly ResultToolName[]): Tools {
 const INPUTS: Record<string, JSONObject> = {
 	artifact: { source: { target: "workspace", path: "report.md" } },
 	fetch: { url: "https://example.com/a.pdf" },
+	hand_screen: { action: "look", hand: "desk" },
 	screenshot: {},
 	script: { code: "1" },
 };

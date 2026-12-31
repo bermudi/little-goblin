@@ -232,6 +232,21 @@ export function prepareConversationQueries(db: Database) {
 	);
 	// forkToApp's copy source — verbatim, created_at and the eligibility
 	// stamp included (unlike the history view).
+	const qCopiesMentioning = db.query<{ id: string }, [string, string]>(
+		`WITH source AS (
+			SELECT id, COALESCE(copied_from, id) AS origin FROM conversations WHERE id = ?1
+		)
+		SELECT c.id FROM source CROSS JOIN conversations c
+		LEFT JOIN compactions k
+		ON k.id = (SELECT id FROM compactions WHERE conversation_id = c.id ORDER BY id DESC LIMIT 1)
+		WHERE c.id <> source.id AND (c.copied_from = source.origin OR c.id = source.origin)
+		AND (instr(k.summary, ?2) > 0 OR EXISTS (
+			SELECT 1 FROM events e WHERE e.conversation_id = c.id AND e.seq >= COALESCE(k.boundary_seq, 0)
+			AND instr(e.data, ?2) > 0
+		) OR EXISTS (
+			SELECT 1 FROM events e WHERE e.conversation_id = c.id AND e.seq = k.split_seq AND instr(e.data, ?2) > 0
+		))`,
+	);
 	const qAllEvents = db.query<
 		{
 			seq: number;
@@ -514,6 +529,7 @@ export function prepareConversationQueries(db: Database) {
 		qIneligibleFolded,
 		qInsertEvent,
 		qAllEvents,
+		qCopiesMentioning,
 		qEventsThrough,
 		qContextsFor,
 		qInsertContext,

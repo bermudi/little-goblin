@@ -1482,6 +1482,7 @@ export class Runtime {
 				steerGate.armed && this.lanes.claimablePending(convId, sink.delivery === "stream"),
 			contextFill: () => stepRules?.contextFill() ?? null,
 			noteSkillWrite: (skill) => a.progress.skillsWritten.add(skill),
+			unfinishedReply: recovery?.partial ?? null,
 			sources: this.sources,
 			onActionRequested: () => a.state.noteActionRequested(),
 			...(actionRequests === undefined

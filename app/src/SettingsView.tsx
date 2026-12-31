@@ -23,6 +23,7 @@ import { PromptReview } from "./PromptReview.tsx";
 import { SettingsAccess } from "./SettingsAccess.tsx";
 import { SettingsAccounts } from "./SettingsAccounts.tsx";
 import { SettingsCapabilities } from "./SettingsCapabilities.tsx";
+import { SettingsComputers } from "./SettingsComputers.tsx";
 import { SettingsDelegation } from "./SettingsDelegation.tsx";
 import { SettingsMemory } from "./SettingsMemory.tsx";
 import { SettingsModels } from "./SettingsModels.tsx";
@@ -47,6 +48,7 @@ const SECTIONS: { key: Section; label: string; sub: string }[] = [
 	{ key: "access", label: "Access", sub: "Who can talk to goblin" },
 	{ key: "capabilities", label: "Capabilities", sub: "Tools goblin can use" },
 	{ key: "delegation", label: "Delegation", sub: "Coding harnesses" },
+	{ key: "computers", label: "Computers", sub: "Other computers Goblin can use" },
 	{ key: "system", label: "System", sub: "Version, restarts, log level" },
 	{ key: "prompt-review", label: "Prompt review", sub: "Review the inputs new chats receive" },
 ];
@@ -767,7 +769,7 @@ export function SettingsView({
 
 	const restartHints = status?.restartHints ?? [];
 	const visibleSections = telegramDoor()
-		? SECTIONS.filter((entry) => entry.key !== "prompt-review")
+		? SECTIONS.filter((entry) => entry.key !== "prompt-review" && entry.key !== "computers")
 		: SECTIONS;
 	const entries = onOpenNotes === undefined
 		? visibleSections
@@ -858,6 +860,7 @@ export function SettingsView({
 			{eff === "access" && <SettingsAccess ctx={ctx} />}
 			{eff === "capabilities" && <SettingsCapabilities ctx={ctx} />}
 			{eff === "delegation" && <SettingsDelegation ctx={ctx} />}
+			{eff === "computers" && <SettingsComputers ctx={ctx} />}
 			{eff === "system" && <SettingsSystem ctx={ctx} />}
 			{eff === "prompt-review" && (
 				<PromptReview token={token} onCountChange={reportPromptInputCount} />

@@ -181,6 +181,7 @@ export interface ConversationReads {
 	// seq) > boundarySeq — so a late answer to a folded question rides
 	// into the summary instead of stranding in the tail.
 	modelEntries(id: string): { seq: number; message: Message }[];
+	copiesMentioning(id: string, text: string): string[];
 	// Committed pruning projections — the overlay input for modelEntries
 	// and the pruning scan's dedupe set. Empty for a never-pruned
 	// conversation.

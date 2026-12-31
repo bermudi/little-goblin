@@ -2,7 +2,7 @@ import { convertToModelMessages } from "ai";
 import type { ToolSet } from "ai";
 import type { PromptMessage } from "../prompt-message.ts";
 import { storedResultTool, toToolSet, withStoredResults } from "./ai-sdk-tools.ts";
-import { textScreenshotResult } from "../tool-results.ts";
+import { textHandScreenResult, textScreenshotResult } from "../tool-results.ts";
 import type { Tools } from "../tool.ts";
 import type { Message } from "../message.ts";
 import { INLINE_ITEM_MAX_BYTES, materializeAttachments } from "../agent/attachments.ts";
@@ -303,12 +303,15 @@ function resultToolsFor(
 	isPartial: boolean,
 ): ToolSet {
 	const out = { ...tools };
-	if (ctx.tools.screenshot === undefined) {
+	if (ctx.tools.screenshot === undefined || ctx.tools.hand_screen === undefined) {
 		const madeByModel = isObject(message.metadata) ? message.metadata.model : undefined;
 		const seesImages =
 			ctx.carries("image/png", "tool-result") &&
 			(isPartial || madeByModel === ctx.modelRef || ctx.modalities?.has("image") === true);
-		if (!seesImages) out.screenshot = storedResultTool(textScreenshotResult);
+		if (!seesImages) {
+			if (ctx.tools.screenshot === undefined) out.screenshot = storedResultTool(textScreenshotResult);
+			if (ctx.tools.hand_screen === undefined) out.hand_screen = storedResultTool(textHandScreenResult);
+		}
 	}
 	for (const [name, throughSeq] of ctx.rawToolResults ?? []) {
 		if (seq !== null && seq <= throughSeq) delete out[name];

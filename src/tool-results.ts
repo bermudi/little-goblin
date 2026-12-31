@@ -22,8 +22,11 @@ const frameDescriptorSchema = z.object({
 	path: z.string().min(1),
 	bytes: z.number().int().nonnegative(),
 	note: z.string().optional(),
+	tool: z.literal("hand_screen").optional(),
 });
 export type FrameDescriptor = z.infer<typeof frameDescriptorSchema>;
+
+export type FrameToolName = "screenshot" | "hand_screen";
 
 const pendingArtifactSchema = z.object({ pending: z.number().int().positive(), note: z.string() });
 
@@ -52,10 +55,12 @@ export function parseFrameDescriptor(output: string): FrameDescriptor | null {
 }
 
 export function frameCaption(frame: FrameDescriptor): string {
+	const tool: FrameToolName = frame.tool ?? "screenshot";
+	const cite = tool === "hand_screen" ? "Cite observation_id with act." : "Cite observation_id with act or launch.";
 	return (
-		`screenshot observation_id: ${frame.observation_id}\n` +
+		`${tool} observation_id: ${frame.observation_id}\n` +
 		`png: ${frame.path} (${frame.bytes} bytes)\n` +
-		`Cite observation_id with act or launch.`
+		cite
 	);
 }
 
@@ -87,7 +92,7 @@ function fetchResult({ output }: { output: unknown }): ToolOutput {
 	};
 }
 
-async function screenshotResult({ output }: { output: unknown }): Promise<ToolOutput> {
+async function frameResult({ output }: { output: unknown }): Promise<ToolOutput> {
 	const frame = typeof output === "string" ? parseFrameDescriptor(output) : null;
 	if (frame === null) {
 		return {
@@ -95,11 +100,12 @@ async function screenshotResult({ output }: { output: unknown }): Promise<ToolOu
 			value: typeof output === "string" ? output : JSON.stringify(output),
 		};
 	}
+	const tool: FrameToolName = frame.tool ?? "screenshot";
 	const unavailable = (why: string): ToolOutput => ({
 		type: "text",
 		value:
-			`screenshot frame unavailable — the PNG at ${frame.path} ${why}. ` +
-			`Call screenshot for a fresh frame. observation_id ${frame.observation_id} may be stale.`,
+			`${tool} frame unavailable — the PNG at ${frame.path} ${why}. ` +
+			`Call ${tool} for a fresh frame. observation_id ${frame.observation_id} may be stale.`,
 	});
 	let data: Uint8Array;
 	try {
@@ -127,9 +133,22 @@ async function screenshotResult({ output }: { output: unknown }): Promise<ToolOu
 	};
 }
 
+function screenshotResult(options: { output: unknown }): Promise<ToolOutput> {
+	return frameResult(options);
+}
+
+function handScreenResult(options: { output: unknown }): Promise<ToolOutput> {
+	return frameResult(options);
+}
+
 export function textScreenshotResult(options: { output: unknown }): ToolOutput | Promise<ToolOutput> {
 	const { output } = options;
 	return typeof output === "string" ? { type: "text", value: output } : screenshotResult(options);
+}
+
+export function textHandScreenResult(options: { output: unknown }): ToolOutput | Promise<ToolOutput> {
+	const { output } = options;
+	return typeof output === "string" ? { type: "text", value: output } : handScreenResult(options);
 }
 
 function scriptResult({ output }: { output: unknown }): ToolOutput {
@@ -143,5 +162,6 @@ export const TOOL_RESULTS = {
 	artifact: artifactResult,
 	fetch: fetchResult,
 	screenshot: screenshotResult,
+	hand_screen: handScreenResult,
 	script: scriptResult,
 } satisfies Record<string, ResultRenderer>;

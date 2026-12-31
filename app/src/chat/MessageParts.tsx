@@ -26,6 +26,7 @@ import { UiPart } from "../ui/UiPart.tsx";
 import { AskCard } from "./AskCard.tsx";
 import { computerSpawnOf, DesktopCard } from "./DesktopCard.tsx";
 import { SecretRequestCard } from "./SecretRequestCard.tsx";
+import { HandScreenCard } from "./HandScreenCard.tsx";
 import type { AttachmentRef } from "../../../src/agent/attachments.ts";
 import { hasInlineParts, inlineChipLabel, isInlinePart } from "../../../src/inline-parts.ts";
 import { fetchAttachment, fetchAttachmentUrl } from "./attachmentUrl.ts";
@@ -47,6 +48,10 @@ function isRequestPart(part: UIMessage["parts"][number]): boolean {
   if (!isToolUIPart(part)) return false;
   const tool = getToolName(part);
   if (tool === "request_secret") return true;
+  if (tool === "hand_screen") {
+    const input: Record<string, unknown> | undefined = isObject(part.input) ? part.input : undefined;
+    return input?.action === "start";
+  }
   if (tool !== "ask") return false;
   const input: Record<string, unknown> | undefined = isObject(part.input) ? part.input : undefined;
   return input?.action === "open";
@@ -948,6 +953,10 @@ function MessagePartsView({
     const key = `request:${part.toolCallId === "" ? index : part.toolCallId}`;
     if (getToolName(part) === "request_secret") {
       out.push(<SecretRequestCard key={key} part={part} token={token ?? null} conversationId={conversationId ?? null} />);
+      continue;
+    }
+    if (getToolName(part) === "hand_screen") {
+      out.push(<HandScreenCard key={key} part={part} token={token ?? null} conversationId={conversationId ?? null} />);
       continue;
     }
     out.push(

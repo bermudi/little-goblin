@@ -13,6 +13,8 @@ import type {
 	AppDesktopTicket,
 	AppDesktopTicketRequest,
 	AppDesktopView,
+	AppHandCodeResponse,
+	AppHandsResponse,
 	AppActionRequest,
 	AppApprovalDecisionResponse,
 	AppActionDecisionResponse,
@@ -927,6 +929,31 @@ export function desktopTicket(
 		method: "POST",
 		headers: { "content-type": "application/json" },
 		body: JSON.stringify({ mode } satisfies AppDesktopTicketRequest),
+	});
+}
+
+export function listHands(token: string | null): Promise<AppHandsResponse> {
+	return request(token, "/api/app/hands");
+}
+
+export function createHandCode(token: string | null): Promise<AppHandCodeResponse> {
+	return request(token, "/api/app/hands/code", { method: "POST" });
+}
+
+export function removeHand(token: string | null, id: string): Promise<{ ok: true }> {
+	return request(token, `/api/app/hands/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+export function decideHandScreen(
+	token: string | null,
+	id: string,
+	sessionId: string,
+	action: "allow" | "deny" | "continue" | "stop",
+): Promise<{ ok: true; state: "asking" | "active" | "paused" | "ended" }> {
+	return request(token, `/api/app/hands/${encodeURIComponent(id)}/screen`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ sessionId, action }),
 	});
 }
 

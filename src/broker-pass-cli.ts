@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { z } from "zod";
 import type { PassOperation } from "./pass-broker.ts";
+import { within } from "./timing.ts";
 
 const info = z.object({ personal_access_token_name: z.literal("[Agent] goblin-broker") });
 
@@ -30,7 +31,8 @@ export function brokerPassCli(
 		},
 		async run(op: PassOperation) {
 			const child = Bun.spawn([
-				"/usr/bin/timeout", "--signal=KILL", `${operationTimeoutSeconds}s`, executable, "run", "--", ...op.command,
+				process.execPath, "--no-env-file", import.meta.path,
+				String(operationTimeoutSeconds * 1_000), executable, "run", "--", ...op.command,
 			], {
 				env: {
 					...env,
@@ -44,4 +46,14 @@ export function brokerPassCli(
 			return await child.exited === 0;
 		},
 	};
+}
+
+if (import.meta.main) {
+	const [timeout, ...argv] = process.argv.slice(2);
+	const timeoutMs = z.coerce.number().int().positive().max(120_000).parse(timeout);
+	const command = z.tuple([z.string().startsWith("/")], z.string()).parse(argv);
+	const child = Bun.spawn(command, { stdin: "ignore", stdout: "ignore", stderr: "ignore" });
+	const result = await within(child.exited, timeoutMs);
+	process.exitCode = result.kind === "settled" && result.value === 0 ? 0 : 1;
+	if (result.kind === "timeout") process.kill(-process.pid, "SIGKILL");
 }

@@ -59,6 +59,7 @@ import { metadataWithoutProviderData, withoutProviderData } from "./provider-dat
 import { isObject, typedFromEntries } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
 import { headOf } from "../text-head.ts";
+import { messageSteerRecords, projectSteerParts } from "../agent/steer-parts.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -1038,6 +1039,25 @@ export async function handleConversationsRoute(
 			prevUpto = upto;
 		}
 		const seqToId = rateableIds(store, convId.id, slim);
+		const steerSeqs = new Set<number>();
+		for (const entry of entries) {
+			for (const record of messageSteerRecords(entry.message)) steerSeqs.add(record.seq);
+		}
+		const steerIds = store.messageIdsForSeqs(convId.id, [...steerSeqs]);
+		const slimBySeq = new Map(slim.map((entry) => [entry.seq, entry]));
+		const resolveSteer = (seq: number) => {
+			const row = slimBySeq.get(seq);
+			const messageId = steerIds.get(seq);
+			return row === undefined || messageId === undefined
+				? null
+				: { messageId, createdAt: row.createdAt };
+		};
+		const missingSteer = (info: { messageId: string; seq: number }): void =>
+			log.warn("steer landing target missing from served history — marker skipped", {
+				conversation: convId.id,
+				messageId: info.messageId,
+				seq: info.seq,
+			});
 		// Every served message carries its append stamp as
 		// `metadata.createdAt` — the row's own clock, so pre-stamp turns
 		// and non-reply events (user, system) answer "how old" too. The
@@ -1045,7 +1065,9 @@ export async function handleConversationsRoute(
 		const body: AppMessageList = {
 			messages: entries.map((entry) => ({
 				...entry.message,
-				parts: entry.message.parts.map((part) => withoutProviderData(part)),
+				parts: projectSteerParts(entry.message, resolveSteer, missingSteer).map((part) =>
+					withoutProviderData(part),
+				),
 				metadata: {
 					...(typeof entry.message.metadata === "object" && entry.message.metadata !== null
 						? metadataWithoutProviderData(entry.message.metadata)

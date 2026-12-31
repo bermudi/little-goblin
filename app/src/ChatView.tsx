@@ -1,9 +1,7 @@
-import { isComposing } from "@ui-sdk/core";
 import { Fragment, useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport, getToolName, isToolUIPart } from 'ai';
-import { flushSync } from 'react-dom';
 import type { ChatTransport, UIMessage } from 'ai';
 import {
   ApiError,
@@ -23,20 +21,19 @@ import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
 import { NoteConversationContext } from "./markdown.tsx";
-import { copyInlineSelection, hasActionPart, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
+import { hasActionPart, hasUiPart, MessageParts } from "./chat/MessageParts.tsx";
 import { placeSentMedia } from "./chat/sentMedia.ts";
 import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab } from './chat/QuoteFab.tsx';
 import type { QuoteSpeaker } from './chat/QuoteFab.tsx';
 import { Composer } from "./chat/Composer.tsx";
-import { SkillPickerSheet } from "./SkillPickerSheet.tsx";
 import { draftFromMessages, draftToParts, isEmptyDraft, sameDraft, uploadState } from './chat/draft.ts';
-import type { Chip, Draft } from './chat/draft.ts';
-import { MessageBox } from './chat/MessageBox.tsx';
-import type { MessageBoxHandle } from './chat/MessageBox.tsx';
-import { useAttachments } from "./chat/useAttachments.ts";
-import { useCamera } from "./chat/useCamera.tsx";
-import { useSkillStaging } from "./chat/useSkillStaging.ts";
+import type { Draft } from './chat/draft.ts';
+import { UserRow } from "./chat/UserRow.tsx";
+import type { EditingMessage } from "./chat/UserRow.tsx";
+import { PendingSteerActions, SteerBubble } from "./chat/SteerBubble.tsx";
+import { continuedDurationMs, replySteerMarkers, segmentDraws, splitReply } from "./chat/steers.ts";
+import type { SteerMarker } from "./chat/steers.ts";
 import {
   ActionBar,
   FoldMark,
@@ -47,7 +44,6 @@ import {
   turnMeta,
   isBotReport,
   unlandedMeta,
-  UserActions,
 } from "./chat/MetaLine.tsx";
 import { Age, messageCreatedAt, timeMarks } from "./chat/messageAge.tsx";
 import type { AttachmentRef } from "../../src/agent/attachments.ts";
@@ -69,7 +65,6 @@ import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useReplyRatings } from "./chat/useReplyRatings.ts";
 import { androidPushBridge } from "./androidPush.ts";
 import { notifyDone } from "./replyNotice.ts";
-import { nodeOf } from "./domTarget.ts";
 import { WorkHeader } from "./chat/WorkHeader.tsx";
 import { LiveWork } from "./chat/LiveWork.tsx";
 import { HandoverCard } from "./chat/HandoverCard.tsx";
@@ -153,6 +148,26 @@ const READER_RETRY_MS = 1_000;
 const BEHIND_NOTE_MS = 3_000;
 const READ_RETRY_MS = 1_000;
 const READ_RETRY_MAX_MS = 30_000;
+interface HeldSteer {
+	messageId: string;
+	message: UIMessage;
+	endedAtRead: number | null;
+}
+function endHeldSteers(entries: HeldSteer[], read: number): HeldSteer[] {
+	let changed = false;
+	const next = entries.map((entry) => {
+		if (entry.endedAtRead !== null) return entry;
+		changed = true;
+		return { ...entry, endedAtRead: read };
+	});
+	return changed ? next : entries;
+}
+function dropEndedHeldSteers(entries: HeldSteer[], read: number): HeldSteer[] {
+	const next = entries.filter(
+		(entry) => entry.endedAtRead === null || read <= entry.endedAtRead,
+	);
+	return next.length === entries.length ? entries : next;
+}
 
 export function isConnectionDrop(error: unknown): boolean {
   return error instanceof TypeError && /fetch|network|load failed|input stream/i.test(error.message);
@@ -269,140 +284,6 @@ interface EditAttempt {
   id: string;
   draft: Draft;
   replaces: Set<string>;
-}
-
-interface EditingMessage {
-  id: string;
-  draft: Draft;
-  kept: UIMessage["parts"];
-}
-
-function EditMessageBox({
-  editing,
-  token,
-  busy,
-  onDraftChange,
-  onSave,
-  onCancel,
-  onOpenNote,
-}: {
-  editing: EditingMessage;
-  token: string | null;
-  busy: boolean;
-  onDraftChange: (draft: Draft) => void;
-  onSave: () => void;
-  onCancel: () => void;
-  onOpenNote?: ((id: string) => void) | undefined;
-}) {
-  const editRef = useRef<HTMLDivElement | null>(null);
-  const boxRef = useRef<MessageBoxHandle | null>(null);
-  useEffect(() => {
-    boxRef.current?.focus("end");
-  }, []);
-  const insertChips = useCallback((chips: Chip[]) => {
-    boxRef.current?.insertChips(chips);
-  }, []);
-  const dropTarget = useCallback((target: EventTarget | null) => {
-    const root = editRef.current;
-    return root !== null && root.contains(nodeOf(target));
-  }, []);
-  const { fileInput, pickFile, uploadErrors, noteUploadError } = useAttachments({
-    token,
-    busy: false,
-    onSend: () => false,
-    insertChips,
-    dropTarget,
-  });
-  const camera = useCamera(pickFile);
-  const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
-  const currentUploadState = uploadState(editing.draft);
-  const cancel = () => {
-    const row = editRef.current?.parentElement;
-    flushSync(onCancel);
-    row?.querySelector<HTMLElement>('button[aria-label="Edit message"]')?.focus();
-  };
-  return (
-    <div
-      className="msg-edit"
-      data-message-edit
-      ref={editRef}
-      onKeyDown={(event) => {
-        if (event.key === "Escape" && !isComposing(event)) {
-          event.preventDefault();
-          cancel();
-        }
-      }}
-    >
-      <input
-        ref={fileInput}
-        type="file"
-        hidden
-        multiple
-        onChange={(event) => {
-          for (const file of Array.from(event.target.files ?? [])) void pickFile(file);
-          event.target.value = "";
-        }}
-      />
-      {camera.input}
-      {camera.refusal}
-      <MessageBox
-        ref={boxRef}
-        initial={editing.draft}
-        onChange={onDraftChange}
-        onFiles={(files) => files.forEach((file) => void pickFile(file))}
-        onOpenNote={onOpenNote}
-        onUploadFailed={noteUploadError}
-        token={token}
-        ariaLabel="Edit message"
-        placeholder="Edit message"
-      />
-      <div className="msg-edit-tools">
-        <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
-          File
-        </button>
-        {camera.available && (
-          <button type="button" aria-label="Take a photo" onClick={camera.take}>
-            Photo
-          </button>
-        )}
-        <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
-          Skill
-        </button>
-      </div>
-      {uploadErrors.map((message) => (
-        <div key={message} className="error" role="alert">
-          {message}
-        </div>
-      ))}
-      {currentUploadState !== "ready" && (
-        <div className="composer-note" role="status">
-          Upload still running. Save when it finishes.
-        </div>
-      )}
-      <div className="msg-edit-actions">
-        <button type="button" onClick={cancel}>Cancel</button>
-        <button
-          type="button"
-          className="primary"
-          onClick={onSave}
-          disabled={
-            busy ||
-            (isEmptyDraft(editing.draft) && editing.kept.length === 0) ||
-            currentUploadState !== "ready"
-          }
-        >
-          Save and resend
-        </button>
-      </div>
-      {skillPickerOpen && (
-        <SkillPickerSheet
-          token={token}
-          onClose={() => setSkillPickerOpen(false)}
-          onStage={stageSkill}
-        />
-      )}
-    </div>
-  );
 }
 
 const LOADING_SHAPE_AFTER_MS = 200;
@@ -933,6 +814,7 @@ function Chat({
         setMarks(r.compactions ?? []);
         setThroughSeq(r.throughSeq);
         setEndsInNotice(r.messages.at(-1)?.role === "system");
+        setHeldSteers((current) => dropEndedHeldSteers(current, read));
         return r.messages;
       },
       (err: unknown) => {
@@ -974,6 +856,12 @@ function Chat({
   const newestId = messages.at(-1)?.id;
   useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
+  const [heldSteers, setHeldSteers] = useState<HeldSteer[]>([]);
+  const prevPendingRef = useRef<AppPendingInput[]>([]);
+  const locallyRemovedPendingIds = useRef(new Set<string>());
+  const requestedSteerRefreshes = useRef(new Set<string>());
+  const seenPendingTurns = useRef(new Map<string, number>());
+  const turnGeneration = useRef(0);
   const [pendingReadFailed, setPendingReadFailed] = useState<string | null>(null);
   const [draftRestore, setDraftRestore] = useState<{
     messages: UIMessage["parts"][];
@@ -1141,6 +1029,53 @@ function Chat({
   const follow = useTranscriptFollow(scrollRef, contentRef, followAfter);
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
+  const refreshPendingSteer = useEffectEvent(() => refreshTranscript());
+  useEffect(() => {
+    const previous = prevPendingRef.current;
+    prevPendingRef.current = pendingItems;
+    if (!busy) {
+      setHeldSteers((current) => endHeldSteers(current, reads.current.issued));
+    }
+    const currentIds = new Set(pendingItems.map((item) => item.message.id));
+    const gone = previous.filter(
+      (item) =>
+        item.mode === "steer" &&
+        item.status !== "notSent" &&
+        !currentIds.has(item.message.id),
+    );
+    const holds: AppPendingInput[] = [];
+    let needsRefresh = false;
+    for (const item of gone) {
+      const seenTurn = seenPendingTurns.current.get(item.message.id);
+      seenPendingTurns.current.delete(item.message.id);
+      if (locallyRemovedPendingIds.current.has(item.id)) continue;
+      if (busy && seenTurn !== undefined && seenTurn === turnGeneration.current) {
+        holds.push(item);
+      } else {
+        needsRefresh = true;
+      }
+    }
+    for (const item of pendingItems) {
+      if (item.mode !== "steer" || item.status === "notSent") continue;
+      if (!seenPendingTurns.current.has(item.message.id)) {
+        seenPendingTurns.current.set(item.message.id, turnGeneration.current);
+      }
+    }
+    if (holds.length > 0) {
+      setHeldSteers((current) => {
+        const existing = new Set(current.map((entry) => entry.messageId));
+        const add = holds
+          .filter((item) => !existing.has(item.message.id))
+          .map((item) => ({
+            messageId: item.message.id,
+            message: item.message,
+            endedAtRead: null,
+          }));
+        return add.length === 0 ? current : [...current, ...add];
+      });
+    }
+    if (needsRefresh) refreshPendingSteer();
+  }, [pendingItems, busy]);
   const readerDropped = isConnectionDrop(error);
   const behind = !eventsUp || (readerDropped && busy);
   const [showBehind, setShowBehind] = useState(false);
@@ -1180,7 +1115,10 @@ function Chat({
           ...(event.live ? { elapsedMs: event.elapsedMs } : {}),
           messages: displayed,
         });
-        if (!event.live) markStored(unstoredReplies(messages));
+        if (!event.live) {
+          markStored(unstoredReplies(messages));
+          setHeldSteers((current) => endHeldSteers(current, reads.current.issued));
+        }
         const sendSettled = !event.live && turnStore.get().sends.length < sendsBefore;
         if (!firstState || sendSettled || unconfirmedSend.current) {
           unconfirmedSend.current = false;
@@ -1190,6 +1128,7 @@ function Chat({
         reopenForSend();
         if (event.live && !activeReader) resumeFromEvents();
       } else if (event.type === "turn-start") {
+        turnGeneration.current += 1;
         turnStore.dispatch({
           type: "turn-start",
           elapsedMs: event.elapsedMs,
@@ -1200,6 +1139,7 @@ function Chat({
         turnStore.dispatch({ type: "turn-end", messages: displayed });
         follow.endTurn();
         markStored(unstoredReplies(messages));
+        setHeldSteers((current) => endHeldSteers(current, reads.current.issued));
         refreshTranscript();
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
@@ -1339,6 +1279,7 @@ function Chat({
       return true;
     } catch (err) {
       queuedSends.current.delete(optimistic.id);
+      locallyRemovedPendingIds.current.add(optimisticPendingId);
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       if (isConnectionDrop(err)) {
@@ -1423,6 +1364,7 @@ function Chat({
       }
       const raw: unknown = await response.json();
       const parts = parseDequeueParts(raw);
+      locallyRemovedPendingIds.current.add(item.id);
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
       if (edit) mergeDraftRestore(parts, [], messageId);
       refreshPending();
@@ -1477,6 +1419,65 @@ function Chat({
   }, [followAfter, onFollowStarted]);
 
   const displayed = useMemo(() => [...older.messages, ...messages], [older, messages]);
+  const absorbedSteerIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const m of displayed) {
+      if (m.role === "assistant") {
+        for (const marker of replySteerMarkers(m.parts)) ids.add(marker.messageId);
+      } else if (m.role === "system") {
+        const unlanded = unlandedMeta(m);
+        if (unlanded !== null && unlanded.reply !== null) {
+          for (const marker of replySteerMarkers(unlanded.reply)) ids.add(marker.messageId);
+        }
+      }
+    }
+    return ids;
+  }, [displayed]);
+  const transcriptUserById = useMemo(() => {
+    const map = new Map<string, UIMessage>();
+    for (const m of displayed) if (m.role === "user") map.set(m.id, m);
+    return map;
+  }, [displayed]);
+  const pendingSteerMessages = useMemo(() => {
+    const map = new Map<string, UIMessage>();
+    for (const item of pendingItems) {
+      if (item.mode === "steer" && item.status !== "notSent") map.set(item.message.id, item.message);
+    }
+    return map;
+  }, [pendingItems]);
+  const heldByMessageId = useMemo(
+    () => new Map(heldSteers.map((entry) => [entry.messageId, entry.message])),
+    [heldSteers],
+  );
+  const suppressedTranscriptSteerIds = useMemo(() => {
+    const ids = new Set(absorbedSteerIds);
+    for (const entry of heldSteers) {
+      if (entry.endedAtRead === null) ids.add(entry.messageId);
+    }
+    for (const item of pendingItems) {
+      if (item.mode === "steer" && item.status !== "notSent") ids.add(item.message.id);
+    }
+    return ids;
+  }, [absorbedSteerIds, heldSteers, pendingItems]);
+  const markerIdsKey = useMemo(
+    () => [...absorbedSteerIds].sort().join("\n"),
+    [absorbedSteerIds],
+  );
+  const refreshMissingSteer = useEffectEvent(() => refreshTranscript());
+  useEffect(() => {
+    if (markerIdsKey === "") return;
+    for (const id of markerIdsKey.split("\n")) {
+      if (
+        transcriptUserById.has(id) ||
+        heldByMessageId.has(id) ||
+        pendingSteerMessages.has(id) ||
+        requestedSteerRefreshes.current.has(id)
+      )
+        continue;
+      requestedSteerRefreshes.current.add(id);
+      refreshMissingSteer();
+    }
+  }, [markerIdsKey, transcriptUserById, heldByMessageId, pendingSteerMessages]);
   const lastMessage = displayed.at(-1);
   const unlandedLast = lastMessage?.role === "system" ? unlandedMeta(lastMessage) : null;
   const recordedFailure = unlandedLast?.failure;
@@ -1719,6 +1720,8 @@ function Chat({
   };
 
   const waitingItems = pendingItems.filter((item) => item.status !== "notSent");
+  const waitingFollowUps = waitingItems.filter((item) => item.mode === "followUp");
+  const waitingSteers = waitingItems.filter((item) => item.mode === "steer");
   const notSentItems = pendingItems.filter((item) => item.status === "notSent");
   const pendingRow = (item: AppPendingInput) => (
     <div className="pending-input" key={item.id}>
@@ -1751,6 +1754,87 @@ function Chat({
       </button>
     </div>
   );
+
+  const renderSteerBubble = (
+    message: UIMessage,
+    options: {
+      showLabel: boolean;
+      waiting: boolean;
+      actions?: ReactNode;
+      outlineAnchor: boolean;
+      className?: string;
+    },
+  ): ReactNode => {
+    const transcriptIndex = displayed.findIndex((row) => row.id === message.id);
+    const fromTranscript = transcriptIndex >= 0;
+    const canEdit = fromTranscript ? transcriptIndex >= older.messages.length : true;
+    return (
+      <SteerBubble
+        message={message}
+        token={token}
+        conversationId={conversationId}
+        busy={busy}
+        editing={editing}
+        showLabel={options.showLabel}
+        waiting={options.waiting}
+        actions={options.actions}
+        outlineAnchor={options.outlineAnchor}
+        onOpenNote={rowOpenNote}
+        onDraftChange={(draft) =>
+          setEditing((current) =>
+            current !== null && current.id === message.id ? { ...current, draft } : current,
+          )
+        }
+        onSave={() => void saveEdit(message)}
+        onCancel={cancelEdit}
+        onEdit={options.waiting ? undefined : canEdit ? () => beginEdit(message) : undefined}
+        className={options.className}
+      />
+    );
+  };
+  const resolveSteerMessage = (messageId: string): UIMessage | null =>
+    transcriptUserById.get(messageId) ??
+    heldByMessageId.get(messageId) ??
+    pendingSteerMessages.get(messageId) ??
+    null;
+  const waitingSteerBubbles: {
+    key: string;
+    message: UIMessage;
+    item: AppPendingInput | null;
+  }[] = [
+    ...heldSteers
+      .filter(
+        (entry) =>
+          entry.endedAtRead === null &&
+          !absorbedSteerIds.has(entry.messageId) &&
+          !pendingSteerMessages.has(entry.messageId),
+      )
+      .map((entry) => ({
+        key: `held-${entry.messageId}`,
+        message: entry.message,
+        item: null,
+      })),
+    ...waitingSteers
+      .filter((item) => !absorbedSteerIds.has(item.message.id))
+      .map((item) => ({ key: item.id, message: item.message, item })),
+  ];
+  const isPlaceholderRow = (row: UIMessage): boolean =>
+    busy &&
+    row.role === "assistant" &&
+    row.id === lastAssistantId &&
+    row.id !== turn.settledTailId &&
+    row.parts.every((part) => part.type === "step-start");
+  const isDrawnRow = (row: UIMessage): boolean =>
+    !placedMedia.hidden.has(row) &&
+    !isPlaceholderRow(row) &&
+    !(row.role === "user" && suppressedTranscriptSteerIds.has(row.id));
+  const drawnNeighbor = (from: number, step: 1 | -1): UIMessage | undefined => {
+    for (let j = from; j >= 0 && j < displayed.length; j += step) {
+      const row = displayed[j];
+      if (row !== undefined && isDrawnRow(row)) return row;
+    }
+    return undefined;
+  };
 
   return (
     <DocViewerProvider token={token} conversationId={conversationId}>
@@ -1790,9 +1874,7 @@ function Chat({
             {displayed.map((m, i) => {
               let el: ReactNode = null;
               const reminders = firedReminders(m);
-              const placeholder = busy && m.role === "assistant" &&
-                m.id === lastAssistantId && m.id !== turn.settledTailId &&
-                m.parts.every((p) => p.type === "step-start");
+              const placeholder = isPlaceholderRow(m);
               if (placedMedia.hidden.has(m) || placeholder) {
                 if (!marksByIndex.has(i)) return null;
               } else if (isHandoverCard(m.parts) || m.parts.some((part) => part.type === HANDOVER_STOP_PART)) {
@@ -1813,56 +1895,34 @@ function Chat({
                   </div>
                 );
               } else if (m.role === "user") {
-                const isEditing = editing !== null && editing.id === m.id;
-                const prevRow = displayed[i - 1];
-                const nextRow = displayed[i + 1];
-                const prevUser = prevRow?.role === "user" && firedReminders(prevRow) === null;
-                const nextUser = nextRow?.role === "user" && firedReminders(nextRow) === null;
-                el = (
-                  <div
-                    className={`msg user${prevUser ? " after-user" : ""}${nextUser ? " before-user" : ""}`}
-                    data-outline-anchor={m.id}
-                    data-message-id={m.id}
-                    onCopy={copyInlineSelection}
-                  >
-                    {isEditing ? (
-                      <EditMessageBox
-                        editing={editing}
-                        token={token}
-                        busy={busy}
-                        onDraftChange={(draft) =>
-                          setEditing((current) =>
-                            current !== null && current.id === m.id
-                              ? { ...current, draft }
-                              : current,
-                          )
-                        }
-                        onSave={() => void saveEdit(m)}
-                        onCancel={cancelEdit}
-                        onOpenNote={rowOpenNote}
-                      />
-                    ) : (
-                      <>
-                        <UserFold>
-                          <MessageParts
-                            parts={m.parts}
-                            token={token}
-                            conversationId={conversationId}
-                            onOpenNote={rowOpenNote}
-                            clipFences
-                          />
-                        </UserFold>
-                        <UserActions
-                          message={m}
-                          disabled={busy}
-                          onEdit={
-                            i >= older.messages.length ? () => beginEdit(m) : undefined
-                          }
-                        />
-                      </>
-                    )}
-                  </div>
-                );
+                if (!suppressedTranscriptSteerIds.has(m.id)) {
+                  const prevRow = drawnNeighbor(i - 1, -1);
+                  const nextRow = drawnNeighbor(i + 1, 1);
+                  const prevUser = prevRow?.role === "user" && firedReminders(prevRow) === null;
+                  const nextUser = nextRow?.role === "user" && firedReminders(nextRow) === null;
+                  el = (
+                    <UserRow
+                      message={m}
+                      token={token}
+                      conversationId={conversationId}
+                      busy={busy}
+                      editing={editing}
+                      prevUser={prevUser}
+                      nextUser={nextUser}
+                      onOpenNote={rowOpenNote}
+                      onDraftChange={(draft) =>
+                        setEditing((current) =>
+                          current !== null && current.id === m.id
+                            ? { ...current, draft }
+                            : current,
+                        )
+                      }
+                      onSave={() => void saveEdit(m)}
+                      onCancel={cancelEdit}
+                      onEdit={i >= older.messages.length ? () => beginEdit(m) : undefined}
+                    />
+                  );
+                }
               } else if (m.role === "system") {
                 const unlanded = unlandedMeta(m);
                 if (unlanded === null) {
@@ -1930,20 +1990,37 @@ function Chat({
                   );
                   if (unlanded.reply !== null || cut) {
                     const at = messageCreatedAt(m);
+                    const replyView = unlanded.reply === null ? null : splitReply(unlanded.reply);
                     el = (
                       <div className="msg assistant unlanded" data-message-id={m.id}>
-                        {unlanded.reply !== null && (
-                          <MessageParts
-                            parts={unlanded.reply}
-                            bubbles
-                            sentMedia={placedMedia.byReply.get(m.id)}
-                            token={token}
-                            conversationId={conversationId}
-                            messages={hasUiPart(unlanded.reply) ? displayed : undefined}
-                            onOpenNote={rowOpenNote}
-                            ended
-                          />
-                        )}
+                        {replyView?.segments.map((segment, index) => {
+                          const drawn = segmentDraws(segment);
+                          const marker =
+                            index < replyView.markers.length ? replyView.markers[index] : undefined;
+                          const markerMessage =
+                            marker === undefined ? null : resolveSteerMessage(marker.messageId);
+                          return (
+                            <Fragment key={`unlanded-${index}`}>
+                              <MessageParts
+                                parts={segment}
+                                bubbles
+                                sentMedia={placedMedia.byReply.get(m.id)}
+                                token={token}
+                                conversationId={conversationId}
+                                messages={hasUiPart(segment) ? displayed : undefined}
+                                onOpenNote={rowOpenNote}
+                                ended
+                              />
+                              {marker !== undefined &&
+                                markerMessage !== null &&
+                                renderSteerBubble(markerMessage, {
+                                  showLabel: index === 0 || drawn,
+                                  waiting: false,
+                                  outlineAnchor: true,
+                                })}
+                            </Fragment>
+                          );
+                        })}
                         <div className="msg-meta">
                           {label}
                           {cut && " · Goblin restarted before it finished"}
@@ -1972,6 +2049,11 @@ function Chat({
                 const hasTools = m.parts.some(
                   (p) => isToolUIPart(p) && getToolName(p) !== "ui",
                 );
+                const replyView = splitReply(m.parts);
+                const liveHere =
+                  m.id === liveReplyId ||
+                  (busy && status === "streaming" && m.id === lastAssistantId);
+                const replyCreatedAt = messageCreatedAt(m);
                 let header: ReactNode = null;
                 if (m.id === liveReplyId) {
                   header = <WorkHeader startedAt={turn.workStartedAt} />;
@@ -1990,21 +2072,54 @@ function Chat({
                     data-message-id={m.id}
                   >
                     {header}
-                    <MessageParts
-                      parts={m.parts}
-                      bubbles
-                      sentMedia={placedMedia.byReply.get(m.id)}
-                      token={token}
-                      conversationId={conversationId}
-                      busy={hasActionPart(m.parts) && busy}
-                      working={m.id === liveReplyId}
-                      streaming={
-                        status === "streaming" && m.id === lastAssistantId
-                      }
-                      messages={hasUiPart(m.parts) ? displayed : undefined}
-                      onOpenNote={rowOpenNote}
-                      onAction={onUiAction}
-                    />
+                    {replyView.segments.map((segment, index) => {
+                      const drawn = segmentDraws(segment);
+                      const preceding =
+                        index > 0 ? replyView.markers[index - 1] : undefined;
+                      const following =
+                        index < replyView.markers.length ? replyView.markers[index] : undefined;
+                      const continuedMs =
+                        preceding === undefined || liveHere || !hasTools || !drawn
+                          ? null
+                          : continuedDurationMs(
+                              preceding.at,
+                              following !== undefined ? following.at : replyCreatedAt,
+                            );
+                      const markerMessage =
+                        following === undefined ? null : resolveSteerMessage(following.messageId);
+                      const isLast = index === replyView.segments.length - 1;
+                      return (
+                        <Fragment key={`reply-${index}`}>
+                          {continuedMs !== null && (
+                            <WorkHeader continued durationMs={continuedMs} />
+                          )}
+                          <MessageParts
+                            parts={segment}
+                            bubbles
+                            sentMedia={placedMedia.byReply.get(m.id)}
+                            token={token}
+                            conversationId={conversationId}
+                            busy={hasActionPart(segment) && busy}
+                            working={m.id === liveReplyId && isLast}
+                            streaming={
+                              status === "streaming" &&
+                              m.id === lastAssistantId &&
+                              isLast
+                            }
+                            messages={hasUiPart(segment) ? displayed : undefined}
+                            onOpenNote={rowOpenNote}
+                            onAction={onUiAction}
+                          />
+                          {following !== undefined &&
+                            markerMessage !== null &&
+                            renderSteerBubble(markerMessage, {
+                              showLabel: index === 0 || drawn,
+                              waiting: false,
+                              outlineAnchor: true,
+                            })}
+                        </Fragment>
+                      );
+                    })}
                     <div className="msg-foot">
                       <ActionBar
                         message={m}
@@ -2053,13 +2168,33 @@ function Chat({
                 </div>
               </div>
             )}
+            {waitingSteerBubbles.map((entry, index) => {
+              const item = entry.item;
+              return (
+                <Fragment key={entry.key}>
+                  {renderSteerBubble(entry.message, {
+                    showLabel: index === 0,
+                    waiting: true,
+                    actions:
+                      item === null ? null : (
+                        <PendingSteerActions
+                          onEdit={() => void dequeuePending(item, true)}
+                          onRemove={() => void dequeuePending(item, false)}
+                        />
+                      ),
+                    outlineAnchor: transcriptUserById.has(entry.message.id),
+                    className: item === null ? "waiting-steer held" : "waiting-steer",
+                  })}
+                </Fragment>
+              );
+            })}
             {pendingReadFailed !== null && !deleted && (
               <LoadFailed what="your queued messages" reason={pendingReadFailed} onRetry={refreshPending} />
             )}
-            {waitingItems.length > 0 && (
+            {waitingFollowUps.length > 0 && (
               <section className="pending-inputs" aria-label="Pending input">
                 <h3>Pending input</h3>
-                {waitingItems.map(pendingRow)}
+                {waitingFollowUps.map(pendingRow)}
               </section>
             )}
             {notSentItems.length > 0 && (
@@ -2165,6 +2300,7 @@ function Chat({
             setTimeout(() => {
               forgetPendingEdits(conversationId, messageIds);
               if (ids.length === 0) return;
+              for (const id of ids) locallyRemovedPendingIds.current.add(id);
               void Promise.allSettled(ids.map((id) => returnPendingRow(id))).then(() => {
                 if (alive.current) refreshPending();
               });
@@ -2218,38 +2354,3 @@ function Chat({
   );
 }
 
-// A long user message folds to a preview so a paste doesn't own the
-// transcript; the full text stays in the DOM for select and find. The
-// fold is decided from rendered height (the CSS cap), not source lines:
-// soft-wrapped lines join into one paragraph.
-function UserFold({ children }: { children: ReactNode }) {
-  const [open, setOpen] = useState(false);
-  const [overflows, setOverflows] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => {
-    const el = box.current;
-    if (el === null || open) return;
-    const measure = () => setOverflows(el.scrollHeight > el.clientHeight + 1);
-    measure();
-    const ro = new window.ResizeObserver(measure);
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, [open]);
-  return (
-    <>
-      <div ref={box} className={open ? "user-fold" : overflows ? "user-fold folded clipped" : "user-fold folded"}>
-        {children}
-      </div>
-      {(open || overflows) && (
-        <button
-          type="button"
-          className="user-fold-toggle"
-          aria-expanded={open}
-          onClick={() => setOpen((o) => !o)}
-        >
-          {open ? "Show less" : "Show more"}
-        </button>
-      )}
-    </>
-  );
-}

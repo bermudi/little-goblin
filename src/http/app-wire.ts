@@ -420,6 +420,7 @@ export interface TurnMetadata {
 	 * nothing streamed and on pre-stamp history. */
 	ttftMs?: number;
 	forcedCompletion: "repeat" | "watchdog" | "context" | "approval" | null;
+	steers?: Array<{ step: number; seq: number }>;
 	usage: {
 		/** Whole turn's billed prompt, summed across the tool loop's steps. */
 		input: number | null;

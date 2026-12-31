@@ -12,6 +12,8 @@ import { quotaFromMetadata } from "../agent/codex/receipts.ts";
 import { stubbedFrameText } from "../frame-stubs.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import type { TurnInsert } from "../agent/turn-inserts.ts";
+import { steerDisplayPart } from "../agent/steer-parts.ts";
+import type { SteerDisplayPart } from "../agent/steer-parts.ts";
 import {
 	mergeFrozenDeclarations,
 	omitFunctionToolsFromRequest,
@@ -194,8 +196,8 @@ export function admitSteers<M extends WireMember>(
 	ledger: SteerLedger,
 	step: number,
 	batch: SteerBatch<M>,
-): void {
-	if (batch.members.length === 0) return;
+): SteerDisplayPart[] {
+	if (batch.members.length === 0) return [];
 	const claimedSeqs = new Set<number>();
 	for (const member of batch.members) {
 		joinMember(deps.convId, deps.live, deps.members, member);
@@ -218,6 +220,8 @@ export function admitSteers<M extends WireMember>(
 		submits: batch.members.length,
 		step,
 	});
+	const at = new Date().toISOString();
+	return batch.members.map((member) => steerDisplayPart(member.message.id, at));
 }
 
 export function returnSteers<M extends WireMember>(
@@ -363,8 +367,20 @@ export async function driveStream<M extends WireMember>(
 		partialResponse: null as Message | null,
 		responseMessage: null as Message | null,
 		inserts: [] as TurnInsert[],
+		steerMarkers: [] as SteerDisplayPart[],
 		preparedStep: 0,
 		regeneratedItems: 0,
+	};
+	const flushSteerMarkers = (): void => {
+		for (const marker of attempt.steerMarkers.splice(0)) recorder.emit(marker);
+	};
+	let betweenSteps = false;
+	const deliverSteerMarkers = (markers: SteerDisplayPart[]): void => {
+		if (betweenSteps) {
+			for (const marker of markers) recorder.emit(marker);
+			return;
+		}
+		attempt.steerMarkers.push(...markers);
 	};
 	const rules = deps.rules;
 	const steers = recorder.steers;
@@ -487,7 +503,7 @@ export async function driveStream<M extends WireMember>(
 				notePrompt(outbound, stepNumber);
 				return { messages: outbound, ...(forced ? { toolChoice: "none" as const } : {}) };
 			}
-			admitSteers(deps, steers, stepNumber, batch);
+			deliverSteerMarkers(admitSteers(deps, steers, stepNumber, batch));
 			const { messages: injected } = batch;
 			if (injected.length === 0) {
 				if (forced || warnMsgs.length > 0 || contextNote.length > 0 || base !== stepMessages) {
@@ -659,6 +675,9 @@ export async function driveStream<M extends WireMember>(
 			) {
 				attempt.errorHeld = true;
 			} else if (!recorder.holding) {
+				if (chunk.type === "finish" || chunk.type === "error" || chunk.type === "abort") {
+					flushSteerMarkers();
+				}
 				if (chunk.type === "finish" && attempt.sawErrorPart) {
 					const metadata = chunk.messageMetadata;
 					recorder.emit({
@@ -670,6 +689,12 @@ export async function driveStream<M extends WireMember>(
 					});
 				} else {
 					recorder.emit(chunk);
+				}
+				if (chunk.type === "start" || chunk.type === "finish-step") {
+					betweenSteps = true;
+					flushSteerMarkers();
+				} else if (chunk.type === "start-step") {
+					betweenSteps = false;
 				}
 			}
 			if (chunk.type !== "error") recorder.spendCall();
@@ -740,6 +765,7 @@ export async function driveStream<M extends WireMember>(
 			throw fromSdkError(err);
 		}
 	}
+	flushSteerMarkers();
 
 	const windowCapture = (): WindowCapture | null => {
 		if (attempt.lastWindow === null || recorder.stepCount === 0) return null;

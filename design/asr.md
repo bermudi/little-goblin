@@ -77,10 +77,10 @@ Telegram Messenger's TinyASR: INT4 Zipformer/zapformer language packs
 (30–38 MiB gzipped each) covering 75 languages, CPU-only, 16 kHz mono float
 in, with punctuation, capitalization, paragraph splitting, Silero VAD, and
 spoken language identification (`tinylid`). Integration is the upstream
-WebAssembly build of the Rust library (in Bun, no build toolchain and no
-platform gate), loading the pinned artifacts into its own memory per
-transcription: no daemon, no Python, no subprocess. All artifacts and code
-are pinned and digest-verified; audio never leaves the box.
+WebAssembly build of the Rust library in a worker thread (in Bun, no build
+toolchain and no platform gate), loading the pinned artifacts into its own
+memory per transcription: no daemon, no Python, no subprocess. All artifacts
+and code are pinned and digest-verified; audio never leaves the box.
 
 - **Artifacts:** fetched on first use into `$GOBLIN_HOME/cache/tinyasr`,
   digest-pinned, re-verified on every transcription — a mismatch fails loud
@@ -100,12 +100,12 @@ are pinned and digest-verified; audio never leaves the box.
   added on both sides for the VAD (a leading zero pad alone gets dropped if
   the engine drains before speech arrives). The orchestrator segments at
   14 minutes (one eighth of the shared 1 h 52 m call cap), so each wasm pass
-  holds at most ~54 MB of audio; the engine streams the wav into
+  holds at most ~54 MB of audio; the worker streams the wav into
   `tinyasr_file_*` in 5 s chunks, finishes, then drains `tinyasr_file_next`
-  one piece at a time with an event-loop yield between pieces. `tinypar`
-  inserts paragraphs; keywords from config join into raw text for
-  `tinyasr_file_set_context` (title source, shallow fusion over BPE pieces;
-  common one-token words are filtered by the model).
+  one piece at a time, so long recordings do not block the server event
+  loop. `tinypar` inserts paragraphs; keywords from config join into raw text
+  for `tinyasr_file_set_context` (title source, shallow fusion over BPE
+  pieces; common one-token words are filtered by the model).
 - **Speed, measured** (g7, i7-8750H, single-thread wasm): an 11 s real
   speech clip transcribed in ~1.25 s (~9× realtime), plus ~0.25 s per call
   to verify, gunzip, and load the ~33 MB language pack; wasm memory peaks

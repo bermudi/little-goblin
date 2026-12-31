@@ -565,16 +565,48 @@ describe("home screen", () => {
 		expect(loadComposerDraft("bot-chat:bot-2")).toEqual(textDraft("Warehouse draft"));
 	});
 
-	test("a bot chat's message box names the bot", async () => {
-		conversations = [conv("workshop"), conv("side"), conv("plain")];
+	test("the message box says which chat it writes to, unless that is a main chat", async () => {
+		conversations = [
+			conv("workshop"),
+			conv("side", { title: "Drill bits" }),
+			conv("plain", { title: "Tomato plan" }),
+			conv("untitled", { title: null }),
+			conv("shelved", { title: "Kite repair", archivedAt: "2026-11-01T00:00:00Z" }),
+			conv("child", { title: "Three pots", parentId: "app/plain" }),
+		];
 		bots = [workshopBot({ sideConversationIds: ["app/side"] })];
-		const placeholder = () => container.querySelector(".box-placeholder")?.textContent;
-		await open("/app/c/workshop");
-		expect(placeholder()).toBe("Message Workshop");
+		const box = () => {
+			const form = container.querySelector("form.composer");
+			const name = form?.getAttribute("aria-labelledby");
+			return [
+				name == null ? null : win.document.getElementById(name)?.textContent,
+				container.querySelector(".box-placeholder")?.textContent,
+			];
+		};
+		await open("/app/rolling");
+		expect(box()).toEqual([null, "Message goblin"]);
+		await goTo("/app/c/workshop");
+		expect(box()).toEqual([null, "Message Workshop"]);
 		await goTo("/app/c/side");
-		expect(placeholder()).toBe("Message Workshop");
+		expect(box()).toEqual(["Side chat with Workshop", "Message in “Drill bits”"]);
 		await goTo("/app/c/plain");
-		expect(placeholder()).toBe("Message goblin");
+		expect(box()).toEqual(["Side chat", "Message in “Tomato plan”"]);
+		await goTo("/app/c/untitled");
+		expect(box()).toEqual(["Side chat", "Message goblin"]);
+		await goTo("/app/c/shelved");
+		expect(box()).toEqual(["Archived chat", "Message in “Kite repair”"]);
+		await goTo("/app/c/child");
+		expect(box()).toEqual(["Subagent chat", "Message in “Three pots”"]);
+		await goTo("/app/b/bot-1/new");
+		expect(box()).toEqual(["New side chat with Workshop", "Message Workshop"]);
+	});
+
+	test("a side chat's label stays when the box has a draft", async () => {
+		conversations = [conv("plain", { title: "Tomato plan" })];
+		saveComposerDraft("app/plain", textDraft("Two bags of soil"));
+		await open("/app/c/plain");
+		expect(container.querySelector(".box-placeholder")).toBeNull();
+		expect(container.querySelector(".composer-place")?.textContent).toBe("Side chat");
 	});
 
 	test("a new side chat's header says what it is", async () => {

@@ -32,6 +32,15 @@ conversation uses that model; Settings > Models > Default models > App chats
 must still show its prior value. An untouched composer must still use the
 current default.
 
+### Which chat the message box writes to
+
+Every chat but a main chat has a label on the box's top edge
+(`.composer-place`) and a dashed edge. Expect "Side chat" in a side chat,
+"Side chat with <bot>" in a custom bot's side chat, "New side chat" before
+the first send, "Archived chat" and "Subagent chat". Little Goblin's main
+chat and a bot's main chat have no label. Type text and check that the label
+stays.
+
 ### Context overflow
 
 Drive the overflow rail (overflow, compaction, resume) with no real model.

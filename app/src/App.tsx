@@ -69,6 +69,7 @@ import { Settings } from "lucide-react";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
 import { Composer } from "./chat/Composer.tsx";
+import { composerPlace } from "./chat/composerPlace.ts";
 import { ConversationTitleEditor } from "./ConversationTitleEditor.tsx";
 import { conversationActions } from "./conversationActions.ts";
 import { loadChatWidth, saveChatWidth } from './chatWidth.ts';
@@ -1969,7 +1970,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								token={token}
 								shared={sharedFor({ kind: "new" })}
 								onSharedApplied={sharedApplied}
-											{...(stagedBotId === undefined ? {} : { placeholder: `Message ${stagedBot?.name ?? "bot"}` })}
+											place={composerPlace({ kind: "new" }, stagedBotId === undefined ? undefined : { name: stagedBot?.name ?? "bot" })}
 											draftScope={stagedBotId === undefined ? "new" : stagedChatScope}
 											newBotId={stagedBotId}
 											notes={stagedBotId === undefined ? stagedNotes("chat") : undefined}
@@ -2000,7 +2001,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								shared={sharedFor({ kind: "conversation", id: current })}
 								onSharedApplied={sharedApplied}
 								title={flatTitle(currentTitle)}
-								placeholder={currentBot === undefined ? undefined : `Message ${currentBot.name}`}
+								place={composerPlace(
+									currentMainBot !== undefined ? { kind: "main" }
+										: currentConv === undefined ? { kind: "unknown" }
+											: { kind: "listed", conv: currentConv },
+									currentBot,
+								)}
 								seed={seed !== null && seed.id === current ? seed.parts : null}
 								onSeeded={() => setSeed(null)}
 								onSendAccepted={() => void acted("conversations")}

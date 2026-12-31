@@ -1984,11 +1984,9 @@ the source: meta refresh is stripped, a capture-phase click guard cancels
 anchor clicks (`#fragment` hrefs become the document's own `location.hash`,
 in-place, never through `<base>` or the embedding URL); popups and forms are
 dead under the sandbox flags. **Remaining limits:** (a) Chromium or Android
-WebView before 152 has no `Connection-Allowlist`, so only the page policy
-guards navigation there. Chromium 159 with that header removed looked up the
-host, and opened a connection to it, when a page's script navigated; no page
-request left, but a host name can carry data. A real Chrome 151 did neither.
-Other old versions are not checked; (b) on a plain http address, when a page puts focus on a link, Firefox
+WebView before 152 has no `Connection-Allowlist`, so when a page's script
+navigates the frame there, the browser can look up the host and open a
+connection to it. No page request leaves, but a host name can carry data; (b) on a plain http address, when a page puts focus on a link, Firefox
 looks up the link's host — not on https, which is how `tailscale serve`
 serves the app.
 

@@ -1,9 +1,3 @@
-// Text-shaping helpers and module state the delivery sink shares across
-// instances: chunk/rich size math, forced/fallback tail lines, the DM
-// discriminant for rich rendering, and the process-wide draft-id minter and
-// message-effect gate. Nothing here touches the sink's closure scope —
-// makeDeliverySink (delivery.ts) imports what it needs.
-
 import { fallbackNotice } from "../agent/model-fallback.ts";
 import { parseAddress } from "../conversation-address.ts";
 import type { TurnDone } from "../turn/sink.ts";
@@ -15,13 +9,6 @@ export const TYPING_INTERVAL_MS = 4_000;
 export const RICH_LIMIT = 32_000;
 export const REASONING_BLOCK_OVERHEAD =
 	"<details><summary>Thinking</summary>\n<pre></pre>\n</details>\n\n".length + 1;
-
-// Draft ids must be non-zero; updates under one id animate.
-let draftId = 1;
-
-export function nextDraftId(): number {
-	return draftId++;
-}
 
 export const SALUTE_EFFECT_ID = "4913930782671635058";
 let effectsUsable = true;

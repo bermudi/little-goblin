@@ -53,7 +53,7 @@ to a different bot is ignored rather than fed to the model.
   a steered message there is answered as its own turn right after, in the
   same order, never merged.
 - While it works you see "typing…", plus status lines (`⚙ bash …`) as it
-  uses tools.
+  uses tools. You can keep sending while it works.
 - Finished replies get a 🫡 reaction on the last message — the end marker —
   plus 👍/👎 buttons. Tapping one records the rating; nothing reads them
   back yet, it's just collecting.

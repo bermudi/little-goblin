@@ -39,8 +39,6 @@ export interface VoiceDeliveryCtx {
 	recordingIntervals(): ReadonlySet<Timer>;
 	addRecording(interval: Timer): void;
 	removeRecording(interval: Timer): void;
-	richMode(): boolean;
-	refreshRichDrafts(): void;
 }
 
 const VOICE_UNCERTAIN =
@@ -104,7 +102,6 @@ export function makeVoiceDelivery(ctx: VoiceDeliveryCtx): {
 		).catch((err: unknown) => {
 			log.debug("record voice ping failed", { error: String(err) });
 		});
-		if (ctx.richMode()) ctx.refreshRichDrafts();
 	}
 
 	function onVoiceSynthesisStart(): () => void {

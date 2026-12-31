@@ -405,8 +405,6 @@ function routerHarness(config: Config = baseConfig): RouterHarness {
 		},
 		editForumTopic: () => Promise.resolve(true),
 		sendChatAction: () => Promise.resolve(true),
-		sendMessageDraft: () => Promise.resolve(true),
-		sendRichMessageDraft: () => Promise.resolve(true),
 		sendRichMessage: (_c: unknown, rm: { markdown: string }) => {
 			apiCalls.push({ method: "sendRichMessage", text: rm.markdown });
 			return Promise.resolve({ message_id: apiCalls.length });

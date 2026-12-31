@@ -4164,6 +4164,72 @@ describe("app notes and chat navigation", () => {
 		expect(toast).not.toContain(long);
 	});
 
+	test("Activity task detail keeps step context under its step and in completed disclosure", async () => {
+		const body = [
+			"- [ ] Measure the gallery wall",
+			"  Waiting for the caretaker…",
+			"- [ ] Order",
+			"",
+			"A real standalone update with **care**.",
+		].join("\n");
+		notes = [noteRow("Context", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-context": body };
+		noteLastChat = { "n-context": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		win.history.replaceState(null, "", "/app/c/winter");
+		await mount();
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "composer");
+		expect(container.querySelector(".panel-checklist")?.textContent).not.toContain("Waiting for the caretaker");
+		await openTaskDetailByFooter("n-context");
+		await waitFor(() => container.querySelector(".task-step-context") !== null, "step context");
+		const openSteps = () =>
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step')];
+		expect(openSteps()).toHaveLength(2);
+		expect(openSteps()[0]?.querySelector(".task-step-label")?.textContent).toBe("Measure the gallery wall");
+		expect(openSteps()[0]?.querySelector(".task-step-context")?.textContent).toContain(
+			"Waiting for the caretaker…",
+		);
+		expect(openSteps()[1]?.querySelector(".task-step-context")).toBeNull();
+		const update = container.querySelector(".task-detail-update")?.textContent ?? "";
+		expect(update).toContain("A real standalone update with care.");
+		expect(update).not.toContain("Waiting for the caretaker");
+		await click(openSteps()[0]?.querySelector("button.task-step-label"));
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => composerText().includes("Re: Context — Measure the gallery wall"),
+			"reply without context",
+		);
+		expect(composerText()).toBe("Re: Context — Measure the gallery wall\n");
+		expect(composerText()).not.toContain("Waiting for the caretaker");
+
+		await waitFor(
+			() => container.querySelector('[aria-label^="Complete Measure the gallery wall"]') !== null,
+			"step control",
+		);
+		await click(container.querySelector('[aria-label^="Complete Measure the gallery wall"]'));
+		await waitFor(
+			() => container.querySelector(".task-detail-done-trigger")?.textContent?.includes("1 completed step") === true,
+			"step completed",
+		);
+		expect(container.querySelector('.task-steps[aria-label="Open steps"] .task-step-context')).toBeNull();
+		expect(container.querySelector(".task-detail-update")?.textContent).not.toContain("Waiting for the caretaker");
+		expect(container.querySelector(".task-steps-done")).toBeNull();
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(
+			() => container.querySelector(".task-steps-done .task-step-context") !== null,
+			"completed context visible",
+		);
+		const doneStep = container.querySelector(".task-steps-done .task-step");
+		expect(doneStep?.querySelector(".task-step-label")?.textContent).toBe("Measure the gallery wall");
+		expect(doneStep?.querySelector(".task-step-context")?.textContent).toContain(
+			"Waiting for the caretaker…",
+		);
+		expect(container.querySelectorAll(".task-step-context")).toHaveLength(1);
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain(
+			"A real standalone update with care.",
+		);
+	});
+
 	test("Activity task detail shows a reply failure and can retry", async () => {
 		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
 		noteBodies = { "n-winter": winterTask };

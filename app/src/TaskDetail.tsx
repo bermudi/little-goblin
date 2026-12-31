@@ -324,6 +324,13 @@ export function TaskDetail({
 						Open note for the full step
 					</button>
 				)}
+				{step.context !== undefined && (
+					<LongProse
+						text={step.context}
+						className="task-step-context"
+						onOpenNote={() => onOpenNote(note.id)}
+					/>
+				)}
 			</div>
 		);
 	}

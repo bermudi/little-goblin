@@ -55,6 +55,164 @@ describe("note checklist parsing", () => {
 		});
 	});
 
+	test("accepts nested checklists under both task and plain list parents", () => {
+		const nested = [
+			"- [x] Hang",
+			"  - [x] Hooks",
+			"    - [ ] Buy wall anchors",
+		].join("\n");
+		expect(steps(nested)).toEqual([
+			{ offset: 3, text: "Hang", done: true, start: 0, end: 10 },
+			{ offset: 16, text: "Hooks", done: true, start: 11, end: 24 },
+			{ offset: 32, text: "Buy wall anchors", done: false, start: 25, end: 51 },
+		]);
+		expect(noteChecklist(nested)).toEqual({
+			total: 3,
+			open: 1,
+			items: [{ offset: 32, text: "Buy wall anchors" }],
+		});
+
+		const ordered = [
+			"- [ ] Parent",
+			"  1. [ ] Child ordered",
+			"    2) [X] Grandchild ordered",
+		].join("\n");
+		expect(steps(ordered)).toEqual([
+			{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
+			{ offset: 19, text: "Child ordered", done: false, start: 13, end: 35 },
+			{ offset: 44, text: "Grandchild ordered", done: true, start: 36, end: 65 },
+		]);
+
+		const parents = [
+			"- Group",
+			"  - [ ] Child",
+			"  1. Other group",
+			"     1) [x] Deep child",
+		].join("\n");
+		expect(steps(parents)).toEqual([
+			{ offset: 13, text: "Child", done: false, start: 8, end: 21 },
+			{ offset: 48, text: "Deep child", done: true, start: 39, end: 61 },
+		]);
+
+		const deep = ["- Outer", "    - Group", "        - [ ] Deep"].join("\n");
+		expect(steps(deep)).toEqual([
+			{ offset: 31, text: "Deep", done: false, start: 20, end: 38 },
+		]);
+	});
+
+	test("ignores standalone and list code while resetting on dedented prose", () => {
+		const listCode = [
+			"- [ ] Parent",
+			"      - [ ] code",
+			"    - [ ] Nested",
+			"- [ ] After",
+		].join("\n");
+		expect(steps(listCode)).toEqual([
+			{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
+			{ offset: 37, text: "Nested", done: false, start: 30, end: 46 },
+			{ offset: 50, text: "After", done: false, start: 47, end: 58 },
+		]);
+
+		const reset = [
+			"- [ ] Parent",
+			"unrelated prose",
+			"    - [ ] code",
+			"- [ ] Next",
+		].join("\n");
+		expect(steps(reset)).toEqual([
+			{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
+			{ offset: 47, text: "Next", done: false, start: 44, end: 54 },
+		]);
+
+		const standalone = ["    - [ ] indent", "\t- [ ] tab", "> - [ ] quote"].join("\n");
+		expect(steps(standalone)).toEqual([]);
+	});
+
+	test("keeps indented step context separate from updates and nested steps", () => {
+		const body = [
+			"- [ ] Measure the gallery wall",
+			"  Waiting for the caretaker…",
+			"- [ ] Order",
+		].join("\n");
+		expect(steps(body)).toEqual([
+			{
+				offset: 3,
+				text: "Measure the gallery wall",
+				done: false,
+				start: 0,
+				end: 59,
+				context: "Waiting for the caretaker…",
+			},
+			{ offset: 63, text: "Order", done: false, start: 60, end: 71 },
+		]);
+		expect(body.slice(59, 60)).toBe("\n");
+		expect(noteChecklist(body)).toEqual({
+			total: 2,
+			open: 2,
+			items: [
+				{ offset: 3, text: "Measure the gallery wall" },
+				{ offset: 63, text: "Order" },
+			],
+		});
+
+		const multiline = [
+			"- [ ] Task",
+			"  First line",
+			"  Second line",
+			"- [ ] Next",
+		].join("\n");
+		expect(steps(multiline)).toEqual([
+			{
+				offset: 3,
+				text: "Task",
+				done: false,
+				start: 0,
+				end: 37,
+				context: "First line\nSecond line",
+			},
+			{ offset: 41, text: "Next", done: false, start: 38, end: 48 },
+		]);
+
+		const nested = [
+			"- [ ] Parent",
+			"  Waiting for the caretaker…",
+			"  - [ ] Child",
+		].join("\n");
+		const nestedSteps = steps(nested);
+		expect(nestedSteps.map((step) => step.text)).toEqual(["Parent", "Child"]);
+		expect(nestedSteps[0]?.context).toBe("Waiting for the caretaker…");
+		expect(nestedSteps[0] && nestedSteps[1] && nestedSteps[0].end < nestedSteps[1].start).toBe(true);
+
+		const crlf = "- [ ] Measure the gallery wall\r\n  Waiting for the caretaker…\r\n- [ ] Order";
+		expect(steps(crlf)).toEqual([
+			{
+				offset: 3,
+				text: "Measure the gallery wall",
+				done: false,
+				start: 0,
+				end: 60,
+				context: "Waiting for the caretaker…",
+			},
+			{ offset: 65, text: "Order", done: false, start: 62, end: 73 },
+		]);
+
+		const update = ["- [ ] Task", "An update", "- [ ] Next"].join("\n");
+		expect(steps(update)).toEqual([
+			{ offset: 3, text: "Task", done: false, start: 0, end: 10 },
+			{ offset: 24, text: "Next", done: false, start: 21, end: 31 },
+		]);
+	});
+
+	test("does not attach fenced, tabbed, list-like or over-indented code as step context", () => {
+		for (const middle of ["  ```\n  - [ ] hidden\n  ```", "      code block", "\tcode block", "  > quoted", "  - Parent"]) {
+			const body = ["- [ ] Task", middle, "  - [ ] Next"].join("\n");
+			expect(steps(body).map(({ text, context }) => ({ text, context }))).toEqual([
+				{ text: "Task", context: undefined },
+				{ text: "Next", context: undefined },
+			]);
+		}
+	});
+
 	test("ignores checkboxes inside fences closed only by a matching fence", () => {
 		const body = [
 			"```",

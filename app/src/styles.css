@@ -10829,6 +10829,23 @@ button.task-step-label:focus-visible {
 .task-step-more {
 	font-size: 0.82rem;
 }
+.task-step-context {
+	width: 100%;
+	padding: 0 0.15rem;
+	color: var(--app-fg-muted);
+	font-size: 0.86rem;
+	line-height: 1.5;
+	overflow-wrap: anywhere;
+}
+.task-step-context p {
+	margin: 0 0 0.45rem;
+}
+.task-step-context p:last-child {
+	margin-bottom: 0;
+}
+.task-step-context .task-detail-prose-actions {
+	margin-top: 0.2rem;
+}
 .task-detail-done {
 	padding-top: 0.25rem;
 	border-top: 1px solid var(--app-divider);

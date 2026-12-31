@@ -203,8 +203,74 @@ describe("note checklist parsing", () => {
 		]);
 	});
 
-	test("does not attach fenced, tabbed, list-like or over-indented code as step context", () => {
-		for (const middle of ["  ```\n  - [ ] hidden\n  ```", "      code block", "\tcode block", "  > quoted", "  - Parent"]) {
+	test("keeps reasons with the step and the next checkbox outside its bounds", () => {
+		for (const [middle, context] of [
+			["      Waiting for the quote", "Waiting for the quote"],
+			["  - Waiting for the depot", "- Waiting for the depot"],
+			["\n  Waiting for titles", "Waiting for titles"],
+			["\tWaiting for the wall width", "Waiting for the wall width"],
+			["  First line\n\n  Second paragraph", "First line\n\nSecond paragraph"],
+		] as const) {
+			const first = `- [ ] Frame the print\n${middle}`;
+			const body = `${first}\n\n- [ ] Order`;
+			const second = first.length + 2;
+			expect(steps(body), middle).toEqual([
+				{ offset: 3, text: "Frame the print", done: false, start: 0, end: first.length, context },
+				{ offset: second + 3, text: "Order", done: false, start: second, end: body.length },
+			]);
+			expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual(["Frame the print", "Order"]);
+		}
+
+		const nested = "- [ ] Parent\n  - Waiting for the depot\n    - [ ] Child";
+		expect(steps(nested)).toEqual([
+			{ offset: 3, text: "Parent", done: false, start: 0, end: 38, context: "- Waiting for the depot" },
+			{ offset: 46, text: "Child", done: false, start: 39, end: 54 },
+		]);
+		expect(steps("1. [ ] First\n  - Separate list")[0]?.context).toBeUndefined();
+	});
+
+	test("tracks list parents across tabs and fences without changing source offsets", () => {
+		for (const prefix of ["\t", "  ```\n  wall: brick\n  ```\n    ", "  ```\n  - [ ] hidden\n  ```\n    "]) {
+			const body = `- [x] Hang\n${prefix}- [ ] Buy anchors`;
+			const offset = body.lastIndexOf("[ ]") + 1;
+			expect(steps(body), body).toEqual([
+				{ offset: 3, text: "Hang", done: true, start: 0, end: 10 },
+				{ offset, text: "Buy anchors", done: false, start: body.lastIndexOf("\n") + 1, end: body.length },
+			]);
+			expect(noteChecklist(body)).toEqual({ total: 2, open: 1, items: [{ offset, text: "Buy anchors" }] });
+		}
+		const dedented = "- [ ] Parent\n```\n  wall: brick\n```\n    - [ ] code";
+		expect(steps(dedented).map((step) => step.text)).toEqual(["Parent"]);
+
+		const mixed = "- [ ] Parent\r\n\t1.\t[ ] Ordered child\r\n\t\t- [ ] Grandchild";
+		expect(steps(mixed)).toEqual([
+			{ offset: 3, text: "Parent", done: false, start: 0, end: 12 },
+			{ offset: 19, text: "Ordered child", done: false, start: 14, end: 35 },
+			{ offset: 42, text: "Grandchild", done: false, start: 37, end: 55 },
+		]);
+	});
+
+	test("strips only a Markdown hard break on a continued step", () => {
+		for (const newline of ["\n", "\r\n"]) {
+			const body = ["* [ ] Choose frame sizes\\", "  Waiting for the wall width", "  and crop", "", "  More"].join(newline);
+			expect(steps(body)).toEqual([{
+				offset: 3,
+				text: "Choose frame sizes",
+				done: false,
+				start: 0,
+				end: body.length,
+				context: "Waiting for the wall width\nand crop\n\nMore",
+			}]);
+			expect(noteChecklist(body)?.items).toEqual([{ offset: 3, text: "Choose frame sizes" }]);
+		}
+		for (const body of ["- [ ] Task\\", "- [ ] Task\\\n", "- [ ] Task\\\n\n  Separate paragraph"]) {
+			expect(steps(body)[0]?.text).toBe("Task\\");
+		}
+		expect(noteChecklist("- [ ] Task\\\\\n  Context")?.items).toEqual([{ offset: 3, text: "Task\\\\" }]);
+	});
+
+	test("keeps code, quotes and fences out of step context", () => {
+		for (const middle of ["  ```\n  - [ ] hidden\n  ```", "\n      code block", "  > quoted"]) {
 			const body = ["- [ ] Task", middle, "  - [ ] Next"].join("\n");
 			expect(steps(body).map(({ text, context }) => ({ text, context }))).toEqual([
 				{ text: "Task", context: undefined },

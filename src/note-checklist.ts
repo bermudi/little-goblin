@@ -18,17 +18,20 @@ export interface ChecklistStep {
 }
 
 const FENCE_OPEN = /^[ \t]*(`{3,}(?!`)(?=[^`]*$)|~{3,})/;
-const LIST_MARKER = /^( *)([-+*]|\d{1,9}[.)])([ \t]+|$)/;
+const LIST_MARKER = /^([ \t]*)([-+*]|\d{1,9}[.)])([ \t]+|$)/;
 const CHECKBOX_CONTENT = /^\[([ xX])\][ \t]+(\S.*)$/;
+const TAB_WIDTH = 4;
 
-interface ListAnchor {
+interface ListMarker {
 	indent: number;
 	contentStart: number;
+	sourceStart: number;
 }
 
 interface PendingStep extends Omit<ChecklistStep, "context"> {
 	contentStart: number;
 	context: string[];
+	blankPending: boolean;
 }
 
 function closesFence(raw: string, fence: string): boolean {
@@ -39,22 +42,55 @@ function closesFence(raw: string, fence: string): boolean {
 	return run >= fence.length && run === line.length;
 }
 
-function listMarker(raw: string): ListAnchor | null {
+function advanceColumns(text: string, start: number): number {
+	let column = start;
+	for (let i = 0; i < text.length; i++) {
+		column += text.charCodeAt(i) === 9 ? TAB_WIDTH - (column % TAB_WIDTH) : 1;
+	}
+	return column;
+}
+
+function leadingColumns(raw: string): number {
+	let end = 0;
+	while (end < raw.length) {
+		const code = raw.charCodeAt(end);
+		if (code !== 32 && code !== 9) break;
+		end++;
+	}
+	return advanceColumns(raw.slice(0, end), 0);
+}
+
+function listMarker(raw: string): ListMarker | null {
 	const match = LIST_MARKER.exec(raw);
 	if (match === null) return null;
-	const indent = matchGroup(match, 1).length;
+	const lead = matchGroup(match, 1);
 	const marker = matchGroup(match, 2);
 	const gap = matchGroup(match, 3);
+	const indent = advanceColumns(lead, 0);
+	const column = indent + marker.length;
+	const contentStart = gap === "" ? column + 1 : advanceColumns(gap, column);
 	return {
 		indent,
-		contentStart: indent + marker.length + Math.max(gap.length, 1),
+		contentStart,
+		sourceStart: lead.length + marker.length + gap.length,
 	};
 }
 
-function leadingSpaces(raw: string): number {
-	let count = 0;
-	while (raw.charCodeAt(count) === 32) count++;
-	return count;
+function parentColumn(contentColumns: number[], indent: number): number {
+	for (;;) {
+		const top = contentColumns.at(-1);
+		if (top === undefined) return 0;
+		if (top <= indent) return top;
+		contentColumns.pop();
+	}
+}
+
+function stripHardBreak(text: string): string {
+	let backslashes = 0;
+	for (let i = text.length - 1; i >= 0 && text.charCodeAt(i) === 92; i--) {
+		backslashes++;
+	}
+	return backslashes % 2 === 1 ? text.slice(0, -1) : text;
 }
 
 function stepOf(pending: PendingStep): ChecklistStep {
@@ -68,9 +104,20 @@ function stepOf(pending: PendingStep): ChecklistStep {
 	};
 }
 
+function appendContext(pending: PendingStep, text: string, end: number, prose: boolean): void {
+	if (pending.context.length === 0) {
+		if (prose && !pending.blankPending) pending.text = stripHardBreak(pending.text);
+	} else if (pending.blankPending) {
+		pending.context.push("");
+	}
+	pending.context.push(text);
+	pending.end = end;
+	pending.blankPending = false;
+}
+
 export function* checklistSteps(body: string): Generator<ChecklistStep> {
 	let fence = "";
-	const anchors: ListAnchor[] = [];
+	const contentColumns: number[] = [];
 	let pending: PendingStep | null = null;
 	for (const line of body.matchAll(/([^\r\n]*)(?:\r\n?|\n|$)/g)) {
 		const raw = matchGroup(line, 1);
@@ -78,7 +125,10 @@ export function* checklistSteps(body: string): Generator<ChecklistStep> {
 		const end = start + raw.length;
 
 		if (fence !== "") {
-			if (closesFence(raw, fence)) fence = "";
+			if (closesFence(raw, fence)) {
+				fence = "";
+				parentColumn(contentColumns, leadingColumns(raw));
+			}
 			continue;
 		}
 		const open = FENCE_OPEN.exec(raw);
@@ -87,62 +137,42 @@ export function* checklistSteps(body: string): Generator<ChecklistStep> {
 				yield stepOf(pending);
 				pending = null;
 			}
-			anchors.length = 0;
+			parentColumn(contentColumns, leadingColumns(raw));
 			fence = matchGroup(open, 1);
 			continue;
 		}
 		if (raw.trim() === "") {
-			if (pending !== null) {
-				yield stepOf(pending);
-				pending = null;
-			}
+			if (pending !== null) pending.blankPending = true;
 			continue;
 		}
-		const indent = leadingSpaces(raw);
 		const marker = listMarker(raw);
+		const columns = marker?.indent ?? leadingColumns(raw);
+		const parent = parentColumn(contentColumns, columns);
+		const listItem = marker !== null && columns <= parent + 3;
+		if (listItem) contentColumns.push(marker.contentStart);
+		const check = listItem ? CHECKBOX_CONTENT.exec(raw.slice(marker.sourceStart)) : null;
 		if (pending !== null) {
-			const context = marker === null &&
-				!/^ *\t/.test(raw) &&
+			const prose = marker === null &&
 				!raw.trimStart().startsWith(">") &&
-				indent >= pending.contentStart &&
-				indent <= pending.contentStart + 3;
-			if (context) {
-				pending.context.push(raw.trim());
-				pending.end = end;
+				(!pending.blankPending || columns < pending.contentStart + 4);
+			if (columns >= pending.contentStart && (prose || (listItem && check === null))) {
+				appendContext(pending, raw.trim(), end, prose);
 				continue;
 			}
 			yield stepOf(pending);
 			pending = null;
 		}
-		if (marker !== null) {
-			for (;;) {
-				const top = anchors[anchors.length - 1];
-				if (top === undefined || top.indent < marker.indent) break;
-				anchors.pop();
-			}
-			const parent = anchors[anchors.length - 1];
-			const code = parent === undefined
-				? marker.indent > 3
-				: marker.indent > parent.contentStart + 3;
-			if (code) continue;
-			anchors.push(marker);
-			const check = CHECKBOX_CONTENT.exec(raw.slice(marker.contentStart));
-			if (check === null) continue;
+		if (marker !== null && check !== null) {
 			pending = {
-				offset: start + marker.contentStart + 1,
+				offset: start + marker.sourceStart + 1,
 				text: matchGroup(check, 2),
 				done: matchGroup(check, 1) !== " ",
 				start,
 				end,
 				contentStart: marker.contentStart,
 				context: [],
+				blankPending: false,
 			};
-			continue;
-		}
-		for (;;) {
-			const top = anchors[anchors.length - 1];
-			if (top === undefined || top.contentStart <= indent) break;
-			anchors.pop();
 		}
 	}
 	if (pending !== null) yield stepOf(pending);

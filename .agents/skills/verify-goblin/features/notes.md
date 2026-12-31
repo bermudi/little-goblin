@@ -106,6 +106,14 @@ check that the waiting reason follows the step there. Only the gallery
 opening should appear as an update. Undo and check the indentation and
 checkboxes in the stored Markdown.
 
+Try a tab before a child checkbox, then a child after a fenced code
+block in a list. Each child should count, and checkbox examples inside
+the fence should stay out of Activity. Try the waiting reason aligned
+under the label, as an indented paragraph, and as a nested bullet.
+In the editor, press Shift+Enter at the end of a step and type a reason.
+After it saves, check that the step, its checkbox label, the reply draft
+and the note tool’s next item all omit the Markdown line break marker.
+
 Change a note's label while detail is open and check the
 selection clears; mark the last open step, check detail stays, then Undo.
 Simulate an owner move or stale `stateRev` and check the 409-style "note

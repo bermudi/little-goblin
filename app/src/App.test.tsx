@@ -4166,9 +4166,11 @@ describe("app notes and chat navigation", () => {
 
 	test("Activity task detail keeps step context under its step and in completed disclosure", async () => {
 		const body = [
-			"- [ ] Measure the gallery wall",
+			"* [ ] Measure the gallery wall\\",
 			"  Waiting for the caretaker…",
-			"- [ ] Order",
+			"",
+			"  - Ask for the floor plan.",
+			"* [ ] Order",
 			"",
 			"A real standalone update with **care**.",
 		].join("\n");
@@ -4188,6 +4190,10 @@ describe("app notes and chat navigation", () => {
 		expect(openSteps()[0]?.querySelector(".task-step-label")?.textContent).toBe("Measure the gallery wall");
 		expect(openSteps()[0]?.querySelector(".task-step-context")?.textContent).toContain(
 			"Waiting for the caretaker…",
+		);
+		expect(openSteps()[0]?.querySelector(".task-step-context li")?.textContent).toContain("Ask for the floor plan.");
+		expect(openSteps()[0]?.querySelector('[role="checkbox"]')?.getAttribute("aria-label")).toBe(
+			"Complete Measure the gallery wall",
 		);
 		expect(openSteps()[1]?.querySelector(".task-step-context")).toBeNull();
 		const update = container.querySelector(".task-detail-update")?.textContent ?? "";
@@ -4224,6 +4230,8 @@ describe("app notes and chat navigation", () => {
 		expect(doneStep?.querySelector(".task-step-context")?.textContent).toContain(
 			"Waiting for the caretaker…",
 		);
+		expect(doneStep?.querySelector(".task-step-context li")?.textContent).toContain("Ask for the floor plan.");
+		expect(noteBodies["n-context"]).toBe(body.replace("[ ]", "[x]"));
 		expect(container.querySelectorAll(".task-step-context")).toHaveLength(1);
 		expect(container.querySelector(".task-detail-update")?.textContent).toContain(
 			"A real standalone update with care.",

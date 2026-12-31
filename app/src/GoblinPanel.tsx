@@ -7,7 +7,8 @@ import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPo
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 import { PanelTodos } from "./PanelTodos.tsx";
-import { TaskDetail, type TaskDetailReplyInput } from "./TaskDetail.tsx";
+import { TaskDetail } from "./TaskDetail.tsx";
+import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { capitalized, PanelSection, relTime, ts, yearIfOther } from "./opsShared.tsx";
@@ -689,7 +690,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 					initialSelectedOffset={selectedTodo.offset}
 					sharePending={props.replyBlocked === true}
 					onBack={() => setSelectedTodo(null)}
-					onOpenNote={props.onOpenNote}
+					onOpenNote={(id) => props.onOpenNote(id)}
 					onOpenChat={(id) => props.onOpenConversationLink?.(id)}
 					onReply={(input) => props.onReplyToTask?.(input) ?? false}
 				/>

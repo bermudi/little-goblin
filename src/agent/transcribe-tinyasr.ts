@@ -16,6 +16,7 @@ import { durableWriteBytes } from "../durable.ts";
 import { paths } from "../home-layout.ts";
 import { log } from "../log.ts";
 import { errorMessage } from "../narrow.ts";
+import { sleep } from "../timing.ts";
 import {
 	TINYASR_ARTIFACTS,
 	TINYASR_LID_CANDIDATES,
@@ -506,18 +507,14 @@ function wasmRuntime(wasm: Uint8Array): TinyAsrRuntimeSession {
 					} finally {
 						ex.tinyasr_dealloc(pcmPtr, chunk.length * 4);
 					}
-					await new Promise<void>((resolve) => {
-						setTimeout(resolve, 0);
-					});
+					await sleep(1);
 				}
 				ex.tinyasr_file_finish(f);
 				for (;;) {
 					const ptr = ex.tinyasr_file_next(f);
 					if (ptr === 0) break;
 					words.push(...parseWords(readCString(ptr)));
-					await new Promise<void>((resolve) => {
-						setTimeout(resolve, 0);
-					});
+					await sleep(1);
 				}
 				return joinWords(words);
 			} finally {

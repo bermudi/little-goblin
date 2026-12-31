@@ -27,6 +27,7 @@ const CHECKLIST_PARSER = parser.configure(TaskList);
 const TAB_WIDTH = 4;
 
 interface Task {
+	labelEnd: number;
 	offset: number;
 	text: string;
 	done: boolean;
@@ -34,7 +35,42 @@ interface Task {
 	proseEnd: number;
 }
 
-function visitTasks(body: string, visit: (task: Task) => void, placeholder?: (offset: number) => void): void {
+function taskLabel(
+	body: string,
+	markerFrom: number,
+	markerTo: number,
+	taskEnd: number,
+	ignoredLines?: Set<number>,
+): { text: string; labelEnd: number } | null {
+	const start = body.lastIndexOf("\n", markerFrom - 1) + 1;
+	let cursor = markerTo;
+	while (cursor < taskEnd) {
+		const newline = body.indexOf("\n", cursor);
+		const stop = newline < 0 ? body.length : newline;
+		const labelEnd = body[stop - 1] === "\r" ? stop - 1 : stop;
+		const raw = body.slice(cursor, labelEnd);
+		if (cursor !== markerTo) {
+			const indent = raw.search(/\S/);
+			if (indent < 0 || columnsUpTo(raw, 0, indent) < columnsUpTo(body, start, markerFrom)) break;
+			ignoredLines?.add(cursor);
+		}
+		let text = raw.trimStart().replace(/^(?:&#x20;[ \t]*)+/, "");
+		if (text === "\\" && newline >= 0) {
+			cursor = newline + 1;
+			continue;
+		}
+		if (newline >= 0 && trailingBackslashes(text) % 2 === 1) {
+			const continued = taskEnd > newline + 1 || /^[ \t]+\r?\n/.test(body.slice(newline + 1));
+			if (continued) text = text.slice(0, -1);
+		}
+		if (text && text.trim() !== "<br />") return { text, labelEnd };
+		break;
+	}
+	ignoredLines?.add(start);
+	return null;
+}
+
+function visitTasks(body: string, visit: (task: Task) => void, ignoredLines?: Set<number>): void {
 	if (!/\[[ xX]\]/.test(body)) return;
 	CHECKLIST_PARSER.parse(body).iterate({
 		enter(ref) {
@@ -50,18 +86,10 @@ function visitTasks(body: string, visit: (task: Task) => void, placeholder?: (of
 				!/^[ \t]*$/.test(body.slice(bullet.to, marker.from)) ||
 				!/^\[[ xX]\]$/.test(body.slice(marker.from, marker.to))
 			) return;
-			const newline = body.indexOf("\n", marker.to);
-			let text = body.slice(marker.to, newline < 0 ? body.length : newline).replace(/\r$/, "").trimStart();
-			if (!text) return;
-			if (task.to > newline + 1 && newline >= 0 && trailingBackslashes(text) % 2 === 1) {
-				text = text.slice(0, -1);
-			}
+			const label = taskLabel(body, marker.from, marker.to, task.to, ignoredLines);
+			if (!label) return;
 			const offset = marker.from + 1;
-			if (text.trim() === "<br />") {
-				placeholder?.(offset);
-				return;
-			}
-			visit({ offset, text, done: body[offset] !== " ", itemEnd: ref.to, proseEnd: task.to });
+			visit({ offset, ...label, done: body[offset] !== " ", itemEnd: ref.to, proseEnd: task.to });
 		},
 	});
 }
@@ -114,11 +142,9 @@ interface StepContext {
 
 export function checklistDetail(body: string): ChecklistDetail {
 	const tasks: Task[] = [];
-	const placeholderOffsets: number[] = [];
-	visitTasks(body, (task) => tasks.push(task), (offset) => placeholderOffsets.push(offset));
-	if (!tasks.length && placeholderOffsets.length === 0) return { steps: [], intro: "", updates: body.trim() };
-	const placeholderLines = new Set<number>();
-	for (const offset of placeholderOffsets) placeholderLines.add(body.lastIndexOf("\n", offset - 1) + 1);
+	const ignoredLines = new Set<number>();
+	visitTasks(body, (task) => tasks.push(task), ignoredLines);
+	if (!tasks.length && ignoredLines.size === 0) return { steps: [], intro: "", updates: body.trim() };
 
 	const steps: ChecklistStep[] = [];
 	const active: StepContext[] = [];
@@ -132,7 +158,7 @@ export function checklistDetail(body: string): ChecklistDetail {
 
 	for (const line of body.matchAll(/([^\n]*)(?:\n|$)/g)) {
 		const start = line.index;
-		if (placeholderLines.has(start)) continue;
+		if (ignoredLines.has(start)) continue;
 		const raw = (line[1] ?? "").replace(/\r$/, "");
 		if (!raw.trim()) {
 			previous = undefined;
@@ -143,7 +169,7 @@ export function checklistDetail(body: string): ChecklistDetail {
 		const end = start + raw.length;
 		if (task && task.offset < end) {
 			const { offset, text, done, itemEnd, proseEnd } = task;
-			const step = { offset, text, done, start, end };
+			const step = { offset, text, done, start, end: task.labelEnd };
 			steps.push(step);
 			active.push({ step, itemEnd, proseEnd, indent: columnsUpTo(body, start, offset - 1), lines: [] });
 			previous = undefined;
@@ -167,11 +193,13 @@ export function checklistDetail(body: string): ChecklistDetail {
 }
 
 export function taskProseMarkdown(text: string): string {
-	if (!text.includes("<br />") && !text.includes("```") && !text.includes("~~~")) return text;
+	if (!/<br \/>|```|~{3}|\\\n/.test(text)) return text;
 	const edits: { from: number; to: number; text: string }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
-			if (ref.name === "Paragraph" && text.slice(ref.from, ref.to) === "<br />") {
+			if (ref.name === "HardBreak" && text[ref.from] === "\\") {
+				edits.push({ from: ref.from, to: ref.from + 1, text: "" });
+			} else if (ref.name === "Paragraph" && text.slice(ref.from, ref.to) === "<br />") {
 				const parent = ref.node.parent;
 				const mark = parent?.name === "ListItem" ? parent.firstChild : null;
 				const next = mark?.name === "ListMark" ? mark.nextSibling : null;

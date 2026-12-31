@@ -4428,6 +4428,40 @@ describe("app notes and chat navigation", () => {
 		expect(update?.textContent).not.toContain("```");
 	});
 
+	test("Activity labels a typed line after editor breaks and ticks its original marker", async () => {
+		const body = "* [ ] Seal the box\n* [ ] \\\n   \\\n  Book pickup\\\n  After lunch\n\nPost closes at four.\n";
+		notes = [noteRow("Breaks", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-breaks": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Seal the box",
+			"Book pickup",
+		]);
+		await openTaskDetailByFooter("n-breaks");
+		const checkbox = '[aria-label="Complete Book pickup"]';
+		await waitFor(() => container.querySelector(checkbox) !== null, "filled step");
+		expect(
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].map(
+				(label) => label.textContent,
+			),
+		).toEqual(["Seal the box", "Book pickup"]);
+		const steps = container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step');
+		expect(steps[1]?.querySelector(".task-step-context")?.textContent).toBe("After lunch");
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain("Post closes at four.");
+		await click(container.querySelector(checkbox));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo available");
+		const mark = body.indexOf("[ ] \\") + 1;
+		expect(noteBodies["n-breaks"]).toBe(body.slice(0, mark) + "x" + body.slice(mark + 1));
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "completed step");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(
+			() => container.querySelector(".task-steps-done .task-step-context") !== null,
+			"done context",
+		);
+		const done = container.querySelector(".task-steps-done .task-step-context");
+		expect(done?.textContent).toBe("After lunch");
+	});
+
 	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {
 		const body = [
 			"- [ ] Frame the prints",

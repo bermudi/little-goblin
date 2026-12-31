@@ -617,6 +617,131 @@ describe("note checklist placeholder rows", () => {
 	});
 });
 
+describe("note checklist hard-break-only rows", () => {
+	test("skips editor rows with only hard breaks and leaves later prose", () => {
+		const first = "* [ ] Seal the box\n* [ ] \\\n   \n\nPost closes at four.\n";
+		const seal = { offset: 3, text: "Seal the box", done: false, start: 0, end: 18 };
+		expect(checklistDetail(first)).toEqual({
+			steps: [seal],
+			intro: "",
+			updates: "Post closes at four.",
+		});
+		expect(noteChecklist(first)).toEqual({
+			total: 1,
+			open: 1,
+			items: [{ offset: 3, text: "Seal the box" }],
+		});
+		const third = "* [ ] Seal the box\n* [ ] \\\n   \n";
+		expect(checklistDetail(third)).toEqual({ steps: [seal], intro: "", updates: "" });
+		const repeated = "* [ ] \\\n  \\\n   \n";
+		expect(checklistDetail(repeated)).toEqual({ steps: [], intro: "", updates: "" });
+		expect(noteChecklist(repeated)).toBeUndefined();
+		const crlf = "* [ ] \\\r\n   \\\r\n   \r\n* [ ] Real\r\n";
+		const crlfDetail = checklistDetail(crlf);
+		expect(crlfDetail.steps.map(({ offset, text }) => ({ offset, text }))).toEqual([
+			{ offset: crlf.indexOf("[ ] Real") + 1, text: "Real" },
+		]);
+		expect(crlfDetail.intro).toBe("");
+		expect(crlfDetail.updates).toBe("");
+	});
+
+	test("uses the first typed continuation line as the label and keeps later context", () => {
+		const filled = "* [ ] Seal the box\n* [ ] \\\n   \\\n  Book pickup\\\n  After lunch\n\nPost closes at four.\n";
+		const detail = checklistDetail(filled);
+		expect(detail.steps.map(({ offset, text, done, start, context }) => ({ offset, text, done, start, context }))).toEqual([
+			{ offset: 3, text: "Seal the box", done: false, start: 0, context: undefined },
+			{ offset: 22, text: "Book pickup", done: false, start: 19, context: "After lunch" },
+		]);
+		expect(detail.intro).toBe("");
+		expect(detail.updates).toBe("Post closes at four.");
+		expect(noteChecklist(filled)).toEqual({
+			total: 2,
+			open: 2,
+			items: [
+				{ offset: 3, text: "Seal the box" },
+				{ offset: 22, text: "Book pickup" },
+			],
+		});
+		const simple = "* [ ] Seal the box\n* [ ] \\\n  Book pickup\n";
+		expect(checklistDetail(simple).steps.map(({ offset, text, context }) => ({ offset, text, context }))).toEqual([
+			{ offset: 3, text: "Seal the box", context: undefined },
+			{ offset: 22, text: "Book pickup", context: undefined },
+		]);
+		expect(noteChecklist(simple)).toEqual({
+			total: 2,
+			open: 2,
+			items: [
+				{ offset: 3, text: "Seal the box" },
+				{ offset: 22, text: "Book pickup" },
+			],
+		});
+		const repeated = "* [ ] \\\n  \\\n  Real\n  Context\n* [ ] Next\n";
+		const nextOffset = repeated.indexOf("[ ] Next") + 1;
+		expect(checklistDetail(repeated).steps.map(({ offset, text, context }) => ({ offset, text, context }))).toEqual([
+			{ offset: 3, text: "Real", context: "Context" },
+			{ offset: nextOffset, text: "Next", context: undefined },
+		]);
+		expect(noteChecklist(repeated)).toEqual({
+			total: 2,
+			open: 2,
+			items: [
+				{ offset: 3, text: "Real" },
+				{ offset: nextOffset, text: "Next" },
+			],
+		});
+		const crlf = "* [ ] \\\r\n   \\\r\n  Book pickup\r\n  After lunch\r\n* [ ] Next\r\n";
+		expect(checklistDetail(crlf).steps.map(({ offset, text, context }) => ({ offset, text, context }))).toEqual([
+			{ offset: 3, text: "Book pickup", context: "After lunch" },
+			{ offset: crlf.indexOf("[ ] Next") + 1, text: "Next", context: undefined },
+		]);
+	});
+
+	test("uses the editor's first visible label and preserves its original range", () => {
+		const row = "* [ ] \\\n  &#x20;Send receipt";
+		const body = row + "\n\n  Keep a copy\\\n  For the buyer\n\nPost closes at four.";
+		const detail = checklistDetail(body);
+		expect(noteChecklist(body)?.items).toEqual([{ offset: 3, text: "Send receipt" }]);
+		expect(checklistDetail(row).steps[0]?.end).toBe(row.length);
+		expect(taskProseMarkdown(detail.steps[0]?.context ?? "")).toBe("Keep a copy\nFor the buyer");
+		expect(detail.updates).toBe("Post closes at four.");
+		expect(steps("* [ ] \\\n  `&#x20;`")[0]?.text).toBe("`&#x20;`");
+		expect(steps("* [ ] Send receipt\\\n   \n")[0]?.text).toBe("Send receipt");
+		const code = "```\nKeep a copy\\\nFor the buyer\n```";
+		expect(taskProseMarkdown(code)).toBe(code);
+	});
+
+	test("does not promote later blocks or filter examples and quotes", () => {
+		const separate = "* [ ] \\\n\n  Later paragraph\n* [ ] After\n";
+		expect(checklistDetail(separate).steps.map(({ text, context }) => ({ text, context }))).toEqual([
+			{ text: "After", context: undefined },
+		]);
+		const nested = "* [ ] \\\n  - nested\n* [ ] After\n";
+		expect(checklistDetail(nested).steps.map(({ text }) => text)).toEqual(["After"]);
+		const prose = "* [ ] \\\nFollowing prose\n* [ ] After\n";
+		expect(checklistDetail(prose).steps.map(({ text }) => text)).toEqual(["After"]);
+		const source = [
+			"* [ ] \\",
+			"  \\",
+			"  Real",
+			"",
+			"```",
+			"* [ ] \\",
+			"   ",
+			"```",
+			"> * [ ] \\",
+			">    ",
+			"",
+			"* [ ] Next",
+		].join("\n");
+		const detail = checklistDetail(source);
+		expect(detail.steps.map(({ offset, text }) => ({ offset, text }))).toEqual([
+			{ offset: 3, text: "Real" },
+			{ offset: source.indexOf("[ ] Next") + 1, text: "Next" },
+		]);
+		expect(detail.updates).toBe("```\n* [ ] \\\n\n```\n> * [ ] \\\n>");
+	});
+});
+
 describe("note checklist summary", () => {
 	test("counts every item but previews only the first three open labels", () => {
 		const body = [

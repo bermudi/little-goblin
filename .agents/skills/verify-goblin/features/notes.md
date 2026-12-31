@@ -122,7 +122,10 @@ the sample.
 Press Enter once at the end of a checklist step and let the editor
 save the empty row. Check that Activity and the note tool skip it
 until you type a label. Tick a real step and undo it. The saved note
-should still include the empty row.
+should still include the empty row. Repeat with Shift+Enter on the
+empty row. It should stay out of progress. Type a label after the
+break, then use Shift+Enter again for a reason. Check the label appears
+once, the reason sits below it, and Reply uses just the label.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

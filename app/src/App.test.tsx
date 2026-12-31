@@ -4547,6 +4547,187 @@ describe("app notes and chat navigation", () => {
 		expect(context?.querySelector(".md-h")).toBeNull();
 	});
 
+	test("Activity step labels stay plain after the editor saves autolinks", async () => {
+		const body = "* [ ] Order from <https://example.org/new> today\n* [x] Read <https://example.org/done> first\n\nEdit this line";
+		notes = [noteRow("Label", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-label": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Order from https://example.org/new today",
+		]);
+		expect(container.querySelector(".panel-todo-text a")).toBeNull();
+		await openTaskDetail("Order from https://example.org/new today");
+		const checkbox = '[aria-label="Complete Order from https://example.org/new today"]';
+		await waitFor(() => container.querySelector(checkbox) !== null, "open label");
+		const openLabel = container.querySelector('.task-steps[aria-label="Open steps"] .task-step-label');
+		expect(openLabel?.textContent).toBe("Order from https://example.org/new today");
+		expect(openLabel?.querySelector("a")).toBeNull();
+		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("<https");
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "done trigger");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(() => container.querySelector(".task-step-done") !== null, "done step");
+		const done = container.querySelector(".task-steps-done .task-step");
+		expect(done?.querySelector(".task-step-label")?.textContent).toBe("Read https://example.org/done first");
+		expect(done?.querySelector(".task-step-label a")).toBeNull();
+		expect(done?.querySelector('[role="checkbox"]')?.getAttribute("aria-label")).toBe(
+			"Reopen Read https://example.org/done first",
+		);
+		expect(openLabel?.getAttribute("aria-pressed")).toBe("true");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => composerText().includes("Re: Label — Order from https://example.org/new today"),
+			"reply",
+		);
+		expect(composerText()).toBe("Re: Label — Order from https://example.org/new today\n");
+		await click(container.querySelector(checkbox));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo");
+		expect(noteBodies["n-label"]).toBe(body.replace("[ ] Order", "[x] Order"));
+		expect(container.querySelector(".undo-message")?.textContent).toBe(
+			"Done · Order from https://example.org/new today",
+		);
+		expect(container.querySelector(".undo-message a")).toBeNull();
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-label"] === body, "undo body");
+	});
+
+	test("Activity keeps URL punctuation in plain step labels", async () => {
+		const body = "* [ ] Star <https://example.org/a*b*c> today\n* [ ] Double <https://example.org/__init__/x> today\n* [ ] Tail <https://example.org/dir/_draft_> today\n* [ ] Photo <https://example.org/photo_2026> today";
+		notes = [noteRow("Urls", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-urls": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Star https://example.org/a*b*c today",
+			"Double https://example.org/__init__/x today",
+			"Tail https://example.org/dir/_draft_ today",
+		]);
+		await openTaskDetailByFooter("n-urls");
+		await waitFor(() => container.querySelector('[aria-label^="Complete Star"]') !== null, "steps");
+		expect(
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].map(
+				(label) => label.textContent,
+			),
+		).toEqual([
+			"Star https://example.org/a*b*c today",
+			"Double https://example.org/__init__/x today",
+			"Tail https://example.org/dir/_draft_ today",
+			"Photo https://example.org/photo_2026 today",
+		]);
+		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("<https");
+	});
+
+	for (const kind of ["bare", "angle", "named", "escaped"] as const) {
+		test(`Activity shortens a long leading ${kind} link without breaking its href`, async () => {
+			const longUrl = `https://example.org/orders/view?id=1406&token=${"abc_defg".repeat(30)}&end=1`;
+			const label = kind === "named" ? "Order" : longUrl;
+			const source = {
+				bare: longUrl,
+				angle: `<${longUrl}>`,
+				named: `[Order](${longUrl})`,
+				escaped: longUrl.replaceAll("_", "\\_"),
+			}[kind];
+			const body = `- [ ] Open order\n  ${source}\n\nEdit this line`;
+			notes = [noteRow("Order", { checklist: noteChecklist(body)! })];
+			noteBodies = { "n-order": body };
+			await mount();
+			await openTaskDetailByFooter("n-order");
+			await waitFor(() => container.querySelector(".task-step-context") !== null, "context");
+			const context = () => container.querySelector(".task-step-context");
+			const link = () => context()?.querySelector("p a");
+			expect(link()?.getAttribute("href")).toBe(longUrl);
+			expect(link()?.textContent).toBe(`${label.slice(0, 230)}…`);
+			expect(context()?.textContent).not.toContain("<");
+			const more = [...(context()?.querySelectorAll("button") ?? [])].find(
+				(button) => button.textContent === "Show more",
+			);
+			await click(more);
+			expect(link()?.getAttribute("href")).toBe(longUrl);
+			expect(link()?.textContent).toBe(label);
+			const less = [...(context()?.querySelectorAll("button") ?? [])].find(
+				(button) => button.textContent === "Show less",
+			);
+			await click(less);
+			expect(link()?.getAttribute("href")).toBe(longUrl);
+			expect(link()?.textContent).toBe(`${label.slice(0, 230)}…`);
+		});
+	}
+
+	test("Activity keeps a normal leading link with long trailing text intact", async () => {
+		const body = `- [ ] Open order\n  https://example.org/start ${"word ".repeat(60)}end\n\nEdit this line`;
+		notes = [noteRow("Normal", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-normal": body };
+		await mount();
+		await openTaskDetailByFooter("n-normal");
+		await waitFor(() => container.querySelector(".task-step-context") !== null, "context");
+		const context = () => container.querySelector(".task-step-context");
+		const link = () => context()?.querySelector("p a");
+		expect(link()?.getAttribute("href")).toBe("https://example.org/start");
+		expect(link()?.textContent).toBe("https://example.org/start");
+		const more = [...(context()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show more",
+		);
+		await click(more);
+		expect(link()?.getAttribute("href")).toBe("https://example.org/start");
+		expect(link()?.textContent).toBe("https://example.org/start");
+		expect(context()?.textContent).toContain("end");
+		const less = [...(context()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show less",
+		);
+		await click(less);
+		expect(link()?.getAttribute("href")).toBe("https://example.org/start");
+		expect(context()?.querySelector("p")?.textContent?.endsWith("…")).toBe(true);
+	});
+
+	test("Activity keeps the preview ellipsis out of a trailing complete bare URL href", async () => {
+		const trailingUrl = "https://example.org/end";
+		const body = `- [ ] Open order\n  ${"word ".repeat(40)}${trailingUrl} following words continue well past the preview cutoff\n\nEdit this line`;
+		notes = [noteRow("Trailing", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-trailing": body };
+		await mount();
+		await openTaskDetailByFooter("n-trailing");
+		await waitFor(() => container.querySelector(".task-step-context") !== null, "context");
+		const context = () => container.querySelector(".task-step-context");
+		const link = () => context()?.querySelector("p a");
+		expect(link()?.getAttribute("href")).toBe(trailingUrl);
+		expect(link()?.textContent).toBe(trailingUrl);
+		expect(context()?.querySelector("p")?.textContent?.endsWith(`${trailingUrl}…`)).toBe(true);
+		const more = [...(context()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show more",
+		);
+		await click(more);
+		expect(link()?.getAttribute("href")).toBe(trailingUrl);
+		expect(context()?.textContent).toContain("following words");
+		const less = [...(context()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show less",
+		);
+		await click(less);
+		expect(link()?.getAttribute("href")).toBe(trailingUrl);
+		expect(link()?.textContent).toBe(trailingUrl);
+	});
+
+	test("Activity keeps a target beyond the render cap non-clickable", async () => {
+		const huge = `https://example.org/${"a".repeat(20_050)}`;
+		const body = `- [ ] Huge\n  ${huge}\n\nEdit this line`;
+		notes = [noteRow("Huge", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-huge": body };
+		await mount();
+		await openTaskDetailByFooter("n-huge");
+		await waitFor(() => container.querySelector(".task-step-context") !== null, "context");
+		const context = () => container.querySelector(".task-step-context");
+		expect(context()?.querySelector("a")).toBeNull();
+		expect(context()?.textContent).not.toContain("<");
+		expect(context()?.querySelector("p")?.textContent?.endsWith("…")).toBe(true);
+		const more = [...(context()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show more",
+		);
+		await click(more);
+		expect(context()?.querySelector("a")).toBeNull();
+		expect(
+			[...(context()?.querySelectorAll("button") ?? [])].some(
+				(button) => button.textContent === "Open note for the rest",
+			),
+		).toBe(true);
+	});
+
 	test("Activity keeps the destination of a bare link with escaped punctuation before a hard break", async () => {
 		const body = "- [ ] Send link\n  See https://example.org/photo\\_2026\\\n  For the buyer";
 		notes = [noteRow("Photo", { checklist: noteChecklist(body)! })];
@@ -4645,6 +4826,27 @@ describe("app notes and chat navigation", () => {
 		]);
 		expect(update?.querySelector(".codeblock code")?.textContent).toBe("<https://example.org/fenced>");
 		expect(update?.querySelector(".codeblock a")).toBeNull();
+	});
+
+	test("Activity task detail links mixed and uppercase editor autolinks with case preserved", async () => {
+		const body = "- [ ] Seal\n  Mixed <HtTpS://Example.org/Mixed> and <HTTP://Example.org/Up> now.";
+		notes = [noteRow("Case", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-case": body };
+		await mount();
+		await openTaskDetailByFooter("n-case");
+		await waitFor(() => container.querySelector(".task-step-context") !== null, "context");
+		const links = [...(container.querySelector(".task-step-context")?.querySelectorAll("a") ?? [])];
+		expect(links.map((link) => link.textContent)).toEqual([
+			"HtTpS://Example.org/Mixed",
+			"HTTP://Example.org/Up",
+		]);
+		expect(links.map((link) => link.getAttribute("href"))).toEqual([
+			"HtTpS://Example.org/Mixed",
+			"HTTP://Example.org/Up",
+		]);
+		expect(container.querySelector(".task-step-context")?.textContent).toContain(
+			"Mixed HtTpS://Example.org/Mixed and HTTP://Example.org/Up now.",
+		);
 	});
 
 	test("Activity keeps adjacent bare and bracketed links separate", async () => {

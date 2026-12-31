@@ -534,8 +534,28 @@ describe("note checklist prose display", () => {
 			tokens: [],
 		});
 		expect(taskProseInline("<HTTPS://example.org/a>")).toEqual({
-			text: "<HTTPS://example.org/a>",
-			tokens: [],
+			text: "\uE0000\uE001",
+			tokens: [{ href: "HTTPS://example.org/a" }],
+		});
+		expect(taskProseInline("<HtTpS://Example.org/Mixed>")).toEqual({
+			text: "\uE0000\uE001",
+			tokens: [{ href: "HtTpS://Example.org/Mixed" }],
+		});
+		expect(taskProseInline("<Http://example.org/a>")).toEqual({
+			text: "\uE0000\uE001",
+			tokens: [{ href: "Http://example.org/a" }],
+		});
+		expect(taskProseInline("<https\\://example.org/new>")).toEqual({
+			text: "<https\uE0000\uE001//example.org/new>",
+			tokens: [":"],
+		});
+		expect(taskProseInline("https://example.org/a,<HTTPS://Example.org/B>")).toEqual({
+			text: "https://example.org/a, \uE0000\uE001",
+			tokens: [{ href: "HTTPS://Example.org/B" }],
+		});
+		expect(taskProseInline("HTTPS://Example.org/A,<HtTpS://Example.org/B>")).toEqual({
+			text: "HTTPS://Example.org/A, \uE0000\uE001",
+			tokens: [{ href: "HtTpS://Example.org/B" }],
 		});
 		expect(taskProseInline("\\<https://example.org/new>")).toEqual({
 			text: "\uE0000\uE001https://example.org/new>",
@@ -601,6 +621,64 @@ describe("note checklist prose display", () => {
 			text: "Keep \uE0000\uE001 and \uE0001\uE001 and \uE000x\uE001",
 			tokens: ["\uE0000\uE001", "\uE00012\uE001"],
 		});
+	});
+
+	test("strips autolink delimiters from step labels without touching code, escapes or URLs", () => {
+		expect(noteChecklist("- [ ] **Buy <https://example.org/foo>**\n- [ ] *See https://example.org/new*")?.items.map((item) => item.text)).toEqual([
+			"Buy https://example.org/foo",
+			"See https://example.org/new",
+		]);
+		const saved = "* [ ] Order from <https://example.org/new> today\n* [x] Read <https://example.org/done> first\n\nEdit this line";
+		const detail = checklistDetail(saved);
+		expect(detail.steps.map(({ offset, text, done }) => ({ offset, text, done }))).toEqual([
+			{ offset: 3, text: "Order from https://example.org/new today", done: false },
+			{ offset: saved.indexOf("[x]") + 1, text: "Read https://example.org/done first", done: true },
+		]);
+		expect(noteChecklist(saved)).toEqual({
+			total: 2,
+			open: 1,
+			items: [{ offset: 3, text: "Order from https://example.org/new today" }],
+		});
+		const plain = "- [ ] Order from https://example.org/new today\n- [x] Read https://example.org/done first\n\nEdit this line";
+		expect(noteChecklist(plain)?.items.map((item) => item.text)).toEqual([
+			"Order from https://example.org/new today",
+		]);
+		const body = [
+			"- [ ] Use `<https://example.org/code>` and \\<https://example.org/escape>",
+			"- [ ] Read [docs](https://example.org/frames)",
+			"- [ ] Upper <HtTpS://Example.org/Up> today",
+			"- [ ] Star <https://example.org/a*b*c> today",
+			"- [ ] Double <https://example.org/__init__/x> today",
+			"- [ ] Tail <https://example.org/dir/_draft_> today",
+			"- [ ] Paren <https://en.example.org/wiki/Frame_(art)> today",
+			"- [ ] Escaped colon <https\\://example.org/plain> today",
+		].join("\n");
+		const steps = checklistDetail(body).steps;
+		expect(steps.map((step) => step.text)).toEqual([
+			"Use `<https://example.org/code>` and \\<https://example.org/escape>",
+			"Read [docs](https://example.org/frames)",
+			"Upper HtTpS://Example.org/Up today",
+			"Star https://example.org/a*b*c today",
+			"Double https://example.org/__init__/x today",
+			"Tail https://example.org/dir/_draft_ today",
+			"Paren https://en.example.org/wiki/Frame_(art) today",
+			"Escaped colon <https\\://example.org/plain> today",
+		]);
+		expect(steps.map((step) => step.offset)).toEqual(
+			[...body.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
+		);
+		const urls = "- [ ] Star <https://example.org/a*b*c> today\n- [ ] Double <https://example.org/__init__/x> today\n- [ ] Tail <https://example.org/dir/_draft_> today\n- [ ] Photo <https://example.org/photo_2026> today";
+		expect(noteChecklist(urls)?.items.map((item) => item.text)).toEqual([
+			"Star https://example.org/a*b*c today",
+			"Double https://example.org/__init__/x today",
+			"Tail https://example.org/dir/_draft_ today",
+		]);
+		expect(noteChecklist("- [ ] Read [docs](https://example.org/frames)")?.items).toEqual([
+			{ offset: 3, text: "Read docs" },
+		]);
+		expect(noteChecklist("- [ ] Use `<https://example.org/code>` and \\<https://example.org/escape>")?.items).toEqual([
+			{ offset: 3, text: "Use <https://example.org/code> and \\<https://example.org/escape>" },
+		]);
 	});
 
 	test("turns list-item blank paragraphs and bullet fences into clean fenced code", () => {

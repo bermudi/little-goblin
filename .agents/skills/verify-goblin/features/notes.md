@@ -154,6 +154,17 @@ Save a note containing a bare HTTPS link, then edit a different line
 in the editor. If the editor adds angle brackets around the link,
 check that Activity shows only the URL and keeps its destination.
 Angle brackets in a code example should stay visible.
+Repeat with a link in an open step and another in a completed step.
+Check the preview, both step labels, checkbox names, reply draft and
+the note tool's next item. The labels should stay plain and omit the
+link delimiters. Complete and undo the step, then compare the saved
+Markdown with the original.
+
+Start a step explanation with a URL longer than 230 characters. Compare
+its full destination before and after Show more and Show less. Only
+the visible text should shorten. Repeat after the editor saves the URL
+in angle brackets. Check that an uppercase HTTPS link in an update
+also keeps its destination and displays without the brackets.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

@@ -89,6 +89,31 @@ const INLINE =
 
 const URL_TRAIL = /[.,:;!?*_~]+$/;
 
+export function inlineLinkHref(url: string, chips?: readonly unknown[]) {
+	return chips === undefined ? url : url.replace(/\uE000(\d+)\uE001/g, (marker, raw: string) => {
+		const literal = chips[Number(raw)];
+		return typeof literal === "string" ? literal : marker;
+	});
+}
+
+export function previewLink(text: string, edge: "start" | "end") {
+	if (!text.includes("://")) return null;
+	for (const match of text.matchAll(INLINE)) {
+		if (edge === "start" && match.index !== 0) return null;
+		const end = match.index + match[0].length;
+		if (edge === "end" && end !== text.length) continue;
+		if (match[8] !== undefined) {
+			const href = match[8].replace(URL_TRAIL, "");
+			return { href, label: href, start: match.index, end };
+		}
+		if (edge === "start" && match[1] !== undefined && match[2] !== undefined) {
+			return { href: match[2], label: match[1], start: match.index, end };
+		}
+		if (edge === "start") return null;
+	}
+	return null;
+}
+
 // The file a link destination names, as a URI: the fragment selects a
 // part of the document, not a filesystem location, so it splits off
 // BEFORE decoding — an escaped %23 stays inside a real name — then the
@@ -135,10 +160,6 @@ export function inline(
 		return nodes;
 	};
 	const addText = (value: string) => out.push(...tokenNodes(value));
-	const linkHref = (url: string) => chips === undefined ? url : url.replace(/\uE000(\d+)\uE001/g, (marker, raw: string) => {
-		const literal = chips[Number(raw)];
-		return typeof literal === "string" ? literal : marker;
-	});
 	const nested = (value: string, inLink = linkText) => inline(value, onFileLink, chips, chipLabels, inLink);
 	let last = 0;
 	let i = 0;
@@ -147,7 +168,7 @@ export function inline(
 		if (linkText && (m[1] !== undefined || m[8] !== undefined || m[9] !== undefined)) addText(m[0]);
 		else if (m[1] !== undefined)
 			out.push(
-				<a key={i} href={linkHref(matchGroup(m, 2))} target="_blank" rel="noreferrer">
+				<a key={i} href={inlineLinkHref(matchGroup(m, 2), chips)} target="_blank" rel="noreferrer">
 					{nested(m[1], true)}
 				</a>,
 			);
@@ -159,7 +180,7 @@ export function inline(
 		else if (m[8] !== undefined) {
 			const url = m[8].replace(URL_TRAIL, "");
 			out.push(
-				<a key={i} href={linkHref(url)} target="_blank" rel="noreferrer">
+				<a key={i} href={inlineLinkHref(url, chips)} target="_blank" rel="noreferrer">
 					{tokenNodes(url)}
 				</a>,
 			);

@@ -1,5 +1,5 @@
 import { parser, TaskList } from "@lezer/markdown";
-import { flatLine } from "./flat-line.ts";
+import { flatTaskLine } from "./flat-line.ts";
 import { decodeHtmlEntities } from "./html-entities.ts";
 import { headOf } from "./text-head.ts";
 
@@ -24,7 +24,7 @@ export interface ChecklistDetail {
 	updates: string;
 }
 
-export type TaskProseInlineToken = string | null | { href: string };
+export type TaskProseInlineToken = string | null | { href: string; label?: string };
 
 export interface TaskProseInline {
 	text: string;
@@ -33,6 +33,36 @@ export interface TaskProseInline {
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
 const TAB_WIDTH = 4;
+
+type MarkdownNode = ReturnType<typeof CHECKLIST_PARSER.parse>["topNode"];
+
+function autolinkHref(text: string, ref: MarkdownNode): string | null {
+	const url = ref.getChild("URL");
+	if (url === null || url.from !== ref.from + 1 || url.to !== ref.to - 1) return null;
+	const href = text.slice(url.from, url.to);
+	if (!/^https?:\/\//i.test(href) || href.includes("\\")) return null;
+	if (text[ref.from] !== "<" || text[ref.to - 1] !== ">") return null;
+	for (let parent = ref.parent; parent !== null; parent = parent.parent) {
+		if (parent.name === "Link" || parent.name === "Image") return null;
+	}
+	return href;
+}
+
+function stripLabelAutolinks(text: string): string {
+	if (!/<https?:\/\//i.test(text)) return text;
+	let out = "";
+	let last = 0;
+	CHECKLIST_PARSER.parse(text).iterate({
+		enter(ref) {
+			if (ref.name !== "Autolink") return;
+			const href = autolinkHref(text, ref.node);
+			if (href === null) return;
+			out += text.slice(last, ref.from) + href;
+			last = ref.to;
+		},
+	});
+	return out + text.slice(last);
+}
 
 interface Task {
 	labelEnd: number;
@@ -71,7 +101,7 @@ function taskLabel(
 			const continued = taskEnd > newline + 1 || /^[ \t]+\r?\n/.test(body.slice(newline + 1));
 			if (continued) text = text.slice(0, -1);
 		}
-		if (text && text.trim() !== "<br />") return { text, labelEnd };
+		if (text && text.trim() !== "<br />") return { text: stripLabelAutolinks(text), labelEnd };
 		break;
 	}
 	ignoredLines?.add(start);
@@ -267,12 +297,13 @@ export function taskProseMarkdown(text: string): string {
 }
 
 function endsInBareUrl(text: string): boolean {
-	const start = Math.max(text.lastIndexOf("http://"), text.lastIndexOf("https://"));
+	const lower = text.toLowerCase();
+	const start = Math.max(lower.lastIndexOf("http://"), lower.lastIndexOf("https://"));
 	return start >= 0 && !/\s/.test(text.slice(start));
 }
 
 export function taskProseInline(text: string): TaskProseInline {
-	if (!/\\| {2}\n|\uE000|<https?:\/\//.test(text)) return { text, tokens: [] };
+	if (!/\\| {2}\n|\uE000|<https?:\/\//i.test(text)) return { text, tokens: [] };
 	const events: { from: number; to: number; value: TaskProseInlineToken }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
@@ -290,15 +321,8 @@ export function taskProseInline(text: string): TaskProseInline {
 					value: text.slice(ref.from + 1, ref.to),
 				});
 			} else if (ref.name === "Autolink") {
-				const url = ref.node.getChild("URL");
-				if (url === null || url.from !== ref.from + 1 || url.to !== ref.to - 1) return;
-				const href = text.slice(url.from, url.to);
-				if ((!href.startsWith("http://") && !href.startsWith("https://")) || href.includes("\\")) return;
-				if (text[ref.from] !== "<" || text[ref.to - 1] !== ">") return;
-				for (let parent = ref.node.parent; parent !== null; parent = parent.parent) {
-					if (parent.name === "Link" || parent.name === "Image") return;
-				}
-				events.push({ from: ref.from, to: ref.to, value: { href } });
+				const href = autolinkHref(text, ref.node);
+				if (href !== null) events.push({ from: ref.from, to: ref.to, value: { href } });
 			}
 		},
 	});
@@ -335,7 +359,7 @@ export function noteChecklist(body: string): NoteChecklist | undefined {
 		open++;
 		if (items.length < 3) {
 			const text = headOf(step.text, 512);
-			items.push({ offset: step.offset, text: headOf(flatLine(text) || text, 160) });
+			items.push({ offset: step.offset, text: headOf(flatTaskLine(text) || text, 160) });
 		}
 	});
 	return total === 0 ? undefined : { total, open, items };

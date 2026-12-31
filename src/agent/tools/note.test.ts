@@ -148,6 +148,22 @@ describe("note tool actions", () => {
 		expect(deps.notes.get(note.id)?.body).toBe(body.replace("[ ]", "[x]"));
 	});
 
+	test("fresh chat note tool next strips autolink brackets and keeps URL characters", async () => {
+		const { deps, tool } = setup();
+		const expected = ["Order from https://example.org/new today", "Star https://example.org/a*b*c today"];
+		const plain = deps.notes.create({
+			title: "Plain",
+			body: "- [ ] Order from https://example.org/new today\n- [ ] Star https://example.org/a*b*c today\n- [x] Double https://example.org/__init__/x today",
+		}, "app");
+		const saved = deps.notes.create({
+			title: "Saved",
+			body: "* [ ] Order from <https://example.org/new> today\n* [ ] Star <https://example.org/a*b*c> today\n* [x] Double <https://example.org/__init__/x> today",
+		}, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		expect(out.notes.find((note) => note.id === plain.id)?.next).toEqual(expected);
+		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual(expected);
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

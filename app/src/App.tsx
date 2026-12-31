@@ -83,6 +83,7 @@ import type { ShownHistory } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
 import { flatLine, flatTitle } from "./flatText.ts";
+import { flatTaskLine } from "../../src/flat-line.ts";
 import { headOf } from "../../src/text-head.ts";
 import { DelegationsView } from "./DelegationsView.tsx";
 import {
@@ -977,7 +978,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const title = headOf(flatLine(input.title) || input.title.replace(/\s+/g, " ").trim(), 120).trim();
 		const stepText = input.stepText === null
 			? ""
-			: headOf(flatLine(input.stepText) || input.stepText.replace(/\s+/g, " ").trim(), 160).trim();
+			: headOf(flatTaskLine(input.stepText) || input.stepText.replace(/\s+/g, " ").trim(), 160).trim();
 		const text = `Re: ${title}${stepText === "" ? "" : ` — ${stepText}`}\n`;
 		const linked = input.linkedChat === null
 			? undefined

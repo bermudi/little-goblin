@@ -4,11 +4,11 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
 import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
 import { checklistDetail, taskProseInline, taskProseMarkdown } from "../../src/note-checklist.ts";
-import type { ChecklistDetail, ChecklistStep } from "../../src/note-checklist.ts";
+import type { ChecklistDetail, ChecklistStep, TaskProseInline } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
-import { flatLine } from "./flatText.ts";
-import { Markdown } from "./markdown.tsx";
+import { flatTaskLine } from "../../src/flat-line.ts";
+import { inlineLinkHref, Markdown, previewLink } from "./markdown.tsx";
 import { relTime } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useUndoToast } from "./undoToast.tsx";
@@ -21,18 +21,48 @@ const CONTROL_TEXT_MAX = 120;
 const TOAST_TEXT_MAX = 120;
 
 function boundedLine(text: string, max: number): string {
-	return headOf(flatLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
+	return headOf(flatTaskLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
 }
 
-function previewWords(text: string, max: number): string {
-	const head = headOf(text, max);
-	if (head.length >= text.length) return text;
-	const cut = head.replace(/\s+\S*$/, "").trimEnd();
-	return `${cut === "" ? head.trimEnd() : cut}…`;
+function leadingLink(head: string) {
+	const angle = /^<(https?:\/\/[^\s<>\\]+)>/i.exec(head);
+	if (angle?.[1]) return { href: angle[1], label: angle[1], end: angle[0].length };
+	return previewLink(head, "start");
+}
+
+function proseInline(text: string, expanded: boolean): TaskProseInline {
+	const limit = expanded ? PROSE_RENDER_MAX : PROSE_COLLAPSED;
+	if (text.length <= limit) return taskProseInline(text);
+
+	const head = headOf(text, limit);
+	const cut = head.replace(/\s\S*$/, "").trimEnd();
+	if (cut === "" || cut === head) {
+		const bounded = headOf(text, PROSE_RENDER_MAX).trimStart();
+		const link = leadingLink(bounded);
+		if (link && link.end > limit && (link.end < bounded.length || text.length <= PROSE_RENDER_MAX)) {
+			const target = taskProseInline(link.href);
+			const href = inlineLinkHref(target.text, target.tokens);
+			const label = headOf(link.label === link.href ? href : link.label, limit);
+			return { text: "\uE0000\uE001", tokens: [{ href, label: `${label}…` }] };
+		}
+		if (/^<?https?:\/\//i.test(bounded) && text.length > PROSE_RENDER_MAX && !/[\s>]/.test(bounded)) {
+			return { text: "\uE0000\uE001", tokens: [`${headOf(bounded.replace(/^</, ""), limit)}…`] };
+		}
+	}
+	const parsed = taskProseInline(cut || head.trimEnd());
+	const trailing = previewLink(parsed.text, "end");
+	if (trailing) {
+		const href = inlineLinkHref(trailing.href, parsed.tokens);
+		const punctuation = parsed.text.slice(trailing.start + trailing.href.length);
+		parsed.text = `${parsed.text.slice(0, trailing.start)}\uE000${parsed.tokens.length}\uE001${punctuation}`;
+		parsed.tokens.push({ href });
+	}
+	parsed.text += "…";
+	return parsed;
 }
 
 function stepDisplay(text: string): { label: string; truncated: boolean } {
-	const line = flatLine(text) || text.replace(/\s+/g, " ").trim();
+	const line = flatTaskLine(text) || text.replace(/\s+/g, " ").trim();
 	const label = headOf(line, STEP_LABEL_MAX).trim();
 	return { label, truncated: line.length > label.length };
 }
@@ -110,13 +140,9 @@ function LongProse({
 }) {
 	const [expanded, setExpanded] = useState(false);
 	const long = text.length > PROSE_COLLAPSED;
-	const head = headOf(text, PROSE_RENDER_MAX);
-	const beyondMax = head.length < text.length;
-	const shown = expanded
-		? beyondMax ? `${head.trimEnd()}…` : text
-		: long ? previewWords(text, PROSE_COLLAPSED) : text;
+	const beyondMax = text.length > PROSE_RENDER_MAX;
 	const inline = useMemo(() => {
-		const parsed = taskProseInline(shown);
+		const parsed = proseInline(text, expanded);
 		return {
 			text: parsed.text,
 			chips: parsed.tokens.map((token) =>
@@ -125,14 +151,14 @@ function LongProse({
 				) : typeof token === "string" ? (
 					token
 				) : (
-					<a href={token.href} target="_blank" rel="noreferrer">{token.href}</a>
+					<a href={token.href} target="_blank" rel="noreferrer">{token.label ?? token.href}</a>
 				),
 			),
 			chipLabels: parsed.tokens.map((token) =>
-				token === null ? "" : typeof token === "string" ? token : token.href,
+				token === null ? "" : typeof token === "string" ? token : (token.label ?? token.href),
 			),
 		};
-	}, [shown]);
+	}, [text, expanded]);
 	return (
 		<div className={className}>
 			<Markdown

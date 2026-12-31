@@ -1950,9 +1950,10 @@ appears, chosen by where it sits: JS or JSON script text escapes the first
 letter with `\u` (`<\u006cink`), style text uses a six-digit CSS escape,
 `textarea`/`title` text and attribute values use `&lt;`, and markup uses the
 `bgsound` or inert-template replacement, so page strings keep their value and
-no replacement leaves a parseable tag. An unfinished tag name at the end of a
-`document.write` is held back until the next write; in
-any other document it is closed before the clean-up. The guard
+no replacement leaves a parseable tag. When a `document.write` ends in what could be
+the start of a `link` or `template` tag, that end is held back. The next write
+from the same script gets it back in front. Otherwise the guard puts it into
+the page as plain text, where the write left off. The guard
 watches the document and every shadow root it hands out, closed ones too, with
 a `MutationObserver` on each, and removes nested frames. It makes sure there
 is stack room before it makes a root, so a root cannot exist unwatched. It
@@ -1965,7 +1966,8 @@ the escapes, and `String.raw` sees the escape. The clean-up guesses where text s
 one string alone, and when it cannot tell, it replaces the tag, because a
 wrong guess must cost a changed word and never a leak. So a page can still
 see `<bgsound` where it wrote `<link` in text it writes in pieces over
-several `document.write` calls, in SVG CDATA, in comments, and in `xmp` and
+several `document.write` calls, in script tags of a type that holds text
+(such as `text/plain`), in SVG CDATA, in comments, and in `xmp` and
 other old raw-text elements. The guard also removes newer
 HTML-string methods it does not know, such as `appendHTML`. The app hands the
 document to the frame with a `postMessage` ready handshake and sets
@@ -1980,8 +1982,9 @@ the source: meta refresh is stripped, a capture-phase click guard cancels
 anchor clicks (`#fragment` hrefs become the document's own `location.hash`,
 in-place, never through `<base>` or the embedding URL); popups and forms are
 dead under the sandbox flags. **Remaining limits:** (a) Chromium or Android
-WebView before 152 has no `Connection-Allowlist`, so prerender is still open
-there, and so is the host lookup of a link that script clicks; (b) on a plain http address, when a page puts focus on a link, Firefox
+WebView before 152 has no `Connection-Allowlist`, so a page's script can still
+make it look up a host name there (it clicks a link, sets `location`, or adds
+a blocked script or a refresh), but no request leaves; (b) on a plain http address, when a page puts focus on a link, Firefox
 looks up the link's host — not on https, which is how `tailscale serve`
 serves the app.
 

@@ -3,7 +3,7 @@ export function tagNeutralizer(
 	cut: (text: string, start: number, end?: number) => string,
 	lower: (text: string) => string,
 ): (html: string) => string {
-	const tags = /<(?:(?:[^\s<>\/:]*:)?(link)|(template)|!(entity))(?=[\s\/>])/gi;
+	const tags = /<(?:(?:[^ \t\n\f\r<>\/]*:)?(link)|(template)|!(entity))(?=[\s\/>])/gi;
 	const closePatterns = [
 		/<\/script(?=[\s/>])/gi,
 		/<\/style(?=[\s/>])/gi,

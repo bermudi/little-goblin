@@ -97,6 +97,12 @@ describe("neutralizeTags", () => {
 		}
 	});
 
+	test("a name prefix may hold any character but html spaces", () => {
+		for (const c of ["\u00a0", "\u1680", "\u2003", "\u2028", "\u3000", "\ufeff", "a:b"]) {
+			expect(neutralizeTags(`<${c}:link rel=x>`)).toBe("<bgsound rel=x>");
+		}
+	});
+
 	test("classifies script text by type", () => {
 		for (const attr of [
 			"",

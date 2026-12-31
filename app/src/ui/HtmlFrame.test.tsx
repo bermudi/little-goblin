@@ -2,7 +2,12 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Document as HappyDocument, DocumentFragment as HappyDocumentFragment, Window } from "happy-dom";
+import {
+	Document as HappyDocument,
+	DocumentFragment as HappyDocumentFragment,
+	PropertySymbol,
+	Window,
+} from "happy-dom";
 import { FRAME_PATH, FRAME_POLICY } from "../../../src/frame-policy.ts";
 import { HtmlFrame, SandboxFrame, srcdoc } from "./HtmlFrame.tsx";
 
@@ -310,6 +315,7 @@ describe("srcdoc", () => {
 			const pageDoc = dom.document as unknown as {
 				write(...parts: string[]): void;
 				writeln(...parts: string[]): void;
+				close(): void;
 			};
 			writes.length = 0;
 			pageDoc.write("<p>hello</p>");
@@ -323,19 +329,42 @@ describe("srcdoc", () => {
 			writes.length = 0;
 			pageDoc.write("<li");
 			pageDoc.write('nk rel=preconnect href="https://a.test">');
-			expect(writes.join("")).toBe('<bgsound rel=preconnect href="https://a.test">');
+			expect(writes).toEqual(["", '<bgsound rel=preconnect href="https://a.test">']);
 			writes.length = 0;
 			pageDoc.write("<p>a</p><lin<");
-			expect(writes.join("")).toBe("<p>a</p>");
+			expect(writes).toEqual(["<p>a</p>"]);
 			pageDoc.write("b>c");
-			expect(writes.join("")).toBe("<p>a</p><lin<b>c");
+			expect(writes.at(-1)).toBe("<lin<b>c");
+			writes.length = 0;
+			const pager = dom.document.createElement("p");
+			dom.document.body.append(pager);
+			const runs = (label: string) => {
+				const script = dom.document.createElement("script");
+				script.type = "text/plain";
+				pager.append(script);
+				Reflect.set(dom.document, PropertySymbol.currentScript, script);
+				pageDoc.write(label);
+				Reflect.set(dom.document, PropertySymbol.currentScript, null);
+			};
+			runs("<<");
+			pager.append(" page 2 ");
+			runs(">>");
+			expect(writes).toEqual(["", ">>"]);
+			expect(pager.textContent).toBe("<< page 2 ");
+			runs("<");
+			pageDoc.close();
+			expect(pager.textContent).toBe("<< page 2 <");
 			const otherDoc = dom.document.implementation.createHTMLDocument() as unknown as {
 				write(...parts: string[]): void;
 			};
 			writes.length = 0;
 			otherDoc.write("<link");
 			otherDoc.write(" rel=x>");
-			expect(writes.join("")).not.toContain("<link");
+			expect(writes).toEqual(["", "<bgsound rel=x>"]);
+			writes.length = 0;
+			otherDoc.write("<di");
+			otherDoc.write("v id=x>");
+			expect(writes).toEqual(["<di", "v id=x>"]);
 			writes.length = 0;
 			pageDoc.write("Total sales");
 			pageDoc.write(".");
@@ -620,7 +649,7 @@ describe("srcdoc", () => {
 			}
 			expect(tampered.tag).toBe("BGSOUND");
 			expect(tampered.nsTag).toBe("BGSOUND");
-			expect(tampered.writes.join("")).toBe("<bgsound rel=preconnect href=x>");
+			expect(tampered.writes).toEqual(["", "<bgsound rel=preconnect href=x>"]);
 		} finally {
 			recordWrites = false;
 			Reflect.set(HappyDocument.prototype, "open", originalOpen);

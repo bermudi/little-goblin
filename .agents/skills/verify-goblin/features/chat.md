@@ -119,6 +119,9 @@ phone width. Send `[think]` and check the settled reply has no timer.
 
 ### Steering
 
+Turn the rule of two off first ("Actions in a marked chat" says how), or the
+later commands are blocked.
+
 Send `[work]`. While it runs, type `[work] steer check` in the composer and
 press **Send**. A right-aligned bubble appears after the work with the label
 `Steer · waiting to be read` and its edit and remove controls; no Copy /

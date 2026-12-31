@@ -59,6 +59,18 @@ export function messageSteerRecords(message: Message): SteerRecord[] {
 	return records;
 }
 
+export function recordedSteerMessageIds(message: Message): string[] {
+	if (message.role !== "system" || !isObject(message.metadata)) return [];
+	const { unlanded } = message.metadata as { unlanded?: unknown };
+	if (!isObject(unlanded) || !Array.isArray(unlanded.reply)) return [];
+	const reply: unknown[] = unlanded.reply;
+	return reply.flatMap((part) => {
+		if (!isObject(part) || part.type !== STEER_PART) return [];
+		const parsed = steerPartDataSchema.safeParse(part.data);
+		return parsed.success ? [parsed.data.messageId] : [];
+	});
+}
+
 export function projectSteerParts(
 	message: Message,
 	resolve: (seq: number) => SteerTarget | null,

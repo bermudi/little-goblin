@@ -59,7 +59,7 @@ import { metadataWithoutProviderData, withoutProviderData } from "./provider-dat
 import { isObject, typedFromEntries } from "../narrow.ts";
 import { matchGroup } from "../match-group.ts";
 import { headOf } from "../text-head.ts";
-import { messageSteerRecords, projectSteerParts } from "../agent/steer-parts.ts";
+import { messageSteerRecords, projectSteerParts, recordedSteerMessageIds } from "../agent/steer-parts.ts";
 
 const createBody = z.strictObject({
 	id: appIdSchema.optional(),
@@ -997,8 +997,14 @@ export async function handleConversationsRoute(
 				convId.id,
 				slim.slice(start, end).map((row) => row.seq),
 			)) {
-				for (const record of messageSteerRecords(entry.message)) {
-					const at = indexBySeq.get(record.seq);
+				const steerSeqs = [
+					...messageSteerRecords(entry.message).map((record) => record.seq),
+					...recordedSteerMessageIds(entry.message).flatMap(
+						(id) => store.messageEvent(convId.id, id)?.seq ?? [],
+					),
+				];
+				for (const seq of steerSeqs) {
+					const at = indexBySeq.get(seq);
 					if (at !== undefined && at < earliest) earliest = at;
 				}
 			}

@@ -3,7 +3,7 @@ import type { Message } from "../message.ts";
 import { foldSummary } from "../testkit/fake-summary.ts";
 import { describe, expect, spyOn, test } from "bun:test";
 import { log } from "../log.ts";
-import { STEER_PART } from "../agent/steer-parts.ts";
+import { STEER_PART, steerDisplayPart } from "../agent/steer-parts.ts";
 import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { join } from "node:path";
 import { z } from "zod";
@@ -3923,4 +3923,55 @@ describe("steer landing projection in history", () => {
 			store.close();
 		}
 	});
+
+	for (const kind of ["aborted", "failed"] as const) {
+		test(`a page cut between a steer and its ${kind} record pulls the steer in`, async () => {
+			const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+			try {
+				await postJson(call, "/api/app/conversations", { id: "steer-record-cut" });
+				store.append("app/steer-record-cut", [
+					{ id: "u0", role: "user", parts: [{ type: "text", text: "opener" }] },
+				]);
+				const steerSeq = store.append("app/steer-record-cut", [
+					{ id: "u1", role: "user", parts: [{ type: "text", text: "steer me" }] },
+				])[0]!;
+				const record = unlandedProgressEvent("n", {
+					kind,
+					runId: "r-1",
+					reply: {
+						id: "a1",
+						role: "assistant",
+						parts: [
+							{ type: "text", text: "one" },
+							steerDisplayPart("u1", "2026-01-01T00:00:00.000Z"),
+							{ type: "text", text: "two" },
+						],
+					},
+				});
+				store.append("app/steer-record-cut", [record], { anchorSeq: steerSeq });
+				store.append(
+					"app/steer-record-cut",
+					Array.from({ length: 199 }, (_, i) => ({
+						id: `r${i}`,
+						role: "user" as const,
+						parts: [{ type: "text" as const, text: `r${i}` }],
+					})),
+				);
+				const first = (await (
+					await call("/api/app/conversations/steer-record-cut/messages")
+				).json()) as Served & { olderCursor: string | null };
+				expect(first.start).toBe(1);
+				expect(first.messages.slice(0, 2).map((m) => m.id)).toEqual(["u1", record.id]);
+				const older = (await (
+					await call(
+						`/api/app/conversations/steer-record-cut/messages?before=${encodeURIComponent(first.olderCursor ?? "")}`,
+					)
+				).json()) as Served;
+				expect(older.messages.map((m) => m.id)).toEqual(["u0"]);
+			} finally {
+				http.stop();
+				store.close();
+			}
+		});
+	}
 });

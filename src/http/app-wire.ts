@@ -124,6 +124,7 @@ export interface AppNote {
 	archivedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
+	lastChat?: string;
 }
 
 export interface AppNoteSummary {

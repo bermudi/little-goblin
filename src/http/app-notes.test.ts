@@ -59,6 +59,190 @@ describe("app notes", () => {
 		}
 	});
 
+	test("checklist chat link follows app conversations and hides Telegram, deleted, moved, and list sources", async () => {
+		const { http, call, notes, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const chatA = store.resolve(appAddress("chat-a"), "/workshop");
+			const chatB = store.resolve(appAddress("chat-b"), "/workshop");
+			const created = await create(call, {
+				title: "Frame show",
+				body: "- [ ] one",
+				conversation: chatA.id,
+			});
+			expect(created.status).toBe(201);
+			const createdNote = (await created.json()) as AppNote;
+			expect(createdNote).not.toHaveProperty("lastChat");
+			const get = async (id = createdNote.id) =>
+				(await (await call(`/api/app/notes/${id}`)).json()) as AppNote;
+			expect((await get()).lastChat).toBe(chatA.id);
+			expect(notes.get(createdNote.id)?.lastChat).toBe(chatA.id);
+
+			notes.append(createdNote.id, "- [ ] two", "agent", chatB.id);
+			expect((await get()).lastChat).toBe(chatB.id);
+
+			const manual = await patchJson(
+				call,
+				`/api/app/notes/${createdNote.id}`,
+				{ body: "- [x] two" },
+				{ "if-match": '"2"' },
+			);
+			expect(manual.status).toBe(200);
+			expect((await manual.json()) as AppNote).not.toHaveProperty("lastChat");
+			expect((await get()).lastChat).toBe(chatB.id);
+
+			notes.append(createdNote.id, "- [ ] three", "agent", "dm:42");
+			expect(notes.get(createdNote.id)).not.toHaveProperty("lastChat");
+			expect((await get()).lastChat).toBeUndefined();
+
+			const telegram = notes.create(
+				{ title: "Telegram note", body: "- [ ] t", conversation: "dm:42" },
+				"agent",
+			);
+			expect(telegram).not.toHaveProperty("lastChat");
+			expect((await get(telegram.id)).lastChat).toBeUndefined();
+
+			notes.append(createdNote.id, "- [ ] four", "agent", chatA.id);
+			expect((await get()).lastChat).toBe(chatA.id);
+			store.deleteConversation(chatA.id);
+			expect(notes.get(createdNote.id)?.lastChat).toBe(chatA.id);
+			expect((await get()).lastChat).toBeUndefined();
+
+			const chatC = store.resolve(appAddress("chat-c"), "/workshop");
+			notes.append(createdNote.id, "- [ ] five", "agent", chatC.id);
+			expect((await get()).lastChat).toBe(chatC.id);
+			const beforeMove = notes.get(createdNote.id)!;
+			const moved = await postJson(call, "/api/app/notes/batch", {
+				selection: [{ id: createdNote.id, stateRev: beforeMove.stateRev }],
+				change: { action: "move", owner: { botId: null } },
+			});
+			expect(moved.status).toBe(200);
+			expect(notes.get(createdNote.id)).not.toHaveProperty("lastChat");
+			expect((await get()).lastChat).toBeUndefined();
+
+			const botChat = store.resolve(appAddress("bot-chat"), "/workshop");
+			const conversion = store.bots.convertSideChat(botChat.id, "Winter", 0, () => false);
+			if (conversion.kind !== "converted") throw new Error(`conversion ${conversion.kind}`);
+			const botNote = notes.create(
+				{ title: "Bot list", body: "- [ ] b", conversation: botChat.id },
+				"agent",
+			);
+			store.db.run("UPDATE notes SET last_chat = ? WHERE id = ?", [chatC.id, botNote.id]);
+			expect((await get(botNote.id)).lastChat).toBeUndefined();
+			store.db.run("UPDATE notes SET last_chat = ? WHERE id = ?", [botChat.id, botNote.id]);
+			expect((await get(botNote.id)).lastChat).toBe(botChat.id);
+
+			const globalNote = notes.create({ title: "Shared", body: "- [ ] g" }, "agent");
+			notes.batch([notes.get(globalNote.id)!], { action: "move", owner: { botId: null } });
+			notes.append(globalNote.id, "- [ ] h", "agent", botChat.id);
+			expect(notes.get(globalNote.id)?.lastChat).toBe(botChat.id);
+			expect((await get(globalNote.id)).lastChat).toBe(botChat.id);
+
+			const all = (await (await call("/api/app/notes")).json()) as AppNoteList;
+			expect(all.notes.length).toBeGreaterThan(0);
+			expect(all.notes.every((note) => !("lastChat" in note))).toBe(true);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("checklist stateRev guard refuses a stale owner move and leaves the original body", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const body = "- [ ] one\n- [ ] two";
+			const created = (await (await create(call, { title: "To-do", body })).json()) as AppNote;
+			const path = `/api/app/notes/${created.id}`;
+			const moved = await postJson(call, "/api/app/notes/batch", {
+				selection: [{ id: created.id, stateRev: created.stateRev }],
+				change: { action: "move", owner: { botId: null } },
+			});
+			expect(moved.status).toBe(200);
+			const afterMove = (await (await call(path)).json()) as AppNote;
+			expect(afterMove.rev).toBe(1);
+			expect(afterMove.stateRev).toBe(2);
+			const nextBody = "- [x] one\n- [ ] two";
+			const stale = await patchJson(
+				call,
+				path,
+				{ body: nextBody, expectedStateRev: created.stateRev },
+				{ "if-match": `"${afterMove.rev}"` },
+			);
+			expect(stale.status).toBe(409);
+			const conflict = (await stale.json()) as { note: AppNote };
+			expect(conflict.note.body).toBe(body);
+			expect(conflict.note.stateRev).toBe(2);
+			expect(notes.get(created.id)?.body).toBe(body);
+			expect(notes.get(created.id)?.rev).toBe(1);
+
+			const ok = await patchJson(
+				call,
+				path,
+				{ body: nextBody, expectedStateRev: 2 },
+				{ "if-match": '"1"' },
+			);
+			expect(ok.status).toBe(200);
+			const saved = (await ok.json()) as AppNote;
+			expect(saved.body).toBe(nextBody);
+			expect(saved.rev).toBe(2);
+			expect(saved.stateRev).toBe(3);
+
+			for (const expectedStateRev of [0, -1, 1.5]) {
+				expect(
+					(
+						await patchJson(
+							call,
+							path,
+							{ body: "x", expectedStateRev },
+							{ "if-match": '"2"' },
+						)
+					).status,
+				).toBe(422);
+			}
+			expect(
+				(
+					await patchJson(
+						call,
+						path,
+						{ body: "x", pinned: true, expectedStateRev: 1 },
+						{ "if-match": '"2"' },
+					)
+				).status,
+			).toBe(409);
+			expect(notes.get(created.id)?.pinnedAt).toBeNull();
+			expect(notes.get(created.id)?.body).toBe(nextBody);
+
+			const combined = await patchJson(
+				call,
+				path,
+				{ body: "- [ ] back\n- [ ] two", pinned: true, expectedStateRev: 3 },
+				{ "if-match": '"2"' },
+			);
+			expect(combined.status).toBe(200);
+			const combinedNote = (await combined.json()) as AppNote;
+			expect(combinedNote.body).toBe("- [ ] back\n- [ ] two");
+			expect(combinedNote.pinnedAt).not.toBeNull();
+			expect(combinedNote.rev).toBe(3);
+			expect(combinedNote.stateRev).toBe(5);
+			expect(
+				(
+					await patchJson(
+						call,
+						path,
+						{ body: "stale", archived: true, expectedStateRev: 3 },
+						{ "if-match": '"3"' },
+					)
+				).status,
+			).toBe(409);
+			const afterStale = (await (await call(path)).json()) as AppNote;
+			expect(afterStale.body).toBe("- [ ] back\n- [ ] two");
+			expect(afterStale.archivedAt).toBeNull();
+			expect(afterStale.pinnedAt).not.toBeNull();
+			expect(afterStale.rev).toBe(3);
+			expect(afterStale.stateRev).toBe(5);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a refused note title or rewrite says why in plain words", async () => {
 		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
 		try {

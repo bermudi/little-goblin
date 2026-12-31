@@ -204,9 +204,11 @@ export const appNoteSchema = z
 		archivedAt: z.string().nullable(),
 		createdAt: z.string(),
 		updatedAt: z.string(),
+		lastChat: z.string().optional(),
 	})
 	.transform((n): AppNote => ({
 		...(n.botId !== undefined ? { botId: n.botId } : {}),
+		...(n.lastChat !== undefined ? { lastChat: n.lastChat } : {}),
 		id: n.id,
 		projectId: n.projectId,
 		title: n.title,
@@ -741,9 +743,11 @@ export async function patchNote(
 	// bytes at their own discretion, so past the portable 64KiB bound
 	// the request goes as an ordinary fetch and the durable draft
 	// carries the edit.
-	opts: { ifMatch?: number; keepalive?: boolean } = {},
+	opts: { ifMatch?: number; expectedStateRev?: number; keepalive?: boolean } = {},
 ): Promise<{ data: AppNote; etag: string | null }> {
-	const payload = JSON.stringify(patch);
+	const payload = JSON.stringify(
+		opts.expectedStateRev === undefined ? patch : { ...patch, expectedStateRev: opts.expectedStateRev },
+	);
 	const keepalive =
 		opts.keepalive === true && new TextEncoder().encode(payload).byteLength <= 64 * 1024;
 	const res = await rawRequest(token, `/api/app/notes/${encodeURIComponent(id)}`, {

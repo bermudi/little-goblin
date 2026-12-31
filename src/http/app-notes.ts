@@ -39,6 +39,7 @@ const notePatchBody = z
 		archived: z.boolean().optional(),
 		source: z.enum(["app", "rewrite"]).optional(),
 		reason: z.string().trim().max(NOTE_EDIT_MESSAGE_MAX).optional(),
+		expectedStateRev: z.number().int().positive().optional(),
 	})
 	.strict()
 	.refine(
@@ -85,7 +86,7 @@ function rewriteFailure(err: unknown): string {
 	return errorMessage(err);
 }
 
-function appNote(n: Note): AppNote {
+function appNote(n: Note, lastChat?: string): AppNote {
 	return {
 		id: n.id,
 		projectId: n.projectId,
@@ -99,7 +100,16 @@ function appNote(n: Note): AppNote {
 		archivedAt: n.archivedAt,
 		createdAt: n.createdAt,
 		updatedAt: n.updatedAt,
+		...(lastChat !== undefined ? { lastChat } : {}),
 	};
+}
+
+function visibleLastChat(deps: AppChannelDeps, note: Note): string | undefined {
+	const chat = note.lastChat;
+	if (chat === undefined || appIdOf(chat) === null) return undefined;
+	if (deps.store.get(chat) === null) return undefined;
+	const chatBot = deps.store.bots.membership(chat)?.botId ?? LITTLE_GOBLIN_NOTE_OWNER;
+	return note.botId === null || note.botId === chatBot ? chat : undefined;
 }
 
 function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummary {
@@ -118,8 +128,8 @@ function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummar
 	};
 }
 
-function noteResponse(n: Note, status = 200): Response {
-	return Response.json(appNote(n), {
+function noteResponse(n: Note, status = 200, lastChat?: string): Response {
+	return Response.json(appNote(n, lastChat), {
 		status,
 		headers: { ...NO_STORE, etag: `"${n.rev}"` },
 	});
@@ -398,7 +408,7 @@ export async function handleNotesRoute(
 			if (note === null) {
 				return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 			}
-			return noteResponse(note);
+			return noteResponse(note, 200, visibleLastChat(deps, note));
 		}
 		if (req.method === "DELETE") {
 			try {
@@ -443,6 +453,7 @@ export async function handleNotesRoute(
 		try {
 			const updated = deps.notes.patch(noteId, parsed, parsed.source ?? "app", {
 				expectedRev,
+				expectedStateRev: parsed.expectedStateRev,
 				reason: parsed.reason,
 			});
 			return noteResponse(updated);

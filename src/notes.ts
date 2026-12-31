@@ -5,6 +5,7 @@ import type { Database } from "bun:sqlite";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import type { ConversationStore } from "./conversation.ts";
+import { appIdOf } from "./conversation-address.ts";
 import { toFtsQuery } from "./conversation-events.ts";
 import { flatLine } from "./flat-line.ts";
 import { log } from "./log.ts";
@@ -47,6 +48,10 @@ function parseJsonColumn<T>(raw: string, schema: z.ZodType<T>, boundary: string)
 }
 export const NOTE_BODY_MAX = 1_000_000;
 
+function appConversationOf(conversation: string | undefined): string | null {
+	return conversation !== undefined && appIdOf(conversation) !== null ? conversation : null;
+}
+
 function checkBodySize(body: string, previousLength = 0): void {
 	// Legacy oversized notes must remain editable without permitting more growth.
 	if (body.length <= Math.max(NOTE_BODY_MAX, previousLength)) return;
@@ -78,6 +83,7 @@ export interface Note {
 	archivedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
+	lastChat?: string;
 }
 
 export function noteSourceBytes(note: Pick<Note, "id" | "title" | "rev" | "body">): string {
@@ -114,6 +120,7 @@ export interface NoteVersion extends NoteVersionMeta {
 type NoteWriteOptions = NoteEditMessage & {
 	conversation?: string | undefined;
 	expectedRev?: number | undefined;
+	expectedStateRev?: number | undefined;
 };
 
 type NoteCreate = NoteEditMessage & {
@@ -306,7 +313,8 @@ export function ensureNotesSchema(db: Database): void {
 			created_at TEXT NOT NULL,
 			updated_at TEXT NOT NULL,
 			state_rev INTEGER NOT NULL DEFAULT 1,
-			bot_id TEXT DEFAULT '${LITTLE_GOBLIN_NOTE_OWNER}'
+			bot_id TEXT DEFAULT '${LITTLE_GOBLIN_NOTE_OWNER}',
+			last_chat TEXT
 		)`);
 	// Existing rows initialize to 1 — strictly below anything minted
 	// after the upgrade.
@@ -320,6 +328,9 @@ export function ensureNotesSchema(db: Database): void {
 	}
 	if (db.query("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'bot_id'").get() === null) {
 		db.run(`ALTER TABLE notes ADD COLUMN bot_id TEXT DEFAULT '${LITTLE_GOBLIN_NOTE_OWNER}'`);
+	}
+	if (db.query("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'last_chat'").get() === null) {
+		db.run("ALTER TABLE notes ADD COLUMN last_chat TEXT");
 	}
 	// Full pre-write copies — `source` names the write that superseded
 	// this state.
@@ -391,6 +402,7 @@ interface NoteRow {
 	archived_at: string | null;
 	created_at: string;
 	updated_at: string;
+	last_chat: string | null;
 }
 
 type NoteListRow = Pick<
@@ -450,6 +462,7 @@ function toNote(r: NoteRow): Note {
 		archivedAt: r.archived_at,
 		createdAt: r.created_at,
 		updatedAt: r.updated_at,
+		...(r.last_chat === null ? {} : { lastChat: r.last_chat }),
 	};
 }
 
@@ -616,11 +629,20 @@ export function openNotes(
 			});
 			throw new NoteConflictError(current);
 		}
+		if (opts.expectedStateRev !== undefined && opts.expectedStateRev !== current.stateRev) {
+			log.info("note conflict", {
+				note: id,
+				expectedStateRev: opts.expectedStateRev,
+				stateRev: current.stateRev,
+			});
+			throw new NoteConflictError(current);
+		}
 		const title = next.title === undefined || source === "restore" ? next.title ?? current.title : next.title.trim();
 		if (title === "" && title !== current.title) throw new NoteInputError("note title is empty");
 		const body = next.body ?? current.body;
 		checkBodySize(body, current.body.length);
 		if (title === current.title && body === current.body) return current;
+		const lastChat = source === "agent" ? appConversationOf(opts.conversation) : current.lastChat ?? null;
 		// The PRE-write state is the version — its `source` names the
 		// write superseding it.
 		let versioned = false;
@@ -652,8 +674,8 @@ export function openNotes(
 		}
 		const updatedAt = now().toISOString();
 		db.run(
-			"UPDATE notes SET title = ?, body_md = ?, rev = rev + 1, state_rev = state_rev + 1, last_source = ?, updated_at = ? WHERE id = ?",
-			[title, body, source, updatedAt, id],
+			"UPDATE notes SET title = ?, body_md = ?, rev = rev + 1, state_rev = state_rev + 1, last_source = ?, updated_at = ?, last_chat = ? WHERE id = ?",
+			[title, body, source, updatedAt, lastChat, id],
 		);
 		const updated = mustGet(id);
 		recordEdit(current, updated, opts);
@@ -683,7 +705,7 @@ export function openNotes(
 		const current = get(id);
 		if (current !== null && current.projectId === null && current.botId === botId) return;
 		db.run(
-			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1 WHERE id = ?",
+			"UPDATE notes SET project_id = NULL, bot_id = ?, state_rev = state_rev + 1, last_chat = NULL WHERE id = ?",
 			[botId, id],
 		);
 		log.info("note moved", { note: id, bot: botId });
@@ -707,10 +729,18 @@ export function openNotes(
 
 	const patch: NoteStore["patch"] = (id, next, source, opts = {}) =>
 		db.transaction(() => {
-			mustGet(id);
+			const current = mustGet(id);
+			if (opts.expectedStateRev !== undefined && opts.expectedStateRev !== current.stateRev) {
+				log.info("note conflict", {
+					note: id,
+					expectedStateRev: opts.expectedStateRev,
+					stateRev: current.stateRev,
+				});
+				throw new NoteConflictError(current);
+			}
 			if (next.pinned !== undefined) applyFlag(id, "pinned_at", "pinned", next.pinned);
 			if (next.title !== undefined || next.body !== undefined) {
-				applyWrite(id, next, source, opts);
+				applyWrite(id, next, source, { ...opts, expectedStateRev: undefined });
 			}
 			if (next.archived !== undefined) applyFlag(id, "archived_at", "archived", next.archived);
 			return mustGet(id);
@@ -722,13 +752,14 @@ export function openNotes(
 		checkBodySize(input.body ?? "");
 		const id = randomUUID();
 		const at = now().toISOString();
+		const lastChat = appConversationOf(input.conversation);
 		db.run(
-			`INSERT INTO notes (id, bot_id, title, body_md, rev, state_rev, last_source, created_at, updated_at)
+			`INSERT INTO notes (id, bot_id, title, body_md, rev, state_rev, last_source, created_at, updated_at, last_chat)
 			 VALUES (?, COALESCE((SELECT bot_id FROM bot_chats WHERE conversation_id = ?), ?),
-				?, ?, 1, 1, ?, ?, ?)`,
+				?, ?, 1, 1, ?, ?, ?, ?)`,
 			[
 				id, input.conversation ?? null, LITTLE_GOBLIN_NOTE_OWNER,
-				title, input.body ?? "", source, at, at,
+				title, input.body ?? "", source, at, at, lastChat,
 			],
 		);
 		const created = mustGet(id);

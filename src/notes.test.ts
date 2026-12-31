@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { log, setLogFile } from "./log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "./note-owner.ts";
 import { openStore, type ConversationStore } from "./conversation.ts";
+import { appAddress } from "./conversation-address.ts";
 import {
 	ensureNotesSchema,
 	NOTE_BODY_MAX,
@@ -556,6 +557,136 @@ describe("flags, moves, and delete", () => {
 		expect(notes.get(n.id)).toBeNull();
 		// Versions went with it — the row is gone, not dangling.
 		expect(() => notes.listVersions(n.id)).toThrow(NoteInputError);
+	});
+});
+
+describe("checklist chat and state_rev guards", () => {
+	test("last_chat records app chats, clears on non-app agent writes and moves, and survives manual edits", () => {
+		const { notes, store } = setup();
+		const chat = store.resolve(appAddress("chat"), "/workshop");
+		const other = store.resolve(appAddress("other"), "/workshop");
+		const note = notes.create(
+			{ title: "To-do", body: "- [ ] a", conversation: chat.id },
+			"agent",
+		);
+		expect(note.lastChat).toBe(chat.id);
+		expect(notes.append(note.id, "- [ ] b", "agent", other.id).lastChat).toBe(other.id);
+		expect(notes.patch(note.id, { body: "- [x] b" }, "app").lastChat).toBe(other.id);
+		expect(notes.write(note.id, { body: "- [x] b" }, "app").lastChat).toBe(other.id);
+		expect(notes.append(note.id, "- [ ] c", "agent", "dm:7")).not.toHaveProperty("lastChat");
+		expect(notes.write(note.id, { body: "- [x] c" }, "agent", { conversation: chat.id }).lastChat).toBe(chat.id);
+		notes.batch([notes.get(note.id)!], { action: "move", owner: { botId: null } });
+		expect(notes.get(note.id)).not.toHaveProperty("lastChat");
+		const telegram = notes.create(
+			{ title: "Telegram", body: "- [ ] t", conversation: "dm:7" },
+			"agent",
+		);
+		expect(telegram).not.toHaveProperty("lastChat");
+	});
+
+	test("state_rev guarded combined pin and content patch is fresh, while stale flags refuse untouched", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "t", body: "- [ ] a" });
+		const saved = notes.patch(n.id, { body: "- [x] a", pinned: true }, "app", {
+			expectedRev: n.rev,
+			expectedStateRev: n.stateRev,
+		});
+		expect(saved.body).toBe("- [x] a");
+		expect(saved.pinnedAt).not.toBeNull();
+		expect(saved.rev).toBe(2);
+		expect(saved.stateRev).toBe(3);
+		expect(() =>
+			notes.patch(n.id, { body: "- [ ] a", archived: true, pinned: false }, "app", {
+				expectedRev: saved.rev,
+				expectedStateRev: 1,
+			}),
+		).toThrow(NoteConflictError);
+		const staleCombined = notes.get(n.id)!;
+		expect(staleCombined.body).toBe("- [x] a");
+		expect(staleCombined.pinnedAt).not.toBeNull();
+		expect(staleCombined.archivedAt).toBeNull();
+		expect(staleCombined.rev).toBe(2);
+		expect(staleCombined.stateRev).toBe(3);
+		expect(() =>
+			notes.patch(n.id, { pinned: false }, "app", { expectedStateRev: 1 }),
+		).toThrow(NoteConflictError);
+		expect(notes.get(n.id)?.pinnedAt).not.toBeNull();
+		expect(notes.get(n.id)?.stateRev).toBe(3);
+		const freshFlag = notes.patch(n.id, { pinned: false }, "app", { expectedStateRev: 3 });
+		expect(freshFlag.pinnedAt).toBeNull();
+		expect(freshFlag.rev).toBe(2);
+		expect(freshFlag.stateRev).toBe(4);
+	});
+
+	test("state_rev expectedStateRev rejects a move without a content bump and keeps the body", () => {
+		const { notes } = setup();
+		const n = notes.create({ title: "To-do", body: "- [ ] a" });
+		notes.batch([n], { action: "move", owner: { botId: null } });
+		const moved = notes.get(n.id)!;
+		expect(moved.rev).toBe(1);
+		expect(moved.stateRev).toBe(2);
+		try {
+			notes.write(n.id, { body: "- [x] a" }, "app", { expectedRev: 1, expectedStateRev: 1 });
+			expect.unreachable();
+		} catch (err) {
+			expect(err).toBeInstanceOf(NoteConflictError);
+			expect((err as NoteConflictError).note.stateRev).toBe(2);
+			expect((err as NoteConflictError).note.body).toBe("- [ ] a");
+		}
+		expect(notes.get(n.id)?.body).toBe("- [ ] a");
+		expect(notes.get(n.id)?.rev).toBe(1);
+		expect(() =>
+			notes.patch(n.id, { body: "- [x] a", pinned: true }, "app", {
+				expectedRev: 1,
+				expectedStateRev: 1,
+			}),
+		).toThrow(NoteConflictError);
+		expect(notes.get(n.id)?.pinnedAt).toBeNull();
+		expect(notes.get(n.id)?.body).toBe("- [ ] a");
+		const saved = notes.patch(n.id, { body: "- [x] a" }, "app", {
+			expectedRev: 1,
+			expectedStateRev: 2,
+		});
+		expect(saved.body).toBe("- [x] a");
+		expect(saved.rev).toBe(2);
+		expect(saved.stateRev).toBe(3);
+	});
+
+	test("an old database gains state_rev, bot_id and last_chat idempotently", () => {
+		const home = useHome();
+		mkdirSync(join(home, "state"), { recursive: true });
+		const db = new Database(join(home, "state", "goblin.sqlite"));
+		try {
+			db.run(`CREATE TABLE notes (
+				id TEXT PRIMARY KEY,
+				project_id TEXT,
+				title TEXT NOT NULL,
+				body_md TEXT NOT NULL DEFAULT '',
+				rev INTEGER NOT NULL DEFAULT 1,
+				last_source TEXT NOT NULL DEFAULT 'app',
+				pinned_at TEXT,
+				archived_at TEXT,
+				created_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL
+			)`);
+			db.run(
+				`INSERT INTO notes (id, title, body_md, rev, last_source, created_at, updated_at)
+				 VALUES ('n-old', 'old', 'x', 3, 'app', 'a', 'a')`,
+			);
+			ensureNotesSchema(db);
+			ensureNotesSchema(db);
+			const row = db
+				.query<{ rev: number; state_rev: number; bot_id: string; last_chat: string | null }, []>(
+					"SELECT rev, state_rev, bot_id, last_chat FROM notes WHERE id = 'n-old'",
+				)
+				.get()!;
+			expect(row.rev).toBe(3);
+			expect(row.state_rev).toBe(1);
+			expect(row.bot_id).toBe(LITTLE_GOBLIN_NOTE_OWNER);
+			expect(row.last_chat).toBeNull();
+		} finally {
+			db.close();
+		}
 	});
 });
 

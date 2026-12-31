@@ -746,7 +746,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(uploads).toHaveLength(1);
 		await act(async () => uploads[0]?.settle.ok(refFor("/a/uuid-JPEG_1.jpg")));
 		await settle();
-		expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(1);
+		expect(container.querySelectorAll('[aria-label="Images"] li')).toHaveLength(1);
 	});
 
 	test.each([
@@ -1193,14 +1193,14 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 				await act(async () => {
 					root?.render(<ComposerHarness onSend={onSend} draftRestore={{ messages: [sent[0]!] }} />);
 				});
-				expect(container.querySelectorAll('[aria-label="Attachments"] li').length).toBe(1);
+				expect(container.querySelectorAll(".goblin-chip").length).toBe(1);
 			}
 			await act(async () => decline(false));
-			expect(container.querySelectorAll('[aria-label="Attachments"] li').length).toBe(1);
+			expect(container.querySelectorAll(".goblin-chip").length).toBe(1);
 			await submit();
 			expect(sent.length).toBe(2);
-			expect(sent[1]).toEqual([{ type: "data-attachment", data: { ...ref, speech: true } }]);
-			expect(container.querySelectorAll('[aria-label="Attachments"] li').length).toBe(0);
+			expect(sent[1]).toEqual([{ type: "data-attachment", data: { ...ref, speech: true, inline: true } }]);
+			expect(container.querySelectorAll(".goblin-chip").length).toBe(0);
 		},
 	);
 
@@ -1253,7 +1253,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		});
 		expect(sent).toEqual([]);
 		if (!backEarly) await comeBack();
-		expect(container.querySelector('[aria-label="Attachments"] li')?.textContent).toBe("voice-note.ogg");
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
 	});
 
 	test("unmounting mid-recording stops the recorder and releases the mic", async () => {
@@ -1372,7 +1372,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(container.querySelector(".rec-dot")).toBeNull();
 		await act(async () => uploads[0]?.settle.ok(voiceRef));
 		expect(sent).toEqual([]);
-		expect(container.querySelector('[aria-label="Attachments"] li')?.textContent).toBe("voice-note.ogg");
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
 	});
 
 	test("a microphone granted after the app was left does not start recording", async () => {
@@ -1432,7 +1432,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => retry?.click());
 		await act(async () => uploads[1]?.settle.ok(voiceRef));
 		await afterReloadDelay();
-		expect(container.querySelector('[aria-label="Attachments"] li')?.textContent).toBe("voice-note.ogg");
+		expect(container.querySelector(".goblin-chip-name")?.textContent).toBe("voice-note.ogg");
 		expect(container.textContent).not.toContain("failed to upload");
 		expect(reloads).toBe(1);
 	});
@@ -1654,7 +1654,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => {
 			uploads[1]?.settle.ok(refFor("attachments/two"));
 		});
-		expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(1);
+		expect(container.querySelectorAll('[aria-label="Images"] li')).toHaveLength(1);
 		const alerts = [...container.querySelectorAll('[role="alert"]')].map((el) => el.textContent ?? "");
 		expect(alerts.filter((text) => text.startsWith("image.jpg failed to upload"))).toHaveLength(1);
 		await submit();
@@ -1769,27 +1769,35 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 			);
 		});
 		expect(loadComposerDraft("test")?.shelf).toMatchObject([{ state: "ready", ref: { path: "attachments/late" } }]);
-		expect(container.querySelectorAll('[aria-label="Attachments"] li')).toHaveLength(1);
+		expect(container.querySelectorAll('[aria-label="Images"] li')).toHaveLength(1);
 		expect(container.querySelector<HTMLButtonElement>(".send-btn")?.disabled).toBe(false);
 	});
 
-	test("send keeps a note at its place in the prose and puts files after it", async () => {
+	test("send keeps notes, files and mentioned images at their places, and puts other images last", async () => {
 		const image = { path: "attachments/a.png", mediaType: "image/png", filename: "a.png", size: 3 };
+		const other = { ...image, path: "attachments/b.png", filename: "b.png" };
+		const pdf = { path: "attachments/r.pdf", mediaType: "application/pdf", filename: "r.pdf", size: 9 };
 		saveComposerDraft("test", {
 			items: [
 				{ type: "text", text: "look at " },
 				{ type: "chip", chip: { kind: "note", id: "n-1", title: "Budget" } },
-				{ type: "text", text: " please" },
+				{ type: "text", text: " and " },
+				{ type: "chip", chip: { kind: "file", state: "ready", ref: image } },
+				{ type: "text", text: " with " },
+				{ type: "chip", chip: { kind: "file", state: "ready", ref: pdf } },
 			],
-			shelf: [{ kind: "file", state: "ready", ref: image }],
+			shelf: [{ kind: "file", state: "ready", ref: image }, { kind: "file", state: "ready", ref: other }],
 		});
 		await mount();
 		await submit();
 		expect(sent[0]).toEqual([
 			{ type: "text", text: "look at " },
 			{ type: "data-note", data: { id: "n-1", title: "Budget", inline: true } },
-			{ type: "text", text: " please" },
-			{ type: "data-attachment", data: image },
+			{ type: "text", text: " and " },
+			{ type: "data-attachment", data: { ...image, inline: true } },
+			{ type: "text", text: " with " },
+			{ type: "data-attachment", data: { ...pdf, inline: true } },
+			{ type: "data-attachment", data: other },
 		]);
 	});
 

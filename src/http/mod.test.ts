@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { waitForIdle } from "../../scripts/release.ts";
-import { FRAME_PATH } from "../frame-policy.ts";
+import { FRAME_PATH, FRAME_TAB_PATH } from "../frame-policy.ts";
 import { hookTokenHash } from "../program-hook.ts";
 import type { Config, MemoryConfig } from "../config-schema.ts";
 import { loadConfig } from "../config.ts";
@@ -1658,7 +1658,7 @@ describe("app deep links (Notes)", () => {
 		}
 	});
 
-	test("the frame page serves at /app/frame only, never from asset paths", async () => {
+	test("the frame pages serve at their exact paths only, never from asset paths", async () => {
 		const dir = tmpDir("goblin-appdist-");
 		try {
 			mkdirSync(join(dir, "assets"), { recursive: true });
@@ -1679,6 +1679,19 @@ describe("app deep links (Notes)", () => {
 				expect(extra.status).toBe(404);
 				expect(extra.headers.get("connection-allowlist")).toBeNull();
 				expect(await extra.text()).not.toContain("goblinDocument");
+				const tab = await get(FRAME_TAB_PATH);
+				expect(tab.status).toBe(200);
+				expect(tab.headers.get("content-type")).toBe("text/html; charset=utf-8");
+				expect(tab.headers.get("content-security-policy")).toBe(
+					"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src blob:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+				);
+				expect(tab.headers.get("cache-control")).toBe("no-store");
+				expect(tab.headers.get("x-content-type-options")).toBe("nosniff");
+				expect(tab.headers.get("connection-allowlist")).toBeNull();
+				expect(await tab.text()).toContain("This page is no longer available.");
+				const tabExtra = await get("/app/frame-tab/x");
+				expect(tabExtra.status).toBe(404);
+				expect(await tabExtra.text()).not.toContain("This page is no longer available.");
 				const shell = await get("/app/");
 				expect(shell.status).toBe(200);
 				expect(shell.headers.get("content-security-policy")).toBe(

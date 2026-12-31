@@ -1,6 +1,6 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
-import { FRAME_PATH } from "../src/frame-policy.ts";
+import { FRAME_PATH, FRAME_TAB_PATH } from "../src/frame-policy.ts";
 import { injectPrecache } from "./sw-precache.ts";
 
 // Served by the goblin process under /app/ — base keeps asset URLs
@@ -64,6 +64,9 @@ export default defineConfig({
 				},
 			},
 			[FRAME_PATH]: {
+				target,
+			},
+			[FRAME_TAB_PATH]: {
 				target,
 			},
 		},

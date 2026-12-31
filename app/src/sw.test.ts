@@ -355,15 +355,17 @@ describe("app service worker offline shell", () => {
 		expect(post.responded).toBeNull();
 	});
 
-	test("navigation to the frame page is not intercepted", () => {
-		const worker = loadWorker({
-			built: true,
-			caches: makeCaches({ [`goblin-shell-${BUILT_SHELL.build}`]: { "/app/index.html": "shell" } }),
-			fetch: () => new Promise(() => {}),
-		});
-		const event = fetchEvent({ method: "GET", url: "https://goblin.test/app/frame", mode: "navigate" });
-		worker.listeners.get("fetch")?.(event);
-		expect(event.responded).toBeNull();
-		expect(worker.fetchCalls).toEqual([]);
+	test("navigation to the frame pages is not intercepted", () => {
+		for (const path of ["/app/frame", "/app/frame-tab"]) {
+			const worker = loadWorker({
+				built: true,
+				caches: makeCaches({ [`goblin-shell-${BUILT_SHELL.build}`]: { "/app/index.html": "shell" } }),
+				fetch: () => new Promise(() => {}),
+			});
+			const event = fetchEvent({ method: "GET", url: `https://goblin.test${path}`, mode: "navigate" });
+			worker.listeners.get("fetch")?.(event);
+			expect(event.responded).toBeNull();
+			expect(worker.fetchCalls).toEqual([]);
+		}
 	});
 });

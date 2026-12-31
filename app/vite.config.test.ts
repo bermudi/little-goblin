@@ -35,9 +35,11 @@ test("GOBLIN_HTTP overrides the /api proxy target exactly", () => {
 	expect(proxyTarget({ GOBLIN_HTTP: "http://127.0.0.1:9123" })).toBe("http://127.0.0.1:9123");
 });
 
-test("the frame page proxy uses the same goblin target", () => {
-	expect(proxyTarget({ GOBLIN_HTTP: undefined }, "/app/frame")).toBe("http://127.0.0.1:8787");
-	expect(proxyTarget({ GOBLIN_HTTP: "http://127.0.0.1:9123" }, "/app/frame")).toBe(
-		"http://127.0.0.1:9123",
-	);
+test("the frame page proxies use the same goblin target", () => {
+	for (const path of ["/app/frame", "/app/frame-tab"]) {
+		expect(proxyTarget({ GOBLIN_HTTP: undefined }, path)).toBe("http://127.0.0.1:8787");
+		expect(proxyTarget({ GOBLIN_HTTP: "http://127.0.0.1:9123" }, path)).toBe(
+			"http://127.0.0.1:9123",
+		);
+	}
 });

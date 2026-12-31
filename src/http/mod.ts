@@ -5,7 +5,7 @@ import type { DelegationsStore } from "../delegations.ts";
 import { log } from "../log.ts";
 import { isLoopbackHost, readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
-import { FRAME_PATH, framePage } from "./frame-page.ts";
+import { FRAME_PATH, FRAME_TAB_PATH, framePage, frameTabPage } from "./frame-page.ts";
 import { capBody } from "./app-shared.ts";
 import { compressJson } from "./compress.ts";
 import { parseAppPath } from "./app-routes.ts";
@@ -205,6 +205,9 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 		}
 		if (url.pathname === FRAME_PATH) {
 			return framePage();
+		}
+		if (url.pathname === FRAME_TAB_PATH) {
+			return frameTabPage();
 		}
 		if (url.pathname === "/app") {
 			return serveApp(req, "");

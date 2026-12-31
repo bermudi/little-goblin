@@ -2002,8 +2002,9 @@ Rendering is by kind: markdown through the shared renderer (relative
 `[t](path)` links are live only inside the viewer — they resolve against
 the doc's own directory and push onto the modal's back stack; in the
 transcript they stay literal syntax), HTML inside the same sandboxed
-`/app/frame` frame as ui leaves (the new-tab blob page loads that frame with
-the same ready handshake), raster images/audio/video/pdf over object
+`/app/frame` frame as ui leaves (the new-tab `/app/frame-tab` page fetches a
+JSON blob and loads that frame with the same ready handshake), raster
+images/audio/video/pdf over object
 URLs, plain text for the rest of the text kinds past a decode cap, and a
 download affordance for binaries (SVG included — it never renders
 same-origin). The frame CSP grew `media-src data: blob:` so a generated

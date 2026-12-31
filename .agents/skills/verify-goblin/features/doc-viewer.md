@@ -64,7 +64,8 @@ first click.
 3. Follow **Plain** immediately after copying. The new header must say
    **Copy**, not **Copied**. Copy and compare with `workspace/plain.txt`.
 4. Click **Back**. Copy must be idle again.
-5. Follow **HTML**, copy, and compare with the HTML source file.
+5. Follow **HTML**, copy, and compare with the HTML source file. Click
+   **Open in new tab**: the new tab must show the page, in Firefox too.
 6. Visit **PDF** and **Large**. Both offer download and no header copy
    button. Go back after each.
 7. Close the viewer. Expand **Read 1 file, published 1 artifact**, then the

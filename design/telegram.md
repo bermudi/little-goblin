@@ -401,9 +401,12 @@ with the live text and tool lines; completion sends one rich message
 The preview is not edited into the final: an edit does not notify, and the
 salute message effect needs a send. A preview failure never affects the
 final reply. If sending the live message is ambiguous (timeout, dropped
-connection), that turn shows no live text; the answer still arrives. Accepted
-risks: a crash mid-turn or a failed delete leaves the live message in the
-chat; the live message and the final answer are briefly both on screen.
+connection), that turn shows no live text; the answer still arrives. If a
+timed-out final send lands later, the live preview is removed at that point
+(including a single-window plain fallback). Accepted risks: a crash mid-turn,
+or a delete that Telegram refuses or that keeps failing, leaves the live
+message in the chat; the live message and the final answer are briefly both
+on screen.
 
 **Typing stays live (ruling 2026-10-14, operator).** The tick pings typing
 while the turn runs — the live message carries content, the chat action

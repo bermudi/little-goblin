@@ -34,6 +34,8 @@ export interface RichDeliveryCtx {
 	notifyUncertain(): Promise<void>;
 	markUncertain(error: unknown, kind: string): void;
 	buildKeyboard(): Array<Array<{ text: string; callback_data: string }>> | null;
+	removePreviewMessage(messageId: number): Promise<void>;
+	removeRetainedPreviews(): void;
 	recordRichDelivery(messageId: number): void;
 }
 
@@ -82,20 +84,6 @@ export function makeRichDelivery(
 		return `💭 ${tail}`;
 	}
 
-	function deleteReasoningPreview(messageId: number): void {
-		ctx.enqueue(async () => {
-			try {
-				await withTimeout(api.deleteMessage(conv.chatId, messageId), "deleteMessage");
-				log.info("live preview removed", { conversation: conv.id, count: 1 });
-			} catch (err) {
-				log.warn("live preview delete failed", err, {
-					conversation: conv.id,
-					message: messageId,
-				});
-			}
-		});
-	}
-
 	function flushReasoning(): void {
 		if (!reasoningOn || !ctx.richMode()) return;
 		if (reasoningClosed || reasoningLost) return;
@@ -136,7 +124,7 @@ export function makeRichDelivery(
 						if (err instanceof TelegramTimeoutError) {
 							void raw.then(
 								(sent) => {
-									deleteReasoningPreview(sent.message_id);
+									ctx.enqueue(() => ctx.removePreviewMessage(sent.message_id));
 								},
 								() => {},
 							);
@@ -189,15 +177,7 @@ export function makeRichDelivery(
 			const id = reasoningId;
 			reasoningId = null;
 			if (id === null || id <= 0) return;
-			try {
-				await withTimeout(api.deleteMessage(conv.chatId, id), "deleteMessage");
-				log.info("live preview removed", { conversation: conv.id, count: 1 });
-			} catch (err) {
-				log.warn("live preview delete failed", err, {
-					conversation: conv.id,
-					message: id,
-				});
-			}
+			await ctx.removePreviewMessage(id);
 		});
 	}
 
@@ -255,17 +235,17 @@ export function makeRichDelivery(
 				: {};
 		const keyboard = done.kind === "completed" ? ctx.buildKeyboard() : null;
 		const markup = keyboard === null ? {} : { reply_markup: { inline_keyboard: keyboard } };
+		let rawAttempt: Promise<{ message_id: number }> | null = null;
 		try {
 			let sent;
 			try {
-				sent = await withTimeout(
-					api.sendRichMessage(
-						conv.chatId,
-						{ markdown: md },
-						{ ...base, ...effect, ...markup },
-					),
-					"sendRichMessage",
+				const raw = api.sendRichMessage(
+					conv.chatId,
+					{ markdown: md },
+					{ ...base, ...effect, ...markup },
 				);
+				rawAttempt = raw;
+				sent = await withTimeout(raw, "sendRichMessage");
 			} catch (err) {
 				if (effect.message_effect_id === undefined || !isPremiumGateError(err)) throw err;
 				disableMessageEffects();
@@ -274,10 +254,13 @@ export function makeRichDelivery(
 					chat: conv.chatId,
 				});
 				if (!ctx.mayDeliver()) return "fenced";
-				sent = await withTimeout(
-					api.sendRichMessage(conv.chatId, { markdown: md }, { ...base, ...markup }),
-					"sendRichMessage",
+				const raw = api.sendRichMessage(
+					conv.chatId,
+					{ markdown: md },
+					{ ...base, ...markup },
 				);
+				rawAttempt = raw;
+				sent = await withTimeout(raw, "sendRichMessage");
 			}
 			log.info("delivered rich", {
 				conversation: conv.id,
@@ -303,6 +286,19 @@ export function makeRichDelivery(
 		} catch (err) {
 			if (err instanceof TelegramTimeoutError) {
 				ctx.markUncertain(err, "sendRichMessage");
+				const pending = rawAttempt as Promise<{ message_id: number }> | null;
+				if (pending !== null) {
+					void pending.then(
+						(late) => {
+							log.info("late rich reply landed", {
+								conversation: conv.id,
+								message: late.message_id,
+							});
+							ctx.removeRetainedPreviews();
+						},
+						() => {},
+					);
+				}
 				await ctx.notifyUncertain();
 				return "uncertain";
 			}

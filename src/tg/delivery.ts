@@ -1,3 +1,4 @@
+import { GrammyError } from 'grammy';
 import type { Api } from 'grammy';
 import type { Conversation, ConversationReads } from "../conversation-read.ts";
 import { channelOf } from "../conversation-address.ts";
@@ -27,6 +28,7 @@ import { remoteMediaPreview } from "./rich-text.ts";
 import { headOf } from "../text-head.ts";
 
 const EDIT_INTERVAL_MS = 1_000;
+const PREVIEW_DELETE_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
 const MAX_DRAIN_ITERATIONS = 25;
 const MAX_STAGNANT = 3;
 const UNCERTAIN_NOTICE = "⚠ Delivery uncertain—check Telegram before retrying.";
@@ -146,6 +148,7 @@ export function makeDeliverySink(
 	let retracted = false;
 	const toolStatus: string[] = [];
 	const chunks: Chunk[] = [];
+	let previewChunks: Chunk[] = [];
 	let lastEdit = 0;
 	let chain: Promise<void> = rollMarkerInFlight(api, conv.chatId) ?? Promise.resolve();
 	let replyTo = replyToMessageId;
@@ -254,6 +257,8 @@ export function makeDeliverySink(
 			notifyUncertain,
 			markUncertain,
 			buildKeyboard,
+			removePreviewMessage,
+			removeRetainedPreviews: () => deletePreviewMessages(previewChunkIds(chunks)),
 			recordRichDelivery(messageId) {
 				if (!voice || deliveries === undefined) return;
 				const seq = deliveries.lastEntry(conv.id, "assistant")?.seq ?? null;
@@ -479,7 +484,7 @@ export function makeDeliverySink(
 									const pending = raw;
 									void pending.then(
 										(sent) => {
-											deletePreviewMessages([sent.message_id]);
+											enqueue(() => removePreviewMessage(sent.message_id));
 										},
 										() => {},
 									);
@@ -495,6 +500,25 @@ export function makeDeliverySink(
 						}
 						if (isAmbiguousDeliveryError(err)) {
 							markUncertain(err, "sendMessage", idx);
+							const previewIds =
+								windowTexts(rendered()).length === 1 ? previewChunkIds(previewChunks) : [];
+							if (
+								err instanceof TelegramTimeoutError &&
+								raw !== null &&
+								previewIds.length > 0
+							) {
+								const pending = raw;
+								void pending.then(
+									(sent) => {
+										log.info("late plain reply landed", {
+											conversation: conv.id,
+											message: sent.message_id,
+										});
+										deletePreviewMessages(previewIds);
+									},
+									() => {},
+								);
+							}
 						} else {
 							replyTo = undefined;
 							c.id = -1;
@@ -590,21 +614,93 @@ export function makeDeliverySink(
 		return ids;
 	}
 
+	function isDeleteNotFound(err: unknown): boolean {
+		if (!(err instanceof GrammyError) || err.error_code !== 400) return false;
+		return `${err.description} ${err.message}`.toLowerCase().includes("message to delete not found");
+	}
+
+	function isDefiniteDeleteError(err: unknown): boolean {
+		return err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403);
+	}
+
+	async function attemptPreviewDelete(
+		id: number,
+	): Promise<{ outcome: "removed" | "retry" | "final"; error?: unknown }> {
+		try {
+			await withTimeout(api.deleteMessage(conv.chatId, id), "deleteMessage");
+			return { outcome: "removed" };
+		} catch (err) {
+			if (isDeleteNotFound(err)) return { outcome: "removed" };
+			if (isDefiniteDeleteError(err)) return { outcome: "final", error: err };
+			return { outcome: "retry", error: err };
+		}
+	}
+
+	function warnPreviewDeleteFailure(id: number, error: unknown): void {
+		log.warn("live preview delete failed", error, { conversation: conv.id, message: id });
+	}
+
+	function schedulePreviewDeleteRetry(id: number, delayIndex: number): void {
+		const delay = PREVIEW_DELETE_RETRY_DELAYS_MS[delayIndex];
+		if (delay === undefined) return;
+		after(
+			delay,
+			"telegram preview delete retry",
+			() => {
+				void (async () => {
+					const result = await attemptPreviewDelete(id);
+					if (result.outcome === "removed") {
+						log.info("live preview removed", { conversation: conv.id, count: 1 });
+						return;
+					}
+					if (result.outcome === "final") {
+						warnPreviewDeleteFailure(id, result.error);
+						return;
+					}
+					if (delayIndex + 1 < PREVIEW_DELETE_RETRY_DELAYS_MS.length) {
+						log.info("live preview delete attempt failed", {
+							conversation: conv.id,
+							message: id,
+							error: String(result.error),
+						});
+						schedulePreviewDeleteRetry(id, delayIndex + 1);
+					} else {
+						warnPreviewDeleteFailure(id, result.error);
+					}
+				})();
+			},
+			{ unref: true },
+		);
+	}
+
+	async function removePreviewMessage(messageId: number, onRemoved?: () => void): Promise<void> {
+		const result = await attemptPreviewDelete(messageId);
+		if (result.outcome === "removed") {
+			if (onRemoved !== undefined) onRemoved();
+			else log.info("live preview removed", { conversation: conv.id, count: 1 });
+			return;
+		}
+		if (result.outcome === "final") {
+			warnPreviewDeleteFailure(messageId, result.error);
+			return;
+		}
+		log.info("live preview delete attempt failed", {
+			conversation: conv.id,
+			message: messageId,
+			error: String(result.error),
+		});
+		schedulePreviewDeleteRetry(messageId, 0);
+	}
+
 	function deletePreviewMessages(ids: number[]): void {
 		if (ids.length === 0) return;
 		let removed = 0;
 		for (const id of ids) {
-			enqueue(async () => {
-				try {
-					await withTimeout(api.deleteMessage(conv.chatId, id), "deleteMessage");
+			enqueue(() =>
+				removePreviewMessage(id, () => {
 					removed++;
-				} catch (err) {
-					log.warn("live preview delete failed", err, {
-						conversation: conv.id,
-						message: id,
-					});
-				}
-			});
+				}),
+			);
 		}
 		enqueue(async () => {
 			if (removed > 0) log.info("live preview removed", { conversation: conv.id, count: removed });
@@ -833,7 +929,6 @@ export function makeDeliverySink(
 			if (done.kind === "error") {
 				toolStatus.push(`⚠ ${done.message.slice(0, 200)}`);
 			}
-			let previewChunks: Chunk[] = [];
 			if (richMode) {
 				await chain;
 				if (uncertain) {

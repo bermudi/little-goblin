@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { HttpError, type Api } from "grammy";
+import { GrammyError, HttpError, type Api } from "grammy";
 import { parseConfig } from "../config.ts";
 import type { Conversation } from "../conversation-read.ts";
 import { setLogFile, setLogWriter } from "../log.ts";
@@ -52,14 +52,26 @@ interface VisibleMsg {
 	editOptions?: Record<string, unknown> | undefined;
 }
 
+type DeleteFailure = "500" | "400" | "403" | "notfound" | "generic" | "timeout";
+
 interface ChatApiOpts {
 	rejectEffect?: boolean;
 	failRichSend?: boolean;
 	timeoutRichSend?: boolean;
 	failDelete?: boolean;
+	deleteFailures?: DeleteFailure[];
 	failSendTimes?: number;
 	editFailures?: Array<"timeout" | "transport">;
 	onRichSend?: (options: Record<string, unknown> | undefined) => void;
+}
+
+function deleteError(code: number, description: string): GrammyError {
+	return new GrammyError(
+		"Call to 'deleteMessage' failed!",
+		{ ok: false, error_code: code, description },
+		"deleteMessage",
+		{ message_id: 0 },
+	);
 }
 
 function chatApi(opts: ChatApiOpts = {}) {
@@ -86,6 +98,29 @@ function chatApi(opts: ChatApiOpts = {}) {
 		options?: Record<string, unknown> | undefined;
 		resolve: (v: true) => void;
 	} | null = null;
+	let deferNextRichSend = false;
+	let deferredRichSend: {
+		chat: number;
+		markdown: string;
+		options?: Record<string, unknown> | undefined;
+		resolve: (m: { message_id: number }) => void;
+		reject: (err: unknown) => void;
+	} | null = null;
+
+	const landRich = (
+		chat: number,
+		markdown: string,
+		options?: Record<string, unknown>,
+	): { message_id: number } => {
+		const id = ++nextId;
+		visible.set(id, {
+			id,
+			kind: "rich",
+			text: markdown,
+			...(options !== undefined ? { options } : {}),
+		});
+		return { message_id: id };
+	};
 
 	const landSend = (
 		chat: number,
@@ -159,6 +194,20 @@ function chatApi(opts: ChatApiOpts = {}) {
 		},
 		deleteMessage: async (chat: number, messageId: number) => {
 			calls.push({ method: "deleteMessage", chat, messageId });
+			const failure = opts.deleteFailures?.shift();
+			if (failure === "generic") throw new Error("deleteMessage failed");
+			if (failure === "timeout") throw new TelegramTimeoutError("deleteMessage", 30_000);
+			if (failure === "notfound") {
+				deleted.push(messageId);
+				visible.delete(messageId);
+				throw deleteError(400, "Bad Request: message to delete not found");
+			}
+			if (failure === "400" || failure === "403" || failure === "500") {
+				throw deleteError(
+					Number(failure),
+					failure === "500" ? "Internal Server Error" : `Bad Request: injected ${failure}`,
+				);
+			}
 			if (opts.failDelete === true) throw new Error("deleteMessage failed");
 			deleted.push(messageId);
 			visible.delete(messageId);
@@ -176,14 +225,13 @@ function chatApi(opts: ChatApiOpts = {}) {
 			}
 			if (opts.timeoutRichSend === true) throw new TelegramTimeoutError("sendRichMessage", 30_000);
 			if (opts.failRichSend === true) throw new Error("sendRichMessage failed");
-			const id = ++nextId;
-			visible.set(id, {
-				id,
-				kind: "rich",
-				text: rm.markdown,
-				...(options !== undefined ? { options } : {}),
-			});
-			return { message_id: id };
+			if (deferNextRichSend) {
+				deferNextRichSend = false;
+				return new Promise<{ message_id: number }>((resolve, reject) => {
+					deferredRichSend = { chat, markdown: rm.markdown, options, resolve, reject };
+				});
+			}
+			return landRich(chat, rm.markdown, options);
 		},
 		editMessageReplyMarkup: async (chat: number, messageId: number, markup: unknown) => {
 			calls.push({ method: "editMessageReplyMarkup", chat, messageId, markup });
@@ -243,6 +291,24 @@ function chatApi(opts: ChatApiOpts = {}) {
 			const d = deferredEdit;
 			deferredEdit = null;
 			d.resolve(applyEdit(d.chat, d.messageId, d.text, d.options));
+		},
+		deferNextRichSend: () => {
+			deferNextRichSend = true;
+		},
+		hasDeferredRichSend: () => deferredRichSend !== null,
+		resolveDeferredRichSend: () => {
+			if (deferredRichSend === null) throw new Error("no deferred rich send");
+			const d = deferredRichSend;
+			deferredRichSend = null;
+			const m = landRich(d.chat, d.markdown, d.options);
+			d.resolve(m);
+			return m.message_id;
+		},
+		rejectDeferredRichSend: () => {
+			if (deferredRichSend === null) throw new Error("no deferred rich send");
+			const d = deferredRichSend;
+			deferredRichSend = null;
+			d.reject(new Error("late rich send rejected"));
 		},
 	};
 }
@@ -757,7 +823,7 @@ describe("live preview", () => {
 	test("T12: a failed preview delete logs a warning and the turn still completes", async () => {
 		const logs = captureLogs();
 		try {
-			const fake = chatApi({ failDelete: true });
+			const fake = chatApi({ deleteFailures: ["400"] });
 			const sink = makeDeliverySink(fake.api, conv, {
 				editIntervalMs: 0,
 				rich: { enabled: true },
@@ -780,6 +846,307 @@ describe("live preview", () => {
 				),
 			).toBe(true);
 		} finally {
+			logs.done();
+		}
+	});
+});
+
+describe("late landings and preview deletes (R1/R2)", () => {
+	test("R1: a late rich landing removes the preview", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi();
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("answer");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			fake.deferNextRichSend();
+			const done = sink.onDone({ kind: "completed" });
+			await timers.until(() => fake.hasDeferredRichSend(), "rich send pending");
+			await timers.advance(30_000);
+			await done;
+			expect(fake.visible.has(previewId)).toBe(true);
+			expect(fake.deleted).toEqual([]);
+			const lateId = fake.resolveDeferredRichSend();
+			await timers.advance(0);
+			await timers.advance(0);
+			expect(fake.deleted).toContain(previewId);
+			expect(fake.visible.has(previewId)).toBe(false);
+			expect(fake.visible.has(lateId)).toBe(true);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(
+				records.some(
+					(rec) =>
+						rec.msg === "late rich reply landed" &&
+						rec.conversation === "dm:1" &&
+						rec.message === lateId,
+				),
+			).toBe(true);
+			expect(fake.reactions).toEqual([]);
+		} finally {
+			timers[Symbol.dispose]();
+			logs.done();
+		}
+	});
+
+	test("R1: a late rich rejection keeps the preview", async () => {
+		const doneLog = silenceLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi();
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("answer");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			fake.deferNextRichSend();
+			const done = sink.onDone({ kind: "completed" });
+			await timers.until(() => fake.hasDeferredRichSend(), "rich send pending");
+			await timers.advance(30_000);
+			await done;
+			fake.rejectDeferredRichSend();
+			await timers.advance(0);
+			expect(fake.visible.has(previewId)).toBe(true);
+			expect(fake.deleted).toEqual([]);
+		} finally {
+			timers[Symbol.dispose]();
+			doneLog();
+		}
+	});
+
+	test("R2: a transient delete failure retries after onDone resolves", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const opts: ChatApiOpts = { deleteFailures: ["500"] };
+			const fake = chatApi(opts);
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("hello");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			await sink.onDone({ kind: "completed" });
+			expect(fake.deleted).toEqual([]);
+			expect(fake.visible.has(previewId)).toBe(true);
+			await timers.advance(1_000);
+			await timers.advance(0);
+			expect(fake.deleted).toEqual([previewId]);
+			expect(fake.visible.has(previewId)).toBe(false);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(records.some((rec) => rec.level === "warn")).toBe(false);
+		} finally {
+			timers[Symbol.dispose]();
+			logs.done();
+		}
+	});
+
+	test("R2: a definite 400 delete failure is not retried", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi({ deleteFailures: ["400"] });
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("hello");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			await sink.onDone({ kind: "completed" });
+			await timers.advance(30_000);
+			const deletes = fake.calls.filter((c) => c.method === "deleteMessage");
+			expect(deletes).toHaveLength(1);
+			expect(fake.deleted).toEqual([]);
+			expect(fake.visible.has(previewId)).toBe(true);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(
+				records.filter(
+					(rec) => rec.level === "warn" && rec.msg === "live preview delete failed",
+				),
+			).toHaveLength(1);
+		} finally {
+			timers[Symbol.dispose]();
+			logs.done();
+		}
+	});
+
+	test("R2: four transient delete failures produce one warning", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi({ deleteFailures: ["500", "500", "500", "500"] });
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("hello");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			await sink.onDone({ kind: "completed" });
+			await timers.advance(1_000);
+			await timers.advance(5_000);
+			expect(fake.calls.filter((c) => c.method === "deleteMessage")).toHaveLength(3);
+			await timers.advance(30_000);
+			expect(fake.calls.filter((c) => c.method === "deleteMessage")).toHaveLength(4);
+			expect(fake.deleted).toEqual([]);
+			expect(fake.visible.has(previewId)).toBe(true);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(
+				records.filter(
+					(rec) => rec.level === "warn" && rec.msg === "live preview delete failed",
+				),
+			).toHaveLength(1);
+		} finally {
+			timers[Symbol.dispose]();
+			logs.done();
+		}
+	});
+
+	test("R2: delete not found counts as removed and is not retried", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi({ deleteFailures: ["notfound"] });
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("hello");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			await sink.onDone({ kind: "completed" });
+			await timers.advance(30_000);
+			expect(fake.calls.filter((c) => c.method === "deleteMessage")).toHaveLength(1);
+			expect(fake.deleted).toEqual([previewId]);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(records.some((rec) => rec.level === "warn")).toBe(false);
+			expect(
+				records.some(
+					(rec) =>
+						rec.msg === "live preview removed" &&
+						rec.conversation === "dm:1" &&
+						rec.count === 1,
+				),
+			).toBe(true);
+		} finally {
+			timers[Symbol.dispose]();
+			logs.done();
+		}
+	});
+
+	test("R1: late plain single-window landing removes the preview", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi({ failRichSend: true });
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("hello");
+			await timers.until(() => fake.messages("plain").length === 1, "preview sent");
+			const previewId = fake.messages("plain")[0]!.id;
+			fake.deferNextSend();
+			const done = sink.onDone({ kind: "completed" });
+			await timers.until(() => fake.hasDeferredSend(), "fresh plain send pending");
+			await timers.advance(30_000);
+			await done;
+			expect(fake.visible.has(previewId)).toBe(true);
+			const lateId = fake.resolveDeferredSend();
+			await timers.advance(0);
+			await timers.advance(0);
+			expect(fake.deleted).toContain(previewId);
+			expect(fake.visible.has(previewId)).toBe(false);
+			expect(fake.visible.has(lateId)).toBe(true);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(
+				records.some(
+					(rec) =>
+						rec.msg === "late plain reply landed" &&
+						rec.conversation === "dm:1" &&
+						rec.message === lateId,
+				),
+			).toBe(true);
+		} finally {
+			timers[Symbol.dispose]();
+			logs.done();
+		}
+	});
+
+	test("R1: late plain multi-window landing keeps the preview", async () => {
+		const doneLog = silenceLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi({ failRichSend: true });
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true },
+			});
+			sink.onTextDelta("a".repeat(2_000));
+			await timers.until(() => fake.messages("plain").length === 1, "first preview sent");
+			sink.onTextDelta("b".repeat(2_000));
+			await timers.until(() => fake.messages("plain").length === 2, "second preview sent");
+			const previewIds = fake.messages("plain").map((m) => m.id);
+			fake.deferNextSend();
+			const done = sink.onDone({ kind: "completed" });
+			await timers.until(() => fake.hasDeferredSend(), "fresh plain send pending");
+			await timers.advance(30_000);
+			await done;
+			const lateId = fake.resolveDeferredSend();
+			await timers.advance(0);
+			await timers.advance(0);
+			expect(fake.deleted).toEqual([]);
+			for (const id of previewIds) expect(fake.visible.has(id)).toBe(true);
+			expect(fake.visible.has(lateId)).toBe(true);
+		} finally {
+			timers[Symbol.dispose]();
+			doneLog();
+		}
+	});
+
+	test("R2: reasoning bubble delete retries after a transient failure", async () => {
+		const logs = captureLogs();
+		const timers = fakeTimers();
+		try {
+			const fake = chatApi({ deleteFailures: ["500"] });
+			const sink = makeDeliverySink(fake.api, conv, {
+				editIntervalMs: 0,
+				typingIntervalMs: 60_000,
+				rich: { enabled: true, reasoning: true },
+			});
+			sink.onReasoningDelta("thought");
+			sink.onTextDelta("answer");
+			await timers.until(() => fake.messages("plain").length === 2, "previews sent");
+			const bubbleId = fake
+				.messages("plain")
+				.find((m) => m.text.startsWith("💭 "))!.id;
+			await sink.onDone({ kind: "completed" });
+			expect(fake.visible.has(bubbleId)).toBe(true);
+			expect(fake.deleted).not.toContain(bubbleId);
+			await timers.advance(1_000);
+			await timers.advance(0);
+			expect(fake.deleted).toContain(bubbleId);
+			expect(fake.visible.has(bubbleId)).toBe(false);
+			const records = logs.lines.map((line) => JSON.parse(line) as Record<string, unknown>);
+			expect(records.some((rec) => rec.level === "warn")).toBe(false);
+		} finally {
+			timers[Symbol.dispose]();
 			logs.done();
 		}
 	});

@@ -21,6 +21,7 @@ import type {
 } from "../../src/http/app-wire.ts";
 import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
+import { noteChecklist } from "../../src/note-checklist.ts";
 import { keepNote } from "./chat/keptNotes.ts";
 import { textDraft } from "./chat/draft.ts";
 import { loadComposerDraft, loadStagedPins, saveComposerDraft, saveStagedPins } from "./composerDraft.ts";
@@ -3396,6 +3397,9 @@ describe("app notes and chat navigation", () => {
 					if (contentMoved) {
 						n.title = nextTitle;
 						noteBodies[n.id] = nextBody;
+						const checklist = noteChecklist(nextBody);
+						if (checklist) n.checklist = checklist;
+						else delete n.checklist;
 						n.rev += 1;
 						n.updatedAt = "2026-10-12T00:00:00.000Z";
 					}
@@ -3769,6 +3773,76 @@ describe("app notes and chat navigation", () => {
 		await settle();
 		await openNewChat();
 		expect(await libraryRows()).toEqual(["Other"]);
+	});
+
+	const packing = "🎒\r\n- [ ] Keys\r\n- [x] Hat\r\n- [ ] Keys";
+	const mountPacking = async () => {
+		notes = [noteRow("Packing", { checklist: noteChecklist(packing)! })];
+		noteBodies = { "n-packing": packing };
+		await mount();
+	};
+	const tasks = () => container.querySelectorAll<HTMLElement>('.panel-checklist [role="checkbox"]');
+
+	test("Activity finds older lists beyond the Library preview and offers the rest on demand", async () => {
+		notes = [
+			...Array.from({ length: 6 }, (_, i) => noteRow(`Page${i}`)),
+			noteRow("Finished", { checklist: noteChecklist("- [x] Done")! }),
+			...["Packing", "Shopping", "Workshop"].map((title) =>
+				noteRow(title, { checklist: noteChecklist(`- [ ] ${title} task`)! })),
+		];
+		await mount();
+		expect(container.querySelector(".goblin-panel-group")?.textContent).toBe("3 to do");
+		expect(tasks()).toHaveLength(2);
+		const more = container.querySelector(".panel-section .goblin-panel-footer");
+		expect(more?.textContent).toBe("Show 1 more list");
+		await click(more);
+		expect(tasks()).toHaveLength(3);
+		expect(more?.getAttribute("aria-expanded")).toBe("true");
+		await click(more);
+		expect(tasks()).toHaveLength(2);
+		expect(await libraryRows()).toHaveLength(6);
+	});
+
+	test("Activity ticks the chosen checkbox in place and Undo uses the new revision", async () => {
+		await mountPacking();
+		expect(tasks()).toHaveLength(2);
+		await click(tasks()[1]);
+		expect(notePatches).toEqual([{
+			id: "n-packing", ifMatch: '"1"', body: { body: "🎒\r\n- [ ] Keys\r\n- [x] Hat\r\n- [x] Keys" },
+		}]);
+		expect(tasks()).toHaveLength(1);
+		expect(container.querySelector(".panel-checklist > button")?.textContent).toContain("2 of 3 done");
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-packing", ifMatch: '"2"', body: { body: packing } });
+		expect(tasks()).toHaveLength(2);
+		await click(container.querySelector(".panel-checklist > button"));
+		expect(win.location.pathname).toBe("/app/n/n-packing");
+	});
+
+	test("Activity won't undo a checkbox over a newer edit while the save response was pending", async () => {
+		await mountPacking();
+		const gate = hold();
+		notePatchHold = gate.promise;
+		await click(tasks()[0]);
+		expect(notePatches).toHaveLength(1);
+		const newer = "- [ ] Passport";
+		notes = [noteRow("Packing", { rev: 3, stateRev: 3, checklist: noteChecklist(newer)! })];
+		noteBodies = { "n-packing": newer };
+		gate.resolve();
+		await settle();
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]?.ifMatch).toBe('"2"');
+		expect(noteBodies["n-packing"]).toBe(newer);
+		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("note changed");
+		expect(container.querySelector(".panel-checklist")?.textContent).toContain("Passport");
+	});
+
+	test("Activity refuses to tick a different item at the same position", async () => {
+		await mountPacking();
+		noteGetOverride = noteFull(noteRow("Packing", { rev: 2, stateRev: 2 }), packing.replace("Keys", "Coat"));
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([]);
+		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("note changed");
 	});
 
 	test("the Library tab lists pinned notes first and All notes opens the index", async () => {

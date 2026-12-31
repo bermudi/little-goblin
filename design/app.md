@@ -1169,8 +1169,11 @@ Muse):
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
-- Three icon tabs (operator, 2026-12-28, #1386). Activity: scheduled work,
-  then busy conversations, delegations, program runs and
+- Three icon tabs (operator, 2026-12-28, #1386). Activity starts with
+  open [to-dos from Notes](projects.md) when there are any. It previews
+  three items per list and two lists at first. Tick an item in place or
+  open the note to see the rest. Scheduled work follows, then busy
+  conversations, delegations, program runs and
   [feed posts](posts.md) (#845). Scheduled work is programs and active
   reminders, each with its next time, soonest first together, with paused
   programs last (operator, 2026-12-25, #1244). It shows two and hides the

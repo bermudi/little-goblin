@@ -6,17 +6,16 @@ import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
+import { PanelTodos } from "./PanelTodos.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
-import { relTime } from "./opsShared.tsx";
-import { ts } from "./opsShared.tsx";
+import { capitalized, PanelSection, relTime, ts, yearIfOther } from "./opsShared.tsx";
 import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
 import { scheduleWords } from "./RemindersSection.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
 import { ApiError, getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
-import { capitalized, yearIfOther } from "./opsShared.tsx";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
 type GoblinPanelTab = "activity" | "memory" | "library";
@@ -254,15 +253,6 @@ export function ActivityRow({ row }: { row: ActivityItem }) {
 				</div>
 			)}
 		</div>
-	);
-}
-
-function PanelSection({ title, children }: { title: string; children: ReactNode }) {
-	return (
-		<details className="panel-section" open>
-			<summary><h2 className="goblin-panel-group">{title}</h2></summary>
-			{children}
-		</details>
 	);
 }
 
@@ -610,13 +600,12 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				? "Couldn't load reminders."
 				: null;
 
-	const notes = [...(props.notes ?? [])]
+	const notes = (props.notes ?? [])
 		.filter((n) => n.archivedAt === null)
 		.sort(
 			(a, b) =>
 				Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) || at(b.updatedAt) - at(a.updatedAt),
-		)
-		.slice(0, LIBRARY_ROWS);
+		);
 
 	const attention = newestFirst(data.attention ?? []);
 	const showNeeds = attention.length > 0 || data.attentionError;
@@ -670,6 +659,9 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				)}
 				<TabsPanel value="activity">
 					<div className="goblin-panel-rows">
+						{props.notesError
+							? <p className="error" role="alert">Couldn't load to-dos.</p>
+							: <PanelTodos key={props.botId} notes={notes} token={props.token ?? null} onOpen={props.onOpenNote} />}
 						{(scheduledRows.length > 0 || scheduledError !== null) && (
 							<PanelSection title={scheduledRows.length === 0 ? "Scheduled" : `${scheduledRows.length} scheduled`}>
 								{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}
@@ -753,13 +745,15 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				</TabsPanel>
 				<TabsPanel value="library">
 					<div className="goblin-panel-rows">
-						{notes.map((n) => (
+						{notes.slice(0, LIBRARY_ROWS).map((n) => (
 							<PanelRow
 								key={n.id}
 								row={{
 									key: n.id,
 									label: oneLine(n.title) || "Untitled note",
-									detail: `note · ${relTime(n.updatedAt)}`,
+									detail: n.checklist
+										? `${n.checklist.total - n.checklist.open} of ${n.checklist.total} done · ${relTime(n.updatedAt)}`
+										: `note · ${relTime(n.updatedAt)}`,
 									action: () => props.onOpenNote(n.id),
 								}}
 							/>

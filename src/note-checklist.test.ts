@@ -703,6 +703,85 @@ describe("note checklist prose display", () => {
 		);
 	});
 
+	test("keeps emphasis and strikethrough around task label URLs plain across saved forms and punctuation", () => {
+		const wrappers = [
+			["**", "**"],
+			["*", "*"],
+			["_", "_"],
+			["~~", "~~"],
+			["__", "__"],
+			["***", "***"],
+			["**_", "_**"],
+			["~~**", "**~~"],
+		] as const;
+		const suffixes = [".", ",", "?", ":", ";", "!", ")", " — then", "—then", "…", "\"", "'s", "]"] as const;
+		const cases: { text: string; expected: string }[] = [];
+		for (const [open, close] of wrappers) {
+			for (const suffix of suffixes) {
+				for (const saved of [false, true]) {
+					const url = saved ? "<https://example.org/foo>" : "https://example.org/foo";
+					cases.push({
+						text: `- [ ] ${open}Buy ${url}${close}${suffix}`,
+						expected: `Buy https://example.org/foo${suffix}`,
+					});
+				}
+			}
+		}
+		expect(cases).toHaveLength(208);
+		expect(cases.map(({ text }) => noteChecklist(text)?.items[0]?.text)).toEqual(
+			cases.map(({ expected }) => expected),
+		);
+	});
+
+	test("preserves starred, struck and underscored URL path literals in styled labels", () => {
+		const cases = [
+			["*Buy <https://example.org/a*b*c>*—then", "Buy https://example.org/a*b*c—then"],
+			["*Buy https://example.org/a*b*c*;", "Buy https://example.org/a*b*c;"],
+			["~~Buy <https://example.org/dir/a~~b~~c>~~;", "Buy https://example.org/dir/a~~b~~c;"],
+			["***Buy <https://example.org/a*b*c>***?", "Buy https://example.org/a*b*c?"],
+			["~~**Buy <https://example.org/dir/a~~b~~c>**~~.", "Buy https://example.org/dir/a~~b~~c."],
+			["**Buy <https://example.org/a*b*c>**.", "Buy https://example.org/a*b*c."],
+			["**Buy <https://example.org/__init__/x>**;", "Buy https://example.org/__init__/x;"],
+			["__Buy <https://example.org/__init__/x>__;", "Buy https://example.org/__init__/x;"],
+			["**Buy <https://example.org/dir/_draft_>**—today", "Buy https://example.org/dir/_draft_—today"],
+			["_Buy <https://example.org/dir/_draft_>_—then", "Buy https://example.org/dir/_draft_—then"],
+			["**Buy <https://example.org/photo_2026>**…", "Buy https://example.org/photo_2026…"],
+			["~~Buy <https://example.org/photo_2026>~~;", "Buy https://example.org/photo_2026;"],
+			["**_Send <https://example.org/baz>_**;", "Send https://example.org/baz;"],
+			["_**Send <https://example.org/baz>**_;", "Send https://example.org/baz;"],
+			["~~**Skip <https://example.org/old>**~~;", "Skip https://example.org/old;"],
+			["Use `https://example.org/a*b*c` and **Buy <https://example.org/foo>**;", "Use https://example.org/a*b*c and Buy https://example.org/foo;"],
+			["Read [docs](https://example.org/frames) and *See <https://example.org/new>*…", "Read docs and See https://example.org/new…"],
+		];
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+	});
+
+	test("keeps raw step text and offsets while plain labels flatten styled URLs", () => {
+		const body = [
+			"* [ ] *Buy <https://example.org/a*b*c>*—then",
+			"* [ ] ~~Buy <https://example.org/dir/a~~b~~c>~~;",
+			"* [ ] **Read <https://example.org/done>**'s page",
+			"* [ ] **Tail <https://example.org/dir/_draft>\\_**",
+		].join("\n");
+		const detail = checklistDetail(body);
+		expect(detail.steps.map((step) => step.text)).toEqual([
+			"*Buy https://example.org/a*b*c*—then",
+			"~~Buy https://example.org/dir/a~~b~~c~~;",
+			"**Read https://example.org/done**'s page",
+			"**Tail https://example.org/dir/_draft\\_**",
+		]);
+		expect(detail.steps.map((step) => step.offset)).toEqual(
+			[...body.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
+		);
+		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual([
+			"Buy https://example.org/a*b*c—then",
+			"Buy https://example.org/dir/a~~b~~c;",
+			"Read https://example.org/done's page",
+		]);
+	});
+
 	test("drops editor-saved link underscore escapes from plain step labels without touching code", () => {
 		const cases = [
 			["**Tail <https://example.org/dir/_draft>\\_**", "Tail https://example.org/dir/_draft_"],

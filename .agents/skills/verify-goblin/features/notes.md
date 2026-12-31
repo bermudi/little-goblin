@@ -169,9 +169,11 @@ the visible text should shorten. Repeat after the editor saves the URL
 in angle brackets. Check that an uppercase HTTPS link in an update
 also keeps its destination and displays without the brackets.
 Repeat with the long link in parentheses and in bold. Both previews
-should keep the full destination. In a step label, put a comma or a
-period after the closing emphasis marks around a URL. Check that the
-punctuation stays and the marks disappear.
+should keep the full destination. Put an em dash and a word immediately
+after the closing bold marks. Check that neither becomes part of the
+link. In a step label, try bold inside strikethrough around a URL and
+follow it with punctuation. The punctuation should stay and the
+formatting marks should disappear.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

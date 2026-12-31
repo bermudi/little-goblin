@@ -4658,6 +4658,42 @@ describe("app notes and chat navigation", () => {
 		);
 	});
 
+	test("Activity keeps nested URL labels plain beside punctuation in steps and replies", async () => {
+		const body = [
+			"* [ ] **Buy <https://example.org/foo>**—today",
+			"* [ ] *See <https://example.org/new>*…",
+			"* [ ] ~~Skip <https://example.org/old>~~;",
+			"* [ ] **Read <https://example.org/done>**'s page",
+			"* [ ] ~~**Buy https://example.org/foo**~~.",
+			"* [ ] _**Send <https://example.org/baz>**_;",
+		].join("\n");
+		const labels = [
+			"Buy https://example.org/foo—today",
+			"See https://example.org/new…",
+			"Skip https://example.org/old;",
+			"Read https://example.org/done's page",
+			"Buy https://example.org/foo.",
+			"Send https://example.org/baz;",
+		];
+		notes = [noteRow("Angle", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-angle": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual(labels.slice(0, 3));
+		await openTaskDetail(labels[0]!);
+		await waitFor(() => container.querySelectorAll(".task-step-label").length === labels.length, "labels");
+		expect([...container.querySelectorAll(".task-step-label")].map((el) => el.textContent)).toEqual(labels);
+		expect([...container.querySelectorAll(".task-step [role=checkbox]")].map((el) => el.getAttribute("aria-label")))
+			.toEqual(labels.map((label) => `Complete ${label}`));
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Angle"), "reply draft");
+		expect(composerText()).toBe(`Re: Angle — ${labels[0]}\n`);
+		await click(container.querySelector(`[aria-label="Complete ${labels[0]}"]`));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo");
+		expect(container.querySelector(".undo-message")?.textContent).toBe(`Done · ${labels[0]}`);
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-angle"] === body, "restored source");
+	});
+
 	test("Activity keeps URL punctuation in plain step labels", async () => {
 		const body = "* [ ] Star <https://example.org/a*b*c> today\n* [ ] Double <https://example.org/__init__/x> today\n* [ ] Tail <https://example.org/dir/_draft_> today\n* [ ] Photo <https://example.org/photo_2026> today";
 		notes = [noteRow("Urls", { checklist: noteChecklist(body)! })];
@@ -4717,6 +4753,60 @@ describe("app notes and chat navigation", () => {
 			}
 		});
 	}
+
+	for (const saved of [false, true]) {
+		test(`Activity closes emphasis around long ${saved ? "saved" : "bare"} links before trailing words`, async () => {
+			const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
+			const link = saved ? `<${url}>` : url;
+			const examples = [
+				[`**${link}**—then call`, "strong", "—then call"],
+				[`**${link} today**`, "strong", " today"],
+				[`*${link}*…later`, "em", "…later"],
+				[`~~${link}~~; later`, "s", "; later"],
+				[`~~**${link}**~~'s page`, "s strong", "'s page"],
+				[`_(${link})_—after`, "em", ")—after"],
+			] as const;
+			const body = examples.map(([text], i) => `- [ ] Step ${i}\n  ${text}`).join("\n");
+			notes = [noteRow("Dash", { checklist: noteChecklist(body)! })];
+			noteBodies = { "n-dash": body };
+			await mount();
+			await openTaskDetailByFooter("n-dash");
+			await waitFor(() => container.querySelectorAll(".task-step-context").length === examples.length, "contexts");
+			for (const expanded of [false, true, false]) {
+				const rows = [...container.querySelectorAll(".task-step-context p")];
+				expect(rows.map((row) => row.querySelector("a")?.getAttribute("href"))).toEqual(examples.map(() => url));
+				for (const [i, [, tag, suffix]] of examples.entries()) {
+					const row = rows[i]!;
+					const anchor = row.querySelector(`${tag} a`);
+					expect(anchor).not.toBeNull();
+					expect(row.textContent).not.toMatch(/[*~_<>]/);
+					if (expanded) expect(row.textContent?.endsWith(suffix)).toBe(true);
+					else expect(anchor?.textContent?.endsWith("…")).toBe(true);
+				}
+				for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
+					await click(button);
+				}
+			}
+		});
+	}
+
+	test("Activity protects literal marks inside formatted saved links when shortening them", async () => {
+		const urls = ["a*b*c", "a~~b~~c"].map((path) => `https://example.org/${path}/${"abcdefgh".repeat(30)}`);
+		const body = `- [ ] First\n  *<${urls[0]}>*—then call\n- [ ] Second\n  ~~<${urls[1]}>~~…later`;
+		notes = [noteRow("Literal", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-literal": body };
+		await mount();
+		await openTaskDetailByFooter("n-literal");
+		await waitFor(() => container.querySelectorAll(".task-step-context").length === 2, "contexts");
+		for (const action of ["Show more", "Show less"]) {
+			const links = container.querySelectorAll(".task-step-context :is(em, s) a");
+			expect([...links].map((a) => a.getAttribute("href"))).toEqual(urls);
+			for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
+				expect(button.textContent).toBe(action);
+				await click(button);
+			}
+		}
+	});
 
 	for (const kind of ["bare", "angle", "named", "escaped"] as const) {
 		test(`Activity shortens a long leading ${kind} link without breaking its href`, async () => {

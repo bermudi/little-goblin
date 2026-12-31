@@ -32,6 +32,7 @@ export interface TaskProseInline {
 }
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
+const TASK_LABEL_MARK_PARSER = parser.configure(Strikethrough);
 const TASK_LABEL_URL_PARSER = parser.configure([Autolink, Strikethrough]);
 const TAB_WIDTH = 4;
 
@@ -49,22 +50,55 @@ function autolinkHref(text: string, ref: MarkdownNode): string | null {
 	return href;
 }
 
-function protectTaskUrls(text: string, hold: (body: string) => string): string {
-	if (!/https?:\/\//i.test(text)) return text;
-	const normalized = text
-		.replace(/https?:\/\//gi, (scheme) => scheme.toLowerCase())
-		.replace(/\\_/g, "  ")
-		.replace(/(?<=[*_~])\/(?=https?:\/\/)/g, " ");
+function maskUrlLiterals(text: string): string {
+	return text.replace(/https?:\/\/[^\s<>]*/gi, (url) =>
+		url.replace(/(?<=[\p{L}\p{N}])[*~]+(?=[\p{L}\p{N}])/gu, (marks) => "x".repeat(marks.length)));
+}
+
+function stripUrlEmphasis(text: string): string {
+	const parsed = maskUrlLiterals(text.replace(/\\_/g, "  "));
+	const ranges: { from: number; to: number }[] = [];
+	TASK_LABEL_MARK_PARSER.parse(parsed).iterate({
+		enter(ref) {
+			if (ref.name !== "Emphasis" && ref.name !== "StrongEmphasis" && ref.name !== "Strikethrough") return;
+			const open = ref.node.firstChild;
+			const close = ref.node.lastChild;
+			if (open === null || close === null || open.to >= close.from) return;
+			if (open.name !== "EmphasisMark" && open.name !== "StrikethroughMark") return;
+			const content = parsed.slice(open.to, close.from);
+			if (!/https?:\/\//i.test(content)) return;
+			if (endsInBareUrl(parsed.slice(0, open.from))) return;
+			ranges.push({ from: open.from, to: open.to }, { from: close.from, to: close.to });
+		},
+	});
+	if (ranges.length === 0) return text;
+	ranges.sort((a, b) => a.from - b.from || a.to - b.to);
 	let out = "";
 	let last = 0;
-	TASK_LABEL_URL_PARSER.parse(normalized).iterate({
+	for (const { from, to } of ranges) {
+		if (from < last) continue;
+		out += text.slice(last, from);
+		last = to;
+	}
+	return out + text.slice(last);
+}
+
+function protectTaskUrls(text: string, hold: (body: string) => string): string {
+	if (!/https?:\/\//i.test(text)) return text;
+	const visible = stripUrlEmphasis(text);
+	const searchable = visible
+		.replace(/https?:\/\//gi, (scheme) => scheme.toLowerCase())
+		.replace(/\\_/g, "  ");
+	let out = "";
+	let last = 0;
+	TASK_LABEL_URL_PARSER.parse(searchable).iterate({
 		enter(ref) {
 			if (ref.name !== "URL" || ref.node.parent?.name === "Autolink") return;
-			out += text.slice(last, ref.from) + hold(text.slice(ref.from, ref.to));
+			out += visible.slice(last, ref.from) + hold(visible.slice(ref.from, ref.to));
 			last = ref.to;
 		},
 	});
-	return (out + text.slice(last)).replace(/\\_/g, () => hold("_"));
+	return (out + visible.slice(last)).replace(/\\_/g, () => hold("_"));
 }
 
 export function flatTaskLine(text: string): string {

@@ -7,7 +7,7 @@ import { checklistDetail, flatTaskLine, taskProseInline, taskProseMarkdown } fro
 import type { ChecklistDetail, ChecklistStep, TaskProseInline } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
-import { inlineLinkHref, Markdown, previewLink } from "./markdown.tsx";
+import { inlineLinkHref, Markdown, previewLink, previewLinkContext } from "./markdown.tsx";
 import { relTime } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useUndoToast } from "./undoToast.tsx";
@@ -24,37 +24,44 @@ function boundedLine(text: string, max: number): string {
 }
 
 function firstWordPreview(text: string, limit: number): TaskProseInline | null {
-	const bounded = headOf(text, PROSE_RENDER_MAX);
-	const word = /^\s*(\S+)/.exec(bounded)?.[1];
-	if (!word) return null;
-	const start = word.search(/<?https?:\/\//i);
+	const bounded = headOf(text, PROSE_RENDER_MAX).trimStart();
+	const first = bounded.split(/\s/, 1)[0] ?? "";
+	const start = first.search(/<?https?:\/\//i);
 	if (start < 0 || start >= limit) return null;
 	const marker = "\uE0000\uE001";
-	if (word.startsWith("`")) {
-		const code = word.replace(/^`+|`+$/g, "");
+	if (first.startsWith("`")) {
+		const code = first.replace(/^`+|`+$/g, "");
 		return { text: "`" + marker + "`", tokens: [headOf(code, limit) + "…"] };
 	}
-	if (bounded.length < text.length && bounded.trimStart() === word) {
-		return { text: marker, tokens: [headOf(word.replace(/<(?=https?:\/\/)/i, ""), limit) + "…"] };
+	if (text.length > PROSE_RENDER_MAX && bounded === first) {
+		return { text: marker, tokens: [headOf(first.replace(/<(?=https?:\/\/)/i, ""), limit) + "…"] };
 	}
-	const bracket = word.lastIndexOf("[", start);
+	const parsed = taskProseInline(bounded);
+	const saved = parsed.tokens.findIndex((token) => token !== null && typeof token === "object");
+	const savedMarker = `\uE000${saved}\uE001`;
+	const savedAt = saved < 0 ? -1 : parsed.text.indexOf(savedMarker);
+	const bareAt = parsed.text.search(/https?:\/\//i);
+	const useSaved = savedAt >= 0 && (bareAt < 0 || savedAt < bareAt);
+	const at = useSaved ? savedAt : bareAt;
+	if (at < 0 || at >= limit) return null;
+	const { word, closing } = previewLinkContext(parsed.text, at);
+	const bracket = word.lastIndexOf("[", at);
 	const named = bracket >= 0 ? previewLink(word.slice(bracket), "start") : null;
-	const prefix = word.slice(0, named ? bracket : start);
-	const source = word.slice(start);
-	const angle = /^<(https?:\/\/[^\s<>\\]+)>/i.exec(source);
-	const link = named ?? (angle?.[1]
-		? { href: angle[1], label: angle[1], end: angle[0].length }
-		: previewLink(source, "start"));
+	const prefix = word.slice(0, named ? bracket : at);
+	const token = parsed.tokens[saved];
+	const link = named ?? (useSaved && token && typeof token === "object"
+		? { href: token.href, label: token.href, end: savedMarker.length }
+		: previewLink(word.slice(at), "start"));
 	if (!link) return null;
 	const tail = word.slice(prefix.length + link.end);
-	const suffix = /^[\p{P}~]*$/u.test(tail) && prefix.length + tail.length < limit ? tail : "";
-	const target = taskProseInline(link.href);
-	const href = inlineLinkHref(target.text, target.tokens);
+	const room = limit - prefix.length - closing.length;
+	if (room <= 0) return { text: marker, tokens: [headOf(link.label, limit) + "…"] };
+	const suffix = /^[\p{P}~]*$/u.test(tail) && tail.length < room ? tail + closing : closing;
+	const href = useSaved ? link.href : inlineLinkHref(link.href, parsed.tokens);
 	const label = headOf(link.label === link.href ? href : link.label, limit - prefix.length - suffix.length);
-	return {
-		text: prefix + marker + suffix,
-		tokens: [{ href, label: label + "…" }],
-	};
+	parsed.text = prefix + `\uE000${parsed.tokens.length}\uE001` + suffix;
+	parsed.tokens.push({ href, label: label + "…" });
+	return parsed;
 }
 
 function proseInline(text: string, expanded: boolean): TaskProseInline {

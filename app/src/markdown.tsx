@@ -96,6 +96,33 @@ export function inlineLinkHref(url: string, chips?: readonly unknown[]) {
 	});
 }
 
+function inlineAt(text: string, at: number) {
+	for (const match of text.matchAll(INLINE)) {
+		if (match.index > at) break;
+		if (match.index + match[0].length > at) return match;
+	}
+	return null;
+}
+
+export function previewLinkContext(text: string, at: number) {
+	let body = text;
+	let from = 0;
+	let closing = "";
+	while (from < at) {
+		const wrapper = inlineAt(body, at - from);
+		if (!wrapper) break;
+		const inner = wrapper[4] ?? wrapper[5] ?? wrapper[6] ?? wrapper[7];
+		if (!inner) break;
+		const width = (wrapper[0].length - inner.length) / 2;
+		const after = body.slice(wrapper.index + wrapper[0].length).split(/\s/, 1)[0] ?? "";
+		const punctuation = /^[\p{P}~]*$/u.test(after) ? after : "";
+		closing = wrapper[0].slice(-width) + punctuation + closing;
+		from += wrapper.index + width;
+		body = inner;
+	}
+	return { word: text.slice(0, from + body.length).split(/\s/, 1)[0] ?? "", closing };
+}
+
 export function previewLink(text: string, edge: "start" | "end") {
 	if (!text.includes("://")) return null;
 	for (const match of text.matchAll(INLINE)) {

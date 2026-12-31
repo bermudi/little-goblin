@@ -206,6 +206,39 @@ describe("note tool actions", () => {
 		expect(deps.notes.get(tail.id)?.body).toBe(tailBody);
 	});
 
+	test("fresh chat note tool next renders emphasized and struck URL labels plain", async () => {
+		const { deps, tool } = setup();
+		const raw = deps.notes.create({
+			title: "Raw styled",
+			body: [
+				"- [ ] **Buy https://example.org/foo**—today",
+				"- [ ] *See https://example.org/dir/a*b*c*…",
+				"- [ ] ~~**Skip https://example.org/old**~~;",
+			].join("\n"),
+		}, "app");
+		const savedBody = [
+			"* [ ] **Read <https://example.org/done>**'s page",
+			"* [ ] **_Send <https://example.org/baz>_**;",
+			"* [ ] ~~Buy <https://example.org/dir/a~~b~~c>~~;",
+		].join("\n");
+		const saved = deps.notes.create({
+			title: "Saved styled",
+			body: savedBody,
+		}, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		expect(out.notes.find((note) => note.id === raw.id)?.next).toEqual([
+			"Buy https://example.org/foo—today",
+			"See https://example.org/dir/a*b*c…",
+			"Skip https://example.org/old;",
+		]);
+		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual([
+			"Read https://example.org/done's page",
+			"Send https://example.org/baz;",
+			"Buy https://example.org/dir/a~~b~~c;",
+		]);
+		expect(deps.notes.get(saved.id)?.body).toBe(savedBody);
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

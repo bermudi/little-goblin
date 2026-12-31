@@ -269,6 +269,29 @@ describe("note tool actions", () => {
 		}
 	});
 
+	test("fresh chat note tool next unescapes label punctuation with and without URLs", async () => {
+		const { deps, tool } = setup();
+		const fixtures: [string, string][] = [
+			["Rate \\*best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate \\*best https://example.org/glob/*.js today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate \\*best frame", "Rate *best frame"],
+			["\\_Draft \\*notes\\* \\& more", "_Draft *notes* & more"],
+			["[Frame \\*A\\* order](https://example.org/a) after", "Frame *A* order after"],
+			["[https://example.org/search?q=a\\&b=c](https://example.org/search?q=a&b=c)", "https://example.org/search?q=a&b=c"],
+			["Use `5\\*7` and `C:\\temp` and Rate \\*best", "Use 5\\*7 and C:\\temp and Rate *best"],
+		];
+		const created = fixtures.map(([label, expected], index) => {
+			const body = `- [ ] ${label}`;
+			const note = deps.notes.create({ title: `Escaped ${index}`, body }, "app");
+			return { note, body, expected };
+		});
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		for (const { note, body, expected } of created) {
+			expect(out.notes.find((entry) => entry.id === note.id)?.next).toEqual([expected]);
+			expect(deps.notes.get(note.id)?.body).toBe(body);
+		}
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

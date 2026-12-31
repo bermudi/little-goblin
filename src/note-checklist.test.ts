@@ -601,8 +601,8 @@ describe("note checklist prose display", () => {
 		const code = "Use `5\\*7` and\n```\n5\\*7\\\nnext\n```";
 		expect(taskProseInline(code)).toEqual({ text: code, tokens: [] });
 		expect(taskProseInline("[a\\*b](https://a.dev/x\\*y)")).toEqual({
-			text: "[a\uE0000\uE001b](https://a.dev/x\\*y)",
-			tokens: ["*"],
+			text: "[a\uE0000\uE001b](https://a.dev/x\uE0001\uE001y)",
+			tokens: ["*", "*"],
 		});
 		expect(taskProseInline("> line one\\\n> line two")).toEqual({
 			text: "> line one\uE0000\uE001\n> line two",
@@ -620,6 +620,65 @@ describe("note checklist prose display", () => {
 		expect(taskProseInline(literal)).toEqual({
 			text: "Keep \uE0000\uE001 and \uE0001\uE001 and \uE000x\uE001",
 			tokens: ["\uE0000\uE001", "\uE00012\uE001"],
+		});
+	});
+
+	test("tokenizes escaped Markdown punctuation in http link destinations", () => {
+		expect(taskProseInline("[x](https://example.org/search?q=a\\&b=c\\&d=e)")).toEqual({
+			text: "[x](https://example.org/search?q=a\uE0000\uE001b=c\uE0001\uE001d=e)",
+			tokens: ["&", "&"],
+		});
+		expect(taskProseInline("[x](https://example.org/a\\*b\\?c\\#d)")).toEqual({
+			text: "[x](https://example.org/a\uE0000\uE001b\uE0001\uE001c\uE0002\uE001d)",
+			tokens: ["*", "?", "#"],
+		});
+		expect(taskProseInline("[x](https://example.org/a\\_b\\.html)")).toEqual({
+			text: "[x](https://example.org/a\uE0000\uE001b\uE0001\uE001html)",
+			tokens: ["_", "."],
+		});
+		expect(taskProseInline("[x](https://example.org/a\\(b\\)c)")).toEqual({
+			text: "[x](https://example.org/a\uE0000\uE001b\uE0001\uE001c)",
+			tokens: ["(", ")"],
+		});
+		expect(taskProseInline("[a\\_b](https://example.org/x\\&y\\*z)")).toEqual({
+			text: "[a\uE0000\uE001b](https://example.org/x\uE0001\uE001y\uE0002\uE001z)",
+			tokens: ["_", "&", "*"],
+		});
+		expect(taskProseInline("[x](HTTPS://Example.org/a\\&b)")).toEqual({
+			text: "[x](HTTPS://Example.org/a\uE0000\uE001b)",
+			tokens: ["&"],
+		});
+		expect(taskProseInline("[x](https://example.org/a\\*b) and [y](https://example.org/c\\&d)")).toEqual({
+			text: "[x](https://example.org/a\uE0000\uE001b) and [y](https://example.org/c\uE0001\uE001d)",
+			tokens: ["*", "&"],
+		});
+		expect(taskProseInline("[x](https://example.org/a\\\\b)")).toEqual({
+			text: "[x](https://example.org/a\uE0000\uE001b)",
+			tokens: ["\\"],
+		});
+		expect(taskProseInline("[x](https://example.org/a\\&b)\\\nnext")).toEqual({
+			text: "[x](https://example.org/a\uE0000\uE001b) \uE0001\uE001\nnext",
+			tokens: ["&", null],
+		});
+		expect(taskProseInline("[x](https://example.org/x\\by)")).toEqual({
+			text: "[x](https://example.org/x\\by)",
+			tokens: [],
+		});
+		expect(taskProseInline("[x](https://example.org/search?q=a&b=c)")).toEqual({
+			text: "[x](https://example.org/search?q=a&b=c)",
+			tokens: [],
+		});
+		expect(taskProseInline("[x](ftp://a.dev/x\\*y)")).toEqual({
+			text: "[x](ftp://a.dev/x\\*y)",
+			tokens: [],
+		});
+		expect(taskProseInline("<https://example.org/a\\*b>")).toEqual({
+			text: "<https://example.org/a\\*b>",
+			tokens: [],
+		});
+		expect(taskProseInline("`[x](https://example.org/a\\*b)`")).toEqual({
+			text: "`[x](https://example.org/a\\*b)`",
+			tokens: [],
 		});
 	});
 
@@ -669,14 +728,14 @@ describe("note checklist prose display", () => {
 			"Escaped colon <https\\://example.org/plain> today",
 		]);
 		expect(steps.map((step) => flatTaskLine(step.text))).toEqual([
-			"Use <https://example.org/code> and \\<https://example.org/escape>",
+			"Use <https://example.org/code> and <https://example.org/escape>",
 			"Read docs",
 			"Upper HtTpS://Example.org/Up today",
 			"Star https://example.org/a*b*c today",
 			"Double https://example.org/__init__/x today",
 			"Tail https://example.org/dir/_draft_ today",
 			"Paren https://en.example.org/wiki/Frame_(art) today",
-			"Escaped colon <https\\://example.org/plain> today",
+			"Escaped colon <https://example.org/plain> today",
 		]);
 		expect(steps.map((step) => step.offset)).toEqual(
 			[...body.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
@@ -691,7 +750,7 @@ describe("note checklist prose display", () => {
 			{ offset: 3, text: "Read docs" },
 		]);
 		expect(noteChecklist("- [ ] Use `<https://example.org/code>` and \\<https://example.org/escape>")?.items).toEqual([
-			{ offset: 3, text: "Use <https://example.org/code> and \\<https://example.org/escape>" },
+			{ offset: 3, text: "Use <https://example.org/code> and <https://example.org/escape>" },
 		]);
 	});
 
@@ -819,6 +878,47 @@ describe("note checklist prose display", () => {
 		]);
 		expect(detail.steps[0]?.offset).toBe(3);
 		expect(flatTaskLine(detail.steps[0]?.text ?? "")).toBe("Tail https://example.org/dir/_draft_");
+	});
+
+	test("keeps escaped Markdown punctuation literal in labels with and without URLs", () => {
+		const cases = [
+			["Rate \\*best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate *best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate \\*best https://example.org/glob/*.js today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate \\*best frame", "Rate *best frame"],
+			["Rate *best frame", "Rate *best frame"],
+			["\\_Draft \\*notes\\* \\& more", "_Draft *notes* & more"],
+			["**Frame \\*A\\* order**", "Frame *A* order"],
+			["**\\*bold\\***", "*bold*"],
+			["[Frame \\*A\\* order](https://example.org/orders/view?id=1\\&n=2) after", "Frame *A* order after"],
+			["[IMG\\_2041](https://example.org/a) after", "IMG_2041 after"],
+			["[https://example.org/search?q=a\\&b=c](https://example.org/search?q=a&b=c)", "https://example.org/search?q=a&b=c"],
+			["[https://example.org/a\\_b?q=c\\&d=e](https://example.org/a_b?q=c&d=e)", "https://example.org/a_b?q=c&d=e"],
+			["Use `5\\*7` and `C:\\temp` and Rate \\*best", "Use 5\\*7 and C:\\temp and Rate *best"],
+			["Plain C:\\temp and Task\\", "Plain C:\\temp and Task\\"],
+			["Task\\\\", "Task\\\\"],
+		];
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const labels = [
+			"Rate \\*best <https://example.org/glob/*.js> today",
+			"Rate \\*best frame",
+			"[Frame \\*A\\* order](https://example.org/orders/view?id=1\\&n=2) after",
+			"[https://example.org/search?q=a\\&b=c](https://example.org/search?q=a&b=c)",
+		];
+		const body = labels.map((label) => `- [ ] ${label}`).join("\n");
+		const detail = checklistDetail(body);
+		expect(detail.steps.map((step) => step.text)).toEqual(labels);
+		expect(detail.steps.map((step) => step.offset)).toEqual(
+			[...body.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
+		);
+		expect(detail.steps.map((step) => flatTaskLine(step.text))).toEqual([
+			"Rate *best https://example.org/glob/*.js today",
+			"Rate *best frame",
+			"Frame *A* order after",
+			"https://example.org/search?q=a&b=c",
+		]);
 	});
 
 	test("bounds a preview after resolving the full address and enclosing emphasis", () => {

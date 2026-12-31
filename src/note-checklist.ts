@@ -33,6 +33,7 @@ export interface TaskProseInline {
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
 const TASK_LABEL_MARK_PARSER = parser.configure(Strikethrough);
+const ASCII_PUNCTUATION_ESCAPE = /\\([\u0021-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e])/g;
 const TAB_WIDTH = 4;
 
 type MarkdownNode = ReturnType<typeof CHECKLIST_PARSER.parse>["topNode"];
@@ -50,30 +51,33 @@ function autolinkHref(text: string, ref: MarkdownNode): string | null {
 }
 
 function protectTaskUrls(text: string, hold: (body: string) => string): string {
-	if (!/https?:\/\//i.test(text)) return text;
+	const hasUrl = /https?:\/\//i.test(text);
+	if (!hasUrl && !text.includes("\\")) return text;
 	let masked = "";
 	let last = 0;
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
-			if (ref.name !== "Autolink") return;
-			const href = autolinkHref(text, ref.node);
-			if (href === null) return;
-			masked += text.slice(last, ref.from) + hold(href);
+			if (ref.from < last) return;
+			if (ref.name !== "Autolink" && ref.name !== "Escape") return;
+			const literal = ref.name === "Autolink"
+				? autolinkHref(text, ref.node)
+				: text.slice(ref.from + 1, ref.to);
+			if (literal === null) return;
+			masked += text.slice(last, ref.from) + hold(literal === "\\" ? "\\\\" : literal);
 			last = ref.to;
 		},
 	});
 	masked += text.slice(last);
-	masked = masked
-		.replace(/\\_/g, () => hold("_"))
-		.replace(/https?:\/\/(?:(?!https?:\/\/)[^\s<>\uE000])+/gi, (word) => {
-			const boundary = word.search(/(?<=[*_~])[\p{Pd}…'’"“”]/u);
-			const stop = boundary < 0 ? word.length : boundary;
-			let end = stop;
-			while (end > 0 && /[\p{P}\p{S}]/u.test(word.charAt(end - 1))) end--;
-			const marks = word.slice(end, stop).search(/[*_~]/);
-			if (marks < 0) return hold(word);
-			return hold(word.slice(0, end + marks)) + word.slice(end + marks);
-		});
+	if (!hasUrl) return masked;
+	masked = masked.replace(/https?:\/\/(?:(?!https?:\/\/)[^\s<>\uE000])+/gi, (word) => {
+		const boundary = word.search(/(?<=[*_~])[\p{Pd}…'’"“”]/u);
+		const stop = boundary < 0 ? word.length : boundary;
+		let end = stop;
+		while (end > 0 && /[\p{P}\p{S}]/u.test(word.charAt(end - 1))) end--;
+		const marks = word.slice(end, stop).search(/[*_~]/);
+		if (marks < 0) return hold(word);
+		return hold(word.slice(0, end + marks)) + word.slice(end + marks);
+	});
 	let out = "";
 	last = 0;
 	TASK_LABEL_MARK_PARSER.parse(masked).iterate({
@@ -349,6 +353,15 @@ export function taskProseInline(text: string): TaskProseInline {
 			} else if (ref.name === "Autolink") {
 				const href = autolinkHref(text, ref.node);
 				if (href !== null) events.push({ from: ref.from, to: ref.to, value: { href } });
+			} else if (ref.name === "URL" && ref.node.parent?.name === "Link") {
+				const href = text.slice(ref.from, ref.to);
+				if (!/^https?:\/\//i.test(href)) return;
+				for (const match of href.matchAll(ASCII_PUNCTUATION_ESCAPE)) {
+					const escaped = match[1];
+					if (escaped === undefined) continue;
+					const from = ref.from + match.index;
+					events.push({ from, to: from + 2, value: escaped });
+				}
 			}
 		},
 	});

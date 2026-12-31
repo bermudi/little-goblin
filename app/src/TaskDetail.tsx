@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
@@ -7,7 +8,7 @@ import { checklistDetail, flatTaskLine, taskProseInline, taskProseMarkdown } fro
 import type { ChecklistDetail, ChecklistStep, TaskProseInline } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
-import { inlineLinkHref, Markdown, previewLink, previewLinkContext } from "./markdown.tsx";
+import { inline as renderInline, inlineLinkHref, Markdown, previewLink, previewLinkContext } from "./markdown.tsx";
 import { relTime } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
 import { useUndoToast } from "./undoToast.tsx";
@@ -23,7 +24,29 @@ function boundedLine(text: string, max: number): string {
 	return headOf(flatTaskLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
 }
 
-function longLinkPreview(text: string, limit: number): TaskProseInline | null {
+interface ProsePreview extends TaskProseInline {
+	namedLink?: { href: string; label: string; limit: number };
+}
+
+function clipLabel(label: ReactNode, remaining: number): ReactNode {
+	function clip(children: ReactNode): ReactNode {
+		return Children.map(children, (node) => {
+			if (remaining <= 0) return null;
+			if (typeof node === "string") {
+				const visible = headOf(node, remaining);
+				remaining -= node.length;
+				return visible;
+			}
+			if (isValidElement<{ children?: ReactNode }>(node)) {
+				return cloneElement(node, {}, clip(node.props.children));
+			}
+			return node;
+		});
+	}
+	return clip(label);
+}
+
+function longLinkPreview(text: string, limit: number): ProsePreview | null {
 	const bounded = headOf(text, PROSE_RENDER_MAX).trimStart();
 	const start = bounded.search(/<?https?:\/\//i);
 	if (start < 0 || start >= limit) return null;
@@ -62,16 +85,17 @@ function longLinkPreview(text: string, limit: number): TaskProseInline | null {
 	if (!link) return null;
 	const tail = source.slice(prefix.length + link.end);
 	const room = limit - prefix.length - closing.length;
-	if (room <= 0) return { text: marker, tokens: [headOf(link.label, limit) + "…"] };
+	if (room <= 0) return null;
 	const suffix = /^[\p{P}~]*$/u.test(tail) && tail.length < room ? tail + closing : closing;
 	const href = useSaved ? link.href : inlineLinkHref(link.href, parsed.tokens);
-	const label = headOf(link.label === link.href ? href : link.label, limit - prefix.length - suffix.length);
+	const available = limit - prefix.length - suffix.length;
 	parsed.text = prefix + `\uE000${parsed.tokens.length}\uE001` + suffix;
-	parsed.tokens.push({ href, label: label + "…" });
+	if (named) return { ...parsed, namedLink: { href, label: named.label, limit: available } };
+	parsed.tokens.push({ href, label: headOf(href, available) + "…" });
 	return parsed;
 }
 
-function proseInline(text: string, expanded: boolean): TaskProseInline {
+function proseInline(text: string, expanded: boolean): ProsePreview {
 	const limit = expanded ? PROSE_RENDER_MAX : PROSE_COLLAPSED;
 	if (text.length <= limit) return taskProseInline(text);
 
@@ -175,21 +199,20 @@ function LongProse({
 	const beyondMax = text.length > PROSE_RENDER_MAX;
 	const inline = useMemo(() => {
 		const parsed = proseInline(text, expanded);
-		return {
-			text: parsed.text,
-			chips: parsed.tokens.map((token) =>
-				token === null ? (
-					<br />
-				) : typeof token === "string" ? (
-					token
-				) : (
-					<a href={token.href} target="_blank" rel="noreferrer">{token.label ?? token.href}</a>
-				),
-			),
-			chipLabels: parsed.tokens.map((token) =>
-				token === null ? "" : typeof token === "string" ? token : (token.label ?? token.href),
-			),
-		};
+		const chipLabels = parsed.tokens.map((token) =>
+			token === null ? "" : typeof token === "string" ? token : (token.label ?? token.href),
+		);
+		const chips = parsed.tokens.map((token, index) => {
+			if (token === null) return <br />;
+			if (typeof token === "string") return token;
+			return <a href={token.href} target="_blank" rel="noreferrer">{chipLabels[index]}</a>;
+		});
+		if (parsed.namedLink) {
+			const { href, label, limit } = parsed.namedLink;
+			const content = renderInline(label, undefined, chips, chipLabels, true);
+			chips.push(<a href={href} target="_blank" rel="noreferrer">{clipLabel(content, limit)}…</a>);
+		}
+		return { text: parsed.text, chips, chipLabels };
 	}, [text, expanded]);
 	return (
 		<div className={className}>

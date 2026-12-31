@@ -177,6 +177,10 @@ formatting marks should disappear. Repeat with a wildcard in the path
 or query and two styled links on the same line. Check that every address
 stays intact. Put a word before the long link inside bold text and
 check that the preview keeps the word bold without showing asterisks.
+Try a named link with literal stars in its name and two query parameters.
+Edit a different line, then compare the name, formatting and full address
+before and after Show more and Show less. Check a literal star in a step
+label also survives the save, Reply, completion and Undo.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

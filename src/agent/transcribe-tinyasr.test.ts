@@ -661,3 +661,231 @@ describe("tinyasr artifacts", () => {
 		);
 	});
 });
+
+describe("tinyasr wasm runtime", () => {
+	test("auto-detects the language and joins words through the worker and wasm adapter", async () => {
+		const dir = tmpDir("goblin-tinyasr-");
+		const wasm = tinyWasmFixture(
+			JSON.stringify([
+				{ text: "Hello", start: 0, end: 1 },
+				{ text: "world", start: 1, end: 2 },
+				{ text: "!", start: 2, end: 3, join: true },
+			]),
+		);
+		const payloads = {
+			"tinyasr.wasm": wasm,
+			"silero_vad.onnx.gz": new Uint8Array(gzipSync("fixture-vad")),
+			"tinypar.tpar.gz": new Uint8Array(gzipSync("fixture-para")),
+			"tinylid.bin.gz": new Uint8Array(gzipSync("fixture-lid")),
+			"en-ru-uk.tzf.gz": new Uint8Array(gzipSync("fixture-model")),
+		};
+		const fetched = fixtureFetch(payloads);
+		const engine = tinyasrEngine(
+			{ keywords: ["goblin", "bermudi"] },
+			{
+				cacheDir: join(dir, "cache"),
+				digests: digestsFor(payloads),
+				fetchFn: fetched.fetchFn,
+			},
+		);
+		const result = await engine.transcribe(audioFile(dir));
+		expect(result).toEqual({ text: "Hello world!", language: "en" });
+		expect(fetched.fetches.some((url) => url.endsWith("/tinylid.bin.gz"))).toBe(true);
+		expect(fetched.fetches.some((url) => url.endsWith("/en-ru-uk.tzf.gz"))).toBe(true);
+	});
+});
+
+function wasmUleb(value: number): number[] {
+	const out: number[] = [];
+	let rest = value >>> 0;
+	do {
+		let byte = rest & 0x7f;
+		rest >>>= 7;
+		if (rest !== 0) byte |= 0x80;
+		out.push(byte);
+	} while (rest !== 0);
+	return out;
+}
+
+function wasmSleb(value: number): number[] {
+	const out: number[] = [];
+	let rest = value | 0;
+	let more = true;
+	while (more) {
+		let byte = rest & 0x7f;
+		rest >>= 7;
+		if ((rest === 0 && (byte & 0x40) === 0) || (rest === -1 && (byte & 0x40) !== 0)) {
+			more = false;
+		} else {
+			byte |= 0x80;
+		}
+		out.push(byte);
+	}
+	return out;
+}
+
+function wasmSection(id: number, body: number[]): number[] {
+	return [id, ...wasmUleb(body.length), ...body];
+}
+
+function wasmVec(items: number[][]): number[] {
+	return [...wasmUleb(items.length), ...items.flat()];
+}
+
+function wasmString(text: string): number[] {
+	const bytes = new TextEncoder().encode(text);
+	return [...wasmUleb(bytes.length), ...bytes];
+}
+
+function wasmType(params: number[], results: number[]): number[] {
+	return [
+		0x60,
+		...wasmVec(params.map((type) => [type])),
+		...wasmVec(results.map((type) => [type])),
+	];
+}
+
+function wasmBody(locals: Array<[number, number]>, code: number[]): number[] {
+	const localsEncoded =
+		locals.length === 0
+			? [0]
+			: [
+					...wasmUleb(locals.length),
+					...locals.flatMap(([count, type]) => [...wasmUleb(count), type]),
+				];
+	const bytes = [...localsEncoded, ...code, 0x0b];
+	return [...wasmUleb(bytes.length), ...bytes];
+}
+
+function tinyWasmFixture(json: string): Uint8Array {
+	const i32 = 0x7f;
+	const f32 = 0x7d;
+	const globalGet = (index: number): number[] => [0x23, ...wasmUleb(index)];
+	const globalSet = (index: number): number[] => [0x24, ...wasmUleb(index)];
+	const localGet = (index: number): number[] => [0x20, ...wasmUleb(index)];
+	const localSet = (index: number): number[] => [0x21, ...wasmUleb(index)];
+	const constI32 = (value: number): number[] => [0x41, ...wasmSleb(value)];
+	const alloc = (): number[] => [
+		...globalGet(0),
+		...constI32(3),
+		0x6a,
+		...constI32(-4),
+		0x71,
+		...localSet(1),
+		...localGet(1),
+		...localGet(0),
+		0x6a,
+		...globalSet(0),
+		...localGet(1),
+	];
+	const detect = (): number[] => [
+		...localGet(4),
+		...constI32(101),
+		0x3a,
+		0x00,
+		0x00,
+		...localGet(4),
+		...constI32(110),
+		0x3a,
+		0x00,
+		0x01,
+		...localGet(4),
+		...constI32(0),
+		0x3a,
+		0x00,
+		0x02,
+		...constI32(1),
+	];
+	const next = (): number[] => [
+		...globalGet(1),
+		0x45,
+		0x04,
+		0x7f,
+		...constI32(1),
+		...globalSet(1),
+		...constI32(1024),
+		0x05,
+		...constI32(0),
+		0x0b,
+	];
+	const types = [
+		wasmType([i32], [i32]),
+		wasmType([i32, i32], []),
+		wasmType([i32], []),
+		wasmType([i32, i32], [i32]),
+		wasmType([i32, i32, i32], []),
+		wasmType([i32, i32, i32], [i32]),
+		wasmType([i32, i32, i32, i32, i32, i32], [i32]),
+		wasmType([i32, i32, i32, i32, i32], [i32]),
+		wasmType([i32, i32, i32, i32, f32], []),
+		wasmType([i32, i32, i32, i32, i32, i32, i32], [i32]),
+	];
+	const functions: Array<{
+		name: string;
+		type: number;
+		locals: Array<[number, number]>;
+		code: number[];
+	}> = [
+		{ name: "tinyasr_alloc", type: 0, locals: [[1, i32]], code: alloc() },
+		{ name: "tinyasr_dealloc", type: 1, locals: [], code: [] },
+		{ name: "tinyasr_load", type: 6, locals: [], code: constI32(1) },
+		{ name: "tinyasr_free", type: 2, locals: [], code: [] },
+		{ name: "tinyasr_set_para", type: 7, locals: [], code: constI32(1) },
+		{ name: "tinyasr_file_new", type: 7, locals: [], code: constI32(1) },
+		{ name: "tinyasr_file_set_context", type: 8, locals: [], code: [] },
+		{ name: "tinyasr_file_push", type: 4, locals: [], code: [] },
+		{ name: "tinyasr_file_finish", type: 2, locals: [], code: [] },
+		{ name: "tinyasr_file_next", type: 0, locals: [], code: next() },
+		{ name: "tinyasr_file_free", type: 2, locals: [], code: [] },
+		{ name: "tinylid_alloc", type: 0, locals: [[1, i32]], code: alloc() },
+		{ name: "tinylid_dealloc", type: 1, locals: [], code: [] },
+		{ name: "tinylid_load", type: 3, locals: [], code: constI32(1) },
+		{ name: "tinylid_free", type: 2, locals: [], code: [] },
+		{ name: "tinylid_set_vad", type: 5, locals: [], code: constI32(0) },
+		{ name: "tinylid_detect", type: 9, locals: [], code: detect() },
+	];
+	const bytes = new TextEncoder().encode(json);
+	return new Uint8Array([
+		0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+		...wasmSection(1, wasmVec(types)),
+		...wasmSection(
+			3,
+			wasmVec(functions.map((fn) => wasmUleb(fn.type))),
+		),
+		...wasmSection(5, [...wasmUleb(1), 0x00, ...wasmUleb(16)]),
+		...wasmSection(
+			6,
+			wasmVec([
+				[i32, 0x01, ...constI32(4096), 0x0b],
+				[i32, 0x01, ...constI32(0), 0x0b],
+			]),
+		),
+		...wasmSection(
+			7,
+			wasmVec([
+				[...wasmString("memory"), 0x02, ...wasmUleb(0)],
+				...functions.map((fn, index) => [
+					...wasmString(fn.name),
+					0x00,
+					...wasmUleb(index),
+				]),
+			]),
+		),
+		...wasmSection(
+			10,
+			wasmVec(functions.map((fn) => wasmBody(fn.locals, fn.code))),
+		),
+		...wasmSection(
+			11,
+			wasmVec([
+				[
+					0x00,
+					...constI32(1024),
+					0x0b,
+					...wasmUleb(bytes.length),
+					...bytes,
+				],
+			]),
+		),
+	]);
+}

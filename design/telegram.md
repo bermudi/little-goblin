@@ -390,21 +390,29 @@ persist). Probed live 2026-10-12 in the operator DM: markdown renders, 6 KB
 passes, `expandable_blockquote` works on plain sends, both draft variants
 stream and refresh at ≤15 s. Rich messages can never be edited.
 
-**Streaming = rich drafts, finalizing = one rich send.** Markdown streams
-into a draft and completion sends it once via `sendRichMessage`; the preview
-is the message, formatting included; the hand-off (draft vanishes, real
-message lands) is accepted behavior.
+**Live preview = a normal message edited in place; final = one rich send
+(chosen by the agent, 2026-12-31, waits for the operator's confirmation;
+alternatives: typing only, or rich replies off).** Drafts are removed for
+#1401: Telegram for Android disables Send while a bot draft is live, so a
+DM turn could not be steered. While a rich-mode turn runs, a normal message
+is sent silently (link previews off, no reply threading) and edited in place
+with the live text and tool lines; completion sends one rich message
+(notifying, threaded to the question) and then deletes the live preview.
+The preview is not edited into the final: an edit does not notify, and the
+salute message effect needs a send. A preview failure never affects the
+final reply. If sending the live message is ambiguous (timeout, dropped
+connection), that turn shows no live text; the answer still arrives. Accepted
+risks: a crash mid-turn or a failed delete leaves the live message in the
+chat; the live message and the final answer are briefly both on screen.
 
-**Typing stays live alongside drafts (ruling 2026-10-14, operator):** the
-tick pings typing while the turn runs — drafts carry content, the chat
-action carries liveness; the draft's TTL keep-alive rides whatever tick is
-live, so long voice synthesis doesn't let the draft evaporate mid-turn. The
-finalizing send carries `reply_markup` (ruling 2026-10-13): the rating row
-goes out on the `sendRichMessage`, not a follow-up `editMessageReplyMarkup`
-racing "bubble up" against "buttons on".
+**Typing stays live (ruling 2026-10-14, operator).** The tick pings typing
+while the turn runs — the live message carries content, the chat action
+carries liveness. The finalizing send carries `reply_markup` (ruling
+2026-10-13): the rating row goes out on the `sendRichMessage`, not a
+follow-up `editMessageReplyMarkup` racing "bubble up" against "buttons on".
 
 **Rich stays DM-only; the plain sink renders HTML everywhere (ruling
-2026-11-13).** Draft streaming and `sendRichMessage` remain DM-lane
+2026-11-13).** Rich live previews and `sendRichMessage` remain DM-lane
 primitives — group rich rendering and reply-threading stay unprobed. But
 the plain edit-streaming sink no longer ships literal markdown in groups
 and topics: each chunk window renders the model's markdown to Telegram
@@ -431,23 +439,23 @@ platform that can't answer rich would drop the summons at placement.
 
 **Kill switch, not feature flag.** `telegram.richReplies` false restores
 the plain-text sink verbatim — a phone-only operator needs a config
-off-switch if streaming misbehaves, not a code deploy. Any rich-path failure
-(draft or send) degrades that turn to the plain path and never loses the
-reply.
+off-switch if rich replies misbehave, not a code deploy. A rich finalize
+failure degrades that turn to fresh plain messages and deletes the preview
+once they land; a preview failure never loses the reply.
 
 **Reasoning (`telegram.showReasoning`, default false, DMs only).** When on,
-reasoning streams into its own draft bubble ahead of the answer and lands in
-the final message as a collapsed block above the reply text. Probe
-2026-10-12 pinned the exact collapsible syntax: `<details>/<summary>`
-renders collapsed, `<tg-details>` does not parse; the native thinking block
-cannot be received in messages. Reasoning never renders for guests.
+reasoning streams into its own live bubble (`💭 ` plus the last 3500
+characters) ahead of the answer and lands in the final message as a
+collapsed block above the reply text. Probe 2026-10-12 pinned the exact
+collapsible syntax: `<details>/<summary>` renders collapsed, `<tg-details>`
+does not parse; the native thinking block cannot be received in messages.
+Reasoning never renders for guests.
 
 **Buttons and small parts.** `force_reply` is declined — no in-scope
-consumer. The drafts never set
-`can_stop`/`keep_on_stop` (Bot API 10.3): the client-side stop button is
-declined (operator ruling, 2026-10-12) — stopping stays the typed `/stop`,
-and the `stopped_message_generation` handler remains a tripwire, not a stop
-path. Porting the app channel's `ui` tool would reverse the chat-native
+consumer. The client-side stop button (`can_stop`) is declined (operator
+ruling, 2026-10-12), and no draft is sent now, so the
+`stopped_message_generation` handler stays only as a tripwire. Stopping
+stays the typed `/stop`. Porting the app channel's `ui` tool would reverse the chat-native
 ruling in design/app.md — its own conversation; out of scope here.
 
 **Completed-turn salute effect.** A completed DM turn's rich send carries

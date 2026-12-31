@@ -271,7 +271,7 @@ describe("/skill delivery sink", () => {
 		expect(h.api.calls.some((c) => c.method === "sendVoice")).toBe(true);
 	});
 
-	test("rich drafts ride the config seam — reasoning reaches the wire", async () => {
+	test("rich replies ride the config seam — reasoning reaches the wire", async () => {
 		const h = harness({
 			cfg: baseConfig(),
 		});
@@ -281,7 +281,8 @@ describe("/skill delivery sink", () => {
 		h.sinks[0]!.onTextDelta("a rich answer");
 		await h.sinks[0]!.onDone({ kind: "completed" });
 		const methods = h.api.calls.map((c) => c.method);
-		expect(methods.some((m) => m === "sendRichMessage" || m === "sendRichMessageDraft")).toBe(true);
+		expect(methods).toContain("sendRichMessage");
+		expect(methods.filter((m) => m.toLowerCase().includes("draft"))).toEqual([]);
 	});
 
 	test("a plain conversation answers by text, never voice", async () => {

@@ -96,6 +96,47 @@ describe("app notes", () => {
 		}
 	});
 
+	test("multiline task markers report labels and exact offsets without touching prose", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const broken = "- [\n  ] pay rent, mark [ ] later";
+			const parentChild = "- [\n  ] Parent task\n  - [ ] Child task";
+			const crlf = "- [\r\n  ] pay rent";
+			const quotedCrlf = "> - [\r\n>   ] pay rent";
+			notes.create({ title: "Breaknote", body: broken });
+			notes.create({ title: "Breakparent", body: parentChild });
+			notes.create({ title: "Breakcrlf", body: crlf });
+			notes.create({ title: "Breakquote", body: quotedCrlf });
+			const list = async (q: string) =>
+				(await (await call(`/api/app/notes?q=${encodeURIComponent(q)}`)).json()) as AppNoteList;
+			expect((await list("Breaknote")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent, mark [ ] later", offset: broken.indexOf("[") + 1 }],
+			});
+			expect((await list("Breakparent")).notes[0]?.checklist).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ text: "Parent task", offset: parentChild.indexOf("[") + 1 },
+					{ text: "Child task", offset: parentChild.indexOf("[ ] Child task") + 1 },
+				],
+			});
+			expect((await list("Breakcrlf")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent", offset: crlf.indexOf("[") + 1 }],
+			});
+			expect((await list("Breakquote")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent", offset: quotedCrlf.indexOf("[") + 1 }],
+			});
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a refused note title or rewrite says why in plain words", async () => {
 		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
 		try {

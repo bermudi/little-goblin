@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Check, ChevronRight } from "lucide-react";
 import type { AppNoteSummary } from "../../src/http/app-wire.ts";
+import { openTaskMarker } from "../../src/task-marker.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
 import { PanelSection } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
@@ -45,11 +46,11 @@ export function PanelTodos({ notes, token, onOpen }: {
 		setError(null);
 		try {
 			const { data } = await getNote(token, note.id);
-			const marker = data.body.slice(offset - 1, offset + 2);
-			if (data.stateRev !== note.stateRev || (marker !== "[ ]" && marker !== "[\t]")) {
+			const close = openTaskMarker(data.body, offset);
+			if (data.stateRev !== note.stateRev || close === null) {
 				throw new NoteConflictError(data);
 			}
-			const body = data.body.slice(0, offset) + "x" + data.body.slice(offset + 1);
+			const body = data.body.slice(0, offset) + "x" + data.body.slice(close);
 			const saved = await patchNote(token, note.id, { body }, { ifMatch: note.rev });
 			toast.show({
 				message: `Done · ${text}`,

@@ -3782,6 +3782,8 @@ describe("app notes and chat navigation", () => {
 		await mount();
 	};
 	const tasks = () => container.querySelectorAll<HTMLElement>('.panel-checklist [role="checkbox"]');
+	const taskLabels = () =>
+		[...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent);
 
 	test("Activity finds older lists beyond the Library preview and offers the rest on demand", async () => {
 		notes = [
@@ -3889,6 +3891,85 @@ describe("app notes and chat navigation", () => {
 		expect(tasks()).toHaveLength(2);
 		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
 			.toEqual(["Keys", "Passport"]);
+	});
+
+	test("Activity ticks a multiline task marker without touching prose and Undo restores the break", async () => {
+		const body = "- [\n  ] pay rent, mark [ ] later";
+		const checklist = noteChecklist(body);
+		if (checklist === undefined) throw new Error("expected checklist");
+		notes = [noteRow("Breaknote", { id: "n-break", checklist })];
+		noteBodies = { "n-break": body };
+		await mount();
+		expect(taskLabels()).toEqual(["pay rent, mark [ ] later"]);
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([{
+			id: "n-break", ifMatch: '"1"', body: { body: "- [x] pay rent, mark [ ] later" },
+		}]);
+		expect(tasks()).toHaveLength(0);
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-break", ifMatch: '"2"', body: { body } });
+		expect(tasks()).toHaveLength(1);
+		expect(taskLabels()).toEqual(["pay rent, mark [ ] later"]);
+	});
+
+	test("Activity ticks a multiline parent task without ticking its child and Undo restores the break", async () => {
+		const body = "- [\n  ] Parent task\n  - [ ] Child task";
+		const checklist = noteChecklist(body);
+		if (checklist === undefined) throw new Error("expected checklist");
+		notes = [noteRow("Breakparent", { id: "n-breakparent", checklist })];
+		noteBodies = { "n-breakparent": body };
+		await mount();
+		expect(taskLabels()).toEqual(["Parent task", "Child task"]);
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([{
+			id: "n-breakparent",
+			ifMatch: '"1"',
+			body: { body: "- [x] Parent task\n  - [ ] Child task" },
+		}]);
+		expect(tasks()).toHaveLength(1);
+		expect(taskLabels()).toEqual(["Child task"]);
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-breakparent", ifMatch: '"2"', body: { body } });
+		expect(tasks()).toHaveLength(2);
+		expect(taskLabels()).toEqual(["Parent task", "Child task"]);
+	});
+
+	test("Activity ticks a standalone CRLF task marker and Undo restores the exact bytes", async () => {
+		const body = "- [\r\n  ] pay rent";
+		const checklist = noteChecklist(body);
+		if (checklist === undefined) throw new Error("expected checklist");
+		notes = [noteRow("Breakcrlf", { id: "n-breakcrlf", checklist })];
+		noteBodies = { "n-breakcrlf": body };
+		await mount();
+		expect(taskLabels()).toEqual(["pay rent"]);
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([{
+			id: "n-breakcrlf", ifMatch: '"1"', body: { body: "- [x] pay rent" },
+		}]);
+		expect(tasks()).toHaveLength(0);
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-breakcrlf", ifMatch: '"2"', body: { body } });
+		expect(tasks()).toHaveLength(1);
+		expect(taskLabels()).toEqual(["pay rent"]);
+	});
+
+	test("Activity ticks a quoted CRLF task marker and Undo restores the exact bytes", async () => {
+		const body = "> - [\r\n>   ] pay rent";
+		const checklist = noteChecklist(body);
+		if (checklist === undefined) throw new Error("expected checklist");
+		notes = [noteRow("Breakquote", { id: "n-breakquote", checklist })];
+		noteBodies = { "n-breakquote": body };
+		await mount();
+		expect(taskLabels()).toEqual(["pay rent"]);
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([{
+			id: "n-breakquote", ifMatch: '"1"', body: { body: "> - [x] pay rent" },
+		}]);
+		expect(tasks()).toHaveLength(0);
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-breakquote", ifMatch: '"2"', body: { body } });
+		expect(tasks()).toHaveLength(1);
+		expect(taskLabels()).toEqual(["pay rent"]);
 	});
 
 	test("the Library tab lists pinned notes first and All notes opens the index", async () => {

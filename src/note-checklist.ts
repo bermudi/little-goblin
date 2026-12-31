@@ -1,6 +1,7 @@
 import { remark } from "remark";
 import remarkGfm from "remark-gfm";
 import { flatLine } from "./flat-line.ts";
+import { openTaskMarker } from "./task-marker.ts";
 import { headOf } from "./text-head.ts";
 
 export interface NoteChecklist {
@@ -10,10 +11,9 @@ export interface NoteChecklist {
 }
 
 const parser = remark().use(remarkGfm);
-const TASK_MARKER = /\[[ \txX]\]/;
 
 export function noteChecklist(body: string): NoteChecklist | undefined {
-	if (!TASK_MARKER.test(body)) return undefined;
+	if (!body.includes("[")) return undefined;
 	const items: NoteChecklist["items"] = [];
 	let total = 0;
 	let open = 0;
@@ -26,26 +26,26 @@ export function noteChecklist(body: string): NoteChecklist | undefined {
 			for (const child of node.children.toReversed()) stack.push(child);
 		}
 		if (node.type !== "listItem" || typeof node.checked !== "boolean") continue;
-		const first = node.children[0];
-		if (first === undefined || first.type !== "paragraph") continue;
-		const start = node.position?.start.offset;
-		const paragraphEnd = first.position?.end.offset;
-		if (start === undefined || paragraphEnd === undefined) continue;
-		const itemStart = start + shift;
-		const paragraphStop = paragraphEnd + shift;
-		const marker = TASK_MARKER.exec(body.slice(itemStart, paragraphStop));
-		if (marker === null) continue;
+		const paragraph = node.children[0];
+		if (paragraph === undefined || paragraph.type !== "paragraph") continue;
+		const itemStartRaw = node.position?.start.offset;
+		const labelStartRaw = paragraph.children[0]?.position?.start.offset ?? paragraph.position?.start.offset;
+		const paragraphEndRaw = paragraph.position?.end.offset;
+		if (itemStartRaw === undefined || labelStartRaw === undefined || paragraphEndRaw === undefined) continue;
+		const itemStart = itemStartRaw + shift;
+		const labelStart = labelStartRaw + shift;
+		const paragraphEnd = paragraphEndRaw + shift;
+		const bracket = body.slice(itemStart, labelStart).indexOf("[");
+		if (bracket === -1) continue;
+		const offset = itemStart + bracket + 1;
+		if (!node.checked && openTaskMarker(body, offset) === null) continue;
 		total++;
 		if (node.checked) continue;
 		open++;
 		if (items.length >= 3) continue;
-		let contentStart = itemStart + marker.index + marker[0].length;
-		while (contentStart < paragraphStop && (body[contentStart] === " " || body[contentStart] === "\t")) {
-			contentStart++;
-		}
-		const raw = headOf(body.slice(contentStart, paragraphStop), 512);
+		const raw = headOf(body.slice(labelStart, paragraphEnd), 512);
 		items.push({
-			offset: itemStart + marker.index + 1,
+			offset,
 			text: headOf(flatLine(raw) || raw, 160),
 		});
 	}

@@ -3,7 +3,7 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
 import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
-import { checklistDetail, taskProseMarkdown } from "../../src/note-checklist.ts";
+import { checklistDetail, taskProseInline, taskProseMarkdown } from "../../src/note-checklist.ts";
 import type { ChecklistDetail, ChecklistStep } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
@@ -115,9 +115,21 @@ function LongProse({
 	const shown = expanded
 		? beyondMax ? `${head.trimEnd()}…` : text
 		: long ? previewWords(text, PROSE_COLLAPSED) : text;
+	const inline = useMemo(() => {
+		const parsed = taskProseInline(shown);
+		return {
+			text: parsed.text,
+			chips: parsed.tokens.map((token) => (token === null ? <br /> : token)),
+			chipLabels: parsed.tokens.map((token) => token ?? ""),
+		};
+	}, [shown]);
 	return (
 		<div className={className}>
-			<Markdown text={shown} allowNoteCards={false} />
+			<Markdown
+				text={inline.text}
+				allowNoteCards={false}
+				{...(inline.chips.length === 0 ? {} : { chips: inline.chips, chipLabels: inline.chipLabels })}
+			/>
 			{long && (
 				<div className="task-detail-prose-actions">
 					<button

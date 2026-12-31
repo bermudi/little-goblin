@@ -135,6 +135,10 @@ export function inline(
 		return nodes;
 	};
 	const addText = (value: string) => out.push(...tokenNodes(value));
+	const linkHref = (url: string) => chips === undefined ? url : url.replace(/\uE000(\d+)\uE001/g, (marker, raw: string) => {
+		const literal = chips[Number(raw)];
+		return typeof literal === "string" ? literal : marker;
+	});
 	const nested = (value: string, inLink = linkText) => inline(value, onFileLink, chips, chipLabels, inLink);
 	let last = 0;
 	let i = 0;
@@ -143,7 +147,7 @@ export function inline(
 		if (linkText && (m[1] !== undefined || m[8] !== undefined || m[9] !== undefined)) addText(m[0]);
 		else if (m[1] !== undefined)
 			out.push(
-				<a key={i} href={m[2]} target="_blank" rel="noreferrer">
+				<a key={i} href={linkHref(matchGroup(m, 2))} target="_blank" rel="noreferrer">
 					{nested(m[1], true)}
 				</a>,
 			);
@@ -155,7 +159,7 @@ export function inline(
 		else if (m[8] !== undefined) {
 			const url = m[8].replace(URL_TRAIL, "");
 			out.push(
-				<a key={i} href={url} target="_blank" rel="noreferrer">
+				<a key={i} href={linkHref(url)} target="_blank" rel="noreferrer">
 					{tokenNodes(url)}
 				</a>,
 			);

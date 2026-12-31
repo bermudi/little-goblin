@@ -4493,6 +4493,7 @@ describe("app notes and chat navigation", () => {
 		]);
 		expect(context?.textContent).not.toContain("&#x20;");
 		expect(context?.querySelectorAll("p")).toHaveLength(1);
+		expect(context?.querySelector("br")).not.toBeNull();
 		expect(container.querySelector(".task-detail-update")?.textContent).toContain("Post closes at four.");
 	});
 
@@ -4507,6 +4508,58 @@ describe("app notes and chat navigation", () => {
 		expect(container.querySelector(".task-step-context")).toBeNull();
 		expect(container.querySelector(".task-detail-update")).toBeNull();
 		expect(container.querySelector(".task-detail")?.textContent).not.toContain("&#");
+	});
+
+	test("Activity task detail keeps ordinary soft wraps without line breaks", async () => {
+		const body = "- [ ] Seal the box\n  Waiting for the wall thickness so the\n  anchors match the plaster.\n\nThe gallery opens on Friday and\nPriya brings the ladder.";
+		notes = [noteRow("Wrap", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-wrap": body };
+		await mount();
+		await openTaskDetailByFooter("n-wrap");
+		await waitFor(() => container.querySelector('[aria-label="Complete Seal the box"]') !== null, "step");
+		const context = container.querySelector(".task-step-context");
+		expect(context?.textContent).toContain("Waiting for the wall thickness so the");
+		expect(context?.textContent).toContain("anchors match the plaster.");
+		expect(context?.querySelector("br")).toBeNull();
+		const update = container.querySelector(".task-detail-update");
+		expect(update?.textContent).toContain("The gallery opens on Friday and");
+		expect(update?.textContent).toContain("Priya brings the ladder.");
+		expect(update?.querySelector("br")).toBeNull();
+	});
+
+	test("Activity task detail renders escaped punctuation and hard breaks literally", async () => {
+		const body = "- [ ] Frame prints\n  Frame is 5\\*7, file IMG_2041 \\[draft]\\\n  \\> 40 cm wide\\\n  \\- 2 spare hooks\\\n  \\# 12 on the ticket";
+		notes = [noteRow("Frame", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-frame": body };
+		await mount();
+		await openTaskDetailByFooter("n-frame");
+		await waitFor(() => container.querySelector('[aria-label="Complete Frame prints"]') !== null, "step");
+		const context = container.querySelector(".task-step-context");
+		const text = context?.textContent ?? "";
+		expect(text).toContain("Frame is 5*7, file IMG_2041 [draft]");
+		expect(text).toContain("> 40 cm wide");
+		expect(text).toContain("- 2 spare hooks");
+		expect(text).toContain("# 12 on the ticket");
+		expect(text).not.toContain("\\");
+		expect(context?.querySelectorAll("br")).toHaveLength(3);
+		expect(context?.querySelector(".md-list")).toBeNull();
+		expect(context?.querySelector("blockquote")).toBeNull();
+		expect(context?.querySelector(".md-h")).toBeNull();
+	});
+
+	test("Activity keeps the destination of a bare link with escaped punctuation before a hard break", async () => {
+		const body = "- [ ] Send link\n  See https://example.org/photo\\_2026\\\n  For the buyer";
+		notes = [noteRow("Photo", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-photo": body };
+		await mount();
+		await openTaskDetailByFooter("n-photo");
+		await waitFor(() => container.querySelector('[aria-label="Complete Send link"]') !== null, "step");
+		const context = container.querySelector(".task-step-context");
+		const link = context?.querySelector("a");
+		expect(link?.textContent).toBe("https://example.org/photo_2026");
+		expect(link?.getAttribute("href")).toBe("https://example.org/photo_2026");
+		expect(link?.querySelector("br")).toBeNull();
+		expect(context?.querySelectorAll("br")).toHaveLength(1);
 	});
 
 	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {

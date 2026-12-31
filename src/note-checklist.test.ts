@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { checklistDetail, noteChecklist, taskProseMarkdown } from "./note-checklist.ts";
+import { checklistDetail, noteChecklist, taskProseInline, taskProseMarkdown } from "./note-checklist.ts";
 
 const steps = (body: string) => checklistDetail(body).steps;
 
@@ -484,7 +484,7 @@ describe("note checklist prose display", () => {
 		expect(taskProseMarkdown(firstDetail.steps[1]?.context ?? "")).toBe(" For the buyer");
 		const second = "* [ ] Seal the box\\\n  &#x20;Keep a copy\\\n  &#x20;For the buyer\n\nPost closes at four.\n";
 		const secondDetail = checklistDetail(second);
-		expect(taskProseMarkdown(secondDetail.steps[0]?.context ?? "")).toBe(" Keep a copy\n For the buyer");
+		expect(taskProseMarkdown(secondDetail.steps[0]?.context ?? "")).toBe(" Keep a copy\\\n For the buyer");
 		expect(taskProseMarkdown("A&#x20;B&#9;C&#32;D&#9;E")).toBe("A B\tC D\tE");
 		expect(taskProseMarkdown("&#x20;\n\n&#9;")).toBe("");
 		expect(taskProseMarkdown("&#x20;&#x20;A\n&#x9;B")).toBe("  A\n\tB");
@@ -495,6 +495,50 @@ describe("note checklist prose display", () => {
 		expect(taskProseMarkdown("Use `&#x20;` and &#x20;now")).toBe("Use `&#x20;` and  now");
 		expect(taskProseMarkdown("[x](https://a.dev/&#x20;y)&#x20;done")).toBe("[x](https://a.dev/&#x20;y) done");
 		expect(taskProseMarkdown("\\&#x20; &amp; &#x20;word")).toBe("\\&#x20; &amp;  word");
+	});
+
+	test("tokenizes hard breaks and escapes while preserving soft wraps, code and literal tokens", () => {
+		const soft = "Waiting for the wall thickness so the\nanchors match the plaster.";
+		expect(taskProseInline(soft)).toEqual({ text: soft, tokens: [] });
+		expect(taskProseInline("Keep a copy\\\nFor the buyer")).toEqual({
+			text: "Keep a copy\uE0000\uE001\nFor the buyer",
+			tokens: [null],
+		});
+		expect(taskProseInline("Keep a copy  \nFor the buyer")).toEqual({
+			text: "Keep a copy\uE0000\uE001\nFor the buyer",
+			tokens: [null],
+		});
+		expect(taskProseInline("First\\\nSecond  \nThird")).toEqual({
+			text: "First\uE0000\uE001\nSecond\uE0001\uE001\nThird",
+			tokens: [null, null],
+		});
+		expect(taskProseInline("Frame is 5\\*7, file IMG_2041 \\[draft]\n\\> 40 cm wide\n\\- 2 spare hooks\n\\# 12 on the ticket")).toEqual({
+			text: "Frame is 5\uE0000\uE0017, file IMG_2041 \uE0001\uE001draft]\n\uE0002\uE001 40 cm wide\n\uE0003\uE001 2 spare hooks\n\uE0004\uE001 12 on the ticket",
+			tokens: ["*", "[", ">", "-", "#"],
+		});
+		const code = "Use `5\\*7` and\n```\n5\\*7\\\nnext\n```";
+		expect(taskProseInline(code)).toEqual({ text: code, tokens: [] });
+		expect(taskProseInline("[a\\*b](https://a.dev/x\\*y)")).toEqual({
+			text: "[a\uE0000\uE001b](https://a.dev/x\\*y)",
+			tokens: ["*"],
+		});
+		expect(taskProseInline("> line one\\\n> line two")).toEqual({
+			text: "> line one\uE0000\uE001\n> line two",
+			tokens: [null],
+		});
+		expect(taskProseInline("See https://example.com/a\\\nnext")).toEqual({
+			text: "See https://example.com/a \uE0000\uE001\nnext",
+			tokens: [null],
+		});
+		expect(taskProseInline("See https://example.com/a  \nnext")).toEqual({
+			text: "See https://example.com/a \uE0000\uE001\nnext",
+			tokens: [null],
+		});
+		const literal = "Keep \uE0000\uE001 and \uE00012\uE001 and \uE000x\uE001";
+		expect(taskProseInline(literal)).toEqual({
+			text: "Keep \uE0000\uE001 and \uE0001\uE001 and \uE000x\uE001",
+			tokens: ["\uE0000\uE001", "\uE00012\uE001"],
+		});
 	});
 
 	test("turns list-item blank paragraphs and bullet fences into clean fenced code", () => {
@@ -723,7 +767,7 @@ describe("note checklist hard-break-only rows", () => {
 		const detail = checklistDetail(body);
 		expect(noteChecklist(body)?.items).toEqual([{ offset: 3, text: "Send receipt" }]);
 		expect(checklistDetail(row).steps[0]?.end).toBe(row.length);
-		expect(taskProseMarkdown(detail.steps[0]?.context ?? "")).toBe("Keep a copy\nFor the buyer");
+		expect(taskProseMarkdown(detail.steps[0]?.context ?? "")).toBe("Keep a copy\\\nFor the buyer");
 		expect(detail.updates).toBe("Post closes at four.");
 		expect(steps("* [ ] \\\n  `&#x20;`")[0]?.text).toBe("`&#x20;`");
 		expect(steps("* [ ] Send receipt\\\n   \n")[0]?.text).toBe("Send receipt");

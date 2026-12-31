@@ -130,6 +130,21 @@ Start the reason with a space and add a second line with Shift+Enter.
 The two lines should stay separate in Activity. Check that neither
 shows `&#x20;` and that the same characters in a code sample stay literal.
 
+Save a note with a single newline halfway through a sentence in both
+a step explanation and a closing paragraph. At desktop and phone widths,
+check that each sentence wraps to fit the panel. Repeat with two spaces
+before the newline and check that the break stays where you put it.
+In the editor, use Shift+Enter below a step to type these four lines.
+Activity should show the text as typed, with no extra backslashes,
+headings, quotes or bullets.
+
+```text
+Frame is 5*7, file IMG_2041 [draft]
+> 40 cm wide
+- 2 spare hooks
+# 12 on the ticket
+```
+
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it
 while the child stays open.

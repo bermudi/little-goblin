@@ -10839,7 +10839,6 @@ button.task-step-label:focus-visible {
 }
 .task-step-context p {
 	margin: 0 0 0.45rem;
-	white-space: pre-line;
 }
 .task-step-context p:last-child {
 	margin-bottom: 0;
@@ -10889,7 +10888,6 @@ button.task-step-label:focus-visible {
 .task-detail-intro p,
 .task-detail-update p {
 	margin: 0 0 0.5rem;
-	white-space: pre-line;
 }
 .task-detail-intro p:last-child,
 .task-detail-update p:last-child {

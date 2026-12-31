@@ -4824,6 +4824,48 @@ describe("app notes and chat navigation", () => {
 		});
 	}
 
+	test("Activity keeps named links across the preview cutoff even before the URL starts", async () => {
+		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
+		const short = "https://example.org/short";
+		const lead = "Ask the framer whether the oak sample arrived, then confirm the wall measurements with Sam and check that the hanging wire is rated for the weight of the two large pieces before anyone drills. When that is settled, open ";
+		const examples = [
+			[lead, "the framer order page", url, "the framer order page"],
+			[lead, "the \\*framer\\* order", short, "the *framer* order"],
+			[lead.slice(0, 145), "Long name with \\*stars\\* and more words that keep going on and on to the end", url, "Long name with *stars* and more words that keep going on and on to the end"],
+			["[Earlier](https://example.org/first) " + lead.slice(0, 180), "the framer order page", short, "the framer order page"],
+			[lead, "the **framer** order page", url, "the framer order page"],
+		] as const;
+		const body = examples.map(([prefix, name, href], index) => {
+			const link = `[${name}](${href})`;
+			return `- [ ] Step ${index}\n  ${prefix}${index === 2 ? `**${link}**` : link} today`;
+		}).join("\n");
+		notes = [noteRow("Boundary", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-boundary": body };
+		await mount();
+		await openTaskDetailByFooter("n-boundary");
+		await waitFor(() => container.querySelectorAll(".task-step-context").length === examples.length, "contexts");
+		for (const expanded of [false, true, false]) {
+			const rows = [...container.querySelectorAll(".task-step-context p")];
+			for (const [i, [, , href, expected]] of examples.entries()) {
+				const row = rows[i];
+				const link = [...(row?.querySelectorAll("a") ?? [])].at(-1);
+				expect(link?.getAttribute("href")).toBe(href);
+				expect(row?.textContent).not.toMatch(/[\[\]\uE000\uE001]|\*\*/);
+				if (expanded) expect(link?.textContent).toBe(expected);
+				else {
+					expect(link?.textContent).toStartWith(expected.slice(0, 10));
+					expect(link?.textContent).toEndWith("…");
+					expect(row?.textContent?.length).toBeLessThanOrEqual(231);
+				}
+			}
+			expect(rows[2]?.querySelector("strong a")?.textContent).toContain("*stars*");
+			expect(rows[4]?.querySelector("a strong")?.textContent).toBe("framer");
+			for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
+				await click(button);
+			}
+		}
+	});
+
 	test("Activity renders named links with escapes and formatting before and after expanding", async () => {
 		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
 		const saved = url.replaceAll("&", "\\&");

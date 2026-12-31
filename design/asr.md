@@ -2,10 +2,10 @@
 
 ## ASR (speech → text)
 
-Whistle (Cactus Compute) is the default engine; cloud kinds are an explicit
-menu behind one interface (Engine interface). Groq stays a kind. Intake
-semantics live in the model layer (`design/model.md`); this doc owns the
-engine layer.
+TinyASR (Telegram Messenger) is the default engine; cloud kinds are an
+explicit menu behind one interface (Engine interface). Groq stays a kind.
+Intake semantics live in the model layer (`design/model.md`); this doc
+owns the engine layer.
 
 **A failed intake transcription is recorded, not silently dropped (ruling
 2026-10-17).** Intake keeps the attachment — transcription is enrichment, not
@@ -38,7 +38,7 @@ speech); a failure never mints a `transcript` field.
   own), and a fully failed chain throws one error naming each engine,
   so the recorded `transcriptionError` keeps every link's reason. Each
   link gets the full orchestration — cap check, segmentation — so a
-  wav-profile fallback (whistle, mimo, onemin's qwen3) still transcodes
+  wav-profile fallback (tinyasr, mimo, onemin's qwen3) still transcodes
   first. The
   settings form edits the chain like the search/fetch chains — per-entry
   kind/model/auth/language plus order controls — and a save rewrites
@@ -62,37 +62,55 @@ speech); a failure never mints a `transcript` field.
   OpenAI-compatible relay — its docs note requests may be logged
   (PII-scrubbed) for eval, so it is not the kind to pick for audio you want
   kept off third-party disks. OpenRouter warns ~60 s upstream processing per
-  request — long files prefer whistle/groq.
+  request — long files prefer tinyasr/groq.
 
 ### Borrowed from openclaw
 
 Borrowed from openclaw (MIT, `src/media-understanding/`): the *shape*, not
-the code — a local CLI kind (we pin one engine where they probe candidates)
+the code — a local kind (we pin one engine where they probe candidates)
 and OpenAI-compatible `/audio/transcriptions` as the shared cloud adapter.
 Their plugin registry and per-provider option surfaces are non-goals here.
 
-### Whistle: the local default
+### TinyASR: the local default
 
-Cactus Compute's speech model: one 16.9 MB `.cact` file, CPU-only, 16 kHz
-mono in, ≤30 s per pass, detects its 7 languages, returns empty on silence
-and steady noise. Integration is the prebuilt engine binary (same container
-as their Needle model — `needle_load` reads whichever `.cact` it gets),
-spawned per transcription: no daemon, no `--serve`, no Python — a stateless
-subprocess. The binary contains no HTTP client and reads no environment —
-audio never leaves the box.
+Telegram Messenger's TinyASR: INT4 Zipformer/zapformer language packs
+(30–38 MiB gzipped each) covering 75 languages, CPU-only, 16 kHz mono float
+in, with punctuation, capitalization, paragraph splitting, Silero VAD, and
+spoken language identification (`tinylid`). Integration is the upstream
+WebAssembly build of the Rust library (in Bun, no build toolchain and no
+platform gate), loading the pinned artifacts into its own memory per
+transcription: no daemon, no Python, no subprocess. All artifacts and code
+are pinned and digest-verified; audio never leaves the box.
 
-- **Artifacts:** auto-fetched on first use, digest-pinned: digest mismatch =
-  fail loud, never run different weights silently. URLs pin upstream
-  commits, never branch refs — `main` was rewritten, then the engine
-  binary deleted under it (#470, 2026-11). `engine:`/`weights:`
-  config bypasses the fetch entirely (managed installs, other platforms).
-- **Speed, measured** (g7, i7-8750H): 11 s note → 1.37 s wall including
-  model load, ~8× realtime at 16 kHz mono (48 kHz stereo transcodes slowly —
-  hence the explicit prep). `--audio-stream` re-transcribes per chunk (120 s →
-  3m24s) and is rejected; fixed segments are the pattern.
-- **Unverified:** quality on real speech is unmeasured beyond synthetic
-  probes — the `transcribed` log's chars/language fields make nonsense
-  visible, and cloud kinds are one config flip away.
+- **Artifacts:** fetched on first use into `$GOBLIN_HOME/cache/tinyasr`,
+  digest-pinned, re-verified on every transcription — a mismatch fails loud
+  instead of running different bytes. URLs pin upstream commits, never
+  branch refs (the #470 Whistle lesson carried over). The wasm engine is
+  pinned by GitHub commit; the VAD, language-ID, paragraph, and language
+  pack models by Hugging Face commit. No local override config: WASM runs
+  on every platform and pre-seeded cache files pass the same check.
+- **Language:** TinyASR recognizes exactly one language per pass and never
+  guesses. With `language` unset, `tinylid` picks it from VAD-gated speech
+  before the language pack is fetched; a pinned code (or alias such as
+  `zh` → `zh-Hans`) skips detection and fetches only that pack. Packs are
+  per language group; aliases route variant families to their pack.
+- **Audio:** wav profile (16 kHz mono pcm_s16le), with 1 s of zero padding
+  added on both sides for the VAD (a leading zero pad alone gets dropped if
+  the engine drains before speech arrives). The orchestrator segments at
+  14 minutes (one eighth of the shared 1 h 52 m call cap), so each wasm pass
+  holds at most ~54 MB of audio; the engine streams the wav into
+  `tinyasr_file_*` in 5 s chunks, finishes, then drains `tinyasr_file_next`
+  one piece at a time with an event-loop yield between pieces. `tinypar`
+  inserts paragraphs; keywords from config join into raw text for
+  `tinyasr_file_set_context` (title source, shallow fusion over BPE pieces;
+  common one-token words are filtered by the model).
+- **Speed, measured** (g7, i7-8750H, single-thread wasm): an 11 s real
+  speech clip transcribed in ~1.25 s (~9× realtime), plus ~0.25 s per call
+  to verify, gunzip, and load the ~33 MB language pack; wasm memory peaks
+  around 90 MB during a call. Synthetic `espeak` audio can be misclassified
+  by `tinylid` (pin `language` for synthetic verification), and quality
+  across the other language packs is upstream-benchmarked, not locally
+  measured beyond English.
 
 ### Orchestrator (prep and timestamps)
 
@@ -168,17 +186,17 @@ reader's Listen; two simultaneous players would mix.
   so the retry is the operator's explicit `fallbacks` list — ordered,
   depth-one, capped at four — never a model-improvised engine hop
   (2026-10-19: a groq quota failure once produced a bash-needle
-  "fallback"; whistle belongs last in a written chain, not in a tool
+  "fallback"; tinyasr belongs last in a written chain, not in a tool
   call).
-- **No whisper.cpp/sherpa/parakeet probing.** Whistle is the local engine.
+- **No whisper.cpp/sherpa/parakeet probing.** TinyASR is the local engine.
   Candidate detection is openclaw's answer to shipping to unknown machines;
   goblin has two.
-- **No streaming/realtime ASR.** Telegram voice notes are files; the
-  engine's `--audio-stream` is slower than segmentation and its incremental
-  shape buys nothing at intake.
+- **No streaming/realtime ASR.** Telegram voice notes are files; TinyASR's
+  streaming mode buys nothing at intake, and the full-context pass over the
+  finished recording is the accurate path.
 - **No provider-option passthrough** (diarize, tag_audio_events,
   transcript_edit, timestamps). The transcript is for the model to read;
-  none of that changes the intake artifact. `keywords` on whistle is the one
+  none of that changes the intake artifact. `keywords` on tinyasr is the one
   bias knob because name errors are the personal-assistant failure mode.
 
 ## Verbatim contracts

@@ -620,17 +620,11 @@ describe("displayLevel", () => {
 	});
 });
 
-// The transcription block is one shape on the client but two arms on the
-// wire: whistle (local, keywords/engine/weights) and the cloud kinds
-// (model/auth). The page must never drop or leak fields across them.
 describe("transcription block", () => {
-	test("a whistle block validates without a secret name", () => {
+	test("a tinyasr block validates without a secret name", () => {
 		expect(validateDraft(draft({ transcription: emptyTranscription() }), [prov()])).toBeNull();
 	});
 
-	// Blank cloud model and secret are the server's job: config.ts fills
-	// the kind's defaults. Rejecting blanks here blocked a valid
-	// Whistle -> Groq switch.
 	test("a blank cloud block validates, and the server fills the kind's defaults", () => {
 		const c = baseConfig();
 		const { draft: d, providers } = draftFromConfig(c);
@@ -645,22 +639,18 @@ describe("transcription block", () => {
 		});
 	});
 
-	test("a save keeps whistle's hand-edited keywords, engine and weights", () => {
+	test("a save keeps tinyasr's keywords and language", () => {
 		const c = baseConfig();
 		c.transcription = {
-			kind: "whistle",
+			kind: "tinyasr",
 			keywords: ["goblin", "bermudi"],
-			engine: "/opt/whistle/needle",
-			weights: "/opt/whistle/w.bin",
 			language: "es",
 		};
 		const { draft: d, providers } = draftFromConfig(c);
 		expect(validateDraft(d, providers)).toBeNull();
 		expect(bodyFromDraft(d, providers, authDefaults).transcription).toEqual({
-			kind: "whistle",
+			kind: "tinyasr",
 			keywords: ["goblin", "bermudi"],
-			engine: "/opt/whistle/needle",
-			weights: "/opt/whistle/w.bin",
 			language: "es",
 		});
 	});
@@ -674,13 +664,13 @@ describe("transcription block", () => {
 			language: "en",
 			fallbacks: [
 				{ kind: "openrouter", model: "openai/whisper-large-v3", auth: "openrouter" },
-				{ kind: "whistle", keywords: ["goblin"] },
+				{ kind: "tinyasr", keywords: ["goblin"] },
 			],
 		};
 		const { draft: d, providers } = draftFromConfig(c);
 		expect(validateDraft(d, providers)).toBeNull();
 		// The draft widens each link to the entry shape the editor edits.
-		expect(d.transcription?.fallbacks.map((f) => f.kind)).toEqual(["openrouter", "whistle"]);
+		expect(d.transcription?.fallbacks.map((f) => f.kind)).toEqual(["openrouter", "tinyasr"]);
 		const body = bodyFromDraft(d, providers, authDefaults);
 		expect(body.transcription).toEqual({
 			kind: "groq",
@@ -689,11 +679,11 @@ describe("transcription block", () => {
 			language: "en",
 			fallbacks: [
 				{ kind: "openrouter", model: "openai/whisper-large-v3", auth: "openrouter" },
-				{ kind: "whistle", keywords: ["goblin"] },
+				{ kind: "tinyasr", keywords: ["goblin"] },
 			],
 		});
 		const saved = parseConfig({ ...c, ...body });
-		expect(saved.transcription?.fallbacks?.map((f) => f.kind)).toEqual(["openrouter", "whistle"]);
+		expect(saved.transcription?.fallbacks?.map((f) => f.kind)).toEqual(["openrouter", "tinyasr"]);
 	});
 
 	test("a cloud save sends only the fields the operator filled, defaults left to the server", () => {
@@ -706,36 +696,28 @@ describe("transcription block", () => {
 		expect(body.transcription).toEqual({ kind: "openai", auth: "OPENAI_KEY" });
 	});
 
-	test("switching kinds clears the identity fields but keeps hand-edit-only whistle config", () => {
-		const whistle = {
+	test("switching kinds clears the identity fields but keeps local keywords", () => {
+		const local = {
 			...emptyTranscription(),
 			keywords: ["goblin"],
-			engine: "/opt/needle",
-			weights: "base",
 		};
-		const groq = switchTranscriptionKind(whistle, "groq");
+		const groq = switchTranscriptionKind(local, "groq");
 		expect(groq).toMatchObject({
 			kind: "groq",
 			model: "",
 			auth: "",
-			// Hand-edit-only: the form cannot restore these, and the body
-			// builder never emits them on a cloud arm, so riding along is
-			// safe — a whistle → groq → whistle round trip preserves them.
 			keywords: ["goblin"],
-			engine: "/opt/needle",
-			weights: "base",
 		});
 		const { draft: full, providers } = draftFromConfig(baseConfig());
 		expect(
 			bodyFromDraft({ ...full, transcription: groq }, providers, authDefaults).transcription,
 		).toEqual({ kind: "groq" });
-		expect(switchTranscriptionKind(groq, "whistle")).toMatchObject({
+		expect(switchTranscriptionKind(groq, "tinyasr")).toMatchObject({
 			keywords: ["goblin"],
-			engine: "/opt/needle",
 		});
 		const cloud = { ...emptyTranscription("groq"), model: "m", auth: "KEY" };
-		expect(switchTranscriptionKind(cloud, "whistle")).toMatchObject({
-			kind: "whistle",
+		expect(switchTranscriptionKind(cloud, "tinyasr")).toMatchObject({
+			kind: "tinyasr",
 			model: "",
 			auth: "",
 		});
@@ -787,7 +769,7 @@ describe("transcription block", () => {
 	});
 
 	test.each([
-		["whistle", "es"],
+		["tinyasr", "es"],
 		["groq", "es"],
 		["groq", ""],
 		["groq", "auto"],
@@ -815,7 +797,7 @@ describe("transcription block", () => {
 	);
 
 	test.each(["auto", "zh", "en", ""])(
-		"leaving MiMo for Whistle normalizes language %s without losing local fields",
+		"leaving MiMo for TinyASR normalizes language %s without losing local fields",
 		(language) => {
 			const c = baseConfig();
 			const { draft: d, providers } = draftFromConfig(c);
@@ -826,23 +808,20 @@ describe("transcription block", () => {
 					model: "mimo-v2.5-asr",
 					auth: "MIMO_KEY",
 					keywords: ["goblin"],
-					engine: "/opt/needle",
-					weights: "/opt/whistle.cact",
 				},
-				"whistle",
+				"tinyasr",
 			);
+			const expected = language === "auto" ? "" : language;
 			expect(switched).toMatchObject({
-				language: language === "en" ? "en" : "",
+				language: expected,
 				model: "",
 				auth: "",
 			});
 			const body = bodyFromDraft({ ...d, transcription: switched }, providers, authDefaults);
 			expect(parseConfig({ ...c, ...body }).transcription).toEqual({
-				kind: "whistle",
+				kind: "tinyasr",
 				keywords: ["goblin"],
-				engine: "/opt/needle",
-				weights: "/opt/whistle.cact",
-				...(language === "en" ? { language: "en" } : {}),
+				...(expected === "" ? {} : { language: expected }),
 			});
 		},
 	);
@@ -865,7 +844,7 @@ describe("transcription block", () => {
 			switchTranscriptionKind({ ...emptyTranscription("groq"), language: "es" }, "openai").language,
 		).toBe("es");
 		expect(
-			switchTranscriptionKind({ ...emptyTranscription("whistle"), language: "es" }, "groq")
+			switchTranscriptionKind({ ...emptyTranscription("tinyasr"), language: "es" }, "groq")
 				.language,
 		).toBe("es");
 	});
@@ -1021,7 +1000,6 @@ describe("tts block", () => {
 
 	// An edge voice name under openrouter goes upstream as a Fish
 	// voice-library id and 400s — identity fields clear on the switch,
-	// while edge-only fields ride the draft like whistle's do.
 	test("switching kinds clears voice/model/auth but keeps the edge cast", () => {
 		const edge = {
 			kind: "edge" as const,
@@ -1102,9 +1080,7 @@ describe("opaque round-trip", () => {
 			fetch: [{ kind: "parallel", auth: "parallel-record" }],
 			tts: { kind: "onemin", model: "tts-1", auth: "onemin-record", voice: "onyx" },
 			transcription: {
-				kind: "whistle",
-				engine: "whisper.cpp",
-				weights: "/models/ggml-large.bin",
+				kind: "tinyasr",
 				keywords: ["goblin"],
 				language: "en",
 				fallbacks: [{ kind: "groq", model: "whisper-x", auth: "groq-record", language: "de" }],
@@ -1152,17 +1128,14 @@ describe("opaque round-trip", () => {
 		// Chain auth records ride through untouched.
 		expect(body.search).toEqual([{ kind: "brave", auth: "brave-record" }, { kind: "jina" }]);
 		expect(body.fetch).toEqual([{ kind: "parallel", auth: "parallel-record" }]);
-		// Voice blocks: model/auth/voice and whistle's engine/weights.
 		expect(body.tts).toEqual({
 			kind: "onemin",
 			model: "tts-1",
 			auth: "onemin-record",
 			voice: "onyx",
 		});
-		expect(body.transcription).toMatchObject({
-			kind: "whistle",
-			engine: "whisper.cpp",
-			weights: "/models/ggml-large.bin",
+		expect(body.transcription).toEqual({
+			kind: "tinyasr",
 			keywords: ["goblin"],
 			language: "en",
 			fallbacks: [{ kind: "groq", model: "whisper-x", auth: "groq-record", language: "de" }],

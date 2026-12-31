@@ -140,6 +140,26 @@ function retiredSubagentsKey(raw: unknown): string | null {
 	return null;
 }
 
+function isWhistleEntry(value: unknown): boolean {
+	if (!isObject(value) || Array.isArray(value)) return false;
+	if (value.kind === "whistle") return true;
+	const fallbacks = value.fallbacks;
+	return (
+		Array.isArray(fallbacks) &&
+		fallbacks.some((entry) => isObject(entry) && !Array.isArray(entry) && entry.kind === "whistle")
+	);
+}
+
+function retiredWhistleTranscription(raw: unknown): string | null {
+	if (!isObject(raw) || Array.isArray(raw)) return null;
+	if (isWhistleEntry(raw.transcription)) return "transcription";
+	const parked = raw.parked;
+	if (isObject(parked) && !Array.isArray(parked) && isWhistleEntry(parked.transcription)) {
+		return "parked.transcription";
+	}
+	return null;
+}
+
 let knownWords: Set<string> | undefined;
 
 // Unknown keys anywhere in the object are rejected, not stripped: a typo
@@ -154,6 +174,12 @@ export function parseConfig(raw: unknown, sourceText?: string): Config {
 	const retiredDelegation = retiredDelegationKey(raw);
 	if (retiredDelegation !== null) {
 		throw new ConfigValidationError(`${paths.config()}: invalid config — ${retiredDelegation}`);
+	}
+	const retiredWhistle = retiredWhistleTranscription(raw);
+	if (retiredWhistle !== null) {
+		throw new ConfigValidationError(
+			`${paths.config()}: invalid config — ${retiredWhistle}.kind "whistle" was removed — use "tinyasr" (local; keep language/keywords, drop engine/weights) or a cloud kind`,
+		);
 	}
 	const result = configSchema.safeParse(raw);
 	if (!result.success) {

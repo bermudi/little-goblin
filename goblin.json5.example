@@ -118,16 +118,15 @@
   // intake, and models that can't consume audio read the transcript
   // instead of a bare path. Also enables the transcribe tool so the
   // bot can transcribe attached audio/video files on request.
-  // Unset = no transcription. Whistle is the local default — no key,
-  // audio never leaves this machine (its ~18 MB engine + weights
-  // auto-download once into $GOBLIN_HOME/cache/whistle, digest-pinned).
+  // Unset = no transcription. TinyASR is the local default — no key,
+  // audio never leaves this machine (its WebAssembly engine and pinned
+  // models auto-download into $GOBLIN_HOME/cache/tinyasr).
   // transcription: {
-  //   kind: "whistle",
+  //   kind: "tinyasr",
   //   // Optional keyword bias — names the decoder keeps misspelling.
   //   keywords: ["goblin", "bermudi"],
-  //   // Optional: force a language (whistle knows en de fr es it nl pl);
-  //   // omit to auto-detect. engine:/weights: override the auto-fetch
-  //   // for managed installs.
+  //   // Optional: force a language (TinyASR covers 75 languages, e.g.
+  //   // es, zh-Hant, uz-Cyrl); omit to detect it automatically.
   // },
   // Cloud kinds (auth defaults to the kind name — the auth.jsonl
   // record to add):
@@ -139,11 +138,11 @@
   // transcription: { kind: "gemini" },    // gemini-flash-latest
   // transcription: { kind: "mimo" },      // mimo-v2.5-asr — Xiaomi first-party
   // transcription: { kind: "logfare" },   // whisper-large-v3-turbo (or nova-3)
-  // Ordered retry on engine failure — whistle last, as the free
+  // Ordered retry on engine failure — tinyasr last, as the free
   // keyless safety net (up to four entries, no chains inside them):
   // transcription: { kind: "groq", fallbacks: [
   //   { kind: "openrouter", model: "openai/whisper-large-v3" },
-  //   { kind: "whistle" },
+  //   { kind: "tinyasr" },
   // ] },
 
   // --- Vision (image Q&A) ---

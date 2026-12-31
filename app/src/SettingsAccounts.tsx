@@ -205,7 +205,7 @@ function serviceKeys(ctx: SettingsCtx): { name: string; label: string; users: st
 	if (draft.transcription !== null) {
 		const tr = [draft.transcription, ...draft.transcription.fallbacks];
 		for (const e of tr)
-			if (e.kind !== "whistle")
+			if (e.kind !== "tinyasr")
 				add(
 					e.auth.trim() || (kinds.trDefaults[e.kind]?.auth ?? ""),
 					displayName(serviceNames, e.kind),

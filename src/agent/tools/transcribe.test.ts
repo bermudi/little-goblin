@@ -84,10 +84,10 @@ describe("transcribe", () => {
 
 	test("a long single-line transcript spills into readable pages", async () => {
 		const dir = workdir();
-		writeFileSync(join(dir, "whistle.mp3"), "mp3-bytes");
+		writeFileSync(join(dir, "tinyasr.mp3"), "mp3-bytes");
 		const full = Array.from({ length: 3584 }, () => "words").join(" ");
 		const t = transcribeTool(dir, async () => full);
-		const out = (await t.execute!({ path: "whistle.mp3" }, opts)) as {
+		const out = (await t.execute!({ path: "tinyasr.mp3" }, opts)) as {
 			transcript: string;
 			truncated?: boolean;
 		};

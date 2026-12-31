@@ -312,7 +312,11 @@ describe("note checklist parsing", () => {
 		for (const body of ["- [ ] Task\\", "- [ ] Task\\\n", "- [ ] Task\\\n\n  Separate paragraph"]) {
 			expect(steps(body)[0]?.text).toBe("Task\\");
 		}
-		expect(noteChecklist("- [ ] Task\\\\\n  Context")?.items).toEqual([{ offset: 3, text: "Task\\\\" }]);
+		const trailing = "- [ ] Task\\\\\n  Context";
+		const trailingDetail = checklistDetail(trailing);
+		expect(trailingDetail.steps[0]).toMatchObject({ offset: 3, text: "Task\\\\" });
+		expect(trailingDetail.steps.map((step) => flatTaskLine(step.text))).toEqual(["Task\\"]);
+		expect(noteChecklist(trailing)?.items).toEqual([{ offset: 3, text: "Task\\" }]);
 	});
 
 	test("keeps owned code, quotes and fences as context without counting hidden checkboxes", () => {
@@ -896,7 +900,7 @@ describe("note checklist prose display", () => {
 			["[https://example.org/a\\_b?q=c\\&d=e](https://example.org/a_b?q=c&d=e)", "https://example.org/a_b?q=c&d=e"],
 			["Use `5\\*7` and `C:\\temp` and Rate \\*best", "Use 5\\*7 and C:\\temp and Rate *best"],
 			["Plain C:\\temp and Task\\", "Plain C:\\temp and Task\\"],
-			["Task\\\\", "Task\\\\"],
+			["Task\\\\", "Task\\"],
 		];
 		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
 			cases.map(([, expected]) => expected),
@@ -919,6 +923,34 @@ describe("note checklist prose display", () => {
 			"Frame *A* order after",
 			"https://example.org/search?q=a&b=c",
 		]);
+	});
+
+	test("removes one escape layer from typed and doubled backslashes in labels", () => {
+		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
+		const typedDisplay = "Delete \\*.tmp and C:\\_old";
+		const backSource = `Back up C:${"\\".repeat(2)}temp before Friday`;
+		const backDisplay = "Back up C:\\temp before Friday";
+		const cases = [
+			[typedSource, typedDisplay],
+			[backSource, backDisplay],
+			[`Type ${"\\".repeat(4)} twice`, `Type ${"\\".repeat(2)} twice`],
+			[`Match ${"\\".repeat(2)}*.tmp and ${"\\".repeat(2)}_old today`, "Match \\*.tmp and \\_old today"],
+			["Open C:\\temp\\new today", "Open C:\\temp\\new today"],
+			["Use `C:\\\\temp` and `5\\*7` and Rate \\*best", "Use C:\\\\temp and 5\\*7 and Rate *best"],
+		];
+		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const body = `- [ ] ${typedSource}\n\nEdit this line`;
+		const detail = checklistDetail(body);
+		expect(detail.steps.map((step) => step.text)).toEqual([typedSource]);
+		expect(detail.steps.map((step) => step.offset)).toEqual(
+			[...body.matchAll(/\[[ xX]\]/g)].map((match) => match.index + 1),
+		);
+		expect(detail.steps.map((step) => flatTaskLine(step.text))).toEqual([typedDisplay]);
 	});
 
 	test("bounds a preview after resolving the full address and enclosing emphasis", () => {

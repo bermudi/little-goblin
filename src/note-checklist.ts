@@ -63,7 +63,7 @@ function protectTaskUrls(text: string, hold: (body: string) => string): string {
 				? autolinkHref(text, ref.node)
 				: text.slice(ref.from + 1, ref.to);
 			if (literal === null) return;
-			masked += text.slice(last, ref.from) + hold(literal === "\\" ? "\\\\" : literal);
+			masked += text.slice(last, ref.from) + hold(literal);
 			last = ref.to;
 		},
 	});

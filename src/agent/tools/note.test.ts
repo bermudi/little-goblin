@@ -292,6 +292,40 @@ describe("note tool actions", () => {
 		}
 	});
 
+	test("fresh chat note tool next removes one escape layer from typed backslashes", async () => {
+		const { deps, tool } = setup();
+		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
+		const typedDisplay = "Delete \\*.tmp and C:\\_old";
+		const backSource = `Back up C:${"\\".repeat(2)}temp before Friday`;
+		const backDisplay = "Back up C:\\temp before Friday";
+		const fixtures = [
+			{
+				title: "Typed",
+				body: `- [ ] ${typedSource}`,
+				expected: [typedDisplay],
+			},
+			{
+				title: "Back",
+				body: `- [ ] ${backSource}\n  ${backSource}`,
+				expected: [backDisplay],
+			},
+			{
+				title: "Consecutive",
+				body: `- [ ] Type ${"\\".repeat(4)} twice`,
+				expected: [`Type ${"\\".repeat(2)} twice`],
+			},
+		];
+		const created = fixtures.map((fixture) => ({
+			...fixture,
+			note: deps.notes.create({ title: fixture.title, body: fixture.body }, "app"),
+		}));
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		for (const fixture of created) {
+			expect(out.notes.find((note) => note.id === fixture.note.id)?.next).toEqual(fixture.expected);
+			expect(deps.notes.get(fixture.note.id)?.body).toBe(fixture.body);
+		}
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

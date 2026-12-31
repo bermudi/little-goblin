@@ -5,6 +5,7 @@ import { z } from "zod";
 import { openStore } from "../../conversation.ts";
 import { appAddress } from "../../conversation-address.ts";
 import { setLogFile } from "../../log.ts";
+import { noteChecklist } from "../../note-checklist.ts";
 import { noteFence, openNotes } from "../../notes.ts";
 import { openSources } from "../../sources.ts";
 import { seedLegacyProject, seedLegacyProjectNote } from "../../testkit/legacy-project.ts";
@@ -146,6 +147,66 @@ describe("note tool actions", () => {
 			notes: [{ id: note.id, rev: 2, open: 1, total: 3, next: ["Buy tea"] }],
 		});
 		expect(deps.notes.get(note.id)?.body).toBe(body.replace("[ ]", "[x]"));
+	});
+
+	test("nested and quoted tasks reach a fresh chat while code samples stay out", async () => {
+		const { deps, store, tool } = setup();
+		const nested = [
+			"- [ ] Parent task",
+			"  - [ ] Child task",
+			"    - [ ] Grandchild task",
+			"1. [ ] Ordered parent",
+			"   1. [ ] Ordered child",
+		].join("\n");
+		const quoted = "> - [ ] Quoted task";
+		const coded = ["```md", "- [ ] Fenced", "```", "", "    - [ ] Indented", "", "- [ ] Real"].join("\r\n");
+		await exec(tool, { action: "create", title: "Nested tasks", body: nested });
+		await exec(tool, { action: "create", title: "Quoted tasks", body: quoted });
+		await exec(tool, { action: "create", title: "Coded tasks", body: coded });
+		const chat = store.resolve(appAddress("later-lists"), "/workshop");
+		const later = noteTool({ ...deps, conversation: chat.id });
+		expect(await exec(later, { action: "list", query: "Nested" })).toMatchObject({
+			notes: [{
+				title: "Nested tasks",
+				open: 5,
+				total: 5,
+				next: ["Parent task", "Child task", "Grandchild task"],
+			}],
+		});
+		expect(await exec(later, { action: "list", query: "Quoted" })).toMatchObject({
+			notes: [{ title: "Quoted tasks", open: 1, total: 1, next: ["Quoted task"] }],
+		});
+		expect(await exec(later, { action: "list", query: "Coded" })).toMatchObject({
+			notes: [{ title: "Coded tasks", open: 1, total: 1, next: ["Real"] }],
+		});
+		expect(noteChecklist(nested)).toEqual({
+			total: 5,
+			open: 5,
+			items: [
+				{ offset: nested.indexOf("[ ] Parent task") + 1, text: "Parent task" },
+				{ offset: nested.indexOf("[ ] Child task") + 1, text: "Child task" },
+				{ offset: nested.indexOf("[ ] Grandchild task") + 1, text: "Grandchild task" },
+			],
+		});
+		expect(noteChecklist(quoted)).toEqual({
+			total: 1,
+			open: 1,
+			items: [{ offset: quoted.indexOf("[ ] Quoted task") + 1, text: "Quoted task" }],
+		});
+		expect(noteChecklist(coded)).toEqual({
+			total: 1,
+			open: 1,
+			items: [{ offset: coded.indexOf("[ ] Real") + 1, text: "Real" }],
+		});
+		const bold = "- [x] Packed\r\n- [ ] **Book** a train\r\n- [ ] Buy tea";
+		expect(noteChecklist(bold)).toEqual({
+			total: 3,
+			open: 2,
+			items: [
+				{ offset: bold.indexOf("[ ] **Book** a train") + 1, text: "Book a train" },
+				{ offset: bold.indexOf("[ ] Buy tea") + 1, text: "Buy tea" },
+			],
+		});
 	});
 
 	test("a note preview never ends in half of a character pair", async () => {

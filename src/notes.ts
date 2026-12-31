@@ -495,16 +495,19 @@ export function openNotes(
 	const db = store.db;
 	const now = deps.now ?? (() => new Date());
 	const qGet = db.query<NoteRow, [string]>("SELECT * FROM notes WHERE id = ?");
-	const longLists = new Map<string, { rev: number; checklist: NoteChecklist | undefined }>();
+	const checklists = new Map<string, { rev: number; checklist: NoteChecklist | undefined }>();
 	function checklistFor(row: NoteListRow) {
-		if (row.body_md.length < LIST_PREVIEW_SOURCE_CHARS) return noteChecklist(row.body_md);
-		const cached = longLists.get(row.id);
+		const cached = checklists.get(row.id);
 		if (cached?.rev === row.rev) return cached.checklist;
-		const note = get(row.id);
-		if (note?.rev !== row.rev) return undefined;
-		const checklist = noteChecklist(note.body);
-		if (longLists.size >= 1024) longLists.clear();
-		longLists.set(row.id, { rev: row.rev, checklist });
+		let body = row.body_md;
+		if (row.body_md.length >= LIST_PREVIEW_SOURCE_CHARS) {
+			const note = get(row.id);
+			if (note?.rev !== row.rev) return undefined;
+			body = note.body;
+		}
+		const checklist = noteChecklist(body);
+		if (checklists.size >= 1024) checklists.clear();
+		checklists.set(row.id, { rev: row.rev, checklist });
 		return checklist;
 	}
 	const qExists = db.query<{ ok: number }, [string]>("SELECT 1 AS ok FROM notes WHERE id = ?");

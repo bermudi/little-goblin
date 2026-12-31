@@ -43,11 +43,11 @@ describe("app notes", () => {
 			const list = async () => (await (await call("/api/app/notes")).json()) as AppNoteList;
 			const first = (await list()).notes[0];
 			expect(first?.checklist).toEqual({
-				total: 5, open: 4,
+				total: 6, open: 5,
 				items: [
+					{ text: "quoted", offset: body.indexOf("[ ] quoted") + 1 },
 					{ text: "First", offset: body.indexOf("[ ] First") + 1 },
 					{ text: "Second", offset: body.indexOf("[ ] Second") + 1 },
-					{ text: "First", offset: body.lastIndexOf("[ ] First") + 1 },
 				],
 			});
 			notes.setArchived(note.id, true);

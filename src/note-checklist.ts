@@ -1,5 +1,6 @@
+import { remark } from "remark";
+import remarkGfm from "remark-gfm";
 import { flatLine } from "./flat-line.ts";
-import { matchGroup } from "./match-group.ts";
 import { headOf } from "./text-head.ts";
 
 export interface NoteChecklist {
@@ -8,33 +9,41 @@ export interface NoteChecklist {
 	items: { offset: number; text: string }[];
 }
 
+const parser = remark().use(remarkGfm);
+const TASK_MARKER = /\[[ xX]\]/;
+
 export function noteChecklist(body: string): NoteChecklist | undefined {
-	if (!/\[[ xX]\]/.test(body)) return undefined;
+	if (!TASK_MARKER.test(body)) return undefined;
 	const items: NoteChecklist["items"] = [];
 	let total = 0;
 	let open = 0;
-	let fence = "";
-	for (const line of body.matchAll(/^[^\r\n]+/gm)) {
-		const raw = line[0];
-		if (fence) {
-			const end = raw.trim();
-			if (end.startsWith(fence) && /^(?:`+|~+)$/.test(end)) fence = "";
-			continue;
+	const stack = parser.parse(body).children.reverse();
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (node === undefined) continue;
+		if ("children" in node) {
+			for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
 		}
-		const start = /^[ \t]*(`{3,}(?!`)(?=[^`]*$)|~{3,})/.exec(raw);
-		if (start) {
-			fence = matchGroup(start, 1);
-			continue;
-		}
-		const item = /^( {0,3}(?:[-+*]|\d{1,9}[.)])[ \t]+\[)([ xX])\][ \t]+(\S.*)$/.exec(raw);
-		if (!item) continue;
+		if (node.type !== "listItem" || typeof node.checked !== "boolean") continue;
+		const start = node.position?.start.offset;
+		if (start === undefined) continue;
+		const end = node.position?.end.offset;
+		const marker = TASK_MARKER.exec(body.slice(start, end ?? body.length));
+		if (marker === null) continue;
 		total++;
-		if (item[2] !== " ") continue;
+		if (node.checked) continue;
 		open++;
-		if (items.length < 3) {
-			const text = headOf(matchGroup(item, 3), 512);
-			items.push({ offset: line.index + matchGroup(item, 1).length, text: headOf(flatLine(text) || text, 160) });
+		if (items.length >= 3) continue;
+		const contentEnd = node.children[0]?.position?.end.offset ?? end ?? body.length;
+		let contentStart = start + marker.index + marker[0]!.length;
+		while (contentStart < contentEnd && (body[contentStart] === " " || body[contentStart] === "\t")) {
+			contentStart++;
 		}
+		const raw = headOf(body.slice(contentStart, contentEnd), 512);
+		items.push({
+			offset: start + marker.index + 1,
+			text: headOf(flatLine(raw) || raw, 160),
+		});
 	}
 	return total === 0 ? undefined : { total, open, items };
 }

@@ -24,9 +24,11 @@ export interface ChecklistDetail {
 	updates: string;
 }
 
+export type TaskProseInlineToken = string | null | { href: string };
+
 export interface TaskProseInline {
 	text: string;
-	tokens: (string | null)[];
+	tokens: TaskProseInlineToken[];
 }
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
@@ -199,13 +201,15 @@ export function checklistDetail(body: string): ChecklistDetail {
 }
 
 export function taskProseMarkdown(text: string): string {
-	if (!/<br \/>|```|~{3}|&#|&nbsp;/.test(text)) return text;
+	if (!/<br \/>|```|~{3}|&#|&nbsp;|\\\n/.test(text)) return text;
 	const edits: { from: number; to: number; text: string }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
 			if (ref.name === "Entity") {
 				const space = decodeHtmlEntities(text.slice(ref.from, ref.to));
 				if (space === " " || space === "\t") edits.push({ from: ref.from, to: ref.to, text: space });
+			} else if (ref.name === "HardBreak" && text[ref.from] === "\\") {
+				edits.push({ from: ref.from, to: ref.from + 1, text: "  " });
 			} else if (ref.name === "Paragraph" && text.slice(ref.from, ref.to) === "<br />") {
 				const parent = ref.node.parent;
 				const mark = parent?.name === "ListItem" ? parent.firstChild : null;
@@ -262,49 +266,59 @@ export function taskProseMarkdown(text: string): string {
 	return out.trim() === "" ? "" : out;
 }
 
-function endsInBareUrl(line: string): boolean {
-	const trimmed = line.trimEnd();
-	const start = Math.max(trimmed.lastIndexOf("http://"), trimmed.lastIndexOf("https://"));
-	return start >= 0 && !/\s/.test(trimmed.slice(start));
+function endsInBareUrl(text: string): boolean {
+	const start = Math.max(text.lastIndexOf("http://"), text.lastIndexOf("https://"));
+	return start >= 0 && !/\s/.test(text.slice(start));
 }
 
 export function taskProseInline(text: string): TaskProseInline {
-	if (!/\\| {2}\n|\uE000/.test(text)) return { text, tokens: [] };
-	const events: { from: number; to: number; value: string | null; pad: boolean }[] = [];
+	if (!/\\| {2}\n|\uE000|<https?:\/\//.test(text)) return { text, tokens: [] };
+	const events: { from: number; to: number; value: TaskProseInlineToken }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
 			if (ref.name === "HardBreak") {
 				const newline = text.indexOf("\n", ref.from);
-				const lineStart = text.lastIndexOf("\n", ref.from - 1) + 1;
 				events.push({
 					from: ref.from,
 					to: newline >= 0 && newline < ref.to ? newline : ref.to,
 					value: null,
-					pad: endsInBareUrl(text.slice(lineStart, ref.from)),
 				});
 			} else if (ref.name === "Escape") {
 				events.push({
 					from: ref.from,
 					to: ref.to,
 					value: text.slice(ref.from + 1, ref.to),
-					pad: false,
 				});
+			} else if (ref.name === "Autolink") {
+				const url = ref.node.getChild("URL");
+				if (url === null || url.from !== ref.from + 1 || url.to !== ref.to - 1) return;
+				const href = text.slice(url.from, url.to);
+				if ((!href.startsWith("http://") && !href.startsWith("https://")) || href.includes("\\")) return;
+				if (text[ref.from] !== "<" || text[ref.to - 1] !== ">") return;
+				for (let parent = ref.node.parent; parent !== null; parent = parent.parent) {
+					if (parent.name === "Link" || parent.name === "Image") return;
+				}
+				events.push({ from: ref.from, to: ref.to, value: { href } });
 			}
 		},
 	});
 	for (const match of text.matchAll(/\uE000\d+\uE001/g)) {
-		events.push({ from: match.index, to: match.index + match[0].length, value: match[0], pad: false });
+		events.push({ from: match.index, to: match.index + match[0].length, value: match[0] });
 	}
 	if (events.length === 0) return { text, tokens: [] };
 	events.sort((a, b) => a.from - b.from || a.to - b.to);
-	const tokens: (string | null)[] = [];
+	const tokens: TaskProseInlineToken[] = [];
 	let out = "";
 	let last = 0;
+	let segmentStart = 0;
 	for (const event of events) {
 		if (event.from < last) continue;
+		const separatesLinks = typeof event.value !== "string";
+		const pad = separatesLinks && endsInBareUrl(text.slice(segmentStart, event.from));
+		if (separatesLinks) segmentStart = event.to;
 		const index = tokens.length;
 		tokens.push(event.value);
-		out += `${text.slice(last, event.from)}${event.pad ? " " : ""}\uE000${index}\uE001`;
+		out += `${text.slice(last, event.from)}${pad ? " " : ""}\uE000${index}\uE001`;
 		last = event.to;
 	}
 	out += text.slice(last);

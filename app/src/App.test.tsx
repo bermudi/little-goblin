@@ -4562,6 +4562,107 @@ describe("app notes and chat navigation", () => {
 		expect(context?.querySelectorAll("br")).toHaveLength(1);
 	});
 
+	test("Activity task detail collapses hard-break prose without a stray backslash", async () => {
+		const body = "- [ ] Seal\n\nCall the gallery about the hanging rail before Friday morning\\\nAsk whether they still hold the two spare picture hooks for the buyer\\\nMeasure the alcove wall again since the first figure looked wrong and note it on the ticket\\\nPhotograph the frames before wrapping them and send the pictures to Priya";
+		notes = [noteRow("Rail", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-rail": body };
+		await mount();
+		await openTaskDetailByFooter("n-rail");
+		await waitFor(() => container.querySelector('[aria-label="Complete Seal"]') !== null, "step");
+		const update = () => container.querySelector(".task-detail-update");
+		const copy = () => container.querySelector(".task-detail-update p");
+		expect(copy()?.textContent?.endsWith("ticket…")).toBe(true);
+		expect(copy()?.textContent).not.toContain("ticket\\");
+		expect(copy()?.querySelectorAll("br")).toHaveLength(2);
+		const more = [...(update()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show more",
+		);
+		await click(more);
+		expect(copy()?.textContent).toContain(
+			"Photograph the frames before wrapping them and send the pictures to Priya",
+		);
+		expect(copy()?.querySelectorAll("br")).toHaveLength(3);
+		const less = [...(update()?.querySelectorAll("button") ?? [])].find(
+			(button) => button.textContent === "Show less",
+		);
+		await click(less);
+		expect(copy()?.textContent?.endsWith("ticket…")).toBe(true);
+		expect(copy()?.querySelectorAll("br")).toHaveLength(2);
+	});
+
+	test("Activity task detail renders editor-saved autolinks and keeps other links intact", async () => {
+		const body = [
+			"- [ ] Seal",
+			"  See <https://example.org/new> now.",
+			"  (<https://example.org/punctuation>).",
+			"  <https://example.org/photos>\\",
+			"  Second buyer",
+			"  Code `<https://example.org/code>` stays.",
+			"  Plain https\\://example.org/plain stays.",
+			"",
+			"Named [docs](https://example.org/named) and bare https://example.org/bare stay.",
+			"",
+			"```",
+			"<https://example.org/fenced>",
+			"```",
+		].join("\n");
+		notes = [noteRow("Links", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-links": body };
+		await mount();
+		await openTaskDetailByFooter("n-links");
+		await waitFor(() => container.querySelector('[aria-label="Complete Seal"]') !== null, "step");
+		const context = container.querySelector(".task-step-context");
+		const contextLinks = [...(context?.querySelectorAll("a") ?? [])];
+		expect(contextLinks.map((link) => link.getAttribute("href"))).toEqual([
+			"https://example.org/new",
+			"https://example.org/punctuation",
+			"https://example.org/photos",
+		]);
+		expect(contextLinks.map((link) => link.textContent)).toEqual([
+			"https://example.org/new",
+			"https://example.org/punctuation",
+			"https://example.org/photos",
+		]);
+		expect(contextLinks.every((link) => link.getAttribute("target") === "_blank" && link.getAttribute("rel") === "noreferrer")).toBe(true);
+		expect(context?.textContent).toContain("See https://example.org/new now.");
+		expect(context?.textContent).toContain("(https://example.org/punctuation).");
+		expect(context?.textContent).toContain("\nSecond buyer");
+		expect(context?.querySelectorAll("br")).toHaveLength(1);
+		expect(context?.querySelector("code")?.textContent).toBe("<https://example.org/code>");
+		expect(context?.querySelector("code a")).toBeNull();
+		expect(context?.textContent).toContain("https://example.org/plain stays.");
+		expect(contextLinks.some((link) => link.getAttribute("href") === "https://example.org/plain")).toBe(false);
+		const update = container.querySelector(".task-detail-update");
+		const updateLinks = [...(update?.querySelectorAll("a") ?? [])];
+		expect(updateLinks.map((link) => ({
+			label: link.textContent,
+			href: link.getAttribute("href"),
+			target: link.getAttribute("target"),
+			rel: link.getAttribute("rel"),
+		}))).toEqual([
+			{ label: "docs", href: "https://example.org/named", target: "_blank", rel: "noreferrer" },
+			{ label: "https://example.org/bare", href: "https://example.org/bare", target: "_blank", rel: "noreferrer" },
+		]);
+		expect(update?.querySelector(".codeblock code")?.textContent).toBe("<https://example.org/fenced>");
+		expect(update?.querySelector(".codeblock a")).toBeNull();
+	});
+
+	test("Activity keeps adjacent bare and bracketed links separate", async () => {
+		const body = "- [ ] Send links\n  https://example.org/a,<https://example.org/b>\\\n  For the buyer";
+		notes = [noteRow("Adjacent", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-adjacent": body };
+		await mount();
+		await openTaskDetailByFooter("n-adjacent");
+		await waitFor(() => container.querySelector(".task-step-context") !== null, "context");
+		const context = container.querySelector(".task-step-context");
+		expect(context?.querySelector("a a, a br")).toBeNull();
+		expect([...(context?.querySelectorAll("a") ?? [])].map((link) => link.getAttribute("href"))).toEqual([
+			"https://example.org/a",
+			"https://example.org/b",
+		]);
+		expect(context?.querySelectorAll("br")).toHaveLength(1);
+	});
+
 	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {
 		const body = [
 			"- [ ] Frame the prints",

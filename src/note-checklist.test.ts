@@ -484,7 +484,7 @@ describe("note checklist prose display", () => {
 		expect(taskProseMarkdown(firstDetail.steps[1]?.context ?? "")).toBe(" For the buyer");
 		const second = "* [ ] Seal the box\\\n  &#x20;Keep a copy\\\n  &#x20;For the buyer\n\nPost closes at four.\n";
 		const secondDetail = checklistDetail(second);
-		expect(taskProseMarkdown(secondDetail.steps[0]?.context ?? "")).toBe(" Keep a copy\\\n For the buyer");
+		expect(taskProseMarkdown(secondDetail.steps[0]?.context ?? "")).toBe(" Keep a copy  \n For the buyer");
 		expect(taskProseMarkdown("A&#x20;B&#9;C&#32;D&#9;E")).toBe("A B\tC D\tE");
 		expect(taskProseMarkdown("&#x20;\n\n&#9;")).toBe("");
 		expect(taskProseMarkdown("&#x20;&#x20;A\n&#x9;B")).toBe("  A\n\tB");
@@ -495,6 +495,68 @@ describe("note checklist prose display", () => {
 		expect(taskProseMarkdown("Use `&#x20;` and &#x20;now")).toBe("Use `&#x20;` and  now");
 		expect(taskProseMarkdown("[x](https://a.dev/&#x20;y)&#x20;done")).toBe("[x](https://a.dev/&#x20;y) done");
 		expect(taskProseMarkdown("\\&#x20; &amp; &#x20;word")).toBe("\\&#x20; &amp;  word");
+	});
+
+	test("normalizes backslash hard breaks to trailing spaces before clipping", () => {
+		expect(taskProseMarkdown("Keep a copy\\\nFor the buyer")).toBe("Keep a copy  \nFor the buyer");
+		expect(taskProseMarkdown("Keep a copy  \nFor the buyer")).toBe("Keep a copy  \nFor the buyer");
+		expect(taskProseMarkdown("Keep a copy   \nFor the buyer")).toBe("Keep a copy   \nFor the buyer");
+		expect(taskProseMarkdown("See https://example.org/a\\\nnext")).toBe("See https://example.org/a  \nnext");
+		expect(taskProseMarkdown("https\\://example.org/new")).toBe("https\\://example.org/new");
+		expect(taskProseMarkdown("Waiting for the wall thickness so the\nanchors match the plaster.")).toBe(
+			"Waiting for the wall thickness so the\nanchors match the plaster.",
+		);
+		const code = "Use `5\\*7` and\n```\nKeep a copy\\\nFor the buyer\n```";
+		expect(taskProseMarkdown(code)).toBe(code);
+	});
+
+	test("tokens only valid http autolinks outside links and code", () => {
+		expect(taskProseInline("See <https://example.org/new> now")).toEqual({
+			text: "See \uE0000\uE001 now",
+			tokens: [{ href: "https://example.org/new" }],
+		});
+		expect(taskProseInline("<https://example.org/photos>\\\nSecond buyer")).toEqual({
+			text: "\uE0000\uE001\uE0001\uE001\nSecond buyer",
+			tokens: [{ href: "https://example.org/photos" }, null],
+		});
+		expect(taskProseInline("See (<http://example.org/new>).")).toEqual({
+			text: "See (\uE0000\uE001).",
+			tokens: [{ href: "http://example.org/new" }],
+		});
+		expect(taskProseInline("Use `<https://example.org/code>` and <https://example.org/real>")).toEqual({
+			text: "Use `<https://example.org/code>` and \uE0000\uE001",
+			tokens: [{ href: "https://example.org/real" }],
+		});
+		const fenced = "```\n<https://example.org/code>\n```";
+		expect(taskProseInline(fenced)).toEqual({ text: fenced, tokens: [] });
+		expect(taskProseInline("<ftp://example.org/a> <a@b.com>")).toEqual({
+			text: "<ftp://example.org/a> <a@b.com>",
+			tokens: [],
+		});
+		expect(taskProseInline("<HTTPS://example.org/a>")).toEqual({
+			text: "<HTTPS://example.org/a>",
+			tokens: [],
+		});
+		expect(taskProseInline("\\<https://example.org/new>")).toEqual({
+			text: "\uE0000\uE001https://example.org/new>",
+			tokens: ["<"],
+		});
+		expect(taskProseInline("https\\://example.org/new")).toEqual({
+			text: "https\uE0000\uE001//example.org/new",
+			tokens: [":"],
+		});
+		expect(taskProseInline("<https://example.org/a\\b>")).toEqual({
+			text: "<https://example.org/a\\b>",
+			tokens: [],
+		});
+		expect(taskProseInline("See [<https://example.org/new>](https://other.example)")).toEqual({
+			text: "See [<https://example.org/new>](https://other.example)",
+			tokens: [],
+		});
+		expect(taskProseInline("See [docs](https://example.org/named) and https://example.org/bare")).toEqual({
+			text: "See [docs](https://example.org/named) and https://example.org/bare",
+			tokens: [],
+		});
 	});
 
 	test("tokenizes hard breaks and escapes while preserving soft wraps, code and literal tokens", () => {
@@ -767,7 +829,7 @@ describe("note checklist hard-break-only rows", () => {
 		const detail = checklistDetail(body);
 		expect(noteChecklist(body)?.items).toEqual([{ offset: 3, text: "Send receipt" }]);
 		expect(checklistDetail(row).steps[0]?.end).toBe(row.length);
-		expect(taskProseMarkdown(detail.steps[0]?.context ?? "")).toBe("Keep a copy\\\nFor the buyer");
+		expect(taskProseMarkdown(detail.steps[0]?.context ?? "")).toBe("Keep a copy  \nFor the buyer");
 		expect(detail.updates).toBe("Post closes at four.");
 		expect(steps("* [ ] \\\n  `&#x20;`")[0]?.text).toBe("`&#x20;`");
 		expect(steps("* [ ] Send receipt\\\n   \n")[0]?.text).toBe("Send receipt");

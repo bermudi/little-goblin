@@ -145,6 +145,16 @@ Frame is 5*7, file IMG_2041 [draft]
 # 12 on the ticket
 ```
 
+Add a long update with a Shift+Enter break just before the preview
+ends. Make the next word long enough to cross the cutoff. Check that
+the preview ends with an ellipsis and no backslash. Show more should
+restore the break and the full word. Check again after Show less.
+
+Save a note containing a bare HTTPS link, then edit a different line
+in the editor. If the editor adds angle brackets around the link,
+check that Activity shows only the URL and keeps its destination.
+Angle brackets in a code example should stay visible.
+
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it
 while the child stays open.

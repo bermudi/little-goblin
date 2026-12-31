@@ -119,8 +119,18 @@ function LongProse({
 		const parsed = taskProseInline(shown);
 		return {
 			text: parsed.text,
-			chips: parsed.tokens.map((token) => (token === null ? <br /> : token)),
-			chipLabels: parsed.tokens.map((token) => token ?? ""),
+			chips: parsed.tokens.map((token) =>
+				token === null ? (
+					<br />
+				) : typeof token === "string" ? (
+					token
+				) : (
+					<a href={token.href} target="_blank" rel="noreferrer">{token.href}</a>
+				),
+			),
+			chipLabels: parsed.tokens.map((token) =>
+				token === null ? "" : typeof token === "string" ? token : token.href,
+			),
 		};
 	}, [shown]);
 	return (

@@ -4387,6 +4387,47 @@ describe("app notes and chat navigation", () => {
 		expect([...container.querySelectorAll(".task-detail .md-check")]).toHaveLength(0);
 	});
 
+	test("Activity ignores a saved empty checkbox row and ticks the real step at its original mark", async () => {
+		const body = "* [ ] Collect the order\n* [ ] <br />\n\nThe gallery opens on Friday.\n";
+		notes = [noteRow("One Enter", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-one": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Collect the order",
+		]);
+		expect(container.querySelector(".panel-checklist")?.textContent).not.toContain("<br />");
+		await openTaskDetailByFooter("n-one");
+		const checkbox = '[aria-label="Complete Collect the order"]';
+		await waitFor(() => container.querySelector(checkbox) !== null, "real step");
+		expect(
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].map(
+				(label) => label.textContent,
+			),
+		).toEqual(["Collect the order"]);
+		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("<br />");
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain(
+			"The gallery opens on Friday.",
+		);
+		await click(container.querySelector(checkbox));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo available");
+		expect(noteBodies["n-one"]).toBe(body.replace("[ ] Collect", "[x] Collect"));
+	});
+
+	test("Activity task detail renders a quoted bullet fence as code inside the quote", async () => {
+		const body = "- [ ] Paint\n\n> - ```\n>   quoted sample\n>   ```";
+		notes = [noteRow("Quoted fence", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-quoted": body };
+		await mount();
+		await openTaskDetailByFooter("n-quoted");
+		await waitFor(() => container.querySelector(".task-detail-update") !== null, "update");
+		const update = container.querySelector(".task-detail-update");
+		expect(update?.querySelectorAll("blockquote .codeblock")).toHaveLength(1);
+		expect(update?.querySelector("blockquote .codeblock code")?.textContent).toBe("quoted sample");
+		expect(update?.querySelector(".md-list")).toBeNull();
+		expect(update?.querySelector(".md-check")).toBeNull();
+		expect(update?.textContent).not.toContain("```");
+	});
+
 	test("Activity task detail keeps parent paragraphs and code after a child with the completed parent", async () => {
 		const body = [
 			"- [ ] Frame the prints",

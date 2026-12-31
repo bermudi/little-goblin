@@ -485,10 +485,135 @@ describe("note checklist prose display", () => {
 		);
 		expect(taskProseMarkdown("- ```\n  wall: brick\n  ```")).toBe("  ```\n  wall: brick\n  ```");
 		expect(taskProseMarkdown("1. ```\n   code\n   ```")).toBe("   ```\n   code\n   ```");
+		expect(taskProseMarkdown("> - ```\n>   quoted sample\n>   ```")).toBe(
+			">   ```\n>   quoted sample\n>   ```",
+		);
+		expect(taskProseMarkdown("> ```\n> quoted sample\n> ```")).toBe("> ```\n> quoted sample\n> ```");
 		expect(taskProseMarkdown("* <br />")).toBe("");
 		expect(taskProseMarkdown("- [ ] ```\n  code\n  ```")).toBe("- [ ] ```\n  code\n  ```");
 		expect(taskProseMarkdown("* <br />\n  text")).toBe("* <br />\n  text");
 		expect(taskProseMarkdown("The gallery opens on Friday.")).toBe("The gallery opens on Friday.");
+	});
+});
+
+describe("note checklist placeholder rows", () => {
+	test("ignores editor blank checkbox rows across placement, nesting, state and CRLF", () => {
+		const editor = "* [ ] Collect the order\n* [ ] <br />\n\nThe gallery opens on Friday.\n";
+		expect(checklistDetail(editor)).toEqual({
+			steps: [{ offset: 3, text: "Collect the order", done: false, start: 0, end: 23 }],
+			intro: "",
+			updates: "The gallery opens on Friday.",
+		});
+		expect(noteChecklist(editor)).toEqual({
+			total: 1,
+			open: 1,
+			items: [{ offset: 3, text: "Collect the order" }],
+		});
+
+		const leading = "* [ ] <br />\n* [ ] Real\n  Context";
+		expect(checklistDetail(leading)).toEqual({
+			steps: [{
+				offset: leading.indexOf("[ ] Real") + 1,
+				text: "Real",
+				done: false,
+				start: leading.indexOf("* [ ] Real"),
+				end: leading.length,
+				context: "Context",
+			}],
+			intro: "",
+			updates: "",
+		});
+
+		const trailing = "* [x] Done\n* [ ] <br />\n";
+		expect(checklistDetail(trailing)).toEqual({
+			steps: [{ offset: 3, text: "Done", done: true, start: 0, end: 10 }],
+			intro: "",
+			updates: "",
+		});
+		expect(noteChecklist(trailing)).toEqual({ total: 1, open: 0, items: [] });
+
+		const nested = [
+			"* [ ] Parent",
+			"  * [ ] <br />",
+			"  * [x] Done",
+			"  * [x] <br />",
+			"  * [ ] Child",
+			"    Child context",
+			"",
+			"  Parent context",
+			"",
+			"Outside update",
+		].join("\n");
+		const detail = checklistDetail(nested);
+		expect(detail.steps.map((step) => step.offset)).toEqual([
+			nested.indexOf("[ ] Parent") + 1,
+			nested.indexOf("[x] Done") + 1,
+			nested.indexOf("[ ] Child") + 1,
+		]);
+		expect(detail.steps.map(({ text, done, context }) => ({ text, done, context }))).toEqual([
+			{ text: "Parent", done: false, context: "Parent context" },
+			{ text: "Done", done: true, context: undefined },
+			{ text: "Child", done: false, context: "Child context" },
+		]);
+		expect(detail.intro).toBe("");
+		expect(detail.updates).toBe("Outside update");
+		expect(noteChecklist(nested)).toEqual({
+			total: 3,
+			open: 2,
+			items: [
+				{ offset: nested.indexOf("[ ] Parent") + 1, text: "Parent" },
+				{ offset: nested.indexOf("[ ] Child") + 1, text: "Child" },
+			],
+		});
+
+		const crlf = "* [ ] <br />\r\n* [ ] Real\r\n  Context\r\n";
+		expect(checklistDetail(crlf)).toEqual({
+			steps: [{
+				offset: crlf.indexOf("[ ] Real") + 1,
+				text: "Real",
+				done: false,
+				start: crlf.indexOf("* [ ] Real"),
+				end: crlf.lastIndexOf("\r\n"),
+				context: "Context",
+			}],
+			intro: "",
+			updates: "",
+		});
+		expect(noteChecklist(crlf)).toEqual({
+			total: 1,
+			open: 1,
+			items: [{ offset: crlf.indexOf("[ ] Real") + 1, text: "Real" }],
+		});
+	});
+
+	test("ignores only exact blank labels and keeps code-like labels and examples", () => {
+		const body = [
+			"- [ ] `<br />`",
+			"- [ ] <br /> read",
+			"- [ ] \t<br />  ",
+			"- [x] <br />",
+			"```",
+			"- [ ] <br />",
+			"```",
+			"> - [ ] <br />",
+		].join("\n");
+		expect(noteChecklist(body)).toEqual({
+			total: 2,
+			open: 2,
+			items: [
+				{ offset: body.indexOf("[ ] `<br />`") + 1, text: "<br />" },
+				{ offset: body.indexOf("[ ] <br /> read") + 1, text: "<br /> read" },
+			],
+		});
+		const detail = checklistDetail(body);
+		expect(detail.steps.map(({ offset, text, done }) => ({ offset, text, done }))).toEqual([
+			{ offset: body.indexOf("[ ] `<br />`") + 1, text: "`<br />`", done: false },
+			{ offset: body.indexOf("[ ] <br /> read") + 1, text: "<br /> read", done: false },
+		]);
+		expect(detail.intro).toBe("");
+		expect(detail.updates).toBe("```\n- [ ] <br />\n```\n> - [ ] <br />");
+		expect(noteChecklist("* [ ] <br />\n* [x] <br />")).toBeUndefined();
+		expect(checklistDetail("* [ ] <br />\n* [x] <br />")).toEqual({ steps: [], intro: "", updates: "" });
 	});
 });
 

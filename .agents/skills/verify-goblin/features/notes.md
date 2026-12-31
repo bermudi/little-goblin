@@ -115,7 +115,14 @@ Tick the real task and check the sample stays untouched in the saved
 note. Save a blank paragraph between two updates in the editor. Check
 that Activity still shows the code block and both updates, with no
 literal `<br />` between them. Keep a literal `<br />` inside a code
-sample and check it survives.
+sample and check it survives. Repeat the bullet fence inside a quote
+before opening the note in the editor. The quoted block should contain
+the sample.
+
+Press Enter once at the end of a checklist step and let the editor
+save the empty row. Check that Activity and the note tool skip it
+until you type a label. Tick a real step and undo it. The saved note
+should still include the empty row.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

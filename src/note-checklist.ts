@@ -24,7 +24,6 @@ export interface ChecklistDetail {
 }
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
-const LIST_FENCE_HINT = /(?:^|\n)[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+(?:`{3,}|~{3,})/;
 const TAB_WIDTH = 4;
 
 interface Task {
@@ -35,7 +34,7 @@ interface Task {
 	proseEnd: number;
 }
 
-function visitTasks(body: string, visit: (task: Task) => void): void {
+function visitTasks(body: string, visit: (task: Task) => void, placeholder?: (offset: number) => void): void {
 	if (!/\[[ xX]\]/.test(body)) return;
 	CHECKLIST_PARSER.parse(body).iterate({
 		enter(ref) {
@@ -58,6 +57,10 @@ function visitTasks(body: string, visit: (task: Task) => void): void {
 				text = text.slice(0, -1);
 			}
 			const offset = marker.from + 1;
+			if (text.trim() === "<br />") {
+				placeholder?.(offset);
+				return;
+			}
 			visit({ offset, text, done: body[offset] !== " ", itemEnd: ref.to, proseEnd: task.to });
 		},
 	});
@@ -111,8 +114,11 @@ interface StepContext {
 
 export function checklistDetail(body: string): ChecklistDetail {
 	const tasks: Task[] = [];
-	visitTasks(body, (task) => tasks.push(task));
-	if (!tasks.length) return { steps: [], intro: "", updates: body.trim() };
+	const placeholderOffsets: number[] = [];
+	visitTasks(body, (task) => tasks.push(task), (offset) => placeholderOffsets.push(offset));
+	if (!tasks.length && placeholderOffsets.length === 0) return { steps: [], intro: "", updates: body.trim() };
+	const placeholderLines = new Set<number>();
+	for (const offset of placeholderOffsets) placeholderLines.add(body.lastIndexOf("\n", offset - 1) + 1);
 
 	const steps: ChecklistStep[] = [];
 	const active: StepContext[] = [];
@@ -126,6 +132,7 @@ export function checklistDetail(body: string): ChecklistDetail {
 
 	for (const line of body.matchAll(/([^\n]*)(?:\n|$)/g)) {
 		const start = line.index;
+		if (placeholderLines.has(start)) continue;
 		const raw = (line[1] ?? "").replace(/\r$/, "");
 		if (!raw.trim()) {
 			previous = undefined;
@@ -144,7 +151,7 @@ export function checklistDetail(body: string): ChecklistDetail {
 		}
 
 		const owner = active.at(-1);
-		let target = steps.length ? updates : intro;
+		let target = tasks.length > 0 && steps.length === 0 ? intro : updates;
 		let content = raw;
 		if (owner && columnsUpTo(raw, 0, raw.search(/\S/)) >= owner.indent) {
 			owner.step.end = end;
@@ -160,7 +167,7 @@ export function checklistDetail(body: string): ChecklistDetail {
 }
 
 export function taskProseMarkdown(text: string): string {
-	if (!text.includes("<br />") && !LIST_FENCE_HINT.test(text)) return text;
+	if (!text.includes("<br />") && !text.includes("```") && !text.includes("~~~")) return text;
 	const edits: { from: number; to: number; text: string }[] = [];
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {

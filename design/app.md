@@ -785,7 +785,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   running reply or its waiting card, labelled `Steer · waiting to be read`,
   with its edit and remove controls. The operator can edit a row back into
   the composer or remove it until a lane claim; a delete after claim returns
-  409. The claim splice and pending-row deletion plus history append run
+  409. The pending list also names the inputs removed while the lane runs, so
+  every device can tell a removed steer from a taken one: a taken one stays
+  on screen until its landing marker arrives. The claim splice and pending-row deletion plus history append run
   synchronously in one SQLite transaction. A steer may fold into the running
   turn; follow-up does not fold and runs as the next turn. A steer the
   turn took shows as a user bubble inside that reply at its landing point,

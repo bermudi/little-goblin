@@ -531,6 +531,10 @@ export class Runtime {
 		}));
 	}
 
+	withdrawnPending(convId: string): string[] {
+		return this.lanes.withdrawnIds(convId);
+	}
+
 	dequeuePending(convId: string, pendingId: string): Message | null {
 		const removed = this.lanes.removePending(convId, pendingId);
 		if (removed === null) {
@@ -561,6 +565,7 @@ export class Runtime {
 			this.lanes.restorePending(convId, removed.turn, removed.index);
 			throw err;
 		}
+		this.lanes.noteWithdrawn(convId, pendingId);
 		this.lanes.emitConversation(convId, { type: "pending" });
 		log.info("app pending input dequeued", {
 			conversation: convId,

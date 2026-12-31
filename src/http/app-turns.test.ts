@@ -206,8 +206,9 @@ describe("app conversation events", () => {
 			expect(await nextEvent(reader)).toEqual({ type: "pending" });
 			const afterRemove = (await call("/api/app/conversations/pending-remove/pending")).json() as Promise<{
 				items: unknown[];
+				removed: string[];
 			}>;
-			expect((await afterRemove).items).toEqual([]);
+			expect(await afterRemove).toEqual({ items: [], removed: [pendingId] });
 			await reader.cancel();
 			gate.resolve();
 			await waitUntil(

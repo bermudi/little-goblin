@@ -10199,6 +10199,53 @@ describe("ChatView steer lifecycle", () => {
     expect(dom.container.querySelectorAll('[data-message-id="m1"]')).toHaveLength(1);
   });
 
+  test("a steer removed on another device leaves, while a taken one stays held", async () => {
+    const encoder = new TextEncoder();
+    let events!: ReadableStreamDefaultController<Uint8Array>;
+    let pending: { items: unknown[]; removed: string[] } = {
+      items: [
+        pendingSteer(userMsg("m1", "removed elsewhere"), "p1"),
+        pendingSteer(userMsg("m2", "taken by the turn"), "p2"),
+      ],
+      removed: [],
+    };
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages"))
+          return jsonResponse({
+            messages: [userMsg("u1", "run")],
+            ratings: [],
+            rateableMessageIds: [],
+            compactions: [],
+          });
+        if (url.endsWith("/events"))
+          return new Response(
+            new ReadableStream<Uint8Array>({
+              start(controller) {
+                events = controller;
+                controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
+              },
+            }),
+            { headers: sseHeaders },
+          );
+        if (url.endsWith("/pending")) return jsonResponse(pending);
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        return configResponse();
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    await renderChat();
+    await waitFor(() => dom.container.querySelectorAll(".steer-row.waiting-steer").length === 2);
+    pending = { items: [], removed: ["p1"] };
+    await act(async () => {
+      events.enqueue(encoder.encode('data: {"type":"pending"}\n\n'));
+    });
+    await waitFor(() => dom.container.querySelector(".steer-row.held") !== null);
+    expect(dom.container.textContent).not.toContain("removed elsewhere");
+    expect(dom.container.textContent).toContain("taken by the turn");
+  });
+
   test("turn end keeps an ended held steer body until the first post-end read applies", async () => {
     const encoder = new TextEncoder();
     const at = "2026-12-30T10:00:00.000Z";

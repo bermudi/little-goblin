@@ -265,6 +265,11 @@ export interface AppPendingInput {
 	status: "waiting" | "notSent";
 }
 
+export interface AppPendingList {
+	items: AppPendingInput[];
+	removed: string[];
+}
+
 export interface SentMediaMetadata {
 	sentMedia: { replyId: string; toolCallId: string };
 }

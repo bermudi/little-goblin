@@ -37,6 +37,7 @@ export type ConversationEvent =
 
 interface Lane {
 	pending: QueuedTurn[];
+	withdrawn: string[];
 	compacts: QueuedCompact[];
 	running: boolean;
 	controller: AbortController | null;
@@ -119,6 +120,7 @@ export class LaneRegistry {
 		if (!l) {
 			l = {
 				pending: [],
+				withdrawn: [],
 				compacts: [],
 				running: false,
 				controller: null,
@@ -263,6 +265,14 @@ export class LaneRegistry {
 		if (index === -1) return null;
 		const turn = lane.pending.splice(index, 1)[0];
 		return turn === undefined ? null : { turn, index };
+	}
+
+	noteWithdrawn(convId: string, id: string): void {
+		this.lanes.get(convId)?.withdrawn.push(id);
+	}
+
+	withdrawnIds(convId: string): string[] {
+		return [...(this.lanes.get(convId)?.withdrawn ?? [])];
 	}
 
 	restorePending(convId: string, turn: QueuedTurn, index: number): void {

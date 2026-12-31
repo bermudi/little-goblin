@@ -114,6 +114,13 @@ export function parsePendingItems(value: unknown): AppPendingInput[] {
   });
 }
 
+export function parseRemovedPendingIds(value: unknown): string[] {
+  const parsed = z.looseObject({ removed: z.array(z.string()).default([]) }).safeParse(value);
+  if (!parsed.success)
+    throw new Error(`bad pending input response: ${z.prettifyError(parsed.error)}`);
+  return parsed.data.removed;
+}
+
 export function parseDequeueParts(value: unknown): UIMessage["parts"] {
   const parsed = z.looseObject({ message: pendingMessageSchema }).safeParse(value);
   if (!parsed.success) throw new Error(UNREADABLE_AFTER_CHANGE, { cause: parsed.error });
@@ -858,7 +865,7 @@ function Chat({
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
   const [heldSteers, setHeldSteers] = useState<HeldSteer[]>([]);
   const prevPendingRef = useRef<AppPendingInput[]>([]);
-  const locallyRemovedPendingIds = useRef(new Set<string>());
+  const removedPendingIds = useRef(new Set<string>());
   const requestedSteerRefreshes = useRef(new Set<string>());
   const seenPendingTurns = useRef(new Map<string, number>());
   const turnGeneration = useRef(0);
@@ -882,6 +889,7 @@ function Chat({
     void getPendingInputs(token, conversationId)
       .then((value) => {
         const items = parsePendingItems(value);
+        for (const id of parseRemovedPendingIds(value)) removedPendingIds.current.add(id);
         setPendingItems(items);
         setPendingReadFailed(null);
         void returnLostEdits(items);
@@ -1048,7 +1056,7 @@ function Chat({
     for (const item of gone) {
       const seenTurn = seenPendingTurns.current.get(item.message.id);
       seenPendingTurns.current.delete(item.message.id);
-      if (locallyRemovedPendingIds.current.has(item.id)) continue;
+      if (removedPendingIds.current.has(item.id)) continue;
       if (busy && seenTurn !== undefined && seenTurn === turnGeneration.current) {
         holds.push(item);
       } else {
@@ -1279,7 +1287,7 @@ function Chat({
       return true;
     } catch (err) {
       queuedSends.current.delete(optimistic.id);
-      locallyRemovedPendingIds.current.add(optimisticPendingId);
+      removedPendingIds.current.add(optimisticPendingId);
       setMessages((current) => current.filter((item) => item.id !== optimistic.id));
       setPendingItems((current) => current.filter((item) => item.id !== optimisticPendingId));
       if (isConnectionDrop(err)) {
@@ -1364,7 +1372,7 @@ function Chat({
       }
       const raw: unknown = await response.json();
       const parts = parseDequeueParts(raw);
-      locallyRemovedPendingIds.current.add(item.id);
+      removedPendingIds.current.add(item.id);
       setPendingItems((current) => current.filter((row) => row.id !== item.id));
       if (edit) mergeDraftRestore(parts, [], messageId);
       refreshPending();
@@ -2305,7 +2313,7 @@ function Chat({
             setTimeout(() => {
               forgetPendingEdits(conversationId, messageIds);
               if (ids.length === 0) return;
-              for (const id of ids) locallyRemovedPendingIds.current.add(id);
+              for (const id of ids) removedPendingIds.current.add(id);
               void Promise.allSettled(ids.map((id) => returnPendingRow(id))).then(() => {
                 if (alive.current) refreshPending();
               });

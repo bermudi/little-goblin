@@ -69,7 +69,7 @@ function protectTaskUrls(text: string, hold: (body: string) => string): string {
 			const boundary = word.search(/(?<=[*_~])[\p{Pd}…'’"“”]/u);
 			const stop = boundary < 0 ? word.length : boundary;
 			let end = stop;
-			while (end > 0 && /[\p{P}\p{S}]/u.test(word[end - 1]!)) end--;
+			while (end > 0 && /[\p{P}\p{S}]/u.test(word.charAt(end - 1))) end--;
 			const marks = word.slice(end, stop).search(/[*_~]/);
 			if (marks < 0) return hold(word);
 			return hold(word.slice(0, end + marks)) + word.slice(end + marks);

@@ -12,20 +12,32 @@ import { isObject } from "../../../src/narrow.ts";
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${FRAME_POLICY}">`;
 
 const ISOLATION_GUARD = `<script>(function(){
-var D=Object.defineProperty,U=Function.prototype.call.bind.bind(Function.prototype.call);
+var D=Object.defineProperty,G=Object.getOwnPropertyDescriptor,U=Function.prototype.call.bind.bind(Function.prototype.call);
 function put(o,k,v){if(o&&k in o)D(o,k,{value:v,writable:false,configurable:false})}
-put(window,"RTCPeerConnection");put(window,"webkitRTCPeerConnection");put(window,"mozRTCPeerConnection");
+put(window,"RTCPeerConnection");put(window,"webkitRTCPeerConnection");put(window,"mozRTCPeerConnection");put(window,"XSLTProcessor");
 var E=Element.prototype,S=ShadowRoot.prototype,P=Document.prototype,M=MutationObserver;
 var observe=U(M.prototype.observe),drop=U(E.remove),findIn=U(DocumentFragment.prototype.querySelector),findDoc=U(P.querySelector);
 function watch(root,find){observe(new M(function(){for(var f;(f=find(root,"iframe,frame"))!==null;)drop(f)}),root,{__proto__:null,childList:true,subtree:true})}
 watch(document,findDoc);
 function room(n){return n?room(n-1)+1:0}
 if(E.attachShadow){var attach=U(E.attachShadow);put(E,"attachShadow",function attachShadow(o){room(200);var r=attach(this,{__proto__:null,mode:o.mode,delegatesFocus:!!o.delegatesFocus,slotAssignment:o.slotAssignment==="manual"?"manual":"named"});watch(r,findIn);return r})}
-var inE=U(Object.getOwnPropertyDescriptor(E,"innerHTML").set),inS=U(Object.getOwnPropertyDescriptor(S,"innerHTML").set);
-put(E,"setHTMLUnsafe",function setHTMLUnsafe(h){inE(this,h)});put(S,"setHTMLUnsafe",function setHTMLUnsafe(h){inS(this,h)});
-var parser=new DOMParser,parse=U(DOMParser.prototype.parseFromString);put(Document,"parseHTMLUnsafe",function parseHTMLUnsafe(h){return parse(parser,h,"text/html")});
-var lower=U(String.prototype.toLowerCase),has=U(String.prototype.includes),ends=U(String.prototype.endsWith),cut=U(String.prototype.slice),word="shadowrootmode";
-function writer(name,tail){var native=U(P[name==="writeln"?"write":name]);put(P,name,function(){var s="",i;for(i=0;i<arguments.length;i++)s+=arguments[i];s+=tail;var l=lower(s);if(has(l,word))return;for(i=1;i<word.length;i++)if(ends(l,cut(word,0,i))){s+=" ";break}native(this,s)})}
+var exec=U(RegExp.prototype.exec),cut=U(String.prototype.slice),lower=U(String.prototype.toLowerCase);
+var tags=/<(?:(?:[^\\s<>\\/:]*:)?(link)|(template)|!(entity))(?=[\\s\\/>])/gi,open=/<[a-z]*$/i;
+function clean(h){var s=""+h,out="",at=0,m;tags.lastIndex=0;while((m=exec(tags,s))!==null){var end=tags.lastIndex;out+=cut(s,at,m.index)+(m[1]?"<bgsound":m[2]?m[0]+' shadowrootmode=x':"<!x");at=end}return out+cut(s,at)}
+function text(h){return h===null?"":clean(h)}
+function setter(o,k){var d=o&&G(o,k);if(!d||!d.set)return;var set=U(d.set);D(o,k,{get:d.get,set:function(h){set(this,text(h))},enumerable:true,configurable:false})}
+setter(E,"innerHTML");setter(E,"outerHTML");setter(S,"innerHTML");
+function wrap(o,k,i){if(!o||!(k in o))return;var f=o[k],a=U(f);put(o,k,i===0?function(h,x){return arguments.length<2?a(this,clean(h)):a(this,clean(h),x)}:i===1?function(x,h){return a(this,x,clean(h))}:function(x,y,h){return a(this,x,y,h===undefined?h:clean(h))})}
+wrap(E,"insertAdjacentHTML",1);wrap(Range.prototype,"createContextualFragment",0);wrap(DOMParser.prototype,"parseFromString",0);wrap(P,"execCommand",2);
+wrap(E,"setHTML",0);wrap(S,"setHTML",0);wrap(Document,"parseHTML",0);wrap(E,"setHTMLUnsafe",0);wrap(S,"setHTMLUnsafe",0);wrap(Document,"parseHTMLUnsafe",0);
+function name(n){n=""+n;var l=lower(n);return l==="link"||cut(l,-5)===":link"?"bgsound":n}
+var make=U(P.createElement),makeNS=U(P.createElementNS);
+put(P,"createElement",function createElement(n,o){return o===undefined?make(this,name(n)):make(this,name(n),o)});
+put(P,"createElementNS",function createElementNS(s,n,o){return o===undefined?makeNS(this,s,name(n)):makeNS(this,s,name(n),o)});
+var I=DOMImplementation.prototype,makeDoc=U(I.createDocument);put(I,"createDocument",function createDocument(s,n,t){return makeDoc(this,s,n===null?n:name(n),t===undefined?null:t)});
+if(window.CustomElementRegistry){var R=CustomElementRegistry.prototype,define=U(R.define);put(R,"define",function(n,c,o){var x=o==null?undefined:o.extends;if(x!==undefined)x=name(x);return x===undefined?define(this,n,c):define(this,n,c,{__proto__:null,extends:x})})}
+var write=U(P.write),held="";
+function writer(k,tail){put(P,k,function(){var s="",i;for(i=0;i<arguments.length;i++)s+=arguments[i];s+=tail;var mine=this===document;if(mine){s=held+s;held=""}s=clean(s);var m=exec(open,s);if(m!==null){if(mine){held=m[0];s=cut(s,0,m.index)}else s+=" "}write(this,s)})}
 writer("write","");writer("writeln","\\n");
 })()</script>`;
 
@@ -67,14 +79,20 @@ function baseStyle(): string {
 	return `<style>:root{color-scheme:light dark}*{box-sizing:border-box}html,body{margin:0;padding:0;height:auto;background:transparent;color:CanvasText;font-family:${vars.font};font-size:13px;line-height:1.45}body{display:flow-root}a{color:${vars.accent}}button,input,select,textarea{font:inherit;color:inherit}</style>`;
 }
 
+const neutralizeTags = (html: string) =>
+	html.replace(
+		/<(?:(?:[^\s<>/:]*:)?(link)|(template))(?=[\s/>])/gi,
+		(tag: string, link: string | undefined) => (link ? "<bgsound" : `${tag} shadowrootmode=x`),
+	);
+
 export function srcdoc(html: string): string {
 	// The CSP meta leads — anything before it would execute ungated.
 	// Meta refresh is declarative navigation — CSP can't gate it — so it
 	// is stripped before the document ever exists (quoted or bare
 	// http-equiv values, attributes in any order).
-	const body = html
-		.replace(/<meta\b[^>]*http-equiv\s*=\s*(["'])?\s*refresh\s*\1[^>]*>/gi, "")
-		.replace(/shadowrootmode/gi, "data-shadowrootmode");
+	const body = neutralizeTags(
+		html.replace(/<meta\b[^>]*http-equiv\s*=\s*(["'])?\s*refresh\s*\1[^>]*>/gi, ""),
+	);
 	return `<!doctype html>${CSP}${ISOLATION_GUARD}${baseStyle()}${RESIZE}${NAVIGATION_GUARD}${body}`;
 }
 

@@ -16,6 +16,7 @@ function scriptWith(doc: string, needle: string): string {
 
 function runIsolationGuard(doc: string, dom: Window): void {
 	const guard = scriptWith(doc, "RTCPeerConnection");
+	const implementation = Reflect.get(dom.document, "implementation") as { constructor: unknown };
 	new Function(
 		"window",
 		"document",
@@ -25,6 +26,9 @@ function runIsolationGuard(doc: string, dom: Window): void {
 		"MutationObserver",
 		"DocumentFragment",
 		"DOMParser",
+		"Range",
+		"DOMImplementation",
+		"CustomElementRegistry",
 		guard,
 	)(
 		dom,
@@ -35,6 +39,9 @@ function runIsolationGuard(doc: string, dom: Window): void {
 		dom.MutationObserver,
 		HappyDocumentFragment,
 		dom.DOMParser,
+		Reflect.get(dom, "Range"),
+		implementation.constructor,
+		Reflect.get(dom, "CustomElementRegistry"),
 	);
 }
 
@@ -155,26 +162,77 @@ describe("srcdoc", () => {
 		const dom = new Window({ url: "https://app.test/frame" });
 		const wait = () => new Promise((r) => setTimeout(r, 0));
 		const originalOpen = Reflect.get(HappyDocument.prototype, "open");
+		let recordWrites = true;
 		try {
 			const writes: string[] = [];
-			const nativeWrite = function (content: string) {
-				writes.push(content);
+			const originalWrite = Reflect.get(HappyDocument.prototype, "write") as unknown;
+			if (typeof originalWrite !== "function") throw new Error("document.write missing");
+			const nativeWrite = function (this: unknown, content: string) {
+				if (recordWrites) {
+					writes.push(content);
+					return;
+				}
+				Reflect.apply(originalWrite, this, [content]);
 			};
 			Reflect.set(HappyDocument.prototype, "write", nativeWrite);
 			Reflect.set(HappyDocument.prototype, "writeln", function () {});
-			Reflect.set(dom.Element.prototype, "setHTMLUnsafe", function () {});
-			Reflect.set(HappyDocument, "parseHTMLUnsafe", function () {});
+			const innerSet = Object.getOwnPropertyDescriptor(dom.Element.prototype, "innerHTML")?.set;
+			if (innerSet === undefined) throw new Error("innerHTML setter missing");
+			Reflect.set(dom.Element.prototype, "setHTMLUnsafe", function (this: Element, html: string) {
+				Reflect.apply(innerSet, this, [html]);
+			});
+			const parser = new dom.DOMParser();
+			const originalParse = Reflect.get(dom.DOMParser.prototype, "parseFromString") as unknown;
+			if (typeof originalParse !== "function") throw new Error("parseFromString missing");
+			Reflect.set(HappyDocument, "parseHTMLUnsafe", function (html: string) {
+				return Reflect.apply(originalParse, parser, [html, "text/html"]);
+			});
+			const implementation = Reflect.get(dom.document, "implementation") as {
+				createDocument(...args: unknown[]): unknown;
+			};
+			const implementationProto = Object.getPrototypeOf(implementation) as object;
+			const originalCreateDocument = Reflect.get(implementationProto, "createDocument") as unknown;
+			const createDocumentNames: unknown[] = [];
+			if (typeof originalCreateDocument === "function") {
+				Reflect.set(
+					implementationProto,
+					"createDocument",
+					function (this: unknown, ...args: unknown[]) {
+						createDocumentNames.push(args[1]);
+						return Reflect.apply(originalCreateDocument, this, args);
+					},
+				);
+			}
+			const registry = Reflect.get(dom, "CustomElementRegistry") as { prototype: object };
+			const originalDefine = Reflect.get(registry.prototype, "define") as unknown;
+			const defineOptions: unknown[] = [];
+			if (typeof originalDefine === "function") {
+				Reflect.set(registry.prototype, "define", function (this: unknown, ...args: unknown[]) {
+					defineOptions.push(args[2]);
+					return Reflect.apply(originalDefine, this, args);
+				});
+			}
 			const openStub = function () {
 				writes.push("<open>");
 				return dom.document;
 			};
 			Reflect.set(HappyDocument.prototype, "open", openStub);
-			for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) {
+			for (const key of [
+				"RTCPeerConnection",
+				"webkitRTCPeerConnection",
+				"mozRTCPeerConnection",
+				"XSLTProcessor",
+			]) {
 				Reflect.set(dom, key, function () {});
 			}
 			runIsolationGuard(doc, dom);
 
-			for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) {
+			for (const key of [
+				"RTCPeerConnection",
+				"webkitRTCPeerConnection",
+				"mozRTCPeerConnection",
+				"XSLTProcessor",
+			]) {
 				expect(Reflect.get(dom, key)).toBeUndefined();
 				const desc = Object.getOwnPropertyDescriptor(dom, key);
 				expect(desc?.value).toBeUndefined();
@@ -233,56 +291,152 @@ describe("srcdoc", () => {
 			expect(writes.at(-1)).toBe("<b>hi</b>");
 			pageDoc.writeln("<i>", "x", "</i>");
 			expect(writes.at(-1)).toBe("<i>x</i>\n");
+			pageDoc.write("<p>shadowrootmode</p>");
+			expect(writes.at(-1)).toBe("<p>shadowrootmode</p>");
+			writes.length = 0;
+			pageDoc.write("<li");
+			pageDoc.write('nk rel=preconnect href="https://a.test">');
+			expect(writes.join("")).toBe('<bgsound rel=preconnect href="https://a.test">');
+			writes.length = 0;
+			pageDoc.write("Total sales");
+			pageDoc.write(".");
+			expect(writes).toEqual(["Total sales", "."]);
+			writes.length = 0;
+			pageDoc.write("<div clas");
+			pageDoc.write('s="x">hi</div>');
+			expect(writes.join("")).toBe('<div class="x">hi</div>');
 
-			const count = writes.length;
-			for (const blocked of [
-				"<template shadowrootmode='closed'>",
-				"<template ShAdOwRoOtMoDe='open'>",
-				"<div>shadowrootmode</div>",
-			]) {
-				pageDoc.write(blocked);
-				pageDoc.writeln(blocked);
-				expect(writes.length).toBe(count);
-			}
-			const word = "shadowrootmode";
-			for (let i = 1; i < word.length; i++) {
-				const prefix = word.slice(0, i);
-				pageDoc.write(prefix);
-				expect(writes.at(-1)).toBe(`${prefix} `);
-			}
-			pageDoc.write("SHADOW");
-			expect(writes.at(-1)).toBe("SHADOW ");
-			const joinStart = writes.length;
-			pageDoc.write("shadow");
-			pageDoc.write("rootmode");
-			const joined = writes.slice(joinStart).join("");
-			expect(joined).toBe("shadow rootmode");
-			expect(joined.toLowerCase()).not.toContain(word);
+			const innerEl = dom.document.createElement("div");
+			innerEl.innerHTML = '<link rel=preconnect href="https://a.test"><b>inner</b>';
+			expect(innerEl.querySelectorAll("link").length).toBe(0);
+			expect(innerEl.querySelector("b")?.textContent).toBe("inner");
+			innerEl.innerHTML = "<i>plain</i>";
+			expect(innerEl.innerHTML).toBe("<i>plain</i>");
 
-			const box = dom.document.createElement("div");
-			Reflect.apply(Reflect.get(box, "setHTMLUnsafe"), box, [
-				'<b>bold</b><template shadowrootmode="closed"><i>shadow</i></template>',
+			const outerHost = dom.document.createElement("section");
+			dom.document.body.appendChild(outerHost);
+			outerHost.innerHTML = '<div id="outer-target">old</div>';
+			const outerTarget = outerHost.querySelector("#outer-target")!;
+			outerTarget.outerHTML =
+				'<link rel=stylesheet href="https://a.test/a.css"><b id="outer-ok">ok</b>';
+			expect(outerHost.querySelectorAll("link").length).toBe(0);
+			expect(outerHost.querySelector("#outer-ok")?.textContent).toBe("ok");
+			const outerPlain = outerHost.querySelector("#outer-ok")!;
+			outerPlain.outerHTML = '<em id="outer-plain">plain</em>';
+			expect(outerHost.querySelector("#outer-plain")?.textContent).toBe("plain");
+
+			const adjacent = dom.document.createElement("div");
+			adjacent.insertAdjacentHTML(
+				"beforeend",
+				'<link rel=preconnect href="https://a.test"><span>adjacent</span>',
+			);
+			expect(adjacent.querySelectorAll("link").length).toBe(0);
+			expect(adjacent.querySelector("span")?.textContent).toBe("adjacent");
+			const plainAdjacent = dom.document.createElement("div");
+			plainAdjacent.insertAdjacentHTML("beforeend", "<u>plain</u>");
+			expect(plainAdjacent.innerHTML).toBe("<u>plain</u>");
+
+			const shadowParseHost = dom.document.createElement("div");
+			dom.document.body.appendChild(shadowParseHost);
+			const shadowParseRoot = shadowParseHost.attachShadow({ mode: "open" });
+			shadowParseRoot.innerHTML = '<link rel=preconnect href="https://a.test"><p>shadow</p>';
+			expect(shadowParseRoot.querySelectorAll("link").length).toBe(0);
+			expect(shadowParseRoot.querySelector("p")?.textContent).toBe("shadow");
+			shadowParseRoot.innerHTML = "<i>shadow plain</i>";
+			expect(shadowParseRoot.innerHTML).toBe("<i>shadow plain</i>");
+
+			const range = dom.document.createRange();
+			const fragment = range.createContextualFragment(
+				'<link rel=preconnect href="https://a.test"><b>fragment</b>',
+			);
+			expect(fragment.querySelectorAll("link").length).toBe(0);
+			expect(fragment.querySelector("b")?.textContent).toBe("fragment");
+			const plainFragment = range.createContextualFragment("<i>plain fragment</i>");
+			expect(plainFragment.querySelector("i")?.textContent).toBe("plain fragment");
+
+			const parsedHtml = new dom.DOMParser().parseFromString(
+				'<link rel=preconnect href="https://a.test"><b>parsed</b>',
+				"text/html",
+			);
+			expect(parsedHtml.querySelectorAll("link").length).toBe(0);
+			expect(parsedHtml.querySelector("b")?.textContent).toBe("parsed");
+			const parsedPlain = new dom.DOMParser().parseFromString("<i>parsed plain</i>", "text/html");
+			expect(parsedPlain.querySelector("i")?.textContent).toBe("parsed plain");
+
+			const unsafeBox = dom.document.createElement("div");
+			Reflect.apply(Reflect.get(unsafeBox, "setHTMLUnsafe"), unsafeBox, [
+				'<link rel=preconnect href="https://a.test"><b>unsafe</b>',
 			]);
-			expect(box.querySelector("b")?.textContent).toBe("bold");
-			expect(box.shadowRoot).toBeNull();
-			expect(box.querySelector("template")?.getAttribute("shadowrootmode")).toBe("closed");
+			expect(unsafeBox.querySelectorAll("link").length).toBe(0);
+			expect(unsafeBox.querySelector("b")?.textContent).toBe("unsafe");
+			Reflect.apply(Reflect.get(unsafeBox, "setHTMLUnsafe"), unsafeBox, ["<i>unsafe plain</i>"]);
+			expect(unsafeBox.innerHTML).toBe("<i>unsafe plain</i>");
 
-			const rootHost = dom.document.createElement("div");
-			dom.document.body.appendChild(rootHost);
-			const parseRoot = rootHost.attachShadow({ mode: "open" });
-			Reflect.apply(Reflect.get(parseRoot, "setHTMLUnsafe"), parseRoot, [
-				'<p>in root</p><template shadowrootmode="open"><u>u</u></template>',
+			Reflect.apply(Reflect.get(shadowParseRoot, "setHTMLUnsafe"), shadowParseRoot, [
+				'<link rel=preconnect href="https://a.test"><b>root unsafe</b>',
 			]);
-			expect(parseRoot.querySelector("p")?.textContent).toBe("in root");
-			expect(parseRoot.querySelector("template")?.getAttribute("shadowrootmode")).toBe("open");
+			expect(shadowParseRoot.querySelectorAll("link").length).toBe(0);
+			expect(shadowParseRoot.querySelector("b")?.textContent).toBe("root unsafe");
+			Reflect.apply(Reflect.get(shadowParseRoot, "setHTMLUnsafe"), shadowParseRoot, [
+				"<i>root plain</i>",
+			]);
+			expect(shadowParseRoot.innerHTML).toBe("<i>root plain</i>");
 
-			const parsed = Reflect.apply(Reflect.get(HappyDocument, "parseHTMLUnsafe"), HappyDocument, [
-				'<div><template shadowrootmode="closed"><b>inner</b></template><p>shown</p></div>',
-			]) as Document;
-			expect(parsed.querySelector("p")?.textContent).toBe("shown");
-			const parsedHost = parsed.querySelector("div");
-			expect(parsedHost?.shadowRoot).toBeNull();
-			expect(parsedHost?.querySelector("template")?.getAttribute("shadowrootmode")).toBe("closed");
+			const unsafeDoc = Reflect.apply(
+				Reflect.get(HappyDocument, "parseHTMLUnsafe"),
+				HappyDocument,
+				['<link rel=preconnect href="https://a.test"><b>doc unsafe</b>'],
+			) as Document;
+			expect(unsafeDoc.querySelectorAll("link").length).toBe(0);
+			expect(unsafeDoc.querySelector("b")?.textContent).toBe("doc unsafe");
+			const plainDoc = Reflect.apply(
+				Reflect.get(HappyDocument, "parseHTMLUnsafe"),
+				HappyDocument,
+				["<i>doc plain</i>"],
+			) as Document;
+			expect(plainDoc.querySelector("i")?.textContent).toBe("doc plain");
+
+			expect(dom.document.createElement("link").tagName).toBe("BGSOUND");
+			expect(dom.document.createElement("div").tagName).toBe("DIV");
+			const ns = "http://www.w3.org/1999/xhtml";
+			expect(dom.document.createElementNS(ns, "link").tagName).toBe("BGSOUND");
+			expect(dom.document.createElementNS(ns, "z:link").tagName).toBe("BGSOUND");
+			expect(dom.document.createElementNS(ns, "span").tagName).toBe("SPAN");
+			let trickyCalls = 0;
+			const tricky = {
+				toString() {
+					trickyCalls++;
+					return trickyCalls === 1 ? "link" : "div";
+				},
+			};
+			const trickyEl = dom.document.createElement(tricky as unknown as string);
+			expect(trickyCalls).toBe(1);
+			expect(trickyEl.tagName).toBe("BGSOUND");
+			let trickyNsCalls = 0;
+			const trickyNs = {
+				toString() {
+					trickyNsCalls++;
+					return trickyNsCalls === 1 ? "z:link" : "span";
+				},
+			};
+			const trickyNsEl = dom.document.createElementNS(ns, trickyNs as unknown as string);
+			expect(trickyNsCalls).toBe(1);
+			expect(trickyNsEl.tagName).toBe("BGSOUND");
+
+			const createdDocument = implementation.createDocument(null, "link") as {
+				querySelector(selector: string): unknown;
+			};
+			expect(createDocumentNames.at(-1)).toBe("bgsound");
+			expect(createdDocument.querySelector("link")).toBeNull();
+
+			class DemoBuiltin extends dom.HTMLElement {}
+			dom.customElements.define("x-link-demo", DemoBuiltin, { extends: "link" });
+			const defineOption = defineOptions.at(-1) as { extends?: unknown } | undefined;
+			expect(defineOption?.extends).toBe("bgsound");
+			expect(dom.document.createElement("link", { is: "x-link-demo" }).tagName).toBe("BGSOUND");
+			expect(dom.document.createElement("bgsound", { is: "x-link-demo" }).tagName).toBe(
+				"BGSOUND",
+			);
 
 			const originals = {
 				remove: Reflect.get(dom.Element.prototype, "remove"),
@@ -321,21 +475,53 @@ describe("srcdoc", () => {
 				Reflect.set(HappyDocumentFragment.prototype, "querySelector", originals.fragQuery);
 				Reflect.set(dom.MutationObserver.prototype, "observe", originals.observe);
 			}
+
+			const regexOriginals = {
+				exec: Reflect.get(RegExp.prototype, "exec"),
+				replace: Reflect.get(RegExp.prototype, Symbol.replace),
+				slice: Reflect.get(String.prototype, "slice"),
+			};
+			const tampered = { tag: "", nsTag: "", writes: [] as string[] };
+			try {
+				Reflect.set(RegExp.prototype, "exec", () => null);
+				Reflect.set(RegExp.prototype, Symbol.replace, () => "");
+				Reflect.set(String.prototype, "slice", () => "");
+				tampered.tag = dom.document.createElement("link").tagName;
+				tampered.nsTag = dom.document.createElementNS(ns, "z:link").tagName;
+				writes.length = 0;
+				pageDoc.write("<li");
+				pageDoc.write("nk rel=preconnect href=x>");
+				tampered.writes = [...writes];
+			} finally {
+				Reflect.set(RegExp.prototype, "exec", regexOriginals.exec);
+				Reflect.set(RegExp.prototype, Symbol.replace, regexOriginals.replace);
+				Reflect.set(String.prototype, "slice", regexOriginals.slice);
+			}
+			expect(tampered.tag).toBe("BGSOUND");
+			expect(tampered.nsTag).toBe("BGSOUND");
+			expect(tampered.writes.join("")).toBe("<bgsound rel=preconnect href=x>");
 		} finally {
+			recordWrites = false;
 			Reflect.set(HappyDocument.prototype, "open", originalOpen);
 			await dom.happyDOM.close();
 		}
 	});
 
-	test("shadowrootmode in model html is neutralised", () => {
+	test("static html renames link tags, marks templates, and leaves text alone", () => {
 		const doc = srcdoc(
-			'<div><template shadowrootmode="closed"><b>x</b></template></div><template SHADOWROOTMODE="open"></template><p>body</p>',
+			'<link rel="preconnect" href="https://a.test"><LINK/rel="preconnect" href="https://b.test"><LiNk href="x"><p id="m">shadowrootmode &lt;link> &lt;LINK rel=x></p><template id="t"><b>tpl</b></template><TEMPLATE data-x=1></TEMPLATE>',
 		);
 		const withoutScripts = doc.replace(/<script>[\s\S]*?<\/script>/g, "");
-		expect(withoutScripts.replaceAll("data-shadowrootmode", "")).not.toMatch(/shadowrootmode/i);
-		expect(withoutScripts).toContain('data-shadowrootmode="closed"');
-		expect(withoutScripts).toContain('data-shadowrootmode="open"');
-		expect(withoutScripts).toContain("<p>body</p>");
+		expect(withoutScripts).not.toContain("<link");
+		expect(withoutScripts).not.toContain("<LINK");
+		expect(withoutScripts).not.toContain("<LiNk");
+		expect(withoutScripts).not.toContain("data-shadowrootmode");
+		expect(withoutScripts).toContain('<bgsound rel="preconnect" href="https://a.test">');
+		expect(withoutScripts).toContain('<bgsound/rel="preconnect" href="https://b.test">');
+		expect(withoutScripts).toContain('<bgsound href="x">');
+		expect(withoutScripts).toContain('<template shadowrootmode=x id="t">');
+		expect(withoutScripts).toContain("<TEMPLATE shadowrootmode=x data-x=1>");
+		expect(withoutScripts).toContain('<p id="m">shadowrootmode &lt;link> &lt;LINK rel=x></p>');
 	});
 });
 

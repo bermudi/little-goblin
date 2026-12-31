@@ -10365,6 +10365,98 @@ describe("ChatView steer lifecycle", () => {
     expect(dom.container.textContent).toContain("taken body");
   });
 
+  for (const landed of [true, false]) {
+    test(`a steer claimed as the turn ends stays on screen until the read answers (${landed ? "marker seen" : "marker missed"})`, async () => {
+      const encoder = new TextEncoder();
+      const at = "2026-12-30T10:00:00.000Z";
+      let events!: ReadableStreamDefaultController<Uint8Array>;
+      let live!: ReadableStreamDefaultController<Uint8Array>;
+      let holdReads = false;
+      const pendingRead = deferredResponse();
+      const historyReads: ((response: Response) => void)[] = [];
+      const reply = (parts: unknown[]) => ({ id: "a-live", role: "assistant", parts });
+      const page = (messages: unknown[]) =>
+        jsonResponse({ messages, ratings: [], rateableMessageIds: [], compactions: [] });
+      const streamChunk = (chunk: unknown) => encoder.encode(`data: ${JSON.stringify(chunk)}\n\n`);
+      globalThis.fetch = Object.assign(
+        async (input: RequestInfo | URL) => {
+          const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+          if (url.endsWith("/messages")) {
+            if (!holdReads) return page([userMsg("u1", "run")]);
+            const read = deferredResponse();
+            historyReads.push(read.resolve);
+            return read.promise;
+          }
+          if (url.endsWith("/events"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  events = controller;
+                  controller.enqueue(encoder.encode('data: {"type":"state","live":true,"elapsedMs":0}\n\n'));
+                },
+              }),
+              { headers: sseHeaders },
+            );
+          if (url.endsWith("/pending"))
+            return holdReads
+              ? (await pendingRead.promise).clone()
+              : jsonResponse({ items: [pendingSteer(userMsg("m1", "taken body"))] });
+          if (url.endsWith("/stream"))
+            return new Response(
+              new ReadableStream<Uint8Array>({
+                start(controller) {
+                  live = controller;
+                  for (const chunk of [
+                    { type: "start", messageId: "a-live" },
+                    { type: "start-step" },
+                    { type: "text-start", id: "t1" },
+                    { type: "text-delta", id: "t1", delta: "BEFORE-TEXT" },
+                  ])
+                    controller.enqueue(streamChunk(chunk));
+                },
+              }),
+              { headers: streamHeaders },
+            );
+          return configResponse();
+        },
+        { preconnect: dom.realFetch.preconnect },
+      );
+      const copies = () => dom.container.textContent?.split("taken body").length ?? 0;
+      await renderChat();
+      await waitFor(() => dom.container.textContent?.includes("BEFORE-TEXT") === true);
+      await waitFor(() => copies() === 2);
+      holdReads = true;
+      await act(async () => {
+        if (landed)
+          live.enqueue(streamChunk({ type: "data-steer", id: "m1", data: { messageId: "m1", at } }));
+        live.enqueue(streamChunk({ type: "finish" }));
+        live.close();
+        events.enqueue(encoder.encode('data: {"type":"turn-end"}\n\n'));
+      });
+      await waitFor(() => historyReads.length > 0);
+      expect(copies()).toBe(2);
+      await act(async () => {
+        pendingRead.resolve(jsonResponse({ items: [], removed: [] }));
+      });
+      await flush();
+      expect(copies()).toBe(2);
+      await act(async () => {
+        for (const answer of historyReads)
+          answer(
+            page([
+              userMsg("u1", "run"),
+              userMsg("m1", "taken body"),
+              reply([{ type: "step-start" }, { type: "text", text: "BEFORE-TEXT" }, steerPart("m1", at)]),
+            ]),
+          );
+      });
+      await flush();
+      expect(copies()).toBe(2);
+      expect(dom.container.querySelector('.msg.assistant [data-message-id="m1"]')).not.toBeNull();
+      expect(dom.container.querySelector(".steer-row.held")).toBeNull();
+    });
+  }
+
   test("an idle server state keeps an ended held steer body until its read answers", async () => {
     const encoder = new TextEncoder();
     const at = "2026-12-30T10:00:00.000Z";

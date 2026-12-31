@@ -864,6 +864,10 @@ function Chat({
   useEffect(() => settleEarlierReplies(), [newestId, status]);
   const [pendingItems, setPendingItems] = useState<AppPendingInput[]>([]);
   const [heldSteers, setHeldSteers] = useState<HeldSteer[]>([]);
+  const endHeld = () => {
+    const read = reads.current.issued;
+    setHeldSteers((current) => endHeldSteers(current, read));
+  };
   const prevPendingRef = useRef<AppPendingInput[]>([]);
   const removedPendingIds = useRef(new Set<string>());
   const requestedSteerRefreshes = useRef(new Set<string>());
@@ -1038,12 +1042,11 @@ function Chat({
   const turn = useTurnView(turnStore);
   const busy = isBusy(turn);
   const refreshPendingSteer = useEffectEvent(() => refreshTranscript());
+  const endHeldOnIdle = useEffectEvent(() => endHeld());
   useLayoutEffect(() => {
     const previous = prevPendingRef.current;
     prevPendingRef.current = pendingItems;
-    if (!busy) {
-      setHeldSteers((current) => endHeldSteers(current, reads.current.issued));
-    }
+    if (!busy) endHeldOnIdle();
     const currentIds = new Set(pendingItems.map((item) => item.message.id));
     const gone = previous.filter(
       (item) =>
@@ -1051,17 +1054,20 @@ function Chat({
         item.status !== "notSent" &&
         !currentIds.has(item.message.id),
     );
-    const holds: AppPendingInput[] = [];
+    const holds: HeldSteer[] = [];
+    const read = reads.current.issued;
     let needsRefresh = false;
     for (const item of gone) {
       const seenTurn = seenPendingTurns.current.get(item.message.id);
       seenPendingTurns.current.delete(item.message.id);
       if (removedPendingIds.current.has(item.id)) continue;
-      if (busy && seenTurn !== undefined && seenTurn === turnGeneration.current) {
-        holds.push(item);
-      } else {
-        needsRefresh = true;
-      }
+      const sameTurn = busy && seenTurn !== undefined && seenTurn === turnGeneration.current;
+      holds.push({
+        messageId: item.message.id,
+        message: item.message,
+        endedAtRead: sameTurn ? null : read,
+      });
+      if (!sameTurn) needsRefresh = true;
     }
     for (const item of pendingItems) {
       if (item.mode !== "steer" || item.status === "notSent") continue;
@@ -1072,13 +1078,7 @@ function Chat({
     if (holds.length > 0) {
       setHeldSteers((current) => {
         const existing = new Set(current.map((entry) => entry.messageId));
-        const add = holds
-          .filter((item) => !existing.has(item.message.id))
-          .map((item) => ({
-            messageId: item.message.id,
-            message: item.message,
-            endedAtRead: null,
-          }));
+        const add = holds.filter((entry) => !existing.has(entry.messageId));
         return add.length === 0 ? current : [...current, ...add];
       });
     }
@@ -1125,7 +1125,7 @@ function Chat({
         });
         if (!event.live) {
           markStored(unstoredReplies(messages));
-          setHeldSteers((current) => endHeldSteers(current, reads.current.issued));
+          endHeld();
         }
         const sendSettled = !event.live && turnStore.get().sends.length < sendsBefore;
         if (!firstState || sendSettled || unconfirmedSend.current) {
@@ -1147,7 +1147,7 @@ function Chat({
         turnStore.dispatch({ type: "turn-end", messages: displayed });
         follow.endTurn();
         markStored(unstoredReplies(messages));
-        setHeldSteers((current) => endHeldSteers(current, reads.current.issued));
+        endHeld();
         refreshTranscript();
         refreshPending();
         if (live !== null && live.status() !== "live") void live.refresh("conversations");
@@ -1813,7 +1813,7 @@ function Chat({
     ...heldSteers
       .filter(
         (entry) =>
-          entry.endedAtRead === null &&
+          (entry.endedAtRead === null || !transcriptUserById.has(entry.messageId)) &&
           !absorbedSteerIds.has(entry.messageId) &&
           !pendingSteerMessages.has(entry.messageId),
       )

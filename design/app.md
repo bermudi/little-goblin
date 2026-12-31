@@ -1951,7 +1951,8 @@ letter with `\u` (`<\u006cink`), style text uses a six-digit CSS escape,
 `textarea`/`title` text and attribute values use `&lt;`, and markup uses the
 `bgsound` or inert-template replacement, so page strings keep their value and
 no replacement leaves a parseable tag. An unfinished tag name at the end of a
-`document.write` is held back until the next write. It
+`document.write` is held back until the next write; in
+any other document it is closed before the clean-up. The guard
 watches the document and every shadow root it hands out, closed ones too, with
 a `MutationObserver` on each, and removes nested frames. It makes sure there
 is stack room before it makes a root, so a root cannot exist unwatched. It

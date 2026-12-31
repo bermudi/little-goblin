@@ -39,7 +39,7 @@ function watch(root,find){observe(new M(function(){for(var f;(f=find(root,"ifram
 watch(document,findDoc);
 function room(n){return n?room(n-1)+1:0}
 if(E.attachShadow){var attach=U(E.attachShadow);put(E,"attachShadow",function attachShadow(o){room(200);var r=attach(this,{__proto__:null,mode:o.mode,delegatesFocus:!!o.delegatesFocus,slotAssignment:o.slotAssignment==="manual"?"manual":"named"});watch(r,findIn);return r})}
-var open=/<[a-z]*$/i;
+var open=/<[a-z<]*$/i;
 var clean0=(${tagNeutralizer.toString()})(exec,cut,lower);
 function clean(h){return clean0(""+h)}
 function text(h){return h===null?"":clean(h)}
@@ -55,7 +55,7 @@ put(P,"createElementNS",function createElementNS(s,n,o){return o===undefined?mak
 var I=DOMImplementation.prototype,makeDoc=U(I.createDocument);put(I,"createDocument",function createDocument(s,n,t){return makeDoc(this,s,n===null?n:name(n),t===undefined?null:t)});
 if(window.CustomElementRegistry){var R=CustomElementRegistry.prototype,define=U(R.define);put(R,"define",function(n,c,o){var x=o==null?undefined:o.extends;if(x!==undefined)x=name(x);return x===undefined?define(this,n,c):define(this,n,c,{__proto__:null,extends:x})})}
 var write=U(P.write),held="";
-function writer(k,tail){put(P,k,function(){var s="",i;for(i=0;i<arguments.length;i++)s+=arguments[i];s+=tail;var mine=this===document;if(mine){s=held+s;held=""}s=clean(s);var m=exec(open,s);if(m!==null){if(mine){held=m[0];s=cut(s,0,m.index)}else s+=" "}write(this,s)})}
+function writer(k,tail){put(P,k,function(){var s="",i;for(i=0;i<arguments.length;i++)s+=arguments[i];s+=tail;var mine=this===document;if(mine){s=held+s;held=""}if(!mine){if(exec(open,s)!==null)s+=" ";write(this,clean(s));return}s=clean(s);var m=exec(open,s);if(m!==null){held=m[0];s=cut(s,0,m.index)}write(this,s)})}
 writer("write","");writer("writeln","\\n");
 })()</script>`;
 

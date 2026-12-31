@@ -325,6 +325,18 @@ describe("srcdoc", () => {
 			pageDoc.write('nk rel=preconnect href="https://a.test">');
 			expect(writes.join("")).toBe('<bgsound rel=preconnect href="https://a.test">');
 			writes.length = 0;
+			pageDoc.write("<p>a</p><lin<");
+			expect(writes.join("")).toBe("<p>a</p>");
+			pageDoc.write("b>c");
+			expect(writes.join("")).toBe("<p>a</p><lin<b>c");
+			const otherDoc = dom.document.implementation.createHTMLDocument() as unknown as {
+				write(...parts: string[]): void;
+			};
+			writes.length = 0;
+			otherDoc.write("<link");
+			otherDoc.write(" rel=x>");
+			expect(writes.join("")).not.toContain("<link");
+			writes.length = 0;
 			pageDoc.write("Total sales");
 			pageDoc.write(".");
 			expect(writes).toEqual(["Total sales", "."]);

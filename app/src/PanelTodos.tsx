@@ -45,7 +45,8 @@ export function PanelTodos({ notes, token, onOpen }: {
 		setError(null);
 		try {
 			const { data } = await getNote(token, note.id);
-			if (data.stateRev !== note.stateRev || data.body.slice(offset - 1, offset + 2) !== "[ ]") {
+			const marker = data.body.slice(offset - 1, offset + 2);
+			if (data.stateRev !== note.stateRev || (marker !== "[ ]" && marker !== "[\t]")) {
 				throw new NoteConflictError(data);
 			}
 			const body = data.body.slice(0, offset) + "x" + data.body.slice(offset + 1);

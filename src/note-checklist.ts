@@ -10,13 +10,14 @@ export interface NoteChecklist {
 }
 
 const parser = remark().use(remarkGfm);
-const TASK_MARKER = /\[[ xX]\]/;
+const TASK_MARKER = /\[[ \txX]\]/;
 
 export function noteChecklist(body: string): NoteChecklist | undefined {
 	if (!TASK_MARKER.test(body)) return undefined;
 	const items: NoteChecklist["items"] = [];
 	let total = 0;
 	let open = 0;
+	const shift = body.startsWith("\uFEFF") ? 1 : 0;
 	const stack = parser.parse(body).children.reverse();
 	while (stack.length > 0) {
 		const node = stack.pop();
@@ -25,23 +26,26 @@ export function noteChecklist(body: string): NoteChecklist | undefined {
 			for (const child of node.children.toReversed()) stack.push(child);
 		}
 		if (node.type !== "listItem" || typeof node.checked !== "boolean") continue;
+		const first = node.children[0];
+		if (first === undefined || first.type !== "paragraph") continue;
 		const start = node.position?.start.offset;
-		if (start === undefined) continue;
-		const end = node.position?.end.offset;
-		const marker = TASK_MARKER.exec(body.slice(start, end ?? body.length));
+		const paragraphEnd = first.position?.end.offset;
+		if (start === undefined || paragraphEnd === undefined) continue;
+		const itemStart = start + shift;
+		const paragraphStop = paragraphEnd + shift;
+		const marker = TASK_MARKER.exec(body.slice(itemStart, paragraphStop));
 		if (marker === null) continue;
 		total++;
 		if (node.checked) continue;
 		open++;
 		if (items.length >= 3) continue;
-		const contentEnd = node.children[0]?.position?.end.offset ?? end ?? body.length;
-		let contentStart = start + marker.index + marker[0].length;
-		while (contentStart < contentEnd && (body[contentStart] === " " || body[contentStart] === "\t")) {
+		let contentStart = itemStart + marker.index + marker[0].length;
+		while (contentStart < paragraphStop && (body[contentStart] === " " || body[contentStart] === "\t")) {
 			contentStart++;
 		}
-		const raw = headOf(body.slice(contentStart, contentEnd), 512);
+		const raw = headOf(body.slice(contentStart, paragraphStop), 512);
 		items.push({
-			offset: start + marker.index + 1,
+			offset: itemStart + marker.index + 1,
 			text: headOf(flatLine(raw) || raw, 160),
 		});
 	}

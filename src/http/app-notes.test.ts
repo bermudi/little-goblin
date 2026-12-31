@@ -59,6 +59,43 @@ describe("app notes", () => {
 		}
 	});
 
+	test("task markers accept tabs, stay within the item, and keep BOM offsets exact", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const tab = "- [\t] Parent task\n  - [ ] Child task";
+			const prose = "- [\t] pay rent, mark [ ] later";
+			const bom = "\ufeff- [ ] Keys\n- [ ] Passport";
+			notes.create({ title: "Tabnote", body: tab });
+			notes.create({ title: "Tabprose", body: prose });
+			notes.create({ title: "Bomnote", body: bom });
+			const list = async (q: string) =>
+				(await (await call(`/api/app/notes?q=${encodeURIComponent(q)}`)).json()) as AppNoteList;
+			expect((await list("Tabnote")).notes[0]?.checklist).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ text: "Parent task", offset: tab.indexOf("[\t] Parent task") + 1 },
+					{ text: "Child task", offset: tab.indexOf("[ ] Child task") + 1 },
+				],
+			});
+			expect((await list("Tabprose")).notes[0]?.checklist).toEqual({
+				total: 1,
+				open: 1,
+				items: [{ text: "pay rent, mark [ ] later", offset: prose.indexOf("[\t]") + 1 }],
+			});
+			expect((await list("Bomnote")).notes[0]?.checklist).toEqual({
+				total: 2,
+				open: 2,
+				items: [
+					{ text: "Keys", offset: bom.indexOf("[ ] Keys") + 1 },
+					{ text: "Passport", offset: bom.indexOf("[ ] Passport") + 1 },
+				],
+			});
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a refused note title or rewrite says why in plain words", async () => {
 		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });
 		try {

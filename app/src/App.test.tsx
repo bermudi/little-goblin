@@ -3845,6 +3845,52 @@ describe("app notes and chat navigation", () => {
 		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("note changed");
 	});
 
+	test("Activity ticks a tab task without touching its child and Undo restores the tab", async () => {
+		const body = "- [\t] Parent task\n  - [ ] Child task";
+		const checklist = noteChecklist(body);
+		if (checklist === undefined) throw new Error("expected checklist");
+		notes = [noteRow("Tabnote", { id: "n-tab", checklist })];
+		noteBodies = { "n-tab": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
+			.toEqual(["Parent task", "Child task"]);
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([{
+			id: "n-tab", ifMatch: '"1"', body: { body: "- [x] Parent task\n  - [ ] Child task" },
+		}]);
+		expect(tasks()).toHaveLength(1);
+		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
+			.toEqual(["Child task"]);
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-tab", ifMatch: '"2"', body: { body } });
+		expect(tasks()).toHaveLength(2);
+		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
+			.toEqual(["Parent task", "Child task"]);
+	});
+
+	test("Activity keeps BOM task labels and offsets exact through tick and Undo", async () => {
+		const body = "\ufeff- [ ] Keys\n- [ ] Passport";
+		const checklist = noteChecklist(body);
+		if (checklist === undefined) throw new Error("expected checklist");
+		notes = [noteRow("Bomnote", { id: "n-bom", checklist })];
+		noteBodies = { "n-bom": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
+			.toEqual(["Keys", "Passport"]);
+		await click(tasks()[0]);
+		expect(notePatches).toEqual([{
+			id: "n-bom", ifMatch: '"1"', body: { body: "\ufeff- [x] Keys\n- [ ] Passport" },
+		}]);
+		expect(tasks()).toHaveLength(1);
+		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
+			.toEqual(["Passport"]);
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({ id: "n-bom", ifMatch: '"2"', body: { body } });
+		expect(tasks()).toHaveLength(2);
+		expect([...container.querySelectorAll(".panel-checklist label > span")].map((el) => el.textContent))
+			.toEqual(["Keys", "Passport"]);
+	});
+
 	test("the Library tab lists pinned notes first and All notes opens the index", async () => {
 		notes = [noteRow("Shopping"), noteRow("Trip plans", { pinnedAt: "2026-10-09T00:00:00Z" })];
 		await mount();

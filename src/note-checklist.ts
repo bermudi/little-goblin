@@ -22,7 +22,7 @@ export function noteChecklist(body: string): NoteChecklist | undefined {
 		const node = stack.pop();
 		if (node === undefined) continue;
 		if ("children" in node) {
-			for (let i = node.children.length - 1; i >= 0; i--) stack.push(node.children[i]!);
+			for (const child of node.children.toReversed()) stack.push(child);
 		}
 		if (node.type !== "listItem" || typeof node.checked !== "boolean") continue;
 		const start = node.position?.start.offset;
@@ -35,7 +35,7 @@ export function noteChecklist(body: string): NoteChecklist | undefined {
 		open++;
 		if (items.length >= 3) continue;
 		const contentEnd = node.children[0]?.position?.end.offset ?? end ?? body.length;
-		let contentStart = start + marker.index + marker[0]!.length;
+		let contentStart = start + marker.index + marker[0].length;
 		while (contentStart < contentEnd && (body[contentStart] === " " || body[contentStart] === "\t")) {
 			contentStart++;
 		}

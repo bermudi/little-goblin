@@ -196,6 +196,7 @@ export function admitSteers<M extends WireMember>(
 	ledger: SteerLedger,
 	step: number,
 	batch: SteerBatch<M>,
+	now: () => number = Date.now,
 ): SteerDisplayPart[] {
 	if (batch.members.length === 0) return [];
 	const claimedSeqs = new Set<number>();
@@ -220,7 +221,7 @@ export function admitSteers<M extends WireMember>(
 		submits: batch.members.length,
 		step,
 	});
-	const at = new Date().toISOString();
+	const at = new Date(now()).toISOString();
 	return batch.members.map((member) => steerDisplayPart(member.message.id, at));
 }
 

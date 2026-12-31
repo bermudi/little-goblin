@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { act, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
-import { Window } from "happy-dom";
+import { Document as HappyDocument, DocumentFragment as HappyDocumentFragment, Window } from "happy-dom";
 import { FRAME_PATH, FRAME_POLICY } from "../../../src/frame-policy.ts";
 import { HtmlFrame, SandboxFrame, srcdoc } from "./HtmlFrame.tsx";
 
@@ -16,13 +16,25 @@ function scriptWith(doc: string, needle: string): string {
 
 function runIsolationGuard(doc: string, dom: Window): void {
 	const guard = scriptWith(doc, "RTCPeerConnection");
-	new Function("window", "document", "Element", "ShadowRoot", "Document", "MutationObserver", guard)(
+	new Function(
+		"window",
+		"document",
+		"Element",
+		"ShadowRoot",
+		"Document",
+		"MutationObserver",
+		"DocumentFragment",
+		"DOMParser",
+		guard,
+	)(
 		dom,
 		dom.document,
 		dom.Element,
 		dom.ShadowRoot,
-		dom.Document,
+		HappyDocument,
 		dom.MutationObserver,
+		HappyDocumentFragment,
+		dom.DOMParser,
 	);
 }
 
@@ -138,42 +150,179 @@ describe("srcdoc", () => {
 		expect(refreshes).toEqual([]);
 	});
 
-	test("the guard undefines leak paths and removes nested frames even after tampering", async () => {
+	test("the guard closes leak paths and keeps shadow roots, writes and unsafe parsing working", async () => {
 		const doc = srcdoc("<p>body</p>");
 		const dom = new Window({ url: "https://app.test/frame" });
+		const wait = () => new Promise((r) => setTimeout(r, 0));
+		const originalOpen = Reflect.get(HappyDocument.prototype, "open");
 		try {
+			const writes: string[] = [];
+			const nativeWrite = function (content: string) {
+				writes.push(content);
+			};
+			Reflect.set(HappyDocument.prototype, "write", nativeWrite);
+			Reflect.set(HappyDocument.prototype, "writeln", function () {});
+			Reflect.set(dom.Element.prototype, "setHTMLUnsafe", function () {});
+			Reflect.set(HappyDocument, "parseHTMLUnsafe", function () {});
+			const openStub = function () {
+				writes.push("<open>");
+				return dom.document;
+			};
+			Reflect.set(HappyDocument.prototype, "open", openStub);
 			for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) {
 				Reflect.set(dom, key, function () {});
 			}
 			runIsolationGuard(doc, dom);
+
 			for (const key of ["RTCPeerConnection", "webkitRTCPeerConnection", "mozRTCPeerConnection"]) {
 				expect(Reflect.get(dom, key)).toBeUndefined();
 				const desc = Object.getOwnPropertyDescriptor(dom, key);
 				expect(desc?.value).toBeUndefined();
 				expect(desc?.writable).toBe(false);
 				expect(desc?.configurable).toBe(false);
+				expect(Reflect.set(dom, key, function () {})).toBe(false);
+				expect(() => Object.defineProperty(dom, key, { value: function () {} })).toThrow();
 			}
-			expect(Reflect.get(dom.Element.prototype, "attachShadow")).toBeUndefined();
-			expect(Reflect.get(dom.Element.prototype, "setHTMLUnsafe")).toBeUndefined();
-			expect(Reflect.get(dom.ShadowRoot.prototype, "setHTMLUnsafe")).toBeUndefined();
-			expect(Reflect.get(dom.Document, "parseHTMLUnsafe")).toBeUndefined();
-			expect(Reflect.get(dom.Document.prototype, "write")).toBeUndefined();
-			expect(Reflect.get(dom.Document.prototype, "writeln")).toBeUndefined();
-			expect(Reflect.get(dom.Document.prototype, "open")).toBeUndefined();
 
-			dom.document.body.insertAdjacentHTML("beforeend", '<iframe srcdoc="one"></iframe>');
-			await new Promise((r) => setTimeout(r, 0));
+			expect(Reflect.get(HappyDocument.prototype, "open")).toBe(openStub);
+			dom.document.open();
+			expect(writes).toEqual(["<open>"]);
+			writes.length = 0;
+
+			dom.document.body.insertAdjacentHTML("beforeend", '<iframe srcdoc="doc"></iframe>');
+			await wait();
 			expect(dom.document.querySelectorAll("iframe").length).toBe(0);
 
-			Reflect.set(dom.Document.prototype, "querySelector", () => null);
-			Reflect.set(dom.Element.prototype, "remove", function () {});
-			dom.document.body.insertAdjacentHTML(
-				"beforeend",
-				'<iframe srcdoc="two"></iframe><frame src="x"></frame>',
-			);
-			await new Promise((r) => setTimeout(r, 0));
-			expect(dom.document.querySelectorAll("iframe").length).toBe(0);
+			const openHost = dom.document.createElement("div");
+			dom.document.body.appendChild(openHost);
+			const openRoot = openHost.attachShadow({ mode: "open" });
+			expect(openHost.shadowRoot === openRoot).toBe(true);
+			openRoot.appendChild(dom.document.createElement("iframe"));
+			await wait();
+			expect(openRoot.querySelectorAll("iframe").length).toBe(0);
+
+			const closedHost = dom.document.createElement("div");
+			dom.document.body.appendChild(closedHost);
+			const closedRoot = closedHost.attachShadow({ mode: "closed" });
+			expect(closedHost.shadowRoot).toBeNull();
+			closedRoot.appendChild(dom.document.createElement("iframe"));
+			await wait();
+			expect(closedRoot.querySelectorAll("iframe").length).toBe(0);
+
+			const featureHost = dom.document.createElement("div");
+			dom.document.body.appendChild(featureHost);
+			const featureRoot = featureHost.attachShadow({
+				mode: "open",
+				clonable: true,
+				serializable: true,
+			});
+			expect(featureHost.shadowRoot === featureRoot).toBe(true);
+			expect(Reflect.get(featureRoot, "clonable")).toBe(false);
+			expect(Reflect.get(featureRoot, "serializable")).toBe(false);
+			featureRoot.innerHTML = "<p>shadow text</p>";
+			expect(featureRoot.querySelector("p")?.textContent).toBe("shadow text");
+
+			const pageDoc = dom.document as unknown as {
+				write(...parts: string[]): void;
+				writeln(...parts: string[]): void;
+			};
+			writes.length = 0;
+			pageDoc.write("<p>hello</p>");
+			expect(writes).toEqual(["<p>hello</p>"]);
+			pageDoc.write("<b>", "hi", "</b>");
+			expect(writes.at(-1)).toBe("<b>hi</b>");
+			pageDoc.writeln("<i>", "x", "</i>");
+			expect(writes.at(-1)).toBe("<i>x</i>\n");
+
+			const count = writes.length;
+			for (const blocked of [
+				"<template shadowrootmode='closed'>",
+				"<template ShAdOwRoOtMoDe='open'>",
+				"<div>shadowrootmode</div>",
+			]) {
+				pageDoc.write(blocked);
+				pageDoc.writeln(blocked);
+				expect(writes.length).toBe(count);
+			}
+			const word = "shadowrootmode";
+			for (let i = 1; i < word.length; i++) {
+				const prefix = word.slice(0, i);
+				pageDoc.write(prefix);
+				expect(writes.at(-1)).toBe(`${prefix} `);
+			}
+			pageDoc.write("SHADOW");
+			expect(writes.at(-1)).toBe("SHADOW ");
+			const joinStart = writes.length;
+			pageDoc.write("shadow");
+			pageDoc.write("rootmode");
+			const joined = writes.slice(joinStart).join("");
+			expect(joined).toBe("shadow rootmode");
+			expect(joined.toLowerCase()).not.toContain(word);
+
+			const box = dom.document.createElement("div");
+			Reflect.apply(Reflect.get(box, "setHTMLUnsafe"), box, [
+				'<b>bold</b><template shadowrootmode="closed"><i>shadow</i></template>',
+			]);
+			expect(box.querySelector("b")?.textContent).toBe("bold");
+			expect(box.shadowRoot).toBeNull();
+			expect(box.querySelector("template")?.getAttribute("shadowrootmode")).toBe("closed");
+
+			const rootHost = dom.document.createElement("div");
+			dom.document.body.appendChild(rootHost);
+			const parseRoot = rootHost.attachShadow({ mode: "open" });
+			Reflect.apply(Reflect.get(parseRoot, "setHTMLUnsafe"), parseRoot, [
+				'<p>in root</p><template shadowrootmode="open"><u>u</u></template>',
+			]);
+			expect(parseRoot.querySelector("p")?.textContent).toBe("in root");
+			expect(parseRoot.querySelector("template")?.getAttribute("shadowrootmode")).toBe("open");
+
+			const parsed = Reflect.apply(Reflect.get(HappyDocument, "parseHTMLUnsafe"), HappyDocument, [
+				'<div><template shadowrootmode="closed"><b>inner</b></template><p>shown</p></div>',
+			]) as Document;
+			expect(parsed.querySelector("p")?.textContent).toBe("shown");
+			const parsedHost = parsed.querySelector("div");
+			expect(parsedHost?.shadowRoot).toBeNull();
+			expect(parsedHost?.querySelector("template")?.getAttribute("shadowrootmode")).toBe("closed");
+
+			const originals = {
+				remove: Reflect.get(dom.Element.prototype, "remove"),
+				docQuery: Reflect.get(HappyDocument.prototype, "querySelector"),
+				fragQuery: Reflect.get(HappyDocumentFragment.prototype, "querySelector"),
+				observe: Reflect.get(dom.MutationObserver.prototype, "observe"),
+			};
+			try {
+				Reflect.set(dom.Element.prototype, "remove", function () {});
+				Reflect.set(HappyDocument.prototype, "querySelector", () => null);
+				Reflect.set(HappyDocumentFragment.prototype, "querySelector", () => null);
+				Reflect.set(dom.MutationObserver.prototype, "observe", function () {});
+				Reflect.set(dom, "MutationObserver", function () {
+					throw new Error("tampered MutationObserver");
+				});
+				dom.document.body.insertAdjacentHTML(
+					"beforeend",
+					'<iframe srcdoc="tampered"></iframe><frame src="x"></frame>',
+				);
+				openRoot.appendChild(dom.document.createElement("iframe"));
+				closedRoot.appendChild(dom.document.createElement("iframe"));
+				await wait();
+				expect(dom.document.querySelectorAll("iframe,frame").length).toBe(0);
+				expect(openRoot.querySelectorAll("iframe").length).toBe(0);
+				expect(closedRoot.querySelectorAll("iframe").length).toBe(0);
+
+				const tamperedHost = dom.document.createElement("div");
+				dom.document.body.appendChild(tamperedHost);
+				const tamperedRoot = tamperedHost.attachShadow({ mode: "closed" });
+				tamperedRoot.appendChild(dom.document.createElement("iframe"));
+				await wait();
+				expect(tamperedRoot.querySelectorAll("iframe").length).toBe(0);
+			} finally {
+				Reflect.set(dom.Element.prototype, "remove", originals.remove);
+				Reflect.set(HappyDocument.prototype, "querySelector", originals.docQuery);
+				Reflect.set(HappyDocumentFragment.prototype, "querySelector", originals.fragQuery);
+				Reflect.set(dom.MutationObserver.prototype, "observe", originals.observe);
+			}
 		} finally {
+			Reflect.set(HappyDocument.prototype, "open", originalOpen);
 			await dom.happyDOM.close();
 		}
 	});
@@ -182,10 +331,11 @@ describe("srcdoc", () => {
 		const doc = srcdoc(
 			'<div><template shadowrootmode="closed"><b>x</b></template></div><template SHADOWROOTMODE="open"></template><p>body</p>',
 		);
-		expect(doc.replaceAll("data-shadowrootmode", "")).not.toMatch(/shadowrootmode/i);
-		expect(doc).toContain('data-shadowrootmode="closed"');
-		expect(doc).toContain('data-shadowrootmode="open"');
-		expect(doc).toContain("<p>body</p>");
+		const withoutScripts = doc.replace(/<script>[\s\S]*?<\/script>/g, "");
+		expect(withoutScripts.replaceAll("data-shadowrootmode", "")).not.toMatch(/shadowrootmode/i);
+		expect(withoutScripts).toContain('data-shadowrootmode="closed"');
+		expect(withoutScripts).toContain('data-shadowrootmode="open"');
+		expect(withoutScripts).toContain("<p>body</p>");
 	});
 });
 

@@ -11,11 +11,23 @@ import { isObject } from "../../../src/narrow.ts";
 // carries or builds itself — still no network, still an opaque origin.
 const CSP = `<meta http-equiv="Content-Security-Policy" content="${FRAME_POLICY}">`;
 
-const ISOLATION_GUARD = `<script>(function(){var D=Object.defineProperty;function gone(o,k){if(o&&k in o)D(o,k,{value:undefined,writable:false,configurable:false})}
-gone(window,"RTCPeerConnection");gone(window,"webkitRTCPeerConnection");gone(window,"mozRTCPeerConnection");
-gone(Element.prototype,"attachShadow");gone(Element.prototype,"setHTMLUnsafe");gone(typeof ShadowRoot==="undefined"?null:ShadowRoot.prototype,"setHTMLUnsafe");gone(Document,"parseHTMLUnsafe");gone(Document.prototype,"write");gone(Document.prototype,"writeln");gone(Document.prototype,"open");
-var find=Document.prototype.querySelector.bind(document,"iframe,frame"),drop=Function.prototype.call.bind(Element.prototype.remove);
-new MutationObserver(function(){for(var f;(f=find())!==null;)drop(f)}).observe(document,{__proto__:null,childList:true,subtree:true})})()</script>`;
+const ISOLATION_GUARD = `<script>(function(){
+var D=Object.defineProperty,U=Function.prototype.call.bind.bind(Function.prototype.call);
+function put(o,k,v){if(o&&k in o)D(o,k,{value:v,writable:false,configurable:false})}
+put(window,"RTCPeerConnection");put(window,"webkitRTCPeerConnection");put(window,"mozRTCPeerConnection");
+var E=Element.prototype,S=ShadowRoot.prototype,P=Document.prototype,M=MutationObserver;
+var observe=U(M.prototype.observe),drop=U(E.remove),findIn=U(DocumentFragment.prototype.querySelector),findDoc=U(P.querySelector);
+function watch(root,find){observe(new M(function(){for(var f;(f=find(root,"iframe,frame"))!==null;)drop(f)}),root,{__proto__:null,childList:true,subtree:true})}
+watch(document,findDoc);
+function room(n){return n?room(n-1)+1:0}
+if(E.attachShadow){var attach=U(E.attachShadow);put(E,"attachShadow",function attachShadow(o){room(200);var r=attach(this,{__proto__:null,mode:o.mode,delegatesFocus:!!o.delegatesFocus,slotAssignment:o.slotAssignment==="manual"?"manual":"named"});watch(r,findIn);return r})}
+var inE=U(Object.getOwnPropertyDescriptor(E,"innerHTML").set),inS=U(Object.getOwnPropertyDescriptor(S,"innerHTML").set);
+put(E,"setHTMLUnsafe",function setHTMLUnsafe(h){inE(this,h)});put(S,"setHTMLUnsafe",function setHTMLUnsafe(h){inS(this,h)});
+var parser=new DOMParser,parse=U(DOMParser.prototype.parseFromString);put(Document,"parseHTMLUnsafe",function parseHTMLUnsafe(h){return parse(parser,h,"text/html")});
+var lower=U(String.prototype.toLowerCase),has=U(String.prototype.includes),ends=U(String.prototype.endsWith),cut=U(String.prototype.slice),word="shadowrootmode";
+function writer(name,tail){var native=U(P[name==="writeln"?"write":name]);put(P,name,function(){var s="",i;for(i=0;i<arguments.length;i++)s+=arguments[i];s+=tail;var l=lower(s);if(has(l,word))return;for(i=1;i<word.length;i++)if(ends(l,cut(word,0,i))){s+=" ";break}native(this,s)})}
+writer("write","");writer("writeln","\\n");
+})()</script>`;
 
 // documentElement.scrollHeight can't drop below the frame's own
 // viewport — a one-way ratchet — so measure body bounds instead

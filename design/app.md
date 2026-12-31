@@ -1938,16 +1938,22 @@ CSP and a minimal base stylesheet from the app's tokens; `base-uri 'none'`
 keeps any `<base href>` inert. The frame response carries the CSP as a header
 plus `Connection-Allowlist: (response-origin)`,
 `X-DNS-Prefetch-Control: off`, `Cache-Control: no-store` and `nosniff`;
-`Connection-Allowlist`
-(Chromium 152+) stops prerender and WebRTC egress, and for browsers without
-it an in-page guard undefines the WebRTC constructors, `attachShadow`,
-`setHTMLUnsafe`, `parseHTMLUnsafe` and `Document` write/open methods, removes
-nested frames with a `MutationObserver` over captured functions, and
-neutralises `shadowrootmode`. The app hands the document to the frame with a
-`postMessage` ready handshake and sets `frame-src 'self'` on its own pages;
-that closes the 2026-10-10 `location` residual — a direct `location`
-assignment from script can no longer navigate the frame to another site. The
-opaque origin reads no app token, storage or DOM; mutations reach
+`Connection-Allowlist` (Chromium 152+) stops prerender and WebRTC egress; for
+browsers without it, an in-page guard undefines the WebRTC constructors and
+keeps its own copies of the browser functions so a page cannot tamper with
+them. It watches the document and every shadow root it hands out, closed ones
+too, with a `MutationObserver` on each, and removes nested frames. It makes
+sure there is stack room before it makes a root, so a root cannot exist
+unwatched. It drops `clonable` and `serializable`, because a cloned root
+would be unwatched; it refuses a `document.write` containing `shadowrootmode`
+and pads a write that ends in part of that word, so two writes cannot join
+into it. Web components, `document.write`, `setHTMLUnsafe` and
+`parseHTMLUnsafe` still work. **Remaining costs:** declarative shadow roots do
+not work, and a nested frame is removed. The app hands the document to the
+frame with a `postMessage` ready handshake and sets `frame-src 'self'` on its
+own pages; that closes the 2026-10-10 `location` residual — a direct
+`location` assignment from script can no longer navigate the frame to another
+site. The opaque origin reads no app token, storage or DOM; mutations reach
 `/api/app/*` as `Origin: null` / cross-site and the trust-mode gate refuses;
 reads lack CORS. Height reports via `postMessage`, accepted only from that
 frame's window, clamped; rendered only when input is complete — HTML doesn't
@@ -1955,9 +1961,8 @@ stream usefully. Navigations are still neutralized at the source: meta
 refresh is stripped, a capture-phase click guard cancels anchor clicks
 (`#fragment` hrefs become the document's own `location.hash`, in-place, never
 through `<base>` or the embedding URL); popups and forms are dead under the
-sandbox flags. Web components (`attachShadow`) do not work in blocks.
-**Remaining limit:** Chromium/WebView before 152 and other browsers without
-`Connection-Allowlist` still allow prerender where they support it.
+sandbox flags. **Remaining limit:** a Chromium or Android WebView before 152
+has no `Connection-Allowlist`, so prerender is still open there.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old

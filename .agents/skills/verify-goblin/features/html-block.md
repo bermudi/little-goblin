@@ -24,12 +24,21 @@ above in an ordinary chat.
    WebRTC traffic to loopback. Send a block that points at the listener (for
    example with a prerender link or a WebRTC server) and check the listener
    gets nothing in Chromium and in Firefox.
+5. Send a block with a web component and a `document.write` table:
 
-Open the same instance URL in Firefox and repeat steps 1 to 4. The block
+   ```text
+   [tool ui {"root":"wc","elements":{"wc":{"type":"html","props":{"title":"Web component check","html":"<div id=mount></div><script>class Demo extends HTMLElement{constructor(){super();this.attachShadow({mode:'open'}).innerHTML='<b>web component works</b>'}}customElements.define('x-demo',Demo);mount.append(document.createElement('x-demo'));document.write('<table><tr><td>write</td><td>table</td></tr></table>')</script>"}}}}]
+   ```
+
+   The web component shows **web component works** and the table shows
+   **write** and **table**.
+
+Open the same instance URL in Firefox and repeat steps 1 to 5. The block
 still renders, works and fits its height there.
 
 ## Gotchas
 
 - Chromium/WebView before 152 and browsers without `Connection-Allowlist`
   still allow prerender where they support it (design/app.md, Escape hatch).
-- Web components (`attachShadow`) do not work inside a block.
+- Declarative shadow roots do not work inside a block; a nested frame is
+  removed (design/app.md, Escape hatch).

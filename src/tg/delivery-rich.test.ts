@@ -589,6 +589,33 @@ describe("live preview", () => {
 		}
 	});
 
+	test("T5: a streamed reply of more than 25 windows lands whole and deletes the preview", async () => {
+		const doneLog = silenceLogs();
+		try {
+			const fake = chatApi();
+			const sink = makeDeliverySink(fake.api, conv, {
+				replyTo: 77,
+				editIntervalMs: 0,
+				rich: { enabled: true },
+			});
+			const sections = Array.from({ length: 30 }, (_, i) => `s${i} ${"x".repeat(2_500)}\n\n`);
+			for (const section of sections) {
+				sink.onTextDelta(section);
+				await tick();
+			}
+			const previewIds = fake.messages("plain").map((m) => m.id);
+			expect(previewIds.length).toBeGreaterThan(25);
+			await sink.onDone({ kind: "completed" });
+			expect(fake.deleted).toEqual(previewIds);
+			const visible = fake.visibleMessages();
+			expect(visible).toHaveLength(30);
+			expect(visible.map((m) => m.text.split(" ")[0])).toEqual(sections.map((_, i) => `s${i}`));
+			expect(visible.some((m) => m.text.includes("truncated"))).toBe(false);
+		} finally {
+			doneLog();
+		}
+	});
+
 	test("T6: a rich send timeout keeps the preview and sends the uncertain notice, deleting nothing", async () => {
 		const doneLog = silenceLogs();
 		try {

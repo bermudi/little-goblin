@@ -929,6 +929,7 @@ export function makeDeliverySink(
 			if (done.kind === "error") {
 				toolStatus.push(`⚠ ${done.message.slice(0, 200)}`);
 			}
+			let drainLimit = maxDrainIterations;
 			if (richMode) {
 				await chain;
 				if (uncertain) {
@@ -951,6 +952,7 @@ export function makeDeliverySink(
 					return;
 				}
 				previewChunks = chunks.splice(0);
+				drainLimit += windowTexts(rendered()).length;
 			}
 			async function stampFenced(): Promise<void> {
 				if (previewChunks.length > 0) {
@@ -968,7 +970,7 @@ export function makeDeliverySink(
 			let prevPending = Number.POSITIVE_INFINITY;
 			let stagnant = 0;
 			let gaveUp = false;
-			for (let i = 0; i < maxDrainIterations; i++) {
+			for (let i = 0; i < drainLimit; i++) {
 				flush();
 				await chain;
 				if (uncertain) {

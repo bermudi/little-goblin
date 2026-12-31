@@ -658,6 +658,7 @@ test("the rule to save what the operator mentions rides the note tool", () => {
 	]) {
 		expect(text).toContain("something you did not save");
 		expect(text).toContain("Put a pin in this");
+		expect(text).toContain("a titled note with a short summary");
 		expect(text).toContain('"- [ ]"');
 		expect(text).toContain('"- [x]"');
 		expect(text).toContain("note to list and read");

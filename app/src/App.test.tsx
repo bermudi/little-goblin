@@ -4590,6 +4590,74 @@ describe("app notes and chat navigation", () => {
 		await waitFor(() => noteBodies["n-label"] === body, "undo body");
 	});
 
+	test("Activity keeps emphasized step labels plain with URL punctuation", async () => {
+		const body = [
+			"* [ ] Order the **frames at <https://example.org/foo>**, then call",
+			"* [ ] **Buy <https://example.org/foo>**.",
+			"* [ ] *See <https://example.org/new>*?",
+			"* [x] ~~Skip <https://example.org/old>~~: done",
+			"* [ ] **Tail <https://example.org/dir/_draft>\\_**",
+		].join("\n");
+		notes = [noteRow("Emph", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-emph": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"See https://example.org/new?",
+		]);
+		expect(container.querySelector(".panel-todo-text a")).toBeNull();
+		await openTaskDetail("Order the frames at https://example.org/foo, then call");
+		await waitFor(
+			() => container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step').length === 4,
+			"open steps",
+		);
+		expect(
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].map(
+				(label) => label.textContent,
+			),
+		).toEqual([
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"See https://example.org/new?",
+			"Tail https://example.org/dir/_draft_",
+		]);
+		for (const label of [
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"See https://example.org/new?",
+			"Tail https://example.org/dir/_draft_",
+		]) {
+			expect(container.querySelector(`[aria-label="Complete ${label}"]`)).not.toBeNull();
+		}
+		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("**");
+		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("\\");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => composerText().includes("Re: Emph — Order the frames at https://example.org/foo, then call"),
+			"reply",
+		);
+		expect(composerText()).toBe("Re: Emph — Order the frames at https://example.org/foo, then call\n");
+		await click(container.querySelector('[aria-label="Complete Buy https://example.org/foo."]'));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo");
+		expect(noteBodies["n-emph"]).toBe(body.replace("[ ] **Buy", "[x] **Buy"));
+		expect(container.querySelector(".undo-message")?.textContent).toBe(
+			"Done · Buy https://example.org/foo.",
+		);
+		expect(container.querySelector(".undo-message a")).toBeNull();
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-emph"] === body, "undo body");
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "done trigger");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		await waitFor(() => container.querySelector(".task-step-done") !== null, "done step");
+		const done = container.querySelector(".task-steps-done .task-step");
+		expect(done?.querySelector(".task-step-label")?.textContent).toBe("Skip https://example.org/old: done");
+		expect(done?.querySelector(".task-step-label a")).toBeNull();
+		expect(done?.querySelector('[role="checkbox"]')?.getAttribute("aria-label")).toBe(
+			"Reopen Skip https://example.org/old: done",
+		);
+	});
+
 	test("Activity keeps URL punctuation in plain step labels", async () => {
 		const body = "* [ ] Star <https://example.org/a*b*c> today\n* [ ] Double <https://example.org/__init__/x> today\n* [ ] Tail <https://example.org/dir/_draft_> today\n* [ ] Photo <https://example.org/photo_2026> today";
 		notes = [noteRow("Urls", { checklist: noteChecklist(body)! })];
@@ -4614,6 +4682,41 @@ describe("app notes and chat navigation", () => {
 		]);
 		expect(container.querySelector(".task-detail-scroll")?.textContent).not.toContain("<https");
 	});
+
+	for (const saved of [false, true]) {
+		test(`Activity keeps full destinations inside formatting in ${saved ? "saved" : "bare"} previews`, async () => {
+			const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
+			const link = saved ? `<${url}>` : url;
+			const body = `- [ ] First\n  (${link})\n- [ ] Second\n  **${link}**\n- [ ] Third\n  *${link}*?\n- [ ] Fourth\n  \`${link}\``;
+			notes = [noteRow("Wrapped", { checklist: noteChecklist(body)! })];
+			noteBodies = { "n-wrapped": body };
+			await mount();
+			await openTaskDetailByFooter("n-wrapped");
+			await waitFor(() => container.querySelectorAll(".task-step-context").length === 4, "contexts");
+			for (const expanded of [false, true, false]) {
+				const rows = [...container.querySelectorAll(".task-step-context p")];
+				const links = rows.flatMap((row) => [...row.querySelectorAll("a")]);
+				expect(links.map((a) => a.getAttribute("href"))).toEqual([url, url, url]);
+				for (const a of links) {
+					const label = a.textContent ?? "";
+					if (expanded) expect(label).toBe(url);
+					else {
+						expect(label.length).toBeLessThanOrEqual(231);
+						expect(label).toBe(url.slice(0, label.length - 1) + "…");
+					}
+				}
+				expect(rows[0]?.textContent).toBe(`(${links[0]?.textContent})`);
+				expect(rows[1]?.querySelector("strong a")).toBe(links[1]);
+				expect(rows[1]?.textContent).toBe(links[1]?.textContent);
+				expect(rows[2]?.querySelector("em a")).toBe(links[2]);
+				expect(rows[2]?.textContent).toBe(`${links[2]?.textContent}?`);
+				expect(rows[3]?.querySelector("code")?.textContent?.startsWith(link.slice(0, 20))).toBe(true);
+				for (const button of container.querySelectorAll(".task-step-context .task-detail-prose-actions button")) {
+					await click(button);
+				}
+			}
+		});
+	}
 
 	for (const kind of ["bare", "angle", "named", "escaped"] as const) {
 		test(`Activity shortens a long leading ${kind} link without breaking its href`, async () => {

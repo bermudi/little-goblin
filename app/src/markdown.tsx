@@ -104,7 +104,7 @@ export function previewLink(text: string, edge: "start" | "end") {
 		if (edge === "end" && end !== text.length) continue;
 		if (match[8] !== undefined) {
 			const href = match[8].replace(URL_TRAIL, "");
-			return { href, label: href, start: match.index, end };
+			return { href, label: href, start: match.index, end: match.index + href.length };
 		}
 		if (edge === "start" && match[1] !== undefined && match[2] !== undefined) {
 			return { href: match[2], label: match[1], start: match.index, end };

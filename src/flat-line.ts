@@ -1,6 +1,6 @@
 const FENCED_CODE = /^[ \t]*(```+|~~~+)(?![`~]|note\s)[^\n]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/gm;
 
-function flattenLine(text: string, holdUrls: boolean): string {
+export function flatLine(text: string, protect?: (text: string, hold: (body: string) => string) => string): string {
 	const code: string[] = [];
 	const restore = (held: string) => held.replace(/\uE000(\d+)\uE000/g, (mark, index: string) => code[Number(index)] ?? mark);
 	const hold = (body: string) => `\uE000${code.push(restore(body)) - 1}\uE000`;
@@ -9,12 +9,7 @@ function flattenLine(text: string, holdUrls: boolean): string {
 		.replace(/```+[ \t]*[^\s`\n]*/g, " ")
 		.replace(/`([^`]*)`/g, (_span, body: string) => hold(body))
 		.replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
-	if (holdUrls) {
-		marked = marked.replace(/https?:\/\/\S+/gi, (url) => {
-			const target = url.replace(/[*_~]+$/, "");
-			return hold(target) + url.slice(target.length);
-		});
-	}
+	if (protect) marked = protect(marked, hold);
 	marked = marked
 		.replace(/(\*\*|~~)(.+?)\1/g, "$2")
 		.replace(/(?<![\p{L}\p{N}_])__(?=[^\s_])(.+?)(?<=[^\s_])__(?![\p{L}\p{N}_])/gu, "$1")
@@ -22,14 +17,6 @@ function flattenLine(text: string, holdUrls: boolean): string {
 		.replace(/(?<![\p{L}\p{N}_])_(?=[^\s_])(.+?)(?<=[^\s_])_(?![\p{L}\p{N}_])/gu, "$1")
 		.replace(/^[ \t]*(?:#{1,6}|>|[-*+]|\d+\.)[ \t]+/gm, "");
 	return restore(marked).replace(/\s+/g, " ").trim();
-}
-
-export function flatLine(text: string): string {
-	return flattenLine(text, false);
-}
-
-export function flatTaskLine(text: string): string {
-	return flattenLine(text, true);
 }
 
 const TABLE_RULE = /^[ \t]*(?:\|[ \t]*)?(?::?-+:?[ \t]*\|[ \t]*)+(?::?-+:?[ \t]*)?$/;

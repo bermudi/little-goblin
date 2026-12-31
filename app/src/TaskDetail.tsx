@@ -3,11 +3,10 @@ import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
 import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
-import { checklistDetail, taskProseInline, taskProseMarkdown } from "../../src/note-checklist.ts";
+import { checklistDetail, flatTaskLine, taskProseInline, taskProseMarkdown } from "../../src/note-checklist.ts";
 import type { ChecklistDetail, ChecklistStep, TaskProseInline } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
-import { flatTaskLine } from "../../src/flat-line.ts";
 import { inlineLinkHref, Markdown, previewLink } from "./markdown.tsx";
 import { relTime } from "./opsShared.tsx";
 import { useLiveStoreOrNull } from "./useLive.tsx";
@@ -24,10 +23,38 @@ function boundedLine(text: string, max: number): string {
 	return headOf(flatTaskLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
 }
 
-function leadingLink(head: string) {
-	const angle = /^<(https?:\/\/[^\s<>\\]+)>/i.exec(head);
-	if (angle?.[1]) return { href: angle[1], label: angle[1], end: angle[0].length };
-	return previewLink(head, "start");
+function firstWordPreview(text: string, limit: number): TaskProseInline | null {
+	const bounded = headOf(text, PROSE_RENDER_MAX);
+	const word = /^\s*(\S+)/.exec(bounded)?.[1];
+	if (!word) return null;
+	const start = word.search(/<?https?:\/\//i);
+	if (start < 0 || start >= limit) return null;
+	const marker = "\uE0000\uE001";
+	if (word.startsWith("`")) {
+		const code = word.replace(/^`+|`+$/g, "");
+		return { text: "`" + marker + "`", tokens: [headOf(code, limit) + "…"] };
+	}
+	if (bounded.length < text.length && bounded.trimStart() === word) {
+		return { text: marker, tokens: [headOf(word.replace(/<(?=https?:\/\/)/i, ""), limit) + "…"] };
+	}
+	const bracket = word.lastIndexOf("[", start);
+	const named = bracket >= 0 ? previewLink(word.slice(bracket), "start") : null;
+	const prefix = word.slice(0, named ? bracket : start);
+	const source = word.slice(start);
+	const angle = /^<(https?:\/\/[^\s<>\\]+)>/i.exec(source);
+	const link = named ?? (angle?.[1]
+		? { href: angle[1], label: angle[1], end: angle[0].length }
+		: previewLink(source, "start"));
+	if (!link) return null;
+	const tail = word.slice(prefix.length + link.end);
+	const suffix = /^[\p{P}~]*$/u.test(tail) && prefix.length + tail.length < limit ? tail : "";
+	const target = taskProseInline(link.href);
+	const href = inlineLinkHref(target.text, target.tokens);
+	const label = headOf(link.label === link.href ? href : link.label, limit - prefix.length - suffix.length);
+	return {
+		text: prefix + marker + suffix,
+		tokens: [{ href, label: label + "…" }],
+	};
 }
 
 function proseInline(text: string, expanded: boolean): TaskProseInline {
@@ -37,17 +64,8 @@ function proseInline(text: string, expanded: boolean): TaskProseInline {
 	const head = headOf(text, limit);
 	const cut = head.replace(/\s\S*$/, "").trimEnd();
 	if (cut === "" || cut === head) {
-		const bounded = headOf(text, PROSE_RENDER_MAX).trimStart();
-		const link = leadingLink(bounded);
-		if (link && link.end > limit && (link.end < bounded.length || text.length <= PROSE_RENDER_MAX)) {
-			const target = taskProseInline(link.href);
-			const href = inlineLinkHref(target.text, target.tokens);
-			const label = headOf(link.label === link.href ? href : link.label, limit);
-			return { text: "\uE0000\uE001", tokens: [{ href, label: `${label}…` }] };
-		}
-		if (/^<?https?:\/\//i.test(bounded) && text.length > PROSE_RENDER_MAX && !/[\s>]/.test(bounded)) {
-			return { text: "\uE0000\uE001", tokens: [`${headOf(bounded.replace(/^</, ""), limit)}…`] };
-		}
+		const preview = firstWordPreview(text, limit);
+		if (preview) return preview;
 	}
 	const parsed = taskProseInline(cut || head.trimEnd());
 	const trailing = previewLink(parsed.text, "end");

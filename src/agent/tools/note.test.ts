@@ -164,6 +164,48 @@ describe("note tool actions", () => {
 		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual(expected);
 	});
 
+	test("fresh chat note tool next keeps emphasized URL labels plain with punctuation", async () => {
+		const { deps, tool } = setup();
+		const expected = [
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"See https://example.org/new?",
+		];
+		const plain = deps.notes.create({
+			title: "Plain emphasis",
+			body: [
+				"- [ ] Order the **frames at https://example.org/foo**, then call",
+				"- [ ] **Buy https://example.org/foo**.",
+				"- [ ] *See https://example.org/new*?",
+				"- [x] ~~Skip https://example.org/old~~: done",
+			].join("\n"),
+		}, "app");
+		const saved = deps.notes.create({
+			title: "Saved emphasis",
+			body: [
+				"* [ ] Order the **frames at <https://example.org/foo>**, then call",
+				"* [ ] **Buy <https://example.org/foo>**.",
+				"* [ ] ~~Skip <https://example.org/old>~~: done",
+			].join("\n"),
+		}, "app");
+		const tailBody = "* [ ] **Tail <https://example.org/dir/_draft>\\_**";
+		const tail = deps.notes.create({
+			title: "Saved tail",
+			body: tailBody,
+		}, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		expect(out.notes.find((note) => note.id === plain.id)?.next).toEqual(expected);
+		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual([
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"Skip https://example.org/old: done",
+		]);
+		expect(out.notes.find((note) => note.id === tail.id)?.next).toEqual([
+			"Tail https://example.org/dir/_draft_",
+		]);
+		expect(deps.notes.get(tail.id)?.body).toBe(tailBody);
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

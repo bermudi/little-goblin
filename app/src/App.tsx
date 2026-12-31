@@ -83,7 +83,7 @@ import type { ShownHistory } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
 import { flatLine, flatTitle } from "./flatText.ts";
-import { flatTaskLine } from "../../src/flat-line.ts";
+import { flatTaskLine } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { DelegationsView } from "./DelegationsView.tsx";
 import {

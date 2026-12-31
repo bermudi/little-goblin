@@ -1,5 +1,5 @@
-import { parser, TaskList } from "@lezer/markdown";
-import { flatTaskLine } from "./flat-line.ts";
+import { parser, TaskList, Autolink, Strikethrough } from "@lezer/markdown";
+import { flatLine } from "./flat-line.ts";
 import { decodeHtmlEntities } from "./html-entities.ts";
 import { headOf } from "./text-head.ts";
 
@@ -32,6 +32,7 @@ export interface TaskProseInline {
 }
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
+const TASK_LABEL_URL_PARSER = parser.configure([Autolink, Strikethrough]);
 const TAB_WIDTH = 4;
 
 type MarkdownNode = ReturnType<typeof CHECKLIST_PARSER.parse>["topNode"];
@@ -46,6 +47,28 @@ function autolinkHref(text: string, ref: MarkdownNode): string | null {
 		if (parent.name === "Link" || parent.name === "Image") return null;
 	}
 	return href;
+}
+
+function protectTaskUrls(text: string, hold: (body: string) => string): string {
+	if (!/https?:\/\//i.test(text)) return text;
+	const normalized = text
+		.replace(/https?:\/\//gi, (scheme) => scheme.toLowerCase())
+		.replace(/\\_/g, "  ")
+		.replace(/(?<=[*_~])\/(?=https?:\/\/)/g, " ");
+	let out = "";
+	let last = 0;
+	TASK_LABEL_URL_PARSER.parse(normalized).iterate({
+		enter(ref) {
+			if (ref.name !== "URL" || ref.node.parent?.name === "Autolink") return;
+			out += text.slice(last, ref.from) + hold(text.slice(ref.from, ref.to));
+			last = ref.to;
+		},
+	});
+	return (out + text.slice(last)).replace(/\\_/g, () => hold("_"));
+}
+
+export function flatTaskLine(text: string): string {
+	return flatLine(text, protectTaskUrls);
 }
 
 function stripLabelAutolinks(text: string): string {

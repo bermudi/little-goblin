@@ -60,6 +60,9 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" 'select rev, author_bot_id, wh
 ## To-dos in Activity
 
 In a chat, send `[tool note {"action":"create","title":"Packing","body":"- [x] Hat\n- [ ] Keys\n- [ ] Passport"}]`.
+After several creates, the chat may ask for approval. Check that the
+request is for the test note on the isolated instance and choose
+**Approve** to continue.
 In Activity, check that two items appear. Focus Keys and press Space.
 Check that Passport stays open and Packing shows two of three done.
 Choose Undo, then open Packing from the list and check the boxes in
@@ -165,6 +168,10 @@ its full destination before and after Show more and Show less. Only
 the visible text should shorten. Repeat after the editor saves the URL
 in angle brackets. Check that an uppercase HTTPS link in an update
 also keeps its destination and displays without the brackets.
+Repeat with the long link in parentheses and in bold. Both previews
+should keep the full destination. In a step label, put a comma or a
+period after the closing emphasis marks around a URL. Check that the
+punctuation stays and the marks disappear.
 
 Put a reason below a child task, indented to match the
 parent’s text. Complete the parent and check the reason follows it

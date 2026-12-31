@@ -681,6 +681,46 @@ describe("note checklist prose display", () => {
 		]);
 	});
 
+	test("keeps emphasis and strikethrough around task label URLs plain with trailing punctuation", () => {
+		const cases = [
+			["**Buy <https://example.org/foo>**", "Buy https://example.org/foo"],
+			["**Buy <https://example.org/foo>**.", "Buy https://example.org/foo."],
+			["Order the **frames at <https://example.org/foo>**, then call", "Order the frames at https://example.org/foo, then call"],
+			["*See <https://example.org/new>*.", "See https://example.org/new."],
+			["_See <https://example.org/new>_:", "See https://example.org/new:"],
+			["~~Skip <https://example.org/new>~~!", "Skip https://example.org/new!"],
+			["(**<https://example.org/new>**)", "(https://example.org/new)"],
+			["**Buy https://example.org/foo**?", "Buy https://example.org/foo?"],
+			["__Buy <https://example.org/foo>__.", "Buy https://example.org/foo."],
+			["**<https://example.org/foo>**/<https://example.org/bar>", "https://example.org/foo/https://example.org/bar"],
+			["(**<https://example.org/a*b*c>**), next", "(https://example.org/a*b*c), next"],
+			["**Buy <HtTpS://Example.org/Upper>**.", "Buy HtTpS://Example.org/Upper."],
+			["*See <HTTPS://Example.org/Mixed>*, next", "See HTTPS://Example.org/Mixed, next"],
+			["Use **<https://example.org/__init__/x>**?", "Use https://example.org/__init__/x?"],
+		];
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+	});
+
+	test("drops editor-saved link underscore escapes from plain step labels without touching code", () => {
+		const cases = [
+			["**Tail <https://example.org/dir/_draft>\\_**", "Tail https://example.org/dir/_draft_"],
+			["_Path <https://example.org/dir/_draft>_\\_", "Path https://example.org/dir/_draft_"],
+			["Tail <https://example.org/dir/_draft>\\_ today", "Tail https://example.org/dir/_draft_ today"],
+			["Use `<https://example.org/dir/_draft>\\_`", "Use <https://example.org/dir/_draft>\\_"],
+		];
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const body = "* [ ] **Tail <https://example.org/dir/_draft>\\_**\n\nEdit this line";
+		const detail = checklistDetail(body);
+		expect(detail.steps.map((step) => step.text)).toEqual([
+			"**Tail https://example.org/dir/_draft\\_**",
+		]);
+		expect(detail.steps[0]?.offset).toBe(3);
+	});
+
 	test("turns list-item blank paragraphs and bullet fences into clean fenced code", () => {
 		expect(taskProseMarkdown("* <br />\n  ```\n  - [ ] example in a fence\n  ```")).toBe(
 			"  ```\n  - [ ] example in a fence\n  ```",

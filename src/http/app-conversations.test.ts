@@ -3741,7 +3741,7 @@ describe("steer landing projection in history", () => {
 		}
 	});
 
-	test("a target outside the served page still resolves from the store", async () => {
+	test("a steer target before the page cut is served with its reply", async () => {
 		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
 		try {
 			await postJson(call, "/api/app/conversations", { id: "steer-page" });
@@ -3770,9 +3770,12 @@ describe("steer landing projection in history", () => {
 				{ anchorSeq: steerSeq },
 			);
 			const at = store.historySlim("app/steer-page").find((entry) => entry.seq === steerSeq)!.createdAt;
-			const body = (await (await call("/api/app/conversations/steer-page/messages")).json()) as Served;
-			expect(body.start).toBe(1);
-			expect(body.messages.some((m) => m.id === "u-steer")).toBe(false);
+			const body = (await (await call("/api/app/conversations/steer-page/messages")).json()) as Served & {
+				olderCursor: string | null;
+			};
+			expect(body.start).toBe(0);
+			expect(body.messages.some((m) => m.id === "u-steer")).toBe(true);
+			expect(body.olderCursor).toBeNull();
 			const reply = body.messages.find((m) => m.id === "a-late")!;
 			expect(reply.parts[0]).toEqual({
 				type: STEER_PART,
@@ -3856,6 +3859,65 @@ describe("steer landing projection in history", () => {
 				{ type: "text", text: "two" },
 			]);
 			expect(body.messages.some((m) => m.id === "u7")).toBe(true);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a page cut between a steer and its reply pulls the steer in without paging overlap", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-cut" });
+			store.append("app/steer-cut", [
+				{ id: "u0", role: "user", parts: [{ type: "text", text: "opener" }] },
+			]);
+			const steerSeq = store.append("app/steer-cut", [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "steer me" }] },
+			])[0]!;
+			store.append(
+				"app/steer-cut",
+				[{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "step-start" },
+						{ type: "text", text: "one" },
+						{ type: "step-start" },
+						{ type: "text", text: "two" },
+					],
+					metadata: { steers: [{ step: 0, seq: steerSeq }] },
+				}],
+				{ anchorSeq: steerSeq },
+			);
+			for (let i = 0; i < 199; i++) {
+				store.append("app/steer-cut", [
+					{ id: `r${i}`, role: "user", parts: [{ type: "text", text: `r${i}` }] },
+				]);
+			}
+			const first = (await (
+				await call("/api/app/conversations/steer-cut/messages")
+			).json()) as Served & { olderCursor: string | null };
+			expect(first.start).toBe(1);
+			expect(first.messages).toHaveLength(201);
+			expect(first.messages[0]?.id).toBe("u1");
+			expect(first.messages[1]?.id).toBe("a1");
+			expect(first.messages[1]?.parts[0]).toEqual({
+				type: STEER_PART,
+				id: "u1",
+				data: expect.objectContaining({ messageId: "u1" }),
+			});
+			expect(first.olderCursor).not.toBeNull();
+			const older = (await (
+				await call(
+					`/api/app/conversations/steer-cut/messages?before=${encodeURIComponent(first.olderCursor ?? "")}`,
+				)
+			).json()) as Served & { olderCursor: string | null };
+			expect(older.start).toBe(0);
+			expect(older.messages.map((m) => m.id)).toEqual(["u0"]);
+			expect(older.olderCursor).toBeNull();
+			const newestIds = new Set(first.messages.map((m) => m.id));
+			expect(older.messages.some((m) => newestIds.has(m.id))).toBe(false);
 		} finally {
 			http.stop();
 			store.close();

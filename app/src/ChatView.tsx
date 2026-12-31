@@ -1818,6 +1818,7 @@ function Chat({
       .filter((item) => !absorbedSteerIds.has(item.message.id))
       .map((item) => ({ key: item.id, message: item.message, item })),
   ];
+  const waitingSteersShown = waitingSteerBubbles.length > 0;
   const isPlaceholderRow = (row: UIMessage): boolean =>
     busy &&
     row.role === "assistant" &&
@@ -2120,23 +2121,25 @@ function Chat({
                         </Fragment>
                       );
                     })}
-                    <div className="msg-foot">
-                      <ActionBar
-                        message={m}
-                        busy={busy}
-                        onRetry={m.id === retryId ? retry : null}
-                        token={token}
-                        rateable={rateableIds.has(m.id)}
-                        rating={ratings[m.id]?.rating ?? null}
-                        ratingPending={ratingPending === m.id}
-                        ratingError={ratingErrors[m.id] ?? null}
-                        onRate={(vote) => rate(m.id, vote)}
-                        onBranch={() => branch(m)}
-                        branchPending={branchPending === m.id}
-                        branchError={branchErrors[m.id] ?? null}
-                      />
-                      {meta !== null && <MetaLine meta={meta} />}
-                    </div>
+                    {!(waitingSteersShown && m.id === liveReplyId) && (
+                      <div className="msg-foot">
+                        <ActionBar
+                          message={m}
+                          busy={busy}
+                          onRetry={m.id === retryId ? retry : null}
+                          token={token}
+                          rateable={rateableIds.has(m.id)}
+                          rating={ratings[m.id]?.rating ?? null}
+                          ratingPending={ratingPending === m.id}
+                          ratingError={ratingErrors[m.id] ?? null}
+                          onRate={(vote) => rate(m.id, vote)}
+                          onBranch={() => branch(m)}
+                          branchPending={branchPending === m.id}
+                          branchError={branchErrors[m.id] ?? null}
+                        />
+                        {meta !== null && <MetaLine meta={meta} />}
+                      </div>
+                    )}
                   </div>
                 );
               }
@@ -2163,9 +2166,11 @@ function Chat({
                 <details className="worked live">
                   <summary><LiveWork /></summary>
                 </details>
-                <div className="msg-actions pending-actions" aria-hidden="true">
-                  <button tabIndex={-1}>Copy</button>
-                </div>
+                {!waitingSteersShown && (
+                  <div className="msg-actions pending-actions" aria-hidden="true">
+                    <button tabIndex={-1}>Copy</button>
+                  </div>
+                )}
               </div>
             )}
             {waitingSteerBubbles.map((entry, index) => {

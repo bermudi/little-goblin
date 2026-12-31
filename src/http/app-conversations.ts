@@ -989,6 +989,22 @@ export async function handleConversationsRoute(
 			}
 			start = Math.max(0, Math.min(start, at - FOUND_LEAD));
 		}
+		const indexBySeq = new Map(slim.map((entry, index) => [entry.seq, index]));
+		for (;;) {
+			if (start === 0) break;
+			let earliest = start;
+			for (const entry of store.historyData(
+				convId.id,
+				slim.slice(start, end).map((row) => row.seq),
+			)) {
+				for (const record of messageSteerRecords(entry.message)) {
+					const at = indexBySeq.get(record.seq);
+					if (at !== undefined && at < earliest) earliest = at;
+				}
+			}
+			if (earliest === start) break;
+			start = earliest;
+		}
 		const entries = store.historyData(
 			convId.id,
 			slim.slice(start, end).map((e) => e.seq),

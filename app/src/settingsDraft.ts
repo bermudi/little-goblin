@@ -222,7 +222,8 @@ export function switchTranscriptionKind<T extends TrEntryDraft>(
 	if (kind === t.kind) return t;
 	if (stash !== undefined) stash[t.kind] = { model: t.model, auth: t.auth, language: t.language };
 	const back = stash?.[kind];
-	const language = back !== undefined ? back.language : fitLanguage(kind, t.language);
+	const language =
+		back !== undefined ? back.language : fitLanguage(kind, t.language.trim());
 	return { ...t, kind, model: back?.model ?? "", auth: back?.auth ?? "", language };
 }
 

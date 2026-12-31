@@ -844,6 +844,10 @@ describe("transcription block", () => {
 			switchTranscriptionKind({ ...emptyTranscription("groq"), language: "es" }, "openai").language,
 		).toBe("es");
 		expect(
+			switchTranscriptionKind({ ...emptyTranscription("groq"), language: "es " }, "openai")
+				.language,
+		).toBe("es");
+		expect(
 			switchTranscriptionKind({ ...emptyTranscription("tinyasr"), language: "es" }, "groq")
 				.language,
 		).toBe("es");
@@ -886,6 +890,10 @@ describe("transcription block", () => {
 		expect(
 			switchTranscriptionKind({ ...emptyTranscription("groq"), language: "cy" }, "tinyasr").language,
 		).toBe("");
+		expect(
+			switchTranscriptionKind({ ...emptyTranscription("tinyasr"), language: " zh-Hant " }, "groq")
+				.language,
+		).toBe("zh");
 	});
 
 	test("the stash restores a kind's own fields on the way back", () => {

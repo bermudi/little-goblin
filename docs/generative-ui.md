@@ -101,8 +101,9 @@ default** — plain text stays the normal answer.
 
 9. **The escape hatch — `html`.** Some answers need live computation: a
    calculator, a bill splitter, a tiny game. For those only, the model can
-   emit an `html` leaf, which renders inside a sandboxed `<iframe>`
-   (`allow-scripts`, but **not** `allow-same-origin`, plus an injected CSP).
+   emit an `html` leaf, which renders in a sandboxed `/app/frame` document
+   (`allow-scripts`, but **not** `allow-same-origin`, with a response CSP and
+   `Connection-Allowlist`).
    It cannot read goblin's tokens, storage, or DOM, and it only mounts once
    the HTML is fully written. This is the one deliberate prompt-injection
    surface we accept — the design ruling in `design/app.md` explains the

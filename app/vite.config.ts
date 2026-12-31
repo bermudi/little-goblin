@@ -1,11 +1,13 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
+import { FRAME_PATH } from "../src/frame-policy.ts";
 import { injectPrecache } from "./sw-precache.ts";
 
 // Served by the goblin process under /app/ — base keeps asset URLs
 // relative to that mount. `bun run app:dev` runs the dev server: HMR
 // for the client, /api proxied to the local goblin http listener
 // (config http.port); GOBLIN_HTTP overrides the target.
+const target = process.env.GOBLIN_HTTP ?? "http://127.0.0.1:8787";
 export default defineConfig({
 	base: "/app/",
 	plugins: [
@@ -28,7 +30,7 @@ export default defineConfig({
 	server: {
 		proxy: {
 			"/api": {
-				target: process.env.GOBLIN_HTTP ?? "http://127.0.0.1:8787",
+				target,
 				// Trust mode's browser-origin gate refuses mutations whose
 				// Origin isn't the configured publicUrl (design/app.md, the
 				// #75 line) — a dev page's localhost origin can never match.
@@ -60,6 +62,9 @@ export default defineConfig({
 						}
 					});
 				},
+			},
+			[FRAME_PATH]: {
+				target,
 			},
 		},
 	},

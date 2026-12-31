@@ -5,6 +5,7 @@ import type { DelegationsStore } from "../delegations.ts";
 import { log } from "../log.ts";
 import { isLoopbackHost, readBodyCapped, serveInjectionCheck } from "./check.ts";
 import { serveAppDist } from "./app-dist.ts";
+import { FRAME_PATH, framePage } from "./frame-page.ts";
 import { capBody } from "./app-shared.ts";
 import { compressJson } from "./compress.ts";
 import { parseAppPath } from "./app-routes.ts";
@@ -94,7 +95,7 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 
 	async function serveApp(req: Request, rel: string): Promise<Response> {
 		const res = await serveClient(req, rel);
-		res.headers.set("content-security-policy", "frame-ancestors 'self'");
+		res.headers.set("content-security-policy", "frame-ancestors 'self'; frame-src 'self'");
 		return res;
 	}
 
@@ -202,6 +203,9 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 			}
 			return deps.appApi(req, url);
 		}
+		if (url.pathname === FRAME_PATH) {
+			return framePage();
+		}
 		if (url.pathname === "/app") {
 			return serveApp(req, "");
 		}
@@ -226,7 +230,9 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 					{ status: 503, headers: NO_STORE },
 				);
 			}
-			return serveClient(req, "");
+			const res = await serveClient(req, "");
+			res.headers.set("content-security-policy", "frame-src 'self'");
+			return res;
 		}
 		if (url.pathname === "/" || url.pathname === "/index.html") {
 			return new Response(null, { status: 302, headers: { location: "/app/", ...NO_STORE } });

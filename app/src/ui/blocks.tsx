@@ -31,8 +31,6 @@ export interface UiActionProps extends MarkdownNoteContext {
 	onAction?: ((text: string) => void) | undefined;
 	// A turn is running; actions wait for it.
 	busy?: boolean | undefined;
-	// Input is still arriving: html never mounts at any depth — a
-	// partial srcdoc re-executes its scripts on every delta.
 	streaming?: boolean | undefined;
 }
 

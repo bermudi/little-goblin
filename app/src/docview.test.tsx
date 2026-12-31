@@ -7,6 +7,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
+import { FRAME_PATH } from "../../src/frame-policy.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
 import { ArtifactCard, DocViewerProvider, tabPage, useDocViewer } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
@@ -237,7 +238,7 @@ function mountDom() {
 
 	beforeEach(() => {
 		dom.realFetch = globalThis.fetch;
-		dom.win = new Window();
+		dom.win = new Window({ url: "https://goblin.test/app/" });
 		const div = dom.win.document.createElement("div");
 		dom.win.document.body.appendChild(div);
 		dom.container = div as unknown as HTMLElement;
@@ -820,9 +821,10 @@ describe("doc viewer journey (happy-dom)", () => {
 		expect(dialog()?.classList.contains("doc-full")).toBe(false);
 	});
 
-	test("an html doc opens in a new tab behind a sandboxed iframe", async () => {
+	test("an html doc opens in a new tab behind a sandboxed frame", async () => {
+		const docBody = "<h1>hi</h1><script>1</script>";
 		globalThis.fetch = (async (_input: RequestInfo | URL) =>
-			new Response("<h1>hi</h1><script>1</script>", {
+			new Response(docBody, {
 				status: 200,
 				headers: { "content-type": "text/html" },
 			})) as typeof fetch;
@@ -840,6 +842,24 @@ describe("doc viewer journey (happy-dom)", () => {
 		};
 		try {
 			await openDoc(dom, "page.html");
+			const frame = dom.container.querySelector(".doc-frame");
+			expect(frame).not.toBeNull();
+			expect(frame!.getAttribute("sandbox")).toBe("allow-scripts");
+			expect(frame!.getAttribute("src")).toBe(FRAME_PATH);
+			expect(frame!.getAttribute("srcdoc")).toBeNull();
+			const posted: unknown[] = [];
+			const ownWindow = { postMessage: (msg: unknown) => posted.push(msg) };
+			Object.defineProperty(frame!, "contentWindow", { value: ownWindow, configurable: true });
+			await act(async () => {
+				dom.win.dispatchEvent(
+					new dom.win.MessageEvent("message", {
+						data: { goblinFrame: "ready" },
+						source: ownWindow as never,
+					}),
+				);
+			});
+			const sent = (posted[0] as { goblinDocument: string }).goblinDocument;
+			expect(sent).toContain(docBody);
 			const button = dom.container.querySelector(".doc-tab");
 			expect(button?.getAttribute("aria-label")).toBe("Open in new tab");
 			expect(button?.getAttribute("title")).toBe("Open in new tab");
@@ -857,10 +877,12 @@ describe("doc viewer journey (happy-dom)", () => {
 			const page = created[0]!;
 			expect(page.type.split(";")[0]).toBe("text/html");
 			const text = await page.text();
-			expect(text).toContain('<iframe sandbox="allow-scripts" srcdoc="');
-			expect(text).toContain("&lt;h1&gt;hi&lt;/h1&gt;");
+			expect(text).toContain(
+				`<iframe sandbox="allow-scripts" src="https://goblin.test${FRAME_PATH}">`,
+			);
+			expect(text).not.toContain("srcdoc");
 			expect(text).not.toContain("allow-same-origin");
-			expect(text.replace(/srcdoc="[^"]*"/, "")).not.toContain("<script");
+			expect(text).toContain("goblinDocument");
 		} finally {
 			URL.createObjectURL = realCreate;
 			Reflect.set(dom.win, "open", realOpen);
@@ -1100,16 +1122,57 @@ describe("doc viewer journey (happy-dom)", () => {
 });
 
 describe("tabPage", () => {
-	test("escapes the title and round-trips the srcdoc attribute", async () => {
+	test("escapes the title and points the frame at the absolute frame page", async () => {
 		const doc = `<p title="a&b">x</p>`;
-		const out = tabPage(`A <&"B`, doc);
+		const out = tabPage(`A <&"B`, doc, "https://goblin.test");
 		const win = new Window();
 		try {
 			const parsed = new win.DOMParser().parseFromString(out, "text/html");
 			expect(parsed.title).toBe(`A <&"B`);
 			const frame = parsed.querySelector("iframe");
-			expect(frame?.getAttribute("srcdoc")).toBe(doc);
+			expect(frame?.getAttribute("src")).toBe(`https://goblin.test${FRAME_PATH}`);
 			expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
+			expect(frame?.getAttribute("srcdoc")).toBeNull();
+			expect(out).not.toContain("allow-same-origin");
+		} finally {
+			await win.happyDOM.close();
+		}
+	});
+
+	test("breakout strings in the document stay inside the script string", async () => {
+		const doc = `</script><!-- <img src=x onerror="alert(1)"> ' " \\ \u2028 \u2029`;
+		const out = tabPage("T", doc, "https://goblin.test");
+		expect(out.match(/<\/script>/g)?.length).toBe(1);
+		expect(out).not.toContain("<!--");
+		expect(out).not.toContain("\u2028");
+		expect(out).not.toContain("\u2029");
+		const win = new Window();
+		try {
+			const parsed = new win.DOMParser().parseFromString(out, "text/html");
+			const scripts = [...parsed.querySelectorAll("script")];
+			expect(scripts.length).toBe(1);
+			const script = scripts[0]!.textContent ?? "";
+			let listener: ((e: { source?: unknown; data?: unknown }) => void) | undefined;
+			const posted: unknown[][] = [];
+			const frameWindow = {
+				postMessage: (...args: unknown[]) => posted.push(args),
+			};
+			const frame = { contentWindow: frameWindow };
+			const fakeDocument = {
+				querySelector: (selector: string) => (selector === "iframe" ? frame : null),
+			};
+			new Function("addEventListener", "document", script)(
+				(type: string, fn: (e: { source?: unknown; data?: unknown }) => void) => {
+					if (type === "message") listener = fn;
+				},
+				fakeDocument,
+			);
+			expect(listener).toBeDefined();
+			listener!({ source: {}, data: { goblinFrame: "ready" } });
+			listener!({ source: frameWindow, data: { other: true } });
+			expect(posted).toEqual([]);
+			listener!({ source: frameWindow, data: { goblinFrame: "ready" } });
+			expect(posted).toEqual([[{ goblinDocument: doc }, "*"]]);
 		} finally {
 			await win.happyDOM.close();
 		}

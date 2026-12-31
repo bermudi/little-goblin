@@ -354,4 +354,16 @@ describe("app service worker offline shell", () => {
 		worker.listeners.get("fetch")?.(post);
 		expect(post.responded).toBeNull();
 	});
+
+	test("navigation to the frame page is not intercepted", () => {
+		const worker = loadWorker({
+			built: true,
+			caches: makeCaches({ [`goblin-shell-${BUILT_SHELL.build}`]: { "/app/index.html": "shell" } }),
+			fetch: () => new Promise(() => {}),
+		});
+		const event = fetchEvent({ method: "GET", url: "https://goblin.test/app/frame", mode: "navigate" });
+		worker.listeners.get("fetch")?.(event);
+		expect(event.responded).toBeNull();
+		expect(worker.fetchCalls).toEqual([]);
+	});
 });

@@ -1932,24 +1932,32 @@ client, so a turn parked on a browser round-trip would hang with the tab
 closed.
 
 **Escape hatch: model-written HTML.** Computation answers — a bill splitter,
-a calculator, a small game — render in an iframe sandboxed with
-`allow-scripts`, never `allow-same-origin`, with an injected CSP and a
-minimal base stylesheet from the app's tokens; `base-uri 'none'` keeps any
-`<base href>` inert. The opaque origin reads no app token, storage or DOM;
-mutations reach `/api/app/*` as `Origin: null` / cross-site and the
-trust-mode gate refuses; reads lack CORS. Height reports via `postMessage`,
-accepted only from that frame's window, clamped; rendered only when input
-is complete — HTML doesn't stream usefully. Navigations are neutralized at
-the source (ruling 2026-10-10): CSP governs fetches, never navigations, and
-a navigated frame sheds the CSP while keeping `allow-scripts` — egress plus
-rendering inside trusted chrome. Meta refresh is stripped; a capture-phase
-click guard cancels anchor clicks (`#fragment` hrefs become the document's
-own `location.hash`, in-place, never through `<base>` or the embedding URL);
-popups and forms are dead under the sandbox flags. **Accepted residual:** a
-direct `location` assignment can still navigate the frame —
-un-interceptable from inside — so the escape hatch stays a prompt-injection
-surface; a frame suddenly rendering a foreign page signals the model was
-injected.
+a calculator, a small game — render in a frame of their own, `/app/frame`,
+sandboxed with `allow-scripts`, never `allow-same-origin`, with an injected
+CSP and a minimal base stylesheet from the app's tokens; `base-uri 'none'`
+keeps any `<base href>` inert. The frame response carries the CSP as a header
+plus `Connection-Allowlist: (response-origin)`,
+`X-DNS-Prefetch-Control: off`, `Cache-Control: no-store` and `nosniff`;
+`Connection-Allowlist`
+(Chromium 152+) stops prerender and WebRTC egress, and for browsers without
+it an in-page guard undefines the WebRTC constructors, `attachShadow`,
+`setHTMLUnsafe`, `parseHTMLUnsafe` and `Document` write/open methods, removes
+nested frames with a `MutationObserver` over captured functions, and
+neutralises `shadowrootmode`. The app hands the document to the frame with a
+`postMessage` ready handshake and sets `frame-src 'self'` on its own pages;
+that closes the 2026-10-10 `location` residual — a direct `location`
+assignment from script can no longer navigate the frame to another site. The
+opaque origin reads no app token, storage or DOM; mutations reach
+`/api/app/*` as `Origin: null` / cross-site and the trust-mode gate refuses;
+reads lack CORS. Height reports via `postMessage`, accepted only from that
+frame's window, clamped; rendered only when input is complete — HTML doesn't
+stream usefully. Navigations are still neutralized at the source: meta
+refresh is stripped, a capture-phase click guard cancels anchor clicks
+(`#fragment` hrefs become the document's own `location.hash`, in-place, never
+through `<base>` or the embedding URL); popups and forms are dead under the
+sandbox flags. Web components (`attachShadow`) do not work in blocks.
+**Remaining limit:** Chromium/WebView before 152 and other browsers without
+`Connection-Allowlist` still allow prerender where they support it.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old
@@ -1994,7 +2002,8 @@ Rendering is by kind: markdown through the shared renderer (relative
 `[t](path)` links are live only inside the viewer — they resolve against
 the doc's own directory and push onto the modal's back stack; in the
 transcript they stay literal syntax), HTML inside the same sandboxed
-srcdoc frame as ui leaves, raster images/audio/video/pdf over object
+`/app/frame` frame as ui leaves (the new-tab blob page loads that frame with
+the same ready handshake), raster images/audio/video/pdf over object
 URLs, plain text for the rest of the text kinds past a decode cap, and a
 download affordance for binaries (SVG included — it never renders
 same-origin). The frame CSP grew `media-src data: blob:` so a generated

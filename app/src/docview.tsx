@@ -13,6 +13,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { beforeFirst } from "../../src/before-first.ts";
+import { FRAME_PATH } from "../../src/frame-policy.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment as fetchAttachmentBlob, fetchConversationFile } from "./api.ts";
@@ -24,7 +25,7 @@ import { openPhoto } from "./photoViewer.tsx";
 import { PlayerBar, playTrack, speechTrackLoad, stopPlayer, trackTitle, usePlayerStatus } from "./player.tsx";
 import { Markdown } from "./markdown.tsx";
 import { bytes, takeFocus } from "./opsShared.tsx";
-import { srcdoc } from "./ui/HtmlFrame.tsx";
+import { SandboxFrame, srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
 
@@ -194,8 +195,13 @@ const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
 
 const tabUrls = new WeakMap<Blob, string>();
 
-export function tabPage(title: string, doc: string): string {
-	return `<!doctype html><meta charset="utf-8"><title>${escText(title)}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts" srcdoc="${escAttr(doc)}"></iframe>`;
+export function tabPage(title: string, doc: string, origin: string): string {
+	const src = new URL(FRAME_PATH, origin).href;
+	const embedded = JSON.stringify(doc)
+		.replace(/</g, "\\u003c")
+		.replace(/\u2028/g, "\\u2028")
+		.replace(/\u2029/g, "\\u2029");
+	return `<!doctype html><meta charset="utf-8"><title>${escText(title)}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts" src="${escAttr(src)}"></iframe><script>addEventListener("message",function(e){var f=document.querySelector("iframe");if(!f||e.source!==f.contentWindow)return;if(e.data&&e.data.goblinFrame==="ready")f.contentWindow.postMessage({goblinDocument:${embedded}},"*")})</script>`;
 }
 
 type DocRender = "markdown" | "html" | "image" | "audio" | "video" | "pdf" | "text" | "download";
@@ -489,7 +495,7 @@ function DocBody({
 				}
 				let tab: Blob | null = null;
 				if (render === "html")
-					tab = new Blob([tabPage(title, srcdoc(text ?? ""))], { type: "text/html" });
+					tab = new Blob([tabPage(title, srcdoc(text ?? ""), window.location.origin)], { type: "text/html" });
 				else if (render === "image" || render === "audio" || render === "video") {
 					const blobType = beforeFirst(mediaType || blob.type, ";");
 					tab = new Blob([blob], { type: blobType.trim().toLowerCase() });
@@ -522,11 +528,10 @@ function DocBody({
 			);
 		case "html":
 			return (
-				<iframe
+				<SandboxFrame
 					className="doc-frame"
-					sandbox="allow-scripts"
-					srcDoc={srcdoc(text ?? "")}
 					title={name}
+					doc={srcdoc(text ?? "")}
 				/>
 			);
 		case "image":

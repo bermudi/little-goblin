@@ -1,18 +1,7 @@
-// The html leaf — model-written documents in <iframe sandbox=
-// "allow-scripts" srcdoc>. No allow-same-origin ever: the opaque origin
-// cannot read the app's storage, DOM, or token. Height comes from an
-// injected ResizeObserver via postMessage — this frame's window only,
-// clamped.
-// CSP governs fetches, never navigations: a frame navigated away sheds
-// the injected CSP but keeps allow-scripts, handing a remote page
-// network egress and rendering inside trusted chrome. Declarative and
-// click-driven navigations are neutralized at the source (meta refresh
-// stripped in srcdoc(), every anchor click canceled — a leading "#" is
-// re-expressed as this document's own location.hash instead); a direct
-// location assignment from script remains the accepted residual.
-
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { CSSProperties } from "react";
 import type { UiLeafProps } from "../../../src/agent/tools/ui-schema.ts";
+import { FRAME_PATH, FRAME_POLICY } from "../../../src/frame-policy.ts";
 import { isObject } from "../../../src/narrow.ts";
 
 // base-uri 'none' pins resolution as belt: the click guard sets
@@ -20,7 +9,13 @@ import { isObject } from "../../../src/narrow.ts";
 // script-inserted <base href> should ever be usable anyway.
 // media-src data:+blob: lets a generated document embed audio/video it
 // carries or builds itself — still no network, still an opaque origin.
-const CSP = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data:; media-src data: blob:; base-uri 'none'">`;
+const CSP = `<meta http-equiv="Content-Security-Policy" content="${FRAME_POLICY}">`;
+
+const ISOLATION_GUARD = `<script>(function(){var D=Object.defineProperty;function gone(o,k){if(o&&k in o)D(o,k,{value:undefined,writable:false,configurable:false})}
+gone(window,"RTCPeerConnection");gone(window,"webkitRTCPeerConnection");gone(window,"mozRTCPeerConnection");
+gone(Element.prototype,"attachShadow");gone(Element.prototype,"setHTMLUnsafe");gone(typeof ShadowRoot==="undefined"?null:ShadowRoot.prototype,"setHTMLUnsafe");gone(Document,"parseHTMLUnsafe");gone(Document.prototype,"write");gone(Document.prototype,"writeln");gone(Document.prototype,"open");
+var find=Document.prototype.querySelector.bind(document,"iframe,frame"),drop=Function.prototype.call.bind(Element.prototype.remove);
+new MutationObserver(function(){for(var f;(f=find())!==null;)drop(f)}).observe(document,{__proto__:null,childList:true,subtree:true})})()</script>`;
 
 // documentElement.scrollHeight can't drop below the frame's own
 // viewport — a one-way ratchet — so measure body bounds instead
@@ -33,13 +28,6 @@ const RESIZE = `<script>addEventListener("DOMContentLoaded",function(){new Resiz
 // this document's own location.hash — same-document, resolved against
 // neither <base> nor the inherited parent URL. Capture phase — the
 // document's own handlers must not get to run the default first.
-// Declarative navigations are neutralized at the source too: the static
-// meta refresh is stripped in srcdoc(), and — because browsers honor
-// metas inserted after load — the guard also watches the live document
-// and removes any refresh meta that script inserts (or retrofits onto
-// an existing tag). Drags on anchors are dead. What remains is the
-// documented residual: a direct `location` assignment from script,
-// un-interceptable from inside the document.
 const NAVIGATION_GUARD = `<script>
 document.addEventListener("click",function(e){var t=e.target;if(!(t instanceof Element))return;var a=t.closest("a[href]");if(a){e.preventDefault();var h=a.getAttribute("href")||"";if(h.charAt(0)==="#")location.hash=h}},true);
 document.addEventListener("dragstart",function(e){var t=e.target;if(t instanceof Element&&t.closest("a[href]"))e.preventDefault()},true);
@@ -72,39 +60,76 @@ export function srcdoc(html: string): string {
 	// Meta refresh is declarative navigation — CSP can't gate it — so it
 	// is stripped before the document ever exists (quoted or bare
 	// http-equiv values, attributes in any order).
-	const body = html.replace(/<meta\b[^>]*http-equiv\s*=\s*(["'])?\s*refresh\s*\1[^>]*>/gi, "");
-	return `<!doctype html>${CSP}${baseStyle()}${RESIZE}${NAVIGATION_GUARD}${body}`;
+	const body = html
+		.replace(/<meta\b[^>]*http-equiv\s*=\s*(["'])?\s*refresh\s*\1[^>]*>/gi, "")
+		.replace(/shadowrootmode/gi, "data-shadowrootmode");
+	return `<!doctype html>${CSP}${ISOLATION_GUARD}${baseStyle()}${RESIZE}${NAVIGATION_GUARD}${body}`;
+}
+
+export function SandboxFrame({
+	doc,
+	title,
+	className,
+	style,
+	onMessage,
+}: {
+	doc: string;
+	title: string;
+	className?: string | undefined;
+	style?: CSSProperties | undefined;
+	onMessage?: ((data: unknown) => void) | undefined;
+}) {
+	const ref = useRef<HTMLIFrameElement>(null);
+	const onMessageRef = useRef(onMessage);
+	onMessageRef.current = onMessage;
+
+	useLayoutEffect(() => {
+		const onWindowMessage = (e: MessageEvent) => {
+			const win = ref.current?.contentWindow;
+			if (win === null || win === undefined || e.source !== win) return;
+			const data: unknown = e.data;
+			if (isObject(data) && data.goblinFrame === "ready") {
+				win.postMessage({ goblinDocument: doc }, "*");
+				return;
+			}
+			onMessageRef.current?.(data);
+		};
+		window.addEventListener("message", onWindowMessage);
+		return () => window.removeEventListener("message", onWindowMessage);
+	}, [doc]);
+
+	return (
+		<iframe
+			key={doc}
+			ref={ref}
+			className={className}
+			sandbox="allow-scripts"
+			src={FRAME_PATH}
+			title={title}
+			style={style}
+		/>
+	);
 }
 
 export function HtmlFrame({ leaf }: { leaf: UiLeafProps<"html"> }) {
-	const ref = useRef<HTMLIFrameElement>(null);
 	const [height, setHeight] = useState(360);
 	const doc = useMemo(() => srcdoc(leaf.html), [leaf.html]);
 
-	useEffect(() => {
-		const onMessage = (e: MessageEvent) => {
-			// Only this frame's own reports count — any window can
-			// postMessage us a goblinUiHeight.
-			if (e.source !== ref.current?.contentWindow) return;
-			const data: unknown = e.data;
-			const h = isObject(data) ? data.goblinUiHeight : undefined;
-			if (typeof h === "number" && Number.isFinite(h)) {
-				setHeight(Math.min(900, Math.max(80, h)));
-			}
-		};
-		window.addEventListener("message", onMessage);
-		return () => window.removeEventListener("message", onMessage);
-	}, []);
-
 	return (
 		<div className="ui-html">
-			<iframe
-				ref={ref}
+			<SandboxFrame
 				className="ui-html-frame"
-				sandbox="allow-scripts"
-				srcDoc={doc}
 				title={leaf.title}
+				doc={doc}
 				style={{ height }}
+				onMessage={(data) => {
+					// Only this frame's own reports count — any window can
+					// postMessage us a goblinUiHeight.
+					const h = isObject(data) ? data.goblinUiHeight : undefined;
+					if (typeof h === "number" && Number.isFinite(h)) {
+						setHeight(Math.min(900, Math.max(80, h)));
+					}
+				}}
 			/>
 		</div>
 	);

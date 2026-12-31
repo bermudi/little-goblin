@@ -3021,11 +3021,13 @@ describe("app notes and chat navigation", () => {
 	// remote version newer than the fixture row.
 	let noteGetFail: boolean;
 	let noteGetOverride: AppNote | null;
+	let noteGetHold: Promise<void> | null;
 	// PATCH attempts — a blur during conflict must not even try.
 	let patchCalls: number;
 	let notePatches: { id: string; ifMatch: string | null; body: unknown }[];
 	// Per-note bodies for the GET — the summary rows carry none.
 	let noteBodies: Record<string, string>;
+	let noteLastChat: Record<string, string>;
 	let versionRows: AppNoteVersionMeta[];
 	let versionPreview: AppNoteVersion | null;
 	// Restore endpoint: the reply a held-or-failed POST eventually
@@ -3099,7 +3101,13 @@ describe("app notes and chat navigation", () => {
 		body,
 		lastSource: "app" as const,
 		createdAt: "2026-10-08T00:00:00.000Z",
+		...(noteLastChat[s.id] === undefined ? {} : { lastChat: noteLastChat[s.id] }),
 	});
+	const noteReply = (s: AppNoteSummary, body = "") => {
+		const full = noteFull(s, body);
+		delete full.lastChat;
+		return full;
+	};
 
 	beforeEach(() => {
 		// A real URL — history.pushState can't leave about:blank.
@@ -3122,9 +3130,11 @@ describe("app notes and chat navigation", () => {
 		movePatchFail = false;
 		noteGetFail = false;
 		noteGetOverride = null;
+		noteGetHold = null;
 		patchCalls = 0;
 		notePatches = [];
 		noteBodies = {};
+		noteLastChat = {};
 		versionRows = [];
 		versionPreview = null;
 		restoreReply = null;
@@ -3275,7 +3285,7 @@ describe("app notes and chat navigation", () => {
 					posts.push({ url, body });
 					const n = notes.find((x) => x.id === id);
 					return Promise.resolve(
-						n === undefined ? jsonResponse({ error: "not found" }, 404) : jsonResponse(noteFull(n)),
+						n === undefined ? jsonResponse({ error: "not found" }, 404) : jsonResponse(noteReply(n)),
 					);
 				}
 				if (url.endsWith("/edits") && method === "GET")
@@ -3339,7 +3349,7 @@ describe("app notes and chat navigation", () => {
 					// The write that won already landed server-side — the
 					// stored row moves to the state the 409 reports.
 					const remote = {
-						...noteFull(n!, noteBodies[n!.id] ?? ""),
+						...noteReply(n!, noteBodies[n!.id] ?? ""),
 						rev: 5,
 						stateRev: n!.stateRev + 4,
 					};
@@ -3350,7 +3360,15 @@ describe("app notes and chat navigation", () => {
 				}
 				if (method === "GET") {
 					if (noteGetFail) return Promise.resolve(jsonResponse({ error: "list down" }, 500));
-					if (noteGetOverride !== null) return Promise.resolve(jsonResponse(noteGetOverride));
+					if (noteGetOverride !== null) {
+						const reply = jsonResponse(noteGetOverride);
+						if (noteGetHold !== null) {
+							const gate = noteGetHold;
+							noteGetHold = null;
+							return gate.then(() => reply);
+						}
+						return Promise.resolve(reply);
+					}
 				}
 				const n = notes.find((x) => x.id === id);
 				if (n === undefined) return Promise.resolve(jsonResponse({ error: "not found" }, 404));
@@ -3366,6 +3384,7 @@ describe("app notes and chat navigation", () => {
 						pinned?: boolean;
 						archived?: boolean;
 						projectId?: string | null;
+						expectedStateRev?: number;
 					};
 					const wantsContent = req.title !== undefined || req.body !== undefined;
 					if (wantsContent) {
@@ -3376,6 +3395,16 @@ describe("app notes and chat navigation", () => {
 								jsonResponse({ error: "If-Match required for content writes" }, 428),
 							);
 						if (Number(im.replaceAll('"', "")) !== n.rev)
+							return Promise.resolve(
+								jsonResponse(
+									{
+										error: "conflict",
+										note: noteFull(n, noteBodies[n.id] ?? ""),
+									},
+									409,
+								),
+							);
+						if (req.expectedStateRev !== undefined && req.expectedStateRev !== n.stateRev)
 							return Promise.resolve(
 								jsonResponse(
 									{
@@ -3415,7 +3444,17 @@ describe("app notes and chat navigation", () => {
 				// The reply carries the state the request landed on — a
 				// held answer must stay stale if the row moved again while
 				// it was parked.
-				const reply = jsonResponse(noteFull(n, noteBodies[n.id] ?? ""));
+				const reply = jsonResponse(
+					method === "PATCH" ? noteReply(n, noteBodies[n.id] ?? "") : noteFull(n, noteBodies[n.id] ?? ""),
+				);
+				if (method === "GET") {
+					if (noteGetHold !== null) {
+						const gate = noteGetHold;
+						noteGetHold = null;
+						return gate.then(() => reply);
+					}
+					return Promise.resolve(reply);
+				}
 				return Promise.resolve(
 					method === "PATCH" && notePatchHold !== null ? notePatchHold.then(() => reply) : reply,
 				);
@@ -3449,6 +3488,7 @@ describe("app notes and chat navigation", () => {
 					}),
 				);
 			}
+			if (url.endsWith("/pending")) return Promise.resolve(jsonResponse({ items: [] }));
 			if (url.endsWith("/messages")) {
 				const messages = rollingHistorySnapshots.shift() ?? stored;
 				return Promise.resolve(
@@ -3560,6 +3600,14 @@ describe("app notes and chat navigation", () => {
 		await act(async () => {
 			await new Promise((r) => setTimeout(r, 30));
 		});
+	};
+
+	const waitFor = async (predicate: () => boolean, label: string) => {
+		for (let i = 0; i < 100; i++) {
+			if (predicate()) return;
+			await settle();
+		}
+		throw new Error(`timed out waiting for ${label}`);
 	};
 
 	const installChatLayout = () => {
@@ -3808,14 +3856,17 @@ describe("app notes and chat navigation", () => {
 		expect(tasks()).toHaveLength(2);
 		await click(tasks()[1]);
 		expect(notePatches).toEqual([{
-			id: "n-packing", ifMatch: '"1"', body: { body: "🎒\r\n- [ ] Keys\r\n- [x] Hat\r\n- [x] Keys" },
+			id: "n-packing", ifMatch: '"1"', body: { body: "🎒\r\n- [ ] Keys\r\n- [x] Hat\r\n- [x] Keys", expectedStateRev: 1 },
 		}]);
 		expect(tasks()).toHaveLength(1);
 		expect(container.querySelector(".panel-checklist > button")?.textContent).toContain("2 of 3 done");
 		await click(container.querySelector(".undo-action"));
-		expect(notePatches[1]).toEqual({ id: "n-packing", ifMatch: '"2"', body: { body: packing } });
+		expect(notePatches[1]).toEqual({ id: "n-packing", ifMatch: '"2"', body: { body: packing, expectedStateRev: 2 } });
 		expect(tasks()).toHaveLength(2);
 		await click(container.querySelector(".panel-checklist > button"));
+		expect(win.location.pathname).toBe("/app/");
+		await waitFor(() => container.querySelector(".task-detail") !== null, "task detail");
+		await click([...container.querySelectorAll(".task-detail button")].find((button) => button.textContent === "Open note"));
 		expect(win.location.pathname).toBe("/app/n/n-packing");
 	});
 
@@ -3843,6 +3894,572 @@ describe("app notes and chat navigation", () => {
 		await click(tasks()[0]);
 		expect(notePatches).toEqual([]);
 		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("note changed");
+	});
+
+	const winterTask = [
+		"Waiting for gallery wall dimensions before ordering.",
+		"",
+		"- [x] Measure wall",
+		"- [x] Pick frame",
+		"- [x] Choose mat",
+		"- [ ] Confirm print size with gallery",
+		"- [ ] Place the order",
+		"- [ ] Check the hanging rail",
+		"- [ ] Arrange pickup",
+		"",
+		"Gallery confirmed the **oak frame** is in stock.",
+	].join("\n");
+	const openTaskDetail = async (triggerText?: string) => {
+		const buttons = [...container.querySelectorAll<HTMLButtonElement>(".panel-todo-text")];
+		await click(triggerText === undefined ? buttons[0] : buttons.find((button) => button.textContent === triggerText));
+		await waitFor(() => container.querySelector(".task-detail") !== null, "task detail");
+	};
+	const openTaskDetailByFooter = async (noteId: string) => {
+		await click(container.querySelector(`.panel-checklist[data-note-id="${noteId}"] .panel-checklist-open`));
+		await waitFor(() => container.querySelector(".task-detail") !== null, "task detail");
+	};
+
+	test("Activity task detail opens in place with every step, intro, update and focus return", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		await mount();
+		expect(tasks()).toHaveLength(3);
+		expect(container.querySelectorAll(".panel-todo-text")).toHaveLength(3);
+		expect(container.querySelector(".panel-checklist")?.textContent).not.toContain("Arrange pickup");
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(
+			() => container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step').length === 4,
+			"full open steps",
+		);
+		expect(win.location.pathname).toBe("/app/");
+		expect(container.querySelector(".goblin-panel-header")).toBeNull();
+		expect(container.querySelector(".goblin-panel [data-slot='tabs-list']")).toBeNull();
+		const heading = container.querySelector(".task-detail-title");
+		expect(heading?.textContent).toBe("Winter print show");
+		expect((win.document.activeElement as unknown) === (heading as unknown)).toBe(true);
+		expect(container.querySelector(".task-detail-intro")?.textContent).toContain(
+			"Waiting for gallery wall dimensions before ordering.",
+		);
+		expect(container.querySelector(".task-detail-meta")?.textContent).toContain("3 of 7 done");
+		expect(container.querySelector(".task-detail-meta")?.textContent).toContain("Updated");
+		expect(
+			[...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].map(
+				(label) => label.textContent,
+			),
+		).toEqual([
+			"Confirm print size with gallery",
+			"Place the order",
+			"Check the hanging rail",
+			"Arrange pickup",
+		]);
+		expect(container.querySelector(".task-steps-done")).toBeNull();
+		expect(container.querySelector(".task-detail-done-trigger")?.textContent).toContain("3 completed steps");
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain(
+			"Gallery confirmed the oak frame is in stock.",
+		);
+		expect(container.querySelector(".task-detail-update strong")?.textContent).toBe("oak frame");
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back to Activity");
+		expect(container.querySelector(".goblin-panel-header")).not.toBeNull();
+		const focused = win.document.activeElement as unknown as HTMLElement | null;
+		expect(focused?.classList.contains("panel-todo-text")).toBe(true);
+		expect(focused?.textContent).toBe("Confirm print size with gallery");
+	});
+
+	test("Activity task detail selects a preview step immediately while the footer opens the whole task", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(
+			() => container.querySelector('.task-steps[aria-label="Open steps"] .task-step-label') !== null,
+			"steps loaded",
+		);
+		const labels = () => [...container.querySelectorAll<HTMLButtonElement>('.task-steps[aria-label="Open steps"] button.task-step-label')];
+		const selected = () => labels().filter((label) => label.getAttribute("aria-pressed") === "true");
+		expect(selected()).toHaveLength(1);
+		expect(selected()[0]?.textContent).toBe("Confirm print size with gallery");
+		expect(container.querySelector(".task-detail-reply")?.textContent).toContain("Reply about step");
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back");
+		await openTaskDetailByFooter("n-winter");
+		await waitFor(
+			() => container.querySelector('.task-steps[aria-label="Open steps"] .task-step-label') !== null,
+			"steps loaded",
+		);
+		expect(selected()).toEqual([]);
+		expect(labels().every((label) => label.getAttribute("aria-pressed") === "false")).toBe(true);
+		expect(container.querySelector(".task-detail-reply")?.textContent).toContain("Reply to task");
+	});
+
+	test("Activity keeps a third list expanded on Back and restores focus to that step", async () => {
+		const titles = ["Packing", "Shopping", "Workshop"];
+		notes = titles.map((title) =>
+			noteRow(title, { checklist: noteChecklist(`- [ ] ${title} task`)! }),
+		);
+		noteBodies = Object.fromEntries(
+			titles.map((title) => [`n-${title.toLowerCase()}`, `- [ ] ${title} task`]),
+		);
+		await mount();
+		expect(tasks()).toHaveLength(2);
+		await click(container.querySelector(".panel-section .goblin-panel-footer"));
+		expect(tasks()).toHaveLength(3);
+		await openTaskDetail("Workshop task");
+		await waitFor(
+			() => container.querySelector('.task-steps[aria-label="Open steps"] .task-step-label') !== null,
+			"workshop detail",
+		);
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back");
+		expect(tasks()).toHaveLength(3);
+		expect(container.querySelector(".panel-section .goblin-panel-footer")?.textContent).toBe("Show fewer");
+		const focused = win.document.activeElement as unknown as HTMLElement | null;
+		expect(focused?.classList.contains("panel-todo-text")).toBe(true);
+		expect(focused?.textContent).toBe("Workshop task");
+	});
+
+	test("Activity task detail clears a selected step when the label changes and keeps the linked chat", async () => {
+		notes = [noteRow("Links", { checklist: noteChecklist("- [ ] Old label\n- [ ] Keep")! })];
+		noteBodies = { "n-links": "- [ ] Old label\n- [ ] Keep" };
+		noteLastChat = { "n-links": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		win.history.replaceState(null, "", "/app/c/winter");
+		await mount();
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "composer");
+		await openTaskDetail("Old label");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat");
+		expect(container.querySelector(".task-step-label[aria-pressed='true']")?.textContent).toBe("Old label");
+		const changed = "- [ ] New label\n- [ ] Keep";
+		notes = [noteRow("Links", { rev: 2, stateRev: 2, checklist: noteChecklist(changed)! })];
+		noteBodies = { "n-links": changed };
+		await act(async () => {
+			emitLiveVersions({ notes: `n${++liveN}` });
+		});
+		await waitFor(
+			() => [...container.querySelectorAll(".task-steps .task-step-label")].some((label) => label.textContent === "New label"),
+			"changed label loaded",
+		);
+		expect(container.querySelector(".task-step-label[aria-pressed='true']")).toBeNull();
+		expect(container.querySelector(".task-detail-reply")?.textContent).toContain("Reply to task");
+		expect(container.querySelector(".task-detail-chat")).not.toBeNull();
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Links"), "reply in composer");
+		expect(composerText()).not.toContain("Old label");
+		expect(composerText()).not.toContain("New label");
+	});
+
+	test("Activity ignores a delayed first read and never selects a replacement at the same offset", async () => {
+		const first = "- [ ] First";
+		const third = "- [ ] Third";
+		notes = [noteRow("Race", { checklist: noteChecklist(first)! })];
+		noteBodies = { "n-race": first };
+		noteLastChat = { "n-race": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		await mount();
+		const gate = hold();
+		noteGetHold = gate.promise;
+		await openTaskDetail("First");
+		await waitFor(() => noteGetHold === null, "initial read parked");
+		notes = [noteRow("Race", { rev: 3, stateRev: 3, checklist: noteChecklist(third)! })];
+		noteBodies = { "n-race": third };
+		await act(async () => {
+			emitLiveVersions({ notes: `n${++liveN}` });
+		});
+		await waitFor(
+			() => container.querySelector('.task-steps[aria-label="Open steps"] .task-step-label')?.textContent === "Third",
+			"newer content",
+		);
+		expect(container.querySelector(".task-detail-chat")).not.toBeNull();
+		gate.resolve();
+		await settle();
+		await settle();
+		expect(container.querySelector('.task-steps[aria-label="Open steps"] .task-step-label')?.textContent).toBe("Third");
+		expect(container.querySelector(".task-step-label[aria-pressed=true]")).toBeNull();
+		expect(container.querySelector(".task-detail-reply")?.textContent).toBe("Reply to task");
+		expect(container.querySelector(".task-detail-chat")).not.toBeNull();
+	});
+
+	test("Activity ignores a held PATCH snapshot after a newer revision lands", async () => {
+		const start = "- [ ] One\n- [ ] Two";
+		const newer = "- [ ] One\n- [x] Two";
+		notes = [noteRow("Held", { checklist: noteChecklist(start)! })];
+		noteBodies = { "n-held": start };
+		noteLastChat = { "n-held": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		await mount();
+		await openTaskDetailByFooter("n-held");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat");
+		await waitFor(() => container.querySelector('[aria-label^="Complete One"]') !== null, "step control");
+		const gate = hold();
+		notePatchHold = gate.promise;
+		await click(container.querySelector('[aria-label^="Complete One"]'));
+		expect(notePatches).toHaveLength(1);
+		notes[0]!.rev = 3;
+		notes[0]!.stateRev = 3;
+		notes[0]!.checklist = noteChecklist(newer)!;
+		noteBodies["n-held"] = newer;
+		await act(async () => {
+			emitLiveVersions({ notes: `n${++liveN}` });
+		});
+		await waitFor(
+			() =>
+				container.querySelector(".task-detail-done-trigger")?.textContent?.includes("1 completed step") === true &&
+				[...container.querySelectorAll(".task-steps .task-step-label")].some((label) => label.textContent === "One"),
+			"newer revision loaded",
+		);
+		expect(container.querySelector(".task-detail-chat")).not.toBeNull();
+		gate.resolve();
+		await settle();
+		await settle();
+		expect(container.querySelector(".task-detail-done-trigger")?.textContent).toContain("1 completed step");
+		expect([...container.querySelectorAll(".task-steps .task-step-label")].map((label) => label.textContent)).toContain("One");
+		expect(container.querySelector(".task-detail-chat")).not.toBeNull();
+	});
+
+	test("Activity task detail refuses a mismatched owner body and recovers with Retry", async () => {
+		notes = [noteRow("Own", { checklist: noteChecklist("- [ ] Original")! })];
+		noteBodies = { "n-own": "- [ ] Original" };
+		const other = noteRow("Own", { checklist: noteChecklist("- [ ] Other owner")! });
+		noteGetOverride = { ...noteFull(other, "- [ ] Other owner"), botId: "other-bot" };
+		await mount();
+		await openTaskDetail("Original");
+		await waitFor(
+			() => container.querySelector(".task-detail-error")?.textContent?.includes("changed") === true,
+			"mismatch error",
+		);
+		expect(container.querySelector(".task-detail")?.textContent).not.toContain("Other owner");
+		expect((container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled).toBe(true);
+		noteGetOverride = null;
+		await click([...container.querySelectorAll(".task-detail-error button")].find((button) => button.textContent === "Retry"));
+		await waitFor(() => container.querySelector('[aria-label="Complete Original"]') !== null, "recovered detail");
+		expect(container.querySelector(".task-detail-error")).toBeNull();
+	});
+
+	test("Activity long step labels stay bounded, plain and sibling to Open note", async () => {
+		const long = "x".repeat(4001);
+		const body = `- [ ] ${long}\n- [ ] Short`;
+		notes = [noteRow("Long", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-long": body };
+		await mount();
+		await openTaskDetailByFooter("n-long");
+		await waitFor(() => container.querySelector(".task-step-more") !== null, "long step fallback");
+		const detail = container.querySelector(".task-detail")!;
+		expect(detail.querySelector("button button")).toBeNull();
+		expect(detail.querySelector(".task-step-label button")).toBeNull();
+		expect(detail.querySelector(".task-step-label a")).toBeNull();
+		const label = detail.querySelector<HTMLElement>("button.task-step-label");
+		expect(label?.querySelector("button, a")).toBeNull();
+		expect((label?.textContent ?? "").length).toBeLessThanOrEqual(501);
+		expect(label?.textContent).not.toContain(long);
+		const more = detail.querySelector<HTMLElement>(".task-step-more");
+		expect(more?.textContent).toBe("Open note for the full step");
+		expect(more?.parentElement?.classList.contains("task-step-body")).toBe(true);
+		const checkbox = detail.querySelector<HTMLElement>('[aria-label^="Complete "]');
+		expect(checkbox?.getAttribute("aria-label")?.length ?? 0).toBeLessThanOrEqual(130);
+		await click(checkbox);
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo toast");
+		const toast = container.querySelector(".undo-message")?.textContent ?? "";
+		expect(toast.startsWith("Done · ")).toBe(true);
+		expect(toast.length).toBeLessThanOrEqual(130);
+		expect(toast).not.toContain(long);
+	});
+
+	test("Activity task detail shows a reply failure and can retry", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/other" };
+		convs = [convRow("Other", { id: "app/other" })];
+		await mount();
+		await openTaskDetailByFooter("n-winter");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat");
+		const originalPush = win.history.pushState;
+		const push = originalPush.bind(win.history);
+		let fail = true;
+		win.history.pushState = ((state: unknown, unused: string, url?: string | URL | null) => {
+			if (fail) {
+				fail = false;
+				throw new Error("pushState failed");
+			}
+			push(state, unused, url ?? undefined);
+		}) as History["pushState"];
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => container.querySelector(".task-detail-reply-error")?.textContent?.includes("Couldn't start a reply") === true,
+			"reply error",
+		);
+		expect(win.location.pathname).toBe("/app/");
+		win.history.pushState = originalPush;
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => composerText().includes("Re: Winter print show"),
+			"reply retry in composer",
+		);
+		expect(container.querySelector(".task-detail-reply-error")).toBeNull();
+	});
+
+	test("Activity phone Reply closes the sheet and focuses the real composer", async () => {
+		Reflect.set(win, "matchMedia", (query: string) => ({
+			matches: query.includes("max-width: 720"),
+			media: query,
+			addEventListener() {},
+			removeEventListener() {},
+		}));
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		win.history.replaceState(null, "", "/app/c/winter");
+		await mount();
+		await waitFor(() => container.querySelector("main > header .goblin-panel-toggle") !== null, "header toggle");
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "composer");
+		await click(container.querySelector("main > header .goblin-panel-toggle"));
+		await waitFor(() => container.querySelector('[role="dialog"] .goblin-panel-sheet') !== null, "sheet");
+		await click(container.querySelector('[role="dialog"] .panel-checklist-open'));
+		await waitFor(() => container.querySelector(".task-detail") !== null, "task detail");
+		await waitFor(() => container.querySelector('[aria-label^="Complete Confirm print size"]') !== null, "detail loaded");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => container.querySelector('[role="dialog"]') === null, "sheet closed");
+		await waitFor(() => composerText().includes("Re: Winter print show"), "reply in composer");
+		await waitFor(
+			() => win.document.activeElement?.classList.contains("message-box") === true,
+			"composer focused",
+		);
+		expect(win.document.activeElement?.classList.contains("goblin-panel-toggle")).toBe(false);
+	});
+
+	test("Activity task detail discloses completed steps and reopens one", async () => {
+		const body = ["- [x] Done one", "- [ ] Open one", "- [x] Done two"].join("\n");
+		notes = [noteRow("Mix", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-mix": body };
+		await mount();
+		await openTaskDetail("Open one");
+		await waitFor(() => container.querySelector(".task-detail-done-trigger") !== null, "completed disclosure");
+		expect(container.textContent).not.toContain("Done one");
+		await click(container.querySelector(".task-detail-done-trigger"));
+		expect(container.querySelectorAll(".task-step-done")).toHaveLength(2);
+		expect(container.querySelector(".task-steps-done")?.textContent).toContain("Done one");
+		await click(container.querySelector('[aria-label="Reopen Done one"]'));
+		expect(notePatches).toEqual([{
+			id: "n-mix",
+			ifMatch: '"1"',
+			body: { body: "- [ ] Done one\n- [ ] Open one\n- [x] Done two", expectedStateRev: 1 },
+		}]);
+		await waitFor(
+			() => [...container.querySelectorAll('.task-steps[aria-label="Open steps"] .task-step-label')].some(
+				(label) => label.textContent === "Done one",
+			),
+			"reopened step in open list",
+		);
+		expect(container.querySelector(".task-detail-done-trigger")?.textContent).toContain("1 completed step");
+	});
+
+	test("Activity task detail keeps the last ticked step open and Undo restores it", async () => {
+		notes = [noteRow("Single", { checklist: noteChecklist("- [ ] Only step")! })];
+		noteBodies = { "n-single": "- [ ] Only step" };
+		await mount();
+		await openTaskDetail("Only step");
+		await waitFor(() => container.querySelector('[aria-label="Complete Only step"]') !== null, "step control");
+		await click(container.querySelector('[aria-label="Complete Only step"]'));
+		expect(notePatches[0]).toEqual({
+			id: "n-single",
+			ifMatch: '"1"',
+			body: { body: "- [x] Only step", expectedStateRev: 1 },
+		});
+		await waitFor(
+			() => container.querySelector(".task-detail-meta")?.textContent?.includes("1 of 1 done") === true,
+			"all done",
+		);
+		expect(container.querySelector(".task-detail")).not.toBeNull();
+		expect(container.querySelector(".panel-checklist")).toBeNull();
+		await click(container.querySelector(".undo-action"));
+		expect(notePatches[1]).toEqual({
+			id: "n-single",
+			ifMatch: '"2"',
+			body: { body: "- [ ] Only step", expectedStateRev: 2 },
+		});
+		await waitFor(() => container.querySelector('[aria-label="Complete Only step"]') !== null, "reopened after undo");
+	});
+
+	test("Activity task detail previews long intro and update near 230 chars with Show more and less", async () => {
+		const intro = `${"wall ".repeat(60)}INTRO_TAIL`;
+		const update = `${"frame ".repeat(60)}UPDATE_TAIL **bold**`;
+		const body = `${intro}\n\n- [ ] Check the wall\n\n${update}`;
+		notes = [noteRow("Long update", { checklist: noteChecklist(body)! })];
+		noteBodies = { "n-long": body };
+		await mount();
+		await openTaskDetailByFooter("n-long");
+		await waitFor(() => container.querySelector(".task-detail-update") !== null, "update area");
+		const introEl = container.querySelector(".task-detail-intro");
+		const updateEl = container.querySelector(".task-detail-update");
+		const introText = introEl?.querySelector("p")?.textContent ?? "";
+		const updateText = updateEl?.querySelector("p")?.textContent ?? "";
+		expect(introText).not.toContain("INTRO_TAIL");
+		expect(updateText).not.toContain("UPDATE_TAIL");
+		expect(introText.endsWith("wall…")).toBe(true);
+		expect(updateText.endsWith("frame…")).toBe(true);
+		expect(introText.length).toBeLessThanOrEqual(236);
+		expect(updateText.length).toBeLessThanOrEqual(236);
+
+		const introMore = [...(introEl?.querySelectorAll<HTMLButtonElement>("button") ?? [])].find(
+			(button) => button.textContent === "Show more",
+		);
+		await click(introMore);
+		expect(container.querySelector(".task-detail-intro")?.textContent).toContain("INTRO_TAIL");
+		const introLess = [...container.querySelectorAll<HTMLButtonElement>(".task-detail-intro button")].find(
+			(button) => button.textContent === "Show less",
+		);
+		expect(introLess?.getAttribute("aria-expanded")).toBe("true");
+		await click(introLess);
+		expect(container.querySelector(".task-detail-intro")?.textContent).not.toContain("INTRO_TAIL");
+
+		const updateMore = [...container.querySelectorAll<HTMLButtonElement>(".task-detail-update button")].find(
+			(button) => button.textContent === "Show more",
+		);
+		await click(updateMore);
+		expect(container.querySelector(".task-detail-update")?.textContent).toContain("UPDATE_TAIL");
+		expect(container.querySelector(".task-detail-update strong")?.textContent).toBe("bold");
+		const updateLess = [...container.querySelectorAll<HTMLButtonElement>(".task-detail-update button")].find(
+			(button) => button.textContent === "Show less",
+		);
+		await click(updateLess);
+		expect(container.querySelector(".task-detail-update")?.textContent).not.toContain("UPDATE_TAIL");
+	});
+
+	test("Activity task detail retries a failed load", async () => {
+		notes = [noteRow("Retry", { checklist: noteChecklist("- [ ] Later")! })];
+		noteBodies = { "n-retry": "- [ ] Later" };
+		noteGetFail = true;
+		await mount();
+		await openTaskDetail("Later");
+		await waitFor(
+			() => container.querySelector(".task-detail-error")?.textContent?.includes("Couldn't load this checklist.") === true,
+			"load error",
+		);
+		noteGetFail = false;
+		await click([...container.querySelectorAll(".task-detail-error button")].find((button) => button.textContent === "Retry"));
+		await waitFor(
+			() => container.querySelector('[aria-label="Complete Later"]') !== null,
+			"retried detail",
+		);
+	});
+
+	test("Activity task detail opens a verified linked chat", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		const openChat = container.querySelector(".task-detail-chat");
+		expect(openChat?.textContent).toBe("Open chat");
+		await click(openChat);
+		expect(win.location.pathname).toBe("/app/c/winter");
+	});
+
+	test("Activity task detail opens the exact old roll from a linked chat", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/roll-old" };
+		rollingRows = [
+			convRow("Latest roll", { id: "app/roll-latest" }),
+			convRow("Older roll", { id: "app/roll-old" }),
+		];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(
+			() => container.querySelector(".rolling-history-bar")?.textContent?.includes("Back to latest") === true,
+			"old roll open",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
+	});
+
+	test("Activity task detail hides a linked chat that is missing", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/gone" };
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		expect(container.querySelector(".task-detail-chat")).toBeNull();
+	});
+
+	test("Activity task detail hides a linked chat that is archived", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/old" };
+		convs = [convRow("Old chat", { id: "app/old", archivedAt: "2026-10-10T00:00:00.000Z" })];
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		expect(container.querySelector(".task-detail-chat")).toBeNull();
+	});
+
+	test("Activity task detail Reply keeps the draft, adds the selected step and sends nothing", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		win.history.replaceState(null, "", "/app/c/winter");
+		await mount();
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "composer");
+		await typeInto(
+			container.querySelector(".message-box")!,
+			"half a thought",
+			win.HTMLTextAreaElement.prototype,
+		);
+		expect(composerText()).toBe("half a thought");
+		await openTaskDetailByFooter("n-winter");
+		await waitFor(() => container.querySelector('[aria-label="Complete Confirm print size with gallery"]') !== null, "detail loaded");
+		expect(container.querySelector(".task-detail-reply")?.textContent).toContain("Reply to task");
+		const step = [...container.querySelectorAll<HTMLButtonElement>('.task-steps[aria-label="Open steps"] .task-step-label')].find(
+			(button) => button.textContent === "Confirm print size with gallery",
+		);
+		await click(step);
+		expect(step?.getAttribute("aria-pressed")).toBe("true");
+		expect(container.querySelector(".task-detail-reply")?.textContent).toContain("Reply about step");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => composerText().includes("Re: Winter print show — Confirm print size with gallery"),
+			"reply in composer",
+		);
+		expect(composerText()).toBe(
+			"half a thought\n\nRe: Winter print show — Confirm print size with gallery\n",
+		);
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
+	test("Activity task detail refuses a stale stateRev and leaves the note body intact", async () => {
+		notes = [noteRow("Stale", { checklist: noteChecklist("- [ ] One")! })];
+		noteBodies = { "n-stale": "- [ ] One" };
+		await mount();
+		await openTaskDetail("One");
+		await waitFor(() => container.querySelector('[aria-label="Complete One"]') !== null, "step control");
+		notes[0]!.stateRev = 2;
+		await click(container.querySelector('[aria-label="Complete One"]'));
+		expect(notePatches).toEqual([]);
+		expect(container.querySelector(".task-detail [role=alert]")?.textContent).toContain("note changed");
+		expect(noteBodies["n-stale"]).toBe("- [ ] One");
+	});
+
+	test("Activity task detail Undo refuses after a stateRev-only owner move", async () => {
+		notes = [noteRow("Stale undo", { checklist: noteChecklist("- [ ] One")! })];
+		noteBodies = { "n-stale": "- [ ] One" };
+		await mount();
+		await openTaskDetail("One");
+		await waitFor(() => container.querySelector('[aria-label="Complete One"]') !== null, "step control");
+		await click(container.querySelector('[aria-label="Complete One"]'));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "undo toast");
+		notes[0]!.stateRev = 3;
+		await click(container.querySelector(".undo-action"));
+		await waitFor(
+			() => container.querySelector(".task-detail [role=alert]")?.textContent?.includes("note changed") === true,
+			"undo conflict",
+		);
+		expect(noteBodies["n-stale"]).toBe("- [x] One");
+		expect(notePatches[1]?.ifMatch).toBe('"2"');
+		expect((notePatches[1]?.body as { expectedStateRev?: number }).expectedStateRev).toBe(2);
 	});
 
 	test("the Library tab lists pinned notes first and All notes opens the index", async () => {

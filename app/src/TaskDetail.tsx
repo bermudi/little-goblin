@@ -1,0 +1,436 @@
+import { useEffect, useMemo, useRef, useState } from "react";
+import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
+import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
+import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
+import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
+import { checklistSteps, type ChecklistStep } from "../../src/note-checklist.ts";
+import { headOf } from "../../src/text-head.ts";
+import { getNote, NoteConflictError, patchNote } from "./api.ts";
+import { flatLine } from "./flatText.ts";
+import { Markdown } from "./markdown.tsx";
+import { relTime } from "./opsShared.tsx";
+import { useLiveStoreOrNull } from "./useLive.tsx";
+import { useUndoToast } from "./undoToast.tsx";
+
+const PROSE_COLLAPSED = 230;
+const PROSE_RENDER_MAX = 20_000;
+const MAX_STEPS_RENDERED = 40;
+const STEP_LABEL_MAX = 500;
+const CONTROL_TEXT_MAX = 120;
+const TOAST_TEXT_MAX = 120;
+
+function boundedLine(text: string, max: number): string {
+	return headOf(flatLine(text) || text.replace(/\s+/g, " ").trim(), max).trim();
+}
+
+function previewWords(text: string, max: number): string {
+	const head = headOf(text, max);
+	if (head.length >= text.length) return text;
+	const cut = head.replace(/\s+\S*$/, "").trimEnd();
+	return `${cut === "" ? head.trimEnd() : cut}…`;
+}
+
+function stepDisplay(text: string): { label: string; truncated: boolean } {
+	const line = flatLine(text) || text.replace(/\s+/g, " ").trim();
+	const label = headOf(line, STEP_LABEL_MAX).trim();
+	return { label, truncated: line.length > label.length };
+}
+
+export function useTaskActions(token: string | null) {
+	const live = useLiveStoreOrNull();
+	const toast = useUndoToast();
+	const [pending, setPending] = useState<string | null>(null);
+	const [error, setError] = useState<string | null>(null);
+
+	const undoBody = async (id: string, body: string, rev: number, stateRev: number) => {
+		setError(null);
+		try {
+			await patchNote(token, id, { body }, { ifMatch: rev, expectedStateRev: stateRev });
+		} catch (err) {
+			setError(err instanceof NoteConflictError
+				? "The note changed. Open it to undo this item."
+				: "Couldn't undo. Check the note.");
+		} finally {
+			await live?.refresh("notes");
+		}
+	};
+
+	const setStepDone = async (input: {
+		id: string;
+		stateRev: number;
+		offset: number;
+		text: string;
+		done: boolean;
+	}): Promise<void> => {
+		if (pending !== null) return;
+		const key = `${input.id}:${input.offset}`;
+		setPending(key);
+		setError(null);
+		try {
+			const { data } = await getNote(token, input.id);
+			if (data.stateRev !== input.stateRev) throw new NoteConflictError(data);
+			const mark = data.body.charAt(input.offset);
+			const currentDone = mark !== " ";
+			const bracket = data.body.slice(input.offset - 1, input.offset + 2);
+			if (!/^\[[ xX]\]$/.test(bracket) || currentDone === input.done) throw new NoteConflictError(data);
+			const body = data.body.slice(0, input.offset) + (input.done ? "x" : " ") + data.body.slice(input.offset + 1);
+			const saved = await patchNote(
+				token,
+				input.id,
+				{ body },
+				{ ifMatch: data.rev, expectedStateRev: data.stateRev },
+			);
+			const original = data.body;
+			toast.show({
+				message: `${input.done ? "Done" : "Reopened"} · ${boundedLine(input.text, TOAST_TEXT_MAX) || "step"}`,
+				undo: () => void undoBody(input.id, original, saved.data.rev, saved.data.stateRev),
+			});
+		} catch (err) {
+			setError(err instanceof NoteConflictError
+				? "The note changed. Check the list and try again."
+				: "Couldn't confirm this item. Check the note.");
+		} finally {
+			await live?.refresh("notes");
+			setPending(null);
+		}
+	};
+
+	return { pending, error, setStepDone, toastView: toast.view };
+}
+
+function taskProse(body: string, steps: readonly ChecklistStep[]): { intro: string; updates: string } {
+	const first = steps[0];
+	if (first === undefined) return { intro: "", updates: body.trim() };
+	const parts: string[] = [];
+	for (let i = 0; i < steps.length; i++) {
+		const step = steps[i];
+		if (step === undefined) continue;
+		const next = steps[i + 1];
+		const part = body.slice(step.end, next === undefined ? body.length : next.start).trim();
+		if (part !== "") parts.push(part);
+	}
+	return { intro: body.slice(0, first.start).trim(), updates: parts.join("\n\n") };
+}
+
+function LongProse({
+	text,
+	className,
+	onOpenNote,
+}: {
+	text: string;
+	className: string;
+	onOpenNote: () => void;
+}) {
+	const [expanded, setExpanded] = useState(false);
+	const long = text.length > PROSE_COLLAPSED;
+	const head = headOf(text, PROSE_RENDER_MAX);
+	const beyondMax = head.length < text.length;
+	const shown = expanded
+		? beyondMax ? `${head.trimEnd()}…` : text
+		: long ? previewWords(text, PROSE_COLLAPSED) : text;
+	return (
+		<div className={className}>
+			<Markdown text={shown} allowNoteCards={false} />
+			{long && (
+				<div className="task-detail-prose-actions">
+					<button
+						type="button"
+						className="link"
+						aria-expanded={expanded}
+						onClick={() => setExpanded((value) => !value)}
+					>
+						{expanded ? "Show less" : "Show more"}
+					</button>
+					{expanded && beyondMax && (
+						<button type="button" className="link" onClick={onOpenNote}>
+							Open note for the rest
+						</button>
+					)}
+				</div>
+			)}
+		</div>
+	);
+}
+
+export interface TaskDetailReplyInput {
+	title: string;
+	stepText: string | null;
+	linkedChat: string | null;
+}
+
+export interface TaskDetailProps {
+	note: AppNoteSummary;
+	token: string | null;
+	conversations: readonly AppConversationListItem[];
+	initialSelectedOffset?: number | null;
+	sharePending?: boolean;
+	onBack: () => void;
+	onOpenNote: (id: string) => void;
+	onOpenChat: (id: string) => void;
+	onReply: (input: TaskDetailReplyInput) => Promise<boolean | void> | boolean | void;
+}
+
+export function TaskDetail({
+	note,
+	token,
+	conversations,
+	initialSelectedOffset = null,
+	sharePending = false,
+	onBack,
+	onOpenNote,
+	onOpenChat,
+	onReply,
+}: TaskDetailProps) {
+	const live = useLiveStoreOrNull();
+	const actions = useTaskActions(token);
+	const { pending, setStepDone } = actions;
+	const [full, setFull] = useState<AppNote | null>(null);
+	const [loadError, setLoadError] = useState<string | null>(null);
+	const [refreshing, setRefreshing] = useState(true);
+	const [attempt, setAttempt] = useState(0);
+	const [selection, setSelection] = useState({ stateRev: note.stateRev, offset: initialSelectedOffset });
+	const selectedOffset = selection.stateRev === note.stateRev ? selection.offset : null;
+	const [replyBusy, setReplyBusy] = useState(false);
+	const [replyError, setReplyError] = useState<string | null>(null);
+	const headingRef = useRef<HTMLHeadingElement | null>(null);
+
+	useEffect(() => {
+		headingRef.current?.focus({ preventScroll: true });
+	}, []);
+
+	useEffect(() => {
+		let active = true;
+		setRefreshing(true);
+		setLoadError(null);
+		getNote(token, note.id).then(
+			({ data }) => {
+				if (!active) return;
+				setRefreshing(false);
+				const sameOwner = (data.botId ?? null) === (note.botId ?? null);
+				const sameRevision = data.id === note.id && data.rev === note.rev && data.stateRev === note.stateRev;
+				if (!sameOwner || !sameRevision) {
+					setLoadError("This checklist changed. Retry to load the latest revision.");
+					void live?.refresh("notes");
+					return;
+				}
+				setFull(data);
+			},
+			() => {
+				if (!active) return;
+				setRefreshing(false);
+				setLoadError("Couldn't load this checklist.");
+			},
+		);
+		return () => {
+			active = false;
+		};
+	}, [token, note.id, note.rev, note.stateRev, note.botId, attempt, live]);
+
+	const ownerMatches = full !== null && (full.botId ?? null) === (note.botId ?? null);
+	const revisionMatches = full !== null && full.id === note.id && full.rev === note.rev && full.stateRev === note.stateRev;
+	const stale = refreshing || loadError !== null || !ownerMatches || !revisionMatches;
+	const steps = useMemo(() => (full === null ? [] : [...checklistSteps(full.body)]), [full]);
+	const openSteps = useMemo(() => steps.filter((step) => !step.done), [steps]);
+	const doneSteps = useMemo(() => steps.filter((step) => step.done), [steps]);
+	const { intro, updates } = useMemo(
+		() => (full === null ? { intro: "", updates: "" } : taskProse(full.body, steps)),
+		[full, steps],
+	);
+	const selectedStep = stale || selectedOffset === null
+		? null
+		: openSteps.find((step) => step.offset === selectedOffset) ?? null;
+	const lastChat = full?.lastChat;
+	const linkedChat = lastChat === undefined || stale || !ownerMatches
+		? undefined
+		: conversations.find((chat) => chat.id === lastChat && chat.archivedAt === null);
+	const shownError = loadError ?? actions.error;
+	const title = stale ? note.title : full.title;
+	const shownOpen = openSteps.slice(0, MAX_STEPS_RENDERED);
+	const shownDone = doneSteps.slice(0, MAX_STEPS_RENDERED);
+	const replyDisabled = stale || full === null || pending !== null || replyBusy || sharePending;
+
+	const retry = () => setAttempt((value) => value + 1);
+
+	async function toggleStep(step: ChecklistStep, done: boolean) {
+		if (full === null || stale || pending !== null) return;
+		await setStepDone({
+			id: full.id,
+			stateRev: full.stateRev,
+			offset: step.offset,
+			text: step.text,
+			done,
+		});
+	}
+
+	async function sendReply() {
+		if (replyDisabled || full === null) return;
+		setReplyError(null);
+		setReplyBusy(true);
+		try {
+			const accepted = await onReply({
+				title: full.title,
+				stepText: selectedStep?.text ?? null,
+				linkedChat: linkedChat?.id ?? null,
+			});
+			if (accepted === false) setReplyError("Couldn't start a reply. Try again.");
+		} catch {
+			setReplyError("Couldn't start a reply. Try again.");
+		} finally {
+			setReplyBusy(false);
+		}
+	}
+
+	function stepCheckbox(step: ChecklistStep) {
+		const key = `${note.id}:${step.offset}`;
+		const busy = pending === key;
+		const label = boundedLine(step.text, CONTROL_TEXT_MAX) || "step";
+		const actionLabel = step.done ? `Reopen ${label}` : `Complete ${label}`;
+		return (
+			<Checkbox
+				aria-label={actionLabel}
+				checked={busy ? !step.done : step.done}
+				readOnly={pending !== null || stale}
+				onCheckedChange={() => void toggleStep(step, !step.done)}
+			>
+				<CheckboxIndicator><Check size={13} aria-hidden="true" /></CheckboxIndicator>
+			</Checkbox>
+		);
+	}
+
+	function stepLabel(step: ChecklistStep) {
+		const { label, truncated } = stepDisplay(step.text);
+		const text = truncated ? `${label}…` : label;
+		return (
+			<div className="task-step-body">
+				{step.done ? (
+					<span className="task-step-label">{text}</span>
+				) : (
+					<button
+						type="button"
+						className="task-step-label"
+						aria-pressed={selectedOffset === step.offset}
+						disabled={stale}
+						onClick={() => setSelection({
+							stateRev: note.stateRev,
+							offset: selectedOffset === step.offset ? null : step.offset,
+						})}
+					>
+						{text}
+					</button>
+				)}
+				{truncated && (
+					<button type="button" className="link task-step-more" onClick={() => onOpenNote(note.id)}>
+						Open note for the full step
+					</button>
+				)}
+			</div>
+		);
+	}
+
+	return (
+		<div className="task-detail">
+			<div className="task-detail-bar">
+				<button type="button" className="task-detail-back" aria-label="Back to Activity" onClick={onBack}>
+					<ChevronLeft size={17} aria-hidden="true" />
+					<span>Activity</span>
+				</button>
+				<button type="button" className="task-detail-open-note" onClick={() => onOpenNote(note.id)}>
+					Open note
+				</button>
+			</div>
+			<div className="task-detail-scroll">
+				<h2 className="task-detail-title" ref={headingRef} tabIndex={-1}>{title}</h2>
+				{full !== null && ownerMatches && intro !== "" && (
+					<LongProse text={intro} className="task-detail-intro" onOpenNote={() => onOpenNote(note.id)} />
+				)}
+				{full !== null && ownerMatches && (
+					<div className="task-detail-meta">
+						<span>
+							{steps.length > 0 ? `${doneSteps.length} of ${steps.length} done · ` : ""}
+							Updated {relTime(full.updatedAt)}
+						</span>
+						{linkedChat !== undefined && (
+							<button type="button" className="link task-detail-chat" onClick={() => onOpenChat(linkedChat.id)}>
+								Open chat
+							</button>
+						)}
+					</div>
+				)}
+				{shownError !== null && (
+					<div className="task-detail-error error" role="alert">
+						<span>{shownError}</span>
+						{loadError !== null && (
+							<button type="button" className="link" onClick={retry}>Retry</button>
+						)}
+					</div>
+				)}
+				{full === null && loadError === null && <p className="empty">Loading checklist…</p>}
+				{full !== null && ownerMatches && (
+					<>
+						{openSteps.length > 0 && (
+							<ul className="task-steps" aria-label="Open steps">
+								{shownOpen.map((step) => (
+									<li key={step.offset} className="task-step">
+										{stepCheckbox(step)}
+										{stepLabel(step)}
+									</li>
+								))}
+							</ul>
+						)}
+						{openSteps.length > MAX_STEPS_RENDERED && (
+							<button type="button" className="link task-detail-more" onClick={() => onOpenNote(note.id)}>
+								Open note for all {openSteps.length} open steps
+							</button>
+						)}
+						{doneSteps.length > 0 && (
+							<Collapsible className="task-detail-done">
+								<CollapsibleTrigger className="task-detail-done-trigger">
+									<span>{doneSteps.length} completed {doneSteps.length === 1 ? "step" : "steps"}</span>
+									<ChevronDown size={16} aria-hidden="true" />
+								</CollapsibleTrigger>
+								<CollapsiblePanel className="task-detail-done-panel">
+									<ul className="task-steps task-steps-done" aria-label="Completed steps">
+										{shownDone.map((step) => (
+											<li key={step.offset} className="task-step task-step-done">
+												{stepCheckbox(step)}
+												{stepLabel(step)}
+											</li>
+										))}
+									</ul>
+									{doneSteps.length > MAX_STEPS_RENDERED && (
+										<button type="button" className="link task-detail-more" onClick={() => onOpenNote(note.id)}>
+											Open note for all {doneSteps.length} completed steps
+										</button>
+									)}
+								</CollapsiblePanel>
+							</Collapsible>
+						)}
+						{updates !== "" && (
+							<LongProse
+								text={updates}
+								className="task-detail-update"
+								onOpenNote={() => onOpenNote(note.id)}
+							/>
+						)}
+					</>
+				)}
+			</div>
+			<div className="task-detail-footer">
+				{replyError !== null && (
+					<p className="error task-detail-reply-error" role="alert">{replyError}</p>
+				)}
+				<button
+					type="button"
+					className="task-detail-reply"
+					disabled={replyDisabled}
+					title={sharePending ? "Finish the pending share first." : undefined}
+					onClick={() => void sendReply()}
+				>
+					<MessageSquare size={15} aria-hidden="true" />
+					<span>{selectedStep !== null ? "Reply about step" : "Reply to task"}</span>
+				</button>
+			</div>
+			{actions.toastView}
+		</div>
+	);
+}

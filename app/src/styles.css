@@ -10449,21 +10449,31 @@ a.addbtn {
 	margin-top: 0.25rem;
 	padding-top: 0.25rem;
 }
-.panel-checklist > :is(label, button) {
+.panel-checklist > .panel-todo-row {
 	display: flex;
 	align-items: center;
-	gap: 0.65rem;
-	padding: 0.42rem 0.25rem;
-	cursor: pointer;
+	gap: 0.8rem;
+	padding: 0.3rem 0.25rem;
 	border-radius: 0.5rem;
 }
-.panel-checklist > :is(label, button):hover {
+.panel-checklist > .panel-todo-row:hover {
 	background: var(--app-hover);
 }
-.panel-checklist label {
+.panel-todo-row {
 	min-height: 2.5rem;
 }
-.panel-checklist label > span {
+.panel-todo-text {
+	display: flex;
+	flex: 1;
+	min-width: 0;
+	min-height: 2.25rem;
+	align-items: center;
+	padding: 0.2rem 0.15rem;
+	border-radius: 0.45rem;
+	text-align: left;
+	cursor: pointer;
+}
+.panel-todo-text > span {
 	display: -webkit-box;
 	-webkit-box-orient: vertical;
 	-webkit-line-clamp: 2;
@@ -10471,7 +10481,15 @@ a.addbtn {
 	overflow-wrap: anywhere;
 	font-size: 0.86rem;
 }
+.panel-todo-text:hover {
+	background: var(--app-hover);
+}
+.panel-todo-text:focus-visible {
+	outline: 2px solid var(--app-focus);
+	outline-offset: 2px;
+}
 .panel-checklist [data-slot="checkbox"] {
+	position: relative;
 	display: grid;
 	padding: 0;
 	background: transparent;
@@ -10483,7 +10501,12 @@ a.addbtn {
 	border: 1.5px solid var(--app-fg-subtle);
 	border-radius: 50%;
 }
-.panel-checklist label:hover [data-slot="checkbox"] {
+.panel-checklist [data-slot="checkbox"]::before {
+	position: absolute;
+	inset: -0.56rem;
+	content: "";
+}
+.panel-checklist .panel-todo-row:hover [data-slot="checkbox"] {
 	border-color: var(--app-success);
 }
 .panel-checklist [data-slot="checkbox"][data-checked] {
@@ -10495,7 +10518,9 @@ a.addbtn {
 	outline: 2px solid var(--app-focus);
 	outline-offset: 2px;
 }
-.panel-checklist > button {
+.panel-checklist > .panel-checklist-open {
+	display: flex;
+	align-items: center;
 	width: 100%;
 	min-height: 2.25rem;
 	padding-left: 2rem;
@@ -10504,14 +10529,23 @@ a.addbtn {
 	border: 0;
 	color: var(--app-fg-muted);
 	font-size: 0.78rem;
+	cursor: pointer;
+	border-radius: 0.5rem;
 }
-.panel-checklist > button span {
+.panel-checklist > .panel-checklist-open:hover {
+	background: var(--app-hover);
+}
+.panel-checklist > .panel-checklist-open:focus-visible {
+	outline: 2px solid var(--app-focus);
+	outline-offset: 2px;
+}
+.panel-checklist > .panel-checklist-open span {
 	margin-right: auto;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.panel-checklist > button small {
+.panel-checklist > .panel-checklist-open small {
 	flex: none;
 	font-size: inherit;
 }
@@ -10598,6 +10632,306 @@ button.goblin-panel-row:hover {
 .activity-more {
 	align-self: flex-start;
 	margin-top: 0.75rem;
+}
+.goblin-panel-task {
+	padding: 0;
+	overflow: hidden;
+}
+.goblin-panel-sheet.goblin-panel-task {
+	height: 85dvh;
+	max-height: 85dvh;
+}
+.task-detail {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	min-height: 0;
+	height: 100%;
+	overflow-wrap: anywhere;
+}
+.task-detail-bar {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	min-height: 2.5rem;
+	padding: 0.4rem 1.25rem 0.1rem;
+}
+.task-detail-back,
+.task-detail-open-note {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.2rem;
+	min-height: 2.25rem;
+	padding: 0.3rem 0.4rem;
+	border-radius: 0.5rem;
+	color: var(--app-fg-muted);
+	font-size: 0.86rem;
+	cursor: pointer;
+}
+.task-detail-back {
+	margin-left: -0.4rem;
+}
+.task-detail-back:hover,
+.task-detail-open-note:hover {
+	color: var(--app-fg);
+	background: var(--app-hover);
+}
+.task-detail-back:focus-visible,
+.task-detail-open-note:focus-visible,
+.task-detail-done-trigger:focus-visible,
+.task-detail .link:focus-visible,
+.task-detail-reply:focus-visible {
+	outline: 2px solid var(--app-focus);
+	outline-offset: 2px;
+}
+.task-detail-scroll {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	gap: 0.85rem;
+	min-height: 0;
+	overflow-y: auto;
+	padding: 0.35rem 1.25rem 0.75rem;
+}
+.task-detail-title {
+	margin: 0.1rem 0 0;
+	font-size: 1.3rem;
+	font-weight: 500;
+	line-height: 1.35;
+	letter-spacing: -0.01em;
+	outline: none;
+	overflow-wrap: anywhere;
+}
+.task-detail-title:focus-visible {
+	outline: 2px solid var(--app-focus);
+	outline-offset: 3px;
+	border-radius: 0.25rem;
+}
+.task-detail-intro,
+.task-detail-update {
+	overflow-wrap: anywhere;
+}
+.task-detail-intro {
+	color: var(--app-fg-muted);
+	font-size: 0.92rem;
+	line-height: 1.55;
+}
+.task-detail-meta {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.35rem 0.75rem;
+	color: var(--app-fg-subtle);
+	font-size: 0.8rem;
+}
+.task-detail-meta .link {
+	font-size: 0.8rem;
+}
+.task-detail-error {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0.5rem;
+}
+.task-steps {
+	display: flex;
+	flex-direction: column;
+	gap: 0.15rem;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+.task-step {
+	display: flex;
+	align-items: flex-start;
+	gap: 0.75rem;
+	min-height: 2.75rem;
+	padding: 0.35rem 0.15rem;
+}
+.task-step [data-slot="checkbox"] {
+	position: relative;
+	display: grid;
+	flex: none;
+	place-items: center;
+	width: 1.35rem;
+	height: 1.35rem;
+	margin-top: 0.05rem;
+	padding: 0;
+	border: 1.5px solid var(--app-fg-subtle);
+	border-radius: 50%;
+	background: transparent;
+	color: var(--app-bg);
+	cursor: pointer;
+}
+.task-step [data-slot="checkbox"]::before {
+	position: absolute;
+	inset: -0.46rem;
+	content: "";
+}
+.task-step [data-slot="checkbox"][data-checked] {
+	background: var(--app-success);
+	border-color: var(--app-success);
+}
+.task-step [data-slot="checkbox"]:focus-visible {
+	outline: 2px solid var(--app-focus);
+	outline-offset: 2px;
+}
+.task-step [data-slot="checkbox"][data-readonly] {
+	cursor: default;
+}
+.task-step-body {
+	display: flex;
+	flex: 1;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: 0.15rem;
+	min-width: 0;
+}
+.task-step-label {
+	display: block;
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 0.1rem 0.15rem;
+	border: 0;
+	border-radius: 0.45rem;
+	background: transparent;
+	color: var(--app-fg);
+	font-family: inherit;
+	font-size: 0.95rem;
+	line-height: 1.45;
+	text-align: left;
+	overflow-wrap: anywhere;
+	white-space: normal;
+}
+button.task-step-label {
+	cursor: pointer;
+}
+button.task-step-label:hover {
+	background: var(--app-hover);
+}
+button.task-step-label[aria-pressed="true"] {
+	background: color-mix(in oklab, var(--app-accent) 15%, transparent);
+}
+button.task-step-label:disabled {
+	cursor: default;
+	opacity: 0.75;
+}
+button.task-step-label:focus-visible {
+	outline: 2px solid var(--app-focus);
+	outline-offset: 2px;
+}
+.task-step-done .task-step-label {
+	color: var(--app-fg-muted);
+}
+.task-step-more {
+	font-size: 0.82rem;
+}
+.task-detail-done {
+	padding-top: 0.25rem;
+	border-top: 1px solid var(--app-divider);
+}
+.task-detail-done-trigger {
+	display: flex;
+	width: 100%;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.5rem;
+	min-height: 2.5rem;
+	padding: 0.35rem 0.15rem;
+	border-radius: 0.5rem;
+	color: var(--app-fg-muted);
+	font-size: 0.85rem;
+	text-align: left;
+	cursor: pointer;
+}
+.task-detail-done-trigger:hover {
+	color: var(--app-fg);
+	background: var(--app-hover);
+}
+.task-detail-done-trigger svg {
+	transition: transform 0.15s ease;
+}
+.task-detail-done-trigger[data-open] svg {
+	transform: rotate(180deg);
+}
+.task-detail-done-panel {
+	padding-top: 0.15rem;
+}
+.task-detail-update {
+	padding: 0.7rem 0.85rem;
+	border-radius: 0.85rem;
+	background: var(--app-surface);
+	color: var(--app-fg-muted);
+	font-size: 0.86rem;
+	line-height: 1.55;
+}
+.task-detail-intro p,
+.task-detail-update p {
+	margin: 0 0 0.5rem;
+}
+.task-detail-intro p:last-child,
+.task-detail-update p:last-child {
+	margin-bottom: 0;
+}
+.task-detail-update strong {
+	color: var(--app-fg);
+	font-weight: 500;
+}
+.task-detail-prose-actions {
+	display: flex;
+	gap: 0.75rem;
+	margin-top: 0.35rem;
+}
+.task-detail-footer {
+	display: flex;
+	flex: none;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.75rem;
+	padding: 0.55rem 1.25rem max(0.75rem, env(safe-area-inset-bottom));
+	border-top: 1px solid var(--app-divider);
+	background: var(--app-bg);
+}
+.task-detail-reply-error {
+	margin: 0 auto 0 0;
+	font-size: 0.82rem;
+}
+.task-detail-reply {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.4rem;
+	min-height: 2.5rem;
+	padding: 0.4rem 0.65rem;
+	border-radius: 0.55rem;
+	color: var(--app-fg-muted);
+	font-size: 0.86rem;
+	cursor: pointer;
+}
+.task-detail-reply:hover:not(:disabled) {
+	color: var(--app-fg);
+	background: var(--app-hover);
+}
+.task-detail-reply:disabled {
+	opacity: 0.5;
+	cursor: default;
+}
+.task-detail .link {
+	color: var(--app-accent);
+	font-size: inherit;
+	text-decoration: none;
+	cursor: pointer;
+}
+.task-detail .link:hover {
+	text-decoration: underline;
+}
+.task-detail-more {
+	align-self: flex-start;
+}
+.task-detail .empty {
+	margin: 0;
 }
 
 .notes-trigger,

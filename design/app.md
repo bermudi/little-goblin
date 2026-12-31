@@ -1172,7 +1172,14 @@ Muse):
 - Three icon tabs (operator, 2026-12-28, #1386). Activity starts with
   open [to-dos from Notes](projects.md) when there are any. It previews
   three items per list and two lists at first. Tick an item in place or
-  open the note to see the rest. Scheduled work follows, then busy
+  open its text to select it for a reply (#1406). The title opens the
+  whole list. Detail stays beside chat, with a summary, progress, open
+  steps, collapsible completed steps and updates. Back returns focus to
+  the list. Open note leads to the editor. Open chat appears for an
+  unarchived linked chat in the current bot's scope. Reply adds the title
+  and any selected step to the draft in that chat, using the latest roll
+  for rolling chats. Without a link it uses the bot's main chat. The
+  operator sends the reply. Scheduled work follows, then busy
   conversations, delegations, program runs and
   [feed posts](posts.md) (#845). Scheduled work is programs and active
   reminders, each with its next time, soonest first together, with paused

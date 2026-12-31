@@ -74,6 +74,21 @@ With a test model, ask to put a pin in a decision, then ask what's
 on the to-do list in a fresh chat. Check the saved note and the panel.
 The scripted provider only checks the tool and app paths.
 
+Open a preview step's text or the footer title to enter detail in place
+(#1406): the preview step opens selected, the footer opens the whole
+task, the panel header and tabs are replaced, the route stays put, and
+the heading gets focus. Check long intro/update prose shows about 230
+chars at a word boundary with Show more/Show less, and the completed
+disclosure, reopen, Open note and selected Reply label (`Reply about
+step` vs `Reply to task`) work. Open chat appears only for an existing,
+unarchived linked app chat in scope and opens old rolls at that roll.
+Reply fills the real composer after any existing draft with `Re: <title>
+— <step>`, does not send, and on phone closes the sheet with focus in the
+composer. Change a note's label while detail is open and check the
+selection clears; mark the last open step, check detail stays, then Undo.
+Simulate an owner move or stale `stateRev` and check the 409-style "note
+changed" alert and Retry leave the body intact.
+
 ## Chat pins
 
 Create a fake note with a distinctive title and body. Send a message to

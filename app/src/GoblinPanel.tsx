@@ -1,5 +1,5 @@
 import { headOf } from "../../src/text-head.ts";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { BookOpen, Brain, Check, Clock, FileText, List } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
@@ -7,6 +7,7 @@ import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPo
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 import { PanelTodos } from "./PanelTodos.tsx";
+import { TaskDetail, type TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { capitalized, PanelSection, relTime, ts, yearIfOther } from "./opsShared.tsx";
@@ -129,6 +130,9 @@ export interface GoblinPanelProps {
 	onOpenNote(id: string): void;
 	onOpenProfile: () => void;
 	onOpenBotMemory?(): void;
+	onOpenConversationLink?(id: string): void;
+	onReplyToTask?(input: TaskDetailReplyInput): Promise<boolean | void> | boolean | void;
+	replyBlocked?: boolean;
 }
 
 interface PanelRowData {
@@ -517,6 +521,20 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const [botMemory, setBotMemory] = useState<{ path: string | null; text: string | null } | null>(null);
 	const [botMemoryError, setBotMemoryError] = useState<string | null>(null);
 	const [hindsight, setHindsight] = useState<{ id: string; text: string }[] | null>(null);
+	const [selectedTodo, setSelectedTodo] = useState<{
+		noteId: string;
+		scope: string;
+		offset: number | null;
+		summary?: AppNoteSummary;
+	} | null>(null);
+	const [todosExpanded, setTodosExpanded] = useState(false);
+	const panelRef = useRef<HTMLDivElement | null>(null);
+	const returnFocusRef = useRef<{ noteId: string; offset: number | null } | null>(null);
+	const hadDetailRef = useRef(false);
+	const scope = props.botId ?? "";
+	useEffect(() => {
+		setTodosExpanded(false);
+	}, [scope]);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
@@ -606,13 +624,85 @@ export function GoblinPanel(props: GoblinPanelProps) {
 			(a, b) =>
 				Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) || at(b.updatedAt) - at(a.updatedAt),
 		);
+	const selectedNote = selectedTodo !== null && selectedTodo.scope === scope
+		? props.notes === null
+			? selectedTodo.summary
+			: notes.find((n) => n.id === selectedTodo.noteId)
+		: undefined;
+	const detailOpen = selectedTodo !== null && selectedNote !== undefined;
+
+	useEffect(() => {
+		if (selectedTodo === null) return;
+		const wrongScope = selectedTodo.scope !== scope;
+		const removed = props.notes !== null && !notes.some((n) => n.id === selectedTodo.noteId);
+		if (wrongScope || removed) setSelectedTodo(null);
+	}, [selectedTodo, scope, props.notes, notes]);
+
+	useEffect(() => {
+		if (detailOpen) {
+			hadDetailRef.current = true;
+			return;
+		}
+		if (!hadDetailRef.current) return;
+		hadDetailRef.current = false;
+		const focus = returnFocusRef.current;
+		returnFocusRef.current = null;
+		const root = panelRef.current;
+		let target: HTMLElement | null = null;
+		if (focus !== null && root !== null) {
+			if (focus.offset !== null) {
+				const row = [...root.querySelectorAll<HTMLElement>(".panel-todo-row")].find(
+					(item) => item.dataset.noteId === focus.noteId && item.dataset.offset === String(focus.offset),
+				);
+				target = row?.querySelector<HTMLElement>(".panel-todo-text") ?? null;
+			}
+			if (target === null) {
+				const list = [...root.querySelectorAll<HTMLElement>(".panel-checklist")].find(
+					(item) => item.dataset.noteId === focus.noteId,
+				);
+				target = list?.querySelector<HTMLElement>(".panel-checklist-open") ?? null;
+			}
+		}
+		if (target !== null) target.focus({ preventScroll: true });
+		else root?.querySelector<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
+	}, [detailOpen]);
+
+	const openTodoDetail = (noteId: string, offset: number | null) => {
+		returnFocusRef.current = { noteId, offset };
+		const summary = notes.find((n) => n.id === noteId);
+		setSelectedTodo({
+			noteId,
+			scope,
+			offset,
+			...(summary === undefined ? {} : { summary }),
+		});
+	};
+
+	if (selectedTodo !== null && selectedNote !== undefined) {
+		return (
+			<div ref={panelRef} className={`goblin-panel goblin-panel-${props.variant} goblin-panel-task`}>
+				<TaskDetail
+					key={selectedNote.id}
+					note={selectedNote}
+					token={props.token ?? null}
+					conversations={props.conversations ?? []}
+					initialSelectedOffset={selectedTodo.offset}
+					sharePending={props.replyBlocked === true}
+					onBack={() => setSelectedTodo(null)}
+					onOpenNote={props.onOpenNote}
+					onOpenChat={(id) => props.onOpenConversationLink?.(id)}
+					onReply={(input) => props.onReplyToTask?.(input) ?? false}
+				/>
+			</div>
+		);
+	}
 
 	const attention = newestFirst(data.attention ?? []);
 	const showNeeds = attention.length > 0 || data.attentionError;
 	const name = props.botName ?? "Little Goblin";
 
 	return (
-		<div className={`goblin-panel goblin-panel-${props.variant}`}>
+		<div ref={panelRef} className={`goblin-panel goblin-panel-${props.variant}`}>
 			<header className="goblin-panel-header">
 				<button
 					type="button"
@@ -661,7 +751,14 @@ export function GoblinPanel(props: GoblinPanelProps) {
 					<div className="goblin-panel-rows">
 						{props.notesError
 							? <p className="error" role="alert">Couldn't load to-dos.</p>
-							: <PanelTodos key={props.botId} notes={notes} token={props.token ?? null} onOpen={props.onOpenNote} />}
+							: <PanelTodos
+								key={props.botId}
+								notes={notes}
+								token={props.token ?? null}
+								expanded={todosExpanded}
+								onExpandedChange={setTodosExpanded}
+								onOpenDetail={openTodoDetail}
+							/>}
 						{(scheduledRows.length > 0 || scheduledError !== null) && (
 							<PanelSection title={scheduledRows.length === 0 ? "Scheduled" : `${scheduledRows.length} scheduled`}>
 								{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}

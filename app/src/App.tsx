@@ -67,6 +67,7 @@ import type { JumpTarget } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { Settings } from "lucide-react";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
+import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
 import { Composer } from "./chat/Composer.tsx";
 import { ConversationTitleEditor } from "./ConversationTitleEditor.tsx";
@@ -82,6 +83,7 @@ import type { ShownHistory } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
 import { flatLine, flatTitle } from "./flatText.ts";
+import { headOf } from "../../src/text-head.ts";
 import { DelegationsView } from "./DelegationsView.tsx";
 import {
 	ChevronDownGlyph,
@@ -302,6 +304,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	useEffect(() => (shareWaits ? holdReload() : undefined), [shareWaits]);
 	useClearClosedAnswers();
 	const shareSequence = useRef(0);
+	const replyPendingRef = useRef(false);
+	const sheetReplyFocusRef = useRef(false);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
 	const conversations = conversationsLive.data?.conversations ?? null;
@@ -962,6 +966,48 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		setShareDraft({ share, target, n });
 		return true;
 	};
+	const replyToTask = async (input: TaskDetailReplyInput): Promise<boolean> => {
+		if (replyPendingRef.current || shareWaits) {
+			return false;
+		}
+		const title = headOf(flatLine(input.title) || input.title.replace(/\s+/g, " ").trim(), 120).trim();
+		const stepText = input.stepText === null
+			? ""
+			: headOf(flatLine(input.stepText) || input.stepText.replace(/\s+/g, " ").trim(), 160).trim();
+		const text = `Re: ${title}${stepText === "" ? "" : ` — ${stepText}`}\n`;
+		const linked = input.linkedChat === null
+			? undefined
+			: panelConversations.find((chat) => chat.id === input.linkedChat && chat.archivedAt === null);
+		const target: ShareTarget = linked !== undefined
+			? panelRolls.includes(linked.id)
+				? { kind: "rolling" }
+				: { kind: "conversation", id: linked.id }
+			: currentBot !== undefined
+				? { kind: "conversation", id: currentBot.mainConversationId }
+				: { kind: "rolling" };
+		replyPendingRef.current = true;
+		let applied = false;
+		try {
+			applied = await applyShare(target, { text, subject: null, files: [] });
+			return applied;
+		} finally {
+			if (!applied) replyPendingRef.current = false;
+			else if (phone && goblinSheetOpen) {
+				sheetReplyFocusRef.current = true;
+				setGoblinSheetOpen(false);
+			}
+		}
+	};
+	const sheetFinalFocus = () => {
+		if (sheetReplyFocusRef.current) {
+			sheetReplyFocusRef.current = false;
+			const composer = document.querySelector<HTMLElement>("form.composer .message-box");
+			if (composer !== null) return composer;
+			queueMicrotask(() => document.querySelector<HTMLElement>("form.composer .message-box")?.focus());
+			return undefined;
+		}
+		return document.querySelector<HTMLElement>("main > header .goblin-panel-toggle, .chatlist-bar .goblin-panel-toggle") ?? undefined;
+	};
 	const pickShareTarget = async (target: ShareTarget) => {
 		if (sendToShare === null || !(await applyShare(target, sendToShare))) return;
 		setSendToShare(null);
@@ -980,6 +1026,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				}
 			: null;
 	const sharedApplied = (n: number) => {
+		replyPendingRef.current = false;
 		setShareDraft((current) => current?.n === n ? null : current);
 	};
 	const onPendingShare = useEffectEvent((share: PendingShare) => {
@@ -2218,6 +2265,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenConversation={openConversation}
 						onOpenPage={openPage}
 						onOpenNote={openNote}
+						onOpenConversationLink={(id) => {
+							void openLinkedRoute({ kind: "conversation", id }).catch((err: unknown) =>
+								console.error("open linked chat failed", err));
+						}}
+						onReplyToTask={replyToTask}
+						replyBlocked={shareWaits}
 						onOpenProfile={() => void openPanelProfile()}
 						onOpenBotMemory={() => {
 							// oxlint-disable-next-line typescript/no-non-null-assertion -- GoblinPanel calls this only when botId, set from currentBot?.id, is defined
@@ -2234,7 +2287,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					side="bottom"
 				>
 					<DrawerBackdrop className="row-sheet-backdrop" />
-					<DrawerContent className="goblin-sheet">
+					<DrawerContent className="goblin-sheet" finalFocus={sheetFinalFocus}>
 						<DrawerTitle className="goblin-sheet-title">{panelName}</DrawerTitle>
 						<GoblinPanel
 							variant="sheet"
@@ -2265,6 +2318,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								setGoblinSheetOpen(false);
 								void openNote(id);
 							}}
+							onOpenConversationLink={(id) => {
+								setGoblinSheetOpen(false);
+								void openLinkedRoute({ kind: "conversation", id }).catch((err: unknown) =>
+									console.error("open linked chat failed", err));
+							}}
+							onReplyToTask={replyToTask}
+							replyBlocked={shareWaits}
 							onOpenProfile={() => {
 								setGoblinSheetOpen(false);
 								void openPanelProfile();

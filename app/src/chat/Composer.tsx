@@ -26,8 +26,8 @@ import type { NotesTarget } from './ComposerNotes.tsx';
 import type { QuoteSpeaker } from "./QuoteFab.tsx";
 import { MessageBox } from './MessageBox.tsx';
 import type { MessageBoxHandle } from './MessageBox.tsx';
+import { useAttachSources } from "./useAttachSources.tsx";
 import { useAttachments } from "./useAttachments.ts";
-import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { leaveFocus, useSubmit } from "./useSubmit.ts";
 import { useKeyboard } from "./useKeyboard.ts";
@@ -466,7 +466,6 @@ export function Composer({
 		};
 	}, [draftScope]);
 	const {
-		fileInput,
 		micError,
 		micSupported,
 		recording,
@@ -487,7 +486,10 @@ export function Composer({
 		insertChips,
 		keepElsewhere: keepForLater,
 	});
-	const camera = useCamera(pickFile);
+	const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources, reading: readingFiles } = useAttachSources(
+		pickFile,
+		noteUploadError,
+	);
 	const { send, sendSeed, awaitingSend, sendError, sendNote, clearSendNote, editedAfterSend } = useSubmit({
 		busy,
 		onStop,
@@ -498,6 +500,7 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		onSent: clearUploadErrors,
 		pendingSeed,
+		readingFiles,
 	});
 	const firstSendStarted = useRef(false);
 	const startFirstSend = useEffectEvent((parts: UIMessage["parts"]) => {
@@ -530,7 +533,7 @@ export function Composer({
 		boxRef.current?.focus("end");
 		onSharedApplied?.(shared.n);
 	}, [shared, pickFile, onSharedApplied, editedAfterSend]);
-	const currentUploadState = uploadState(draft);
+	const currentUploadState = readingFiles ? "uploading" : uploadState(draft);
 	useEffect(() => {
 		if (sendNote !== null && currentUploadState !== sendNote) clearSendNote();
 	}, [clearSendNote, currentUploadState, sendNote]);
@@ -611,16 +614,6 @@ export function Composer({
 					{place.label}
 				</span>
 			)}
-			<input
-				ref={fileInput}
-				type="file"
-				hidden
-				multiple
-				onChange={(e) => {
-					for (const f of Array.from(e.target.files ?? [])) void pickFile(f);
-					e.target.value = "";
-				}}
-			/>
 			{configError !== null && (
 				<div className="error" role="alert">
 					Model settings failed: {configError}
@@ -656,8 +649,8 @@ export function Composer({
 							: "allow it in Android Settings, under Apps, Goblin, Permissions."}
 				</div>
 			)}
-			{camera.input}
-			{camera.refusal}
+			{attachInputs}
+			{cameraRefusal}
 			{keptNotes.map((note, index) => (
 				<div key={index} className="error" role="alert">
 					The voice note failed to upload: {note.error}{" "}
@@ -710,8 +703,8 @@ export function Composer({
 			<div className="composer-bar">
 				<Menu
 					onAction={(value) => {
-						if (value === "file") fileInput.current?.click();
-						else if (value === "camera") camera.take();
+						const source = attachSources.find((candidate) => candidate.id === value);
+						if (source !== undefined) source.pick();
 						else if (value === "skill") setSkillPickerOpen(true);
 						else if (value === "notes") openNotes(true);
 					}}
@@ -737,8 +730,11 @@ export function Composer({
 						</svg>
 					</MenuTrigger>
 					<MenuContent className="title-menu">
-						<MenuItem value="file">Attach a file</MenuItem>
-						{camera.available && <MenuItem value="camera">Take a photo</MenuItem>}
+						{attachSources.map((source) => (
+							<MenuItem key={source.id} value={source.id}>
+								{source.label}
+							</MenuItem>
+						))}
 						{notesTarget !== undefined && (
 							<MenuItem value="notes">
 								{notes.pins.length === 0 ? "Notes" : `Notes · ${notes.pins.length} pinned`}
@@ -981,7 +977,7 @@ export function Composer({
 						className="queue-btn"
 						aria-label="Queue as follow-up"
 						title="Queue as follow-up (Alt+Enter)"
-						disabled={awaitingSend || configSaving || recording || isEmptyDraft(draft) || uploadState(draft) !== "ready"}
+						disabled={awaitingSend || configSaving || recording || isEmptyDraft(draft) || currentUploadState !== "ready"}
 						onClick={() => send("followUp")}
 					>
 						Queue
@@ -998,7 +994,7 @@ export function Composer({
 						configSaving ||
 						recording ||
 						isEmptyDraft(draft) ||
-						uploadState(draft) !== "ready"
+						currentUploadState !== "ready"
 					}
 				>
 					<svg viewBox="0 0 16 16" fill="currentColor" width="14" height="14">

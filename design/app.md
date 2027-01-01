@@ -160,10 +160,25 @@ the reader leaves playback running.
 editor have the same action. It is a plain `capture` file input, so the
 app's own camera takes the picture and it uploads like any attached file.
 Android asks for the camera once. A refusal is said in the composer, with
-where to allow it, like the microphone line. Phone browsers get no extra
-item: their file picker already offers the camera. An installed app built
+where to allow it, like the microphone line. Other phone browsers, and
+Android Chrome without `showOpenFilePicker`, get no extra item: their file
+picker already offers the camera. An installed app built
 before this gets no "Take a photo", and a refused microphone there says to
 install the newest app: that app asks Android for neither.
+
+**Three attach items in Android browsers (proposed 2027-01-01, #1427).**
+On Android Chrome and the installed PWA, when `showOpenFilePicker` exists,
+the add menu and the message editor show "Photos", "Take a photo" and
+"Files" instead of "Attach a file". Photos opens the photo picker for
+images and video. Take a photo opens the capture input. Files opens the
+system file picker directly with `showOpenFilePicker`. The single "Attach a
+file" item stays everywhere else: desktop, iOS, Firefox, older Android
+browsers, WebViews (including Telegram), and the Android app. Why: an
+unrestricted file input opens Android's generic app chooser first, and
+Android 13+'s photo picker has no camera tile, so the camera needs its own
+item. Accepted costs: two more menu items, and no direct "record a video"
+item any more; record in the camera app, then pick the video under Photos.
+If merged, this replaces that part of the 2026-12-24 ruling.
 
 **Never lose a recording (ruling 2026-12-24).** Three things could destroy
 a voice note.
@@ -536,7 +551,7 @@ icons beside the avatar. The operator tried both on a throwaway instance and
 picked the menu. Accepted cost: the tools take two clicks.
 
 **The phone bar folds three tools into a + menu (ruling 2026-11-22,
-#897).** Desktop uses the same menu since 2026-12-28 (#1386). On phone widths, Attach a file, Notes and Invoke a
+#897).** Desktop uses the same menu since 2026-12-28 (#1386). On phone widths, the attach items (Photos, Take a photo and Files on Android browsers; Attach a file elsewhere), Notes and Invoke a
 skill sit behind one **Add** (+) button; Mic stays on the bar, since
 voice notes are a main phone action. The tools are gated in JSX on
 `usePhoneWidth`, not hidden by CSS. Send, Stop and Queue never shrink;
@@ -1185,8 +1200,25 @@ Muse):
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
-- Three icon tabs (operator, 2026-12-28, #1386). Activity: scheduled work,
-  then busy conversations, delegations, program runs and
+- Three icon tabs (operator, 2026-12-28, #1386). Activity starts with
+  open [to-dos from Notes](projects.md) when there are any. It previews
+  three items per list and two lists at first. The count and expanded
+  view include checklists beyond the first page of active notes. Tick
+  an item in place or open its text to select it for a reply (#1406).
+  The title opens the whole list. Detail stays beside chat, with a
+  summary, progress, open steps, collapsible completed steps and updates.
+  Back brings the step or list back into view and returns focus to it.
+  Undo stays available when switching between the list and detail in
+  the same panel, even if the save finishes after the switch.
+  Open note leads to the editor. Open chat opens the exact conversation
+  linked to the note if it is unarchived and in the current bot's scope.
+  This includes earlier main conversations beyond the history list.
+  Reply adds the title and any selected step to the existing draft.
+  It uses the linked side chat or the latest main conversation, even
+  when the link points to an earlier main conversation. Without a link
+  it uses the bot's main chat. Leaving before the composer loads cancels
+  the pending reply. The operator sends the reply.
+  Scheduled work follows, then busy conversations, delegations, program runs and
   [feed posts](posts.md) (#845). Scheduled work is programs and active
   reminders, each with its next time, soonest first together, with paused
   programs last (operator, 2026-12-25, #1244). It shows two and hides the

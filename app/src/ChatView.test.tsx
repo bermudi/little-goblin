@@ -5479,6 +5479,89 @@ describe("ChatView edit and branch", () => {
     expect(sends).toBe(0);
   });
 
+  test("in Android Chrome the message editor offers Photos, Camera and Files and Files uploads", async () => {
+    const restore: (() => void)[] = [];
+    const stub = (target: object, key: string, value: unknown) => {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      Object.defineProperty(target, key, { configurable: true, writable: true, value });
+      restore.push(() => {
+        if (descriptor === undefined) Reflect.deleteProperty(target, key);
+        else Object.defineProperty(target, key, descriptor);
+      });
+    };
+    stub(
+      dom.win.navigator,
+      "userAgent",
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    );
+    const picked = new dom.win.File(["file"], "picked.pdf", { type: "application/pdf" });
+    const read = Promise.withResolvers<typeof picked>();
+    stub(dom.win, "showOpenFilePicker", async () => [{ getFile: () => read.promise }]);
+    let uploads = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          return jsonResponse({
+            messages: [userMsg("u-split", "original")],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/attachments") {
+          uploads++;
+          return jsonResponse({
+            ref: {
+              path: "attachments/picked.pdf",
+              mediaType: "application/pdf",
+              filename: "picked.pdf",
+              size: 4,
+            },
+          });
+        }
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    try {
+      await mountChat();
+      await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+      });
+      expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.textContent)).toEqual([
+        "Photos",
+        "Camera",
+        "Files",
+        "Skill",
+      ]);
+      expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Attach photos",
+        "Open the camera",
+        "Attach files",
+        "Add a skill",
+      ]);
+      const filesButton = dom.container.querySelector<HTMLButtonElement>(
+        '.msg-edit-tools button[aria-label="Attach files"]',
+      );
+      expect(filesButton).not.toBeNull();
+      await act(async () => {
+        filesButton?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const save = dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary");
+      expect(save?.disabled).toBe(true);
+      await act(async () => read.resolve(picked));
+      await settle(() => dom.container.querySelector(".msg-edit .goblin-chip-name") !== null);
+      expect(dom.container.querySelector(".msg-edit .goblin-chip-name")?.textContent).toBe("picked.pdf");
+      await settle(() => save?.disabled === false);
+      expect(uploads).toBe(1);
+    } finally {
+      for (const restoreOne of restore.splice(0)) restoreOne();
+    }
+  });
+
   test("Enter adds a line in the edit box and does not save", async () => {
     let sends = 0;
     globalThis.fetch = Object.assign(

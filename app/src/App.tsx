@@ -67,6 +67,7 @@ import type { JumpTarget } from "./ChatView.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { Settings } from "lucide-react";
 import { GoblinPanel, GoblinProfileHeader, loadPanelOpen, savePanelOpen } from "./GoblinPanel.tsx";
+import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { useGoblinActivity, workingCount } from "./useGoblinActivity.ts";
 import { Composer } from "./chat/Composer.tsx";
 import { composerPlace } from "./chat/composerPlace.ts";
@@ -83,6 +84,8 @@ import type { ShownHistory } from "./useMarkRead.ts";
 import { useFlip } from "./useFlip.ts";
 import { GoblinFace } from "./GoblinFace.tsx";
 import { flatLine, flatTitle } from "./flatText.ts";
+import { flatTaskLine } from "../../src/note-checklist.ts";
+import { headOf } from "../../src/text-head.ts";
 import { DelegationsView } from "./DelegationsView.tsx";
 import {
 	ChevronDownGlyph,
@@ -298,11 +301,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		share: PendingShare;
 		target: ShareTarget;
 		n: number;
+		deferred: boolean;
+		task: boolean;
+		rollingHead?: string;
 	} | null>(null);
 	const shareWaits = pendingShare.share !== null || sendToShare !== null || shareDraft !== null;
 	useEffect(() => (shareWaits ? holdReload() : undefined), [shareWaits]);
 	useClearClosedAnswers();
 	const shareSequence = useRef(0);
+	const replyPendingRef = useRef(false);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
 	const conversations = conversationsLive.data?.conversations ?? null;
@@ -509,10 +516,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	routeRef.current = route;
 	const current = route.kind === "conversation" ? route.id : null;
 	const rollingCurrent = rollingChain[0] ?? null;
-	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
-	const rollingDraftTarget =
-		route.kind === "page" && route.page === "rolling" ? (rollingRouted ?? rollingCurrent?.id ?? null) : null;
 	const newestRoll = rollingCurrent?.id ?? null;
+	const rollingRoutedSeen = rollingRouted !== null && rollingChain.some((roll) => roll.id === rollingRouted);
+	const rollHead = rollingRouted !== null && !rollingRoutedSeen ? rollingRouted : newestRoll;
+	const rollingId = rollingViewing ?? rollHead;
+	const rollingDraftTarget = route.kind === "page" && route.page === "rolling" ? rollHead : null;
+	const rollHeadRef = useRef<string | undefined>(undefined);
+	rollHeadRef.current = rollHead ?? undefined;
 	const notedRoll = useRef(newestRoll);
 	useLayoutEffect(() => {
 		if (newestRoll === null) return;
@@ -536,7 +546,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		handOffDraft("rolling", rollingDraftTarget);
 		setStarterDraftMoved(true);
 	}, [rollingDraftTarget, starterDraftMoved, handOffDraft]);
-	const rollHead = rollingRouted ?? newestRoll;
+	const shareOnDestination = (target: ShareTarget, rollingHead?: string): boolean => {
+		if (target.kind === "conversation") return route.kind === "conversation" && route.id === target.id;
+		if (target.kind === "new") return route.kind === "home" && route.composing;
+		return route.kind === "page" && route.page === "rolling" &&
+			rollingViewing === null &&
+			(rollingHead === undefined || rollHead === rollingHead);
+	};
 	const [draftRoll, setDraftRoll] = useState(rollHead);
 	const olderRollByHand = useRef(false);
 	const listBehind = rollingChain.some((roll) => roll.id === rollHead) && !rollingChain.some((roll) => roll.id === draftRoll);
@@ -703,10 +719,19 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	}, [navigation]);
 
 	useEffect(() => {
-		if (rollingRouted !== null && rollingChain[0]?.id === rollingRouted) {
-			setRollingRouted(null);
-		}
-	}, [rollingRouted, rollingChain]);
+		if (rollingRoutedSeen) setRollingRouted(null);
+	}, [rollingRoutedSeen]);
+	const sharedApplied = useCallback((n: number) => {
+		if (shareSequence.current !== n) return;
+		replyPendingRef.current = false;
+		setShareDraft((current) => current?.n === n ? null : current);
+	}, []);
+	const abandonedReply = shareDraft?.task && !shareOnDestination(shareDraft.target, shareDraft.rollingHead)
+		? shareDraft.n
+		: null;
+	useEffect(() => {
+		if (abandonedReply !== null) sharedApplied(abandonedReply);
+	}, [abandonedReply, sharedApplied]);
 	useEffect(() => {
 		if (rollFocus !== 0) setRollFocus(0);
 	}, [rollingId, rollFocus]);
@@ -855,9 +880,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return () => window.removeEventListener("popstate", onPop);
 	}, [route, askLeave, confirm, navigation, navigation?.currentEntry.key]);
 
-	const openLinkedRoute = async (next: Route) => {
+	const openLinkedRoute = async (next: Route, historicalRolling = false) => {
 		await dismissPhoto();
-		if (next.kind !== "conversation" || !rollingChain.some((chat) => chat.id === next.id))
+		if (
+			next.kind !== "conversation" ||
+			(!historicalRolling && !rollingChain.some((chat) => chat.id === next.id))
+		)
 			return navigate(next);
 		await navigate({ kind: "page", page: "rolling" });
 		setRollingViewing(rollingChain[0]?.id === next.id ? null : next.id);
@@ -920,9 +948,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const panelConversations = currentBot === undefined
 		? [...all.filter((chat) => isBotChat(chat.id)), ...rollingChain] : all.filter((chat) => isBotChat(chat.id));
 	const panelRolls = currentBot === undefined ? rollingChain.map((chat) => chat.id) : [];
-	const panelNotes = notes?.filter((note) => currentBot === undefined
+	const panelNoteVisible = (note: AppNoteSummary) => currentBot === undefined
 		? (note.botId ?? LITTLE_GOBLIN_NOTE_OWNER) === LITTLE_GOBLIN_NOTE_OWNER
-		: note.botId === currentBot.id || note.botId === null) ?? null;
+		: note.botId === currentBot.id || note.botId === null;
+	const panelNotes = notes?.filter(panelNoteVisible) ?? null;
+	const panelAdditionalChecklists = notesLive.data?.additionalChecklists?.filter(panelNoteVisible) ?? [];
 	const panelDelegations = goblin.delegations?.filter((job) =>
 		job.appConversation === null ? currentBot === undefined : isBotChat(job.appConversation)) ?? null;
 	const panelActivity = goblin.activity === null ? null : {
@@ -949,7 +979,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const desktopFlipRef = useFlip(home.orderSignature);
 	const phoneFlipRef = useFlip(home.orderSignature);
 
-	const applyShare = async (target: ShareTarget, share: PendingShare): Promise<boolean> => {
+	const applyShare = async (
+		target: ShareTarget,
+		share: PendingShare,
+		opts: { deferred?: boolean; task?: boolean } = {},
+	): Promise<boolean> => {
 		const next: Route = target.kind === "rolling"
 			? { kind: "page", page: "rolling" }
 			: target.kind === "conversation"
@@ -958,15 +992,69 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		if (!(await leaveDirty(next))) return false;
 		if (target.kind === "rolling") {
 			setRollingViewing(null);
-			setRollingRouted(null);
+			if (opts.task !== true) setRollingRouted(null);
 		}
 		if (target.kind === "new") setComposerFocus((value) => value + 1);
 		await navigate(next, { skipDirtyGuard: true });
 		if (!sameRoute(routeRef.current, next)) return false;
 		const n = ++shareSequence.current;
-		setShareDraft({ share, target, n });
+		const rollingHead = target.kind === "rolling" && opts.task === true ? rollHeadRef.current : undefined;
+		setShareDraft({
+			share,
+			target,
+			n,
+			deferred: opts.deferred === true,
+			task: opts.task === true,
+			...(rollingHead === undefined ? {} : { rollingHead }),
+		});
 		return true;
 	};
+	const replyToTask = async (input: TaskDetailReplyInput): Promise<boolean> => {
+		if (replyPendingRef.current || shareWaits) {
+			return false;
+		}
+		const title = headOf(flatLine(input.title) || input.title.replace(/\s+/g, " ").trim(), 120).trim();
+		const stepText = input.stepText === null
+			? ""
+			: headOf(flatTaskLine(input.stepText) || input.stepText.replace(/\s+/g, " ").trim(), 160).trim();
+		const text = `Re: ${title}${stepText === "" ? "" : ` — ${stepText}`}\n`;
+		const linked = input.linkedChat === null
+			? undefined
+			: panelConversations.find((chat) => chat.id === input.linkedChat && chat.archivedAt === null);
+		const replyChat = linked === undefined || botPreviousIds.includes(linked.id)
+			? currentBot?.mainConversationId
+			: linked.id;
+		const target: ShareTarget = replyChat === undefined || panelRolls.includes(replyChat)
+			? { kind: "rolling" }
+			: { kind: "conversation", id: replyChat };
+		const fromSheet = phone && goblinSheetOpen;
+		replyPendingRef.current = true;
+		let applied = false;
+		try {
+			applied = await applyShare(
+				target,
+				{ text, subject: null, files: [] },
+				{ deferred: fromSheet, task: true },
+			);
+			return applied;
+		} finally {
+			if (!applied) replyPendingRef.current = false;
+			else if (fromSheet) setGoblinSheetOpen(false);
+		}
+	};
+	const sheetFinalFocus = () =>
+		document.querySelector<HTMLElement>("main > header .goblin-panel-toggle, .chatlist-bar .goblin-panel-toggle") ?? undefined;
+	useEffect(() => {
+		if (goblinSheetOpen || !shareDraft?.deferred) return;
+		const frame = requestAnimationFrame(() => {
+			setShareDraft((current) =>
+				current === shareDraft
+					? { ...current, deferred: false }
+					: current,
+			);
+		});
+		return () => cancelAnimationFrame(frame);
+	}, [goblinSheetOpen, shareDraft]);
 	const pickShareTarget = async (target: ShareTarget) => {
 		if (sendToShare === null || !(await applyShare(target, sendToShare))) return;
 		setSendToShare(null);
@@ -974,6 +1062,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	};
 	const sharedFor = (target: ShareTarget) =>
 		shareDraft !== null &&
+		!shareDraft.deferred &&
+		abandonedReply === null &&
 		shareDraft.target.kind === target.kind &&
 		(target.kind !== "conversation" ||
 			(shareDraft.target.kind === "conversation" && shareDraft.target.id === target.id))
@@ -984,9 +1074,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					n: shareDraft.n,
 				}
 			: null;
-	const sharedApplied = (n: number) => {
-		setShareDraft((current) => current?.n === n ? null : current);
-	};
 	const onPendingShare = useEffectEvent((share: PendingShare) => {
 		setAlwaysRollingShare(loadAlwaysRollingShare());
 		if (loadAlwaysRollingShare() && goblinSharePlugin() !== undefined) {
@@ -2233,8 +2320,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						data={panelData}
 						conversations={panelConversations}
 						openConversationId={railCurrent ?? openRoll}
+						route={route}
 						rollingConversationIds={panelRolls}
 						notes={panelNotes}
+						additionalChecklists={panelAdditionalChecklists}
 						notesError={notesError}
 						onOpenTarget={(target) => {
 							void openAttentionTarget(target).catch((err: unknown) =>
@@ -2243,6 +2332,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenConversation={openConversation}
 						onOpenPage={openPage}
 						onOpenNote={openNote}
+						onOpenConversationLink={(id, historicalRolling) => {
+							void openLinkedRoute({ kind: "conversation", id }, historicalRolling).catch((err: unknown) =>
+								console.error("open linked chat failed", err));
+						}}
+						onReplyToTask={replyToTask}
+						replyBlocked={shareWaits}
 						onOpenProfile={() => void openPanelProfile()}
 						onOpenBotMemory={() => {
 							// oxlint-disable-next-line typescript/no-non-null-assertion -- GoblinPanel calls this only when botId, set from currentBot?.id, is defined
@@ -2259,7 +2354,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					side="bottom"
 				>
 					<DrawerBackdrop className="row-sheet-backdrop" />
-					<DrawerContent className="goblin-sheet">
+					<DrawerContent className="goblin-sheet" finalFocus={sheetFinalFocus}>
 						<DrawerTitle className="goblin-sheet-title">{panelName}</DrawerTitle>
 						<GoblinPanel
 							variant="sheet"
@@ -2270,8 +2365,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							data={panelData}
 							conversations={panelConversations}
 							openConversationId={railCurrent ?? openRoll}
+							route={route}
 							rollingConversationIds={panelRolls}
 							notes={panelNotes}
+							additionalChecklists={panelAdditionalChecklists}
 							notesError={notesError}
 							onOpenTarget={(target) => {
 								setGoblinSheetOpen(false);
@@ -2290,6 +2387,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								setGoblinSheetOpen(false);
 								void openNote(id);
 							}}
+							onOpenConversationLink={(id, historicalRolling) => {
+								setGoblinSheetOpen(false);
+								void openLinkedRoute({ kind: "conversation", id }, historicalRolling).catch((err: unknown) =>
+									console.error("open linked chat failed", err));
+							}}
+							onReplyToTask={replyToTask}
+							replyBlocked={shareWaits}
 							onOpenProfile={() => {
 								setGoblinSheetOpen(false);
 								void openPanelProfile();

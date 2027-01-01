@@ -163,14 +163,21 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 				if (keys === null) return "unavailable" as const;
 				if (signal.aborted || shareId() !== vault || store.get(scope.conversationId)?.epoch !== current.epoch ||
 					status(scope) !== "open") return status(scope);
-				const candidates = keys.map(({ ref, title }) => ({
-					id: createHash("sha256").update(JSON.stringify([scope.id, current.epoch, ref, title])).digest("hex"),
-					ref,
+				const byTitle = new Map<string, (typeof keys)[number] | null>();
+				for (const key of keys) {
+					const title = key.title.trim().replace(/\s+/g, " ");
+					const previous = byTitle.get(title);
+					if (previous === undefined) byTitle.set(title, key);
+					else if (previous?.ref !== key.ref) byTitle.set(title, null);
+				}
+				const candidates = [...byTitle].map(([title, key]) => key === null ? { id: null, ref: null, title } : {
+					id: createHash("sha256").update(JSON.stringify([scope.id, current.epoch, key.ref, key.title])).digest("hex"),
+					ref: key.ref,
 					title,
-				}));
+				});
 				if (candidateId === undefined) return candidates.map(({ id, title }) => ({ id, title }));
 				const selected = candidates.find(({ id }) => id === candidateId);
-				if (!selected) return "stale" as const;
+				if (selected === undefined || selected.ref === null) return "stale" as const;
 				if (!start.immediate(scope, current.epoch, vault, signal)) return status(scope);
 				resume(scope, selected.ref, current.epoch, "selected");
 				return "saved" as const;

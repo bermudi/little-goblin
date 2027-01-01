@@ -421,6 +421,40 @@ test("private picker rechecks the selected item and resumes with only its refere
 	}
 });
 
+test("private picker blocks duplicate display titles during listing and selection", async () => {
+	const original = { ref: stubRef, title: "Weather API" };
+	const duplicate = { ref: `pass://${fakeTaskShare}/duplicate-item-1011/api_key`, title: "Weather  API" };
+	const unique = { ref: `pass://${fakeTaskShare}/another-item-1011/api_key`, title: "Maps API" };
+	let keys = [original, unique];
+	const app = rig({
+		shareId: fakeTaskShare,
+		pass: () => ({ ...unusedTaskPassMethods, prepare: async () => null, listKeys: async () => keys }),
+	});
+	try {
+		const path = await app.request("duplicate-titles");
+		const list = () => app.call(path, post({ action: "list" }));
+		const option = z.strictObject({ id: z.string(), title: z.string() });
+		const before = z.object({ candidates: z.tuple([option, option]) }).parse(await (await list()).json());
+		keys = [original, duplicate, unique];
+		expect((await app.call(path, post({ action: "choose", candidateId: before.candidates[0].id }))).status).toBe(409);
+		expect(await (await list()).json()).toEqual({
+			state: "open",
+			candidates: [{ id: null, title: original.title }, before.candidates[1]],
+		});
+		expect(app.model.calls()).toBe(2);
+
+		keys = [original, { ...duplicate, title: "Weather backup" }, unique];
+		const after = z.object({ candidates: z.tuple([option, option, option]) }).parse(await (await list()).json());
+		app.model.script({ kind: "reply", parts: [{ type: "text", text: "Ready." }] });
+		expect(await (await app.call(path, post({ action: "choose", candidateId: after.candidates[1].id }))).json()).toEqual({ state: "saved" });
+		await waitUntil(() => app.model.calls() === 3 && !app.runtime.busy(app.conv.id), "selection resumes chat");
+		expect(app.model.requests()[2]).toContain(duplicate.ref);
+		expect(app.model.requests()[2]).not.toContain(original.ref);
+	} finally {
+		await app.close();
+	}
+});
+
 test("dismissal while the picker rechecks an item prevents the continuation", async () => {
 	const given = deferred();
 	const release = deferred();

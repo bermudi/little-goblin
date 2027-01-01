@@ -634,7 +634,7 @@ export type AppTaskSecretDecision =
 	| { action: "dismiss" }
 	| { action: "list" }
 	| { action: "choose"; candidateId: string };
-export type AppTaskSecretResponse = { state: TaskSecretState; candidates?: { id: string; title: string }[] };
+export type AppTaskSecretResponse = { state: TaskSecretState; candidates?: { id: string | null; title: string }[] };
 export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
 export type AppBrowserSigninCandidate = { id: string; title: string; username: string; hasTotp: boolean };
 export type AppBrowserSigninResponse = {

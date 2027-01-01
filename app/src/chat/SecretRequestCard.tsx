@@ -133,8 +133,11 @@ function SecretForm({ id, name, token, conversationId }: {
 						<strong>Goblin vault · Standing access</strong>
 						<div className="secret-request-help">Choose a custom item with an api_key field. Goblin can reuse it while it has vault access.</div>
 						{candidates.length === 0 && <div role="status">No custom items in this vault.</div>}
-						{candidates.map((item) => <Button key={item.id} type="button" className="ui-choice"
-							onClick={() => void decide("choose", item.id)}>Use {item.title}</Button>)}
+						{candidates.map(({ id, title }) => id === null
+							? <div key={title} className="secret-request-help">Give the items named “{title}” different names in Proton Pass.</div>
+							: <Button key={title} type="button" className="ui-choice" onClick={() => void decide("choose", id)}>Use {title}</Button>)}
+						{candidates.some(({ id }) => id === null) && <Button type="button" className="ui-choice"
+							onClick={() => void decide("list")}>Refresh list</Button>}
 						<Button type="button" className="ui-choice" onClick={() => setCandidates(undefined)}>Enter a new key</Button>
 					</>}
 					<button type="button" className="ask-dismiss" onClick={() => void decide("dismiss")}>Dismiss request</button>

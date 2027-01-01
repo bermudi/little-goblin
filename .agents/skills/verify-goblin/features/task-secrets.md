@@ -20,6 +20,12 @@ Send another `[request-secret Weather service]`. Click **Choose from Proton Pass
 check the standing-access notice, and choose the first saved item. The same
 reference resumes the chat. The CLI log shows two lists and no additional create.
 
+Give two fake items the same title in the isolated vault. Open the picker
+in a new request. It should tell you to rename the items and show no **Use**
+button for that title. Items with unique titles remain available. Rename
+one of the fake items, click **Refresh list**, and check that you can now
+choose either item by its title.
+
 To check chat ownership, branch from a reply with an open key request.
 In the branch the card says **This request belongs to another chat.**
 There is no field and no Dismiss button. The original chat's form stays open.

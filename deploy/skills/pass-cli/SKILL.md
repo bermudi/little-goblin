@@ -40,10 +40,15 @@ Use only a listed name and never supply extra arguments or credentials.
 curl --unix-socket "$GOBLIN_PASS_SOCKET" -fsS http://localhost/operations
 ```
 
-For the requested operation, replace NAME with its listed name.
+For the requested operation, replace NAME with its listed name and pass
+these arguments to the Bash tool. The timeout gives the broker time to
+return its result.
 
-```bash
-curl --unix-socket "$GOBLIN_PASS_SOCKET" -sS -w '\nHTTP %{http_code}\n' -X POST http://localhost/run/NAME
+```json
+{
+  "command": "curl --unix-socket \"$GOBLIN_PASS_SOCKET\" -sS -w '\\nHTTP %{http_code}\\n' -X POST http://localhost/run/NAME",
+  "timeout_ms": 160000
+}
 ```
 
 On HTTP 403 ask the operator to grant access in the separate broker

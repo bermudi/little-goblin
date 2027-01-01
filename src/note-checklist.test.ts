@@ -976,6 +976,36 @@ describe("note checklist prose display", () => {
 		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual(expected.slice(0, 3));
 	});
 
+	test("preserves multi-backtick inline code as literal task label text", () => {
+		const cases: [string, string][] = [
+			["Use ``a`b``", "Use a`b"],
+			["Use ```a``b```", "Use a``b"],
+			["**Use ``a *x* ` b``** and [docs](https://example.org) and \\`literal\\`", "Use a *x* ` b and docs and `literal`"],
+			["`` ` [brackets](https://example.org) **x** ``", "` [brackets](https://example.org) **x**"],
+			["```` `` ````", "``"],
+			["``a\\`b``", "a\\`b"],
+			["`code` at start", "code at start"],
+			["``a`b`` at start", "a`b at start"],
+			["Use `` code `` and ```  spaced  ```", "Use code and spaced"],
+			["a ``   `` b", "a b"],
+			["See [ ``a`b`` ](https://example.org) after", "See a`b after"],
+		];
+		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(cases.map(([, expected]) => expected));
+
+		const body = [
+			"* [ ] Use ``a`b``",
+			"* [ ] Use ```a``b```",
+			"* [ ] **Mix** ``a *x* ` b`` and [docs](https://example.org) and \\`literal\\`",
+		].join("\n");
+		const expected = [
+			"Use a`b",
+			"Use a``b",
+			"Mix a *x* ` b and docs and `literal`",
+		];
+		expect(checklistDetail(body).steps.map((step) => flatTaskLine(step.text))).toEqual(expected);
+		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual(expected);
+	});
+
 	test("removes one escape layer from typed and doubled backslashes in labels", () => {
 		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
 		const typedDisplay = "Delete \\*.tmp and C:\\_old";

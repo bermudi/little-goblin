@@ -3032,6 +3032,8 @@ describe("app notes and chat navigation", () => {
 	let noteLastChatRolling: Record<string, boolean>;
 	let messagesHoldFor: string | null;
 	let messagesHold: Promise<void> | null;
+	let conversationsListHold: Promise<void> | null;
+	let rollingRollReply: { conversationId: string; rolled: boolean } | null;
 	let versionRows: AppNoteVersionMeta[];
 	let versionPreview: AppNoteVersion | null;
 	// Restore endpoint: the reply a held-or-failed POST eventually
@@ -3146,6 +3148,8 @@ describe("app notes and chat navigation", () => {
 		noteLastChatRolling = {};
 		messagesHoldFor = null;
 		messagesHold = null;
+		conversationsListHold = null;
+		rollingRollReply = null;
 		versionRows = [];
 		versionPreview = null;
 		restoreReply = null;
@@ -3229,7 +3233,34 @@ describe("app notes and chat navigation", () => {
 								);
 					return createHold === null ? reply() : createHold.then(reply);
 				}
-				return Promise.resolve(jsonResponse({ conversations: convs, rolling: { chain: rollingRows }, bots: listBots }));
+				const reply = () =>
+					jsonResponse({ conversations: convs, rolling: { chain: rollingRows }, bots: listBots });
+				if (conversationsListHold !== null) {
+					const gate = conversationsListHold;
+					conversationsListHold = null;
+					return gate.then(reply);
+				}
+				return Promise.resolve(reply());
+			}
+			if (url === "/api/app/rolling/roll" && method === "POST") {
+				posts.push({ url, body });
+				return Promise.resolve(jsonResponse(rollingRollReply ?? { conversationId: "app/roll-manual", rolled: true }));
+			}
+			if (url.endsWith("/context")) {
+				return Promise.resolve(jsonResponse({
+					model: "fixture/model",
+					input: null,
+					output: null,
+					cacheRead: null,
+					cacheWrite: null,
+					cacheHitRate: null,
+					avgCacheHitRate: null,
+					limit: null,
+					pct: null,
+					modelLimit: null,
+					turns: 1,
+					segments: null,
+				}));
 			}
 			if (url.endsWith("/note-pins") && method === "PATCH") {
 				posts.push({ url, body });
@@ -5416,6 +5447,36 @@ describe("app notes and chat navigation", () => {
 		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
 	});
 
+	test("Activity preserves multi-backtick code in labels and selected-step Reply drafts", async () => {
+		const body = [
+			"- [ ] Use ``a`b``",
+			"- [ ] Use ```a``b```",
+			"- [ ] **Mix** ``a *x* ` b`` and [docs](https://example.org)",
+		].join("\n");
+		notes = [noteRow("Code", { id: "n-code", checklist: noteChecklist(body)! })];
+		noteBodies = { "n-code": body };
+		await mount();
+		expect([...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent)).toEqual([
+			"Use a`b",
+			"Use a``b",
+			"Mix a *x* ` b and docs",
+		]);
+		await openTaskDetail("Use a`b");
+		await waitFor(
+			() => container.querySelectorAll(".task-steps .task-step-label").length === 3,
+			"detail steps",
+		);
+		expect([...container.querySelectorAll(".task-steps .task-step-label")].map((el) => el.textContent)).toEqual([
+			"Use a`b",
+			"Use a``b",
+			"Mix a *x* ` b and docs",
+		]);
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Code"), "reply draft");
+		expect(composerText()).toBe("Re: Code — Use a`b\n");
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
 	test("Activity preserves emphasis before long links and keeps named links with spaces intact", async () => {
 		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
 		const body = [
@@ -6384,6 +6445,108 @@ describe("app notes and chat navigation", () => {
 		await click(container.querySelector(".task-detail-reply"));
 		await waitFor(() => composerText().includes("Re: Roll"), "reply in current rolling chat");
 		expect(composerText()).toBe("Re: Roll — Check\n");
+	});
+
+	const startHeldRoutedReply = async () => {
+		notes = [noteRow("Roll", { id: "n-roll", checklist: noteChecklist("- [ ] Check")! })];
+		noteBodies = { "n-roll": "- [ ] Check" };
+		rollingRows = [convRow("Roll old", { id: "app/roll-old" })];
+		stored = [textMessage("old-message", "user", "old roll message")];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await waitFor(
+			() => container.querySelector(".transcript")?.textContent?.includes("old roll message") === true,
+			"old roll loaded",
+		);
+		await openTaskDetail("Check");
+		await waitFor(() => container.querySelector('[aria-label="Complete Check"]') !== null, "detail loaded");
+		const listGate = hold();
+		const messagesGate = hold();
+		conversationsListHold = listGate.promise;
+		rollingRollReply = { conversationId: "app/roll-new", rolled: true };
+		messagesHoldFor = "roll-new/messages";
+		messagesHold = messagesGate.promise;
+		stored = [];
+		await click(container.querySelector(".ctx-gauge > .ctx-btn"));
+		await waitFor(
+			() => [...container.querySelectorAll(".ctx-act")].some((button) => button.textContent === "New conversation"),
+			"new conversation action",
+		);
+		await click([...container.querySelectorAll(".ctx-act")].find((button) => button.textContent === "New conversation"));
+		await waitFor(() => conversationsListHold === null, "list refresh parked");
+		await waitFor(() => container.querySelector(".chat-loading-composer") !== null, "routed chat loading");
+		saveComposerDraft("app/roll-new", textDraft("existing new draft"));
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === true,
+			"reply pending while routed",
+		);
+		expect(container.querySelector(".transcript")?.textContent ?? "").not.toContain("old roll message");
+		return { listGate, messagesGate };
+	};
+
+	test("Activity Reply cancels in the routed roll when another client rolls before the list returns", async () => {
+		const { listGate, messagesGate } = await startHeldRoutedReply();
+		rollingRows = [
+			convRow("Roll later", { id: "app/roll-next" }),
+			convRow("Roll new", { id: "app/roll-new" }),
+			...rollingRows,
+		];
+		await act(async () => listGate.resolve());
+		await settle();
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === false,
+			"reply canceled before history resolves",
+		);
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "later roll composer");
+		await waitFor(() => composerText() === "existing new draft", "existing draft carried to later roll");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(composerText()).not.toContain("Re:");
+		expect(loadComposerDraft("app/roll-new")).toBeNull();
+		expect(JSON.stringify(loadComposerDraft("app/roll-next") ?? null)).not.toContain("Re:");
+		messagesHoldFor = null;
+		messagesHold = null;
+		await act(async () => messagesGate.resolve());
+		await settle();
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(composerText()).toBe("existing new draft");
+		expect(composerText()).not.toContain("Re:");
+		expect(JSON.stringify(loadComposerDraft("app/roll-new") ?? null)).not.toContain("Re:");
+		expect(JSON.stringify(loadComposerDraft("app/roll-next") ?? null)).not.toContain("Re:");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Roll"), "fresh reply in later roll");
+		expect(composerText()).toBe("existing new draft\n\nRe: Roll — Check\n");
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
+	test("Activity Reply lands once in a routed new rolling chat through held refreshes", async () => {
+		const { listGate, messagesGate } = await startHeldRoutedReply();
+		rollingRows = [convRow("Roll new", { id: "app/roll-new" }), ...rollingRows];
+		await act(async () => listGate.resolve());
+		await settle();
+		expect(container.querySelector(".chat-loading-composer")).not.toBeNull();
+		expect((container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled).toBe(true);
+		expect(win.location.pathname).toBe("/app/rolling");
+		messagesHoldFor = null;
+		messagesHold = null;
+		await act(async () => messagesGate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "new composer");
+		await waitFor(() => composerText().includes("Re: Roll"), "reply once in new composer");
+		expect(composerText()).toBe("existing new draft\n\nRe: Roll — Check\n");
+		expect(composerText().match(/Re:/g)?.length).toBe(1);
+		expect(container.querySelector(".transcript")?.textContent ?? "").not.toContain("old roll message");
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === false,
+			"reply acknowledged",
+		);
+		await waitFor(
+			() => JSON.stringify(loadComposerDraft("app/roll-new")) === JSON.stringify(
+				textDraft("existing new draft\n\nRe: Roll — Check\n"),
+			),
+			"draft persisted once",
+		);
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
 	});
 
 	test("Activity task detail refuses a stale stateRev and leaves the note body intact", async () => {

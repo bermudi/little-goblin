@@ -86,7 +86,9 @@ function rewriteFailure(err: unknown): string {
 	return errorMessage(err);
 }
 
-function appNote(n: Note, lastChat?: string): AppNote {
+type NoteChat = Pick<AppNote, "lastChat" | "lastChatRolling">;
+
+function appNote(n: Note, link?: NoteChat): AppNote {
 	return {
 		id: n.id,
 		projectId: n.projectId,
@@ -100,16 +102,20 @@ function appNote(n: Note, lastChat?: string): AppNote {
 		archivedAt: n.archivedAt,
 		createdAt: n.createdAt,
 		updatedAt: n.updatedAt,
-		...(lastChat !== undefined ? { lastChat } : {}),
+		...link,
 	};
 }
 
-function visibleLastChat(deps: AppChannelDeps, note: Note): string | undefined {
+function visibleLastChat(deps: AppChannelDeps, note: Note): NoteChat | undefined {
 	const chat = note.lastChat;
 	if (chat === undefined || appIdOf(chat) === null) return undefined;
-	if (deps.store.get(chat) === null) return undefined;
+	const row = deps.store.get(chat);
+	if (row === null) return undefined;
 	const chatBot = deps.store.bots.membership(chat)?.botId ?? LITTLE_GOBLIN_NOTE_OWNER;
-	return note.botId === null || note.botId === chatBot ? chat : undefined;
+	if (note.botId !== null && note.botId !== chatBot) return undefined;
+	return row.archivedAt === null && deps.store.isAppRoll(chat)
+		? { lastChat: chat, lastChatRolling: true }
+		: { lastChat: chat };
 }
 
 function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummary {
@@ -128,8 +134,8 @@ function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummar
 	};
 }
 
-function noteResponse(n: Note, status = 200, lastChat?: string): Response {
-	return Response.json(appNote(n, lastChat), {
+function noteResponse(n: Note, status = 200, link?: NoteChat): Response {
+	return Response.json(appNote(n, link), {
 		status,
 		headers: { ...NO_STORE, etag: `"${n.rev}"` },
 	});

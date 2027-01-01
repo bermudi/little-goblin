@@ -301,6 +301,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		target: ShareTarget;
 		n: number;
 		deferred: boolean;
+		task: boolean;
+		rollingHead?: string;
 	} | null>(null);
 	const shareWaits = pendingShare.share !== null || sendToShare !== null || shareDraft !== null;
 	useEffect(() => (shareWaits ? holdReload() : undefined), [shareWaits]);
@@ -312,6 +314,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const conversations = conversationsLive.data?.conversations ?? null;
 	const bots = conversationsLive.data?.bots ?? [];
 	const rollingChain = conversationsLive.data?.rolling.chain ?? EMPTY_CHAIN;
+	const rollingHeadRef = useRef<string | undefined>(undefined);
+	rollingHeadRef.current = rollingChain[0]?.id;
 	const notes = notesLive.data?.notes ?? null;
 	const notesError = notesLive.error !== null;
 	const convError = conversationsLive.error;
@@ -510,6 +514,14 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// the route where their callback was created.
 	const routeRef = useRef(route);
 	routeRef.current = route;
+	const shareOnDestination = (target: ShareTarget, rollingHead?: string): boolean => {
+		if (target.kind === "conversation") return route.kind === "conversation" && route.id === target.id;
+		if (target.kind === "new") return route.kind === "home" && route.composing;
+		return route.kind === "page" && route.page === "rolling" &&
+			rollingViewing === null &&
+			rollingRouted === null &&
+			(rollingHead === undefined || rollingChain[0]?.id === rollingHead);
+	};
 	const current = route.kind === "conversation" ? route.id : null;
 	const rollingCurrent = rollingChain[0] ?? null;
 	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
@@ -710,6 +722,17 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			setRollingRouted(null);
 		}
 	}, [rollingRouted, rollingChain]);
+	const sharedApplied = useCallback((n: number) => {
+		if (shareSequence.current !== n) return;
+		replyPendingRef.current = false;
+		setShareDraft((current) => current?.n === n ? null : current);
+	}, []);
+	const abandonedReply = shareDraft?.task && !shareOnDestination(shareDraft.target, shareDraft.rollingHead)
+		? shareDraft.n
+		: null;
+	useEffect(() => {
+		if (abandonedReply !== null) sharedApplied(abandonedReply);
+	}, [abandonedReply, sharedApplied]);
 	useEffect(() => {
 		if (rollFocus !== 0) setRollFocus(0);
 	}, [rollingId, rollFocus]);
@@ -855,9 +878,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		return () => window.removeEventListener("popstate", onPop);
 	}, [route, askLeave, confirm, navigation, navigation?.currentEntry.key]);
 
-	const openLinkedRoute = async (next: Route) => {
+	const openLinkedRoute = async (next: Route, historicalRolling = false) => {
 		await dismissPhoto();
-		if (next.kind !== "conversation" || !rollingChain.some((chat) => chat.id === next.id))
+		if (
+			next.kind !== "conversation" ||
+			(!historicalRolling && !rollingChain.some((chat) => chat.id === next.id))
+		)
 			return navigate(next);
 		await navigate({ kind: "page", page: "rolling" });
 		setRollingViewing(rollingChain[0]?.id === next.id ? null : next.id);
@@ -954,7 +980,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const applyShare = async (
 		target: ShareTarget,
 		share: PendingShare,
-		opts: { deferred?: boolean } = {},
+		opts: { deferred?: boolean; task?: boolean } = {},
 	): Promise<boolean> => {
 		const next: Route = target.kind === "rolling"
 			? { kind: "page", page: "rolling" }
@@ -970,7 +996,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		await navigate(next, { skipDirtyGuard: true });
 		if (!sameRoute(routeRef.current, next)) return false;
 		const n = ++shareSequence.current;
-		setShareDraft({ share, target, n, deferred: opts.deferred === true });
+		const rollingHead = target.kind === "rolling" ? rollingHeadRef.current : undefined;
+		setShareDraft({
+			share,
+			target,
+			n,
+			deferred: opts.deferred === true,
+			task: opts.task === true,
+			...(rollingHead === undefined ? {} : { rollingHead }),
+		});
 		return true;
 	};
 	const replyToTask = async (input: TaskDetailReplyInput): Promise<boolean> => {
@@ -998,7 +1032,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			applied = await applyShare(
 				target,
 				{ text, subject: null, files: [] },
-				{ deferred: fromSheet },
+				{ deferred: fromSheet, task: true },
 			);
 			return applied;
 		} finally {
@@ -1027,6 +1061,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const sharedFor = (target: ShareTarget) =>
 		shareDraft !== null &&
 		!shareDraft.deferred &&
+		abandonedReply === null &&
 		shareDraft.target.kind === target.kind &&
 		(target.kind !== "conversation" ||
 			(shareDraft.target.kind === "conversation" && shareDraft.target.id === target.id))
@@ -1037,10 +1072,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 					n: shareDraft.n,
 				}
 			: null;
-	const sharedApplied = (n: number) => {
-		replyPendingRef.current = false;
-		setShareDraft((current) => current?.n === n ? null : current);
-	};
 	const onPendingShare = useEffectEvent((share: PendingShare) => {
 		setAlwaysRollingShare(loadAlwaysRollingShare());
 		if (loadAlwaysRollingShare() && goblinSharePlugin() !== undefined) {
@@ -2278,8 +2309,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						onOpenConversation={openConversation}
 						onOpenPage={openPage}
 						onOpenNote={openNote}
-						onOpenConversationLink={(id) => {
-							void openLinkedRoute({ kind: "conversation", id }).catch((err: unknown) =>
+						onOpenConversationLink={(id, historicalRolling) => {
+							void openLinkedRoute({ kind: "conversation", id }, historicalRolling).catch((err: unknown) =>
 								console.error("open linked chat failed", err));
 						}}
 						onReplyToTask={replyToTask}
@@ -2332,9 +2363,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								setGoblinSheetOpen(false);
 								void openNote(id);
 							}}
-							onOpenConversationLink={(id) => {
+							onOpenConversationLink={(id, historicalRolling) => {
 								setGoblinSheetOpen(false);
-								void openLinkedRoute({ kind: "conversation", id }).catch((err: unknown) =>
+								void openLinkedRoute({ kind: "conversation", id }, historicalRolling).catch((err: unknown) =>
 									console.error("open linked chat failed", err));
 							}}
 							onReplyToTask={replyToTask}

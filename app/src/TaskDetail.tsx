@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useEffect, useMemo, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -205,6 +205,8 @@ export function useTaskActions(token: string | null) {
 	return { pending, error, setStepDone, toastView: toast.view };
 }
 
+export type TaskActions = ReturnType<typeof useTaskActions>;
+
 function LongProse({
 	text,
 	className,
@@ -268,29 +270,32 @@ export interface TaskDetailReplyInput {
 
 export interface TaskDetailProps {
 	note: AppNoteSummary;
+	actions: TaskActions;
 	token: string | null;
 	conversations: readonly AppConversationListItem[];
 	initialSelectedOffset?: number | null;
 	sharePending?: boolean;
+	littleGoblin?: boolean;
 	onBack: () => void;
 	onOpenNote: (id: string) => void;
-	onOpenChat: (id: string) => void;
+	onOpenChat: (id: string, historicalRolling?: boolean) => void;
 	onReply: (input: TaskDetailReplyInput) => Promise<boolean | void> | boolean | void;
 }
 
 export function TaskDetail({
 	note,
+	actions,
 	token,
 	conversations,
 	initialSelectedOffset = null,
 	sharePending = false,
+	littleGoblin = false,
 	onBack,
 	onOpenNote,
 	onOpenChat,
 	onReply,
 }: TaskDetailProps) {
 	const live = useLiveStoreOrNull();
-	const actions = useTaskActions(token);
 	const { pending, setStepDone } = actions;
 	const [full, setFull] = useState<AppNote | null>(null);
 	const [loadError, setLoadError] = useState<string | null>(null);
@@ -301,6 +306,8 @@ export function TaskDetail({
 	const [replyBusy, setReplyBusy] = useState(false);
 	const [replyError, setReplyError] = useState<string | null>(null);
 	const headingRef = useRef<HTMLHeadingElement | null>(null);
+	const requestedRoll = useRef<string | null>(null);
+	const openVerifiedRoll = useEffectEvent((id: string) => onOpenChat(id, true));
 
 	useEffect(() => {
 		headingRef.current?.focus({ preventScroll: true });
@@ -308,6 +315,8 @@ export function TaskDetail({
 
 	useEffect(() => {
 		let active = true;
+		const roll = requestedRoll.current;
+		requestedRoll.current = null;
 		setRefreshing(true);
 		setLoadError(null);
 		getNote(token, note.id).then(
@@ -322,6 +331,9 @@ export function TaskDetail({
 					return;
 				}
 				setFull(data);
+				if (roll !== null && data.lastChat === roll && data.lastChatRolling && data.archivedAt === null) {
+					openVerifiedRoll(roll);
+				}
 			},
 			() => {
 				if (!active) return;
@@ -361,10 +373,12 @@ export function TaskDetail({
 	const selectedStep = stale || selectedOffset === null
 		? null
 		: openSteps.find((step) => step.offset === selectedOffset) ?? null;
-	const lastChat = full?.lastChat;
-	const linkedChat = lastChat === undefined || stale || !ownerMatches
-		? undefined
-		: conversations.find((chat) => chat.id === lastChat && chat.archivedAt === null);
+	const lastChat = stale ? undefined : full?.lastChat;
+	const linkedConversation = lastChat === undefined ? undefined : conversations.find((chat) => chat.id === lastChat);
+	const linkedChat = linkedConversation?.archivedAt === null ? linkedConversation : undefined;
+	const historicalRolling = littleGoblin && !linkedConversation && full?.lastChatRolling && full.archivedAt === null
+		? lastChat
+		: undefined;
 	const shownError = loadError ?? actions.error;
 	const title = stale ? note.title : full.title;
 	const shownOpen = openSteps.slice(0, MAX_STEPS_RENDERED);
@@ -372,6 +386,13 @@ export function TaskDetail({
 	const replyDisabled = stale || full === null || pending !== null || replyBusy || sharePending;
 
 	const retry = () => setAttempt((value) => value + 1);
+	const openChat = () => {
+		if (linkedChat) onOpenChat(linkedChat.id);
+		else if (historicalRolling) {
+			requestedRoll.current = historicalRolling;
+			retry();
+		}
+	};
 
 	async function toggleStep(step: ChecklistStep, done: boolean) {
 		if (full === null || stale || pending !== null) return;
@@ -479,8 +500,8 @@ export function TaskDetail({
 							{steps.length > 0 ? `${doneSteps.length} of ${steps.length} done · ` : ""}
 							Updated {relTime(full.updatedAt)}
 						</span>
-						{linkedChat !== undefined && (
-							<button type="button" className="link task-detail-chat" onClick={() => onOpenChat(linkedChat.id)}>
+						{(linkedChat || historicalRolling) && (
+							<button type="button" className="link task-detail-chat" onClick={openChat}>
 								Open chat
 							</button>
 						)}

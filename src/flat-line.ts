@@ -1,10 +1,16 @@
 const FENCED_CODE = /^[ \t]*(```+|~~~+)(?![`~]|note\s)[^\n]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/gm;
 
-export function flatLine(text: string, protect?: (text: string, hold: (body: string) => string) => string): string {
+export function flatLine(
+	text: string,
+	protect?: (text: string, hold: (body: string) => string) => string,
+	before?: (text: string, hold: (body: string) => string) => string,
+): string {
 	const code: string[] = [];
 	const restore = (held: string) => held.replace(/\uE000(\d+)\uE000/g, (mark, index: string) => code[Number(index)] ?? mark);
 	const hold = (body: string) => `\uE000${code.push(restore(body)) - 1}\uE000`;
-	let marked = flattenTables(text.replace(FENCED_CODE, (_block, _fence, body: string) => hold(body)))
+	let source = text.replace(FENCED_CODE, (_block, _fence, body: string) => hold(body));
+	if (before) source = before(source, hold);
+	let marked = flattenTables(source)
 		.replace(/^[ \t]*(?:```+|~~~+)[ \t]*([^\n`]*)$/gm, (_line, info: string) => /^note\s+title="([^"]*)"\s*$/.exec(info)?.[1] ?? "")
 		.replace(/```+[ \t]*[^\s`\n]*/g, " ")
 		.replace(/`([^`]*)`/g, (_span, body: string) => hold(body))

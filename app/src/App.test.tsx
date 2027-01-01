@@ -3029,6 +3029,9 @@ describe("app notes and chat navigation", () => {
 	// Per-note bodies for the GET — the summary rows carry none.
 	let noteBodies: Record<string, string>;
 	let noteLastChat: Record<string, string>;
+	let noteLastChatRolling: Record<string, boolean>;
+	let messagesHoldFor: string | null;
+	let messagesHold: Promise<void> | null;
 	let versionRows: AppNoteVersionMeta[];
 	let versionPreview: AppNoteVersion | null;
 	// Restore endpoint: the reply a held-or-failed POST eventually
@@ -3103,10 +3106,12 @@ describe("app notes and chat navigation", () => {
 		lastSource: "app" as const,
 		createdAt: "2026-10-08T00:00:00.000Z",
 		...(noteLastChat[s.id] === undefined ? {} : { lastChat: noteLastChat[s.id] }),
+		...(noteLastChatRolling[s.id] === true ? { lastChatRolling: true as const } : {}),
 	});
 	const noteReply = (s: AppNoteSummary, body = "") => {
 		const full = noteFull(s, body);
 		delete full.lastChat;
+		delete full.lastChatRolling;
 		return full;
 	};
 	const findNote = (id: string) => notes.find((n) => n.id === id) ?? additionalChecklists.find((n) => n.id === id);
@@ -3138,6 +3143,9 @@ describe("app notes and chat navigation", () => {
 		notePatches = [];
 		noteBodies = {};
 		noteLastChat = {};
+		noteLastChatRolling = {};
+		messagesHoldFor = null;
+		messagesHold = null;
 		versionRows = [];
 		versionPreview = null;
 		restoreReply = null;
@@ -3499,9 +3507,12 @@ describe("app notes and chat navigation", () => {
 			if (url.endsWith("/pending")) return Promise.resolve(jsonResponse({ items: [] }));
 			if (url.endsWith("/messages")) {
 				const messages = rollingHistorySnapshots.shift() ?? stored;
-				return Promise.resolve(
-					jsonResponse({ messages, ratings: [], rateableMessageIds: [] }),
-				);
+				const reply = () =>
+					jsonResponse({ messages, ratings: [], rateableMessageIds: [] });
+				if (messagesHoldFor !== null && url.includes(messagesHoldFor) && messagesHold !== null) {
+					return messagesHold.then(reply);
+				}
+				return Promise.resolve(reply());
 			}
 			if (url.endsWith("/stream")) return Promise.resolve(new Response(null, { status: 204 }));
 			if (url.endsWith("/events")) {
@@ -4044,6 +4055,170 @@ describe("app notes and chat navigation", () => {
 		expect(noteBodies["n-packing"]).toBe(newer);
 		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("note changed");
 		expect(container.querySelector(".panel-checklist")?.textContent).toContain("Passport");
+	});
+
+	test("Activity keeps a pending checklist action and Undo toast across list to detail", async () => {
+		const body = ["- [x] One", "- [x] Two", "- [x] Three", "- [ ] Four", "- [ ] Five"].join("\n");
+		notes = [noteRow("Print", { id: "n-print", checklist: noteChecklist(body)! })];
+		noteBodies = { "n-print": body };
+		await mount();
+		const gate = hold();
+		notePatchHold = gate.promise;
+		await click(tasks()[0]);
+		await waitFor(() => notePatches.length === 1, "list patch started");
+		await openTaskDetailByFooter("n-print");
+		await waitFor(() => container.querySelector('[aria-label="Complete Five"]') !== null, "detail loaded");
+		expect((container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled).toBe(true);
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".undo-action") !== null, "shared undo toast in detail");
+		expect(container.querySelector(".task-detail-meta")?.textContent).toContain("4 of 5 done");
+		expect(container.querySelector(".undo-message")?.textContent).toBe("Done · Four");
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => notePatches.length === 2, "undo patch from detail");
+		expect(notePatches[1]).toEqual({
+			id: "n-print",
+			ifMatch: '"2"',
+			body: { body, expectedStateRev: 2 },
+		});
+		await waitFor(
+			() => container.querySelector(".task-detail-meta")?.textContent?.includes("3 of 5 done") === true,
+			"detail restored",
+		);
+	});
+
+	test("Activity keeps a pending detail checklist action and Undo toast after Back to list", async () => {
+		const body = "- [ ] One\n- [ ] Two";
+		notes = [noteRow("Detail", { id: "n-detail", checklist: noteChecklist(body)! })];
+		noteBodies = { "n-detail": body };
+		await mount();
+		await openTaskDetailByFooter("n-detail");
+		await waitFor(() => container.querySelector('[aria-label="Complete One"]') !== null, "detail step");
+		const gate = hold();
+		notePatchHold = gate.promise;
+		await click(container.querySelector('[aria-label="Complete One"]'));
+		await waitFor(() => notePatches.length === 1, "detail patch started");
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back to list");
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".undo-action") !== null, "shared undo toast in list");
+		expect(container.querySelector(".undo-message")?.textContent).toBe("Done · One");
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => notePatches.length === 2, "undo patch from list");
+		expect(notePatches[1]).toEqual({
+			id: "n-detail",
+			ifMatch: '"2"',
+			body: { body, expectedStateRev: 2 },
+		});
+		await waitFor(
+			() => container.querySelectorAll(".panel-todo-text").length === 2,
+			"list restored",
+		);
+	});
+
+	test("Activity keeps an existing Undo toast across list and detail", async () => {
+		const body = "- [ ] One\n- [ ] Two";
+		notes = [noteRow("Toast", { id: "n-toast", checklist: noteChecklist(body)! })];
+		noteBodies = { "n-toast": body };
+		await mount();
+		await click(container.querySelector('[aria-label="Complete One"]'));
+		await waitFor(() => container.querySelector(".undo-message")?.textContent === "Done · One", "undo toast");
+		await openTaskDetailByFooter("n-toast");
+		await waitFor(() => container.querySelector(".task-detail") !== null, "detail open");
+		expect(container.querySelector(".undo-message")?.textContent).toBe("Done · One");
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back to list");
+		expect(container.querySelector(".undo-message")?.textContent).toBe("Done · One");
+		await click(container.querySelector(".undo-action"));
+		await waitFor(() => noteBodies["n-toast"] === body, "toast undo reached original note");
+		expect(notePatches[1]).toEqual({
+			id: "n-toast",
+			ifMatch: '"2"',
+			body: { body, expectedStateRev: 2 },
+		});
+	});
+
+	test("Activity resets pending task work and Undo on bot changes", async () => {
+		listBots = [{
+			id: "bot-cook",
+			name: "Cook",
+			instructions: "",
+			folder: null,
+			model: null,
+			thinking: null,
+			mainConversationId: "app/cook-main",
+			sideConversationIds: [],
+			canMoveBack: false,
+		}];
+		convs = [convRow("Cook", { id: "app/cook-main" })];
+		notes = [
+			noteRow("Goblin", { id: "n-goblin", checklist: noteChecklist("- [ ] One")! }),
+			noteRow("Cook", { id: "n-cook", botId: "bot-cook", checklist: noteChecklist("- [ ] Two")! }),
+		];
+		noteBodies = { "n-goblin": "- [ ] One", "n-cook": "- [ ] Two" };
+		await mount();
+		const gate = hold();
+		notePatchHold = gate.promise;
+		await click(container.querySelector('[aria-label="Complete One"]'));
+		await waitFor(() => notePatches.length === 1, "old pending patch");
+		notePatchHold = null;
+		await act(async () => {
+			win.history.pushState(null, "", "/app/c/cook-main");
+			win.dispatchEvent(new win.PopStateEvent("popstate"));
+		});
+		await settle();
+		await waitFor(() => container.querySelector('[aria-label="Complete Two"]') !== null, "cook panel");
+		await click(container.querySelector('[aria-label="Complete Two"]'));
+		await waitFor(() => notePatches.length === 2 && notePatches[1]?.id === "n-cook", "new scope patch");
+		await waitFor(() => container.querySelector(".undo-action") !== null, "cook undo toast");
+		expect(container.querySelector(".undo-message")?.textContent).toBe("Done · Two");
+		await act(async () => gate.resolve());
+		await settle();
+		expect(container.querySelector(".undo-message")?.textContent).toBe("Done · Two");
+		expect(container.querySelector(".goblin-panel")?.textContent).not.toContain("Done · One");
+	});
+
+	test("Activity shares task errors across views and resets them on bot changes", async () => {
+		listBots = [{
+			id: "bot-cook",
+			name: "Cook",
+			instructions: "",
+			folder: null,
+			model: null,
+			thinking: null,
+			mainConversationId: "app/cook-main",
+			sideConversationIds: [],
+			canMoveBack: false,
+		}];
+		convs = [convRow("Cook", { id: "app/cook-main" })];
+		notes = [
+			noteRow("Goblin", { id: "n-goblin", checklist: noteChecklist("- [ ] One")! }),
+			noteRow("Cook", { id: "n-cook", botId: "bot-cook", checklist: noteChecklist("- [ ] Two")! }),
+		];
+		noteBodies = { "n-goblin": "- [ ] One", "n-cook": "- [ ] Two" };
+		await mount();
+		await openTaskDetailByFooter("n-goblin");
+		await waitFor(() => container.querySelector('[aria-label="Complete One"]') !== null, "detail step");
+		conflictPatch = true;
+		await click(container.querySelector('[aria-label="Complete One"]'));
+		await waitFor(
+			() => container.querySelector(".task-detail-error")?.textContent?.includes("note changed") === true,
+			"detail error",
+		);
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back to list");
+		await waitFor(
+			() => container.querySelector(".goblin-panel [role=alert]")?.textContent?.includes("note changed") === true,
+			"list error",
+		);
+		await act(async () => {
+			win.history.pushState(null, "", "/app/c/cook-main");
+			win.dispatchEvent(new win.PopStateEvent("popstate"));
+		});
+		await settle();
+		await waitFor(() => container.querySelector('[aria-label="Complete Two"]') !== null, "cook panel");
+		expect(container.querySelector(".goblin-panel [role=alert]")).toBeNull();
 	});
 
 	test("Activity refuses to tick a different item at the same position", async () => {
@@ -5144,6 +5319,37 @@ describe("app notes and chat navigation", () => {
 		await waitFor(() => noteBodies["n-rate"] === body, "restored source");
 	});
 
+	test("Activity preserves escaped backticks and brackets in labels and Reply drafts", async () => {
+		const body = [
+			"- [ ] Use \\`literal\\`",
+			"- [ ] Read \\[docs](https://example.org)",
+			"- [ ] Normal `code` [docs](https://example.org)",
+		].join("\n");
+		notes = [noteRow("Escapes", { id: "n-escapes", checklist: noteChecklist(body)! })];
+		noteBodies = { "n-escapes": body };
+		await mount();
+		const labels = () => [...container.querySelectorAll(".panel-todo-text")].map((el) => el.textContent);
+		expect(labels()).toEqual([
+			"Use `literal`",
+			"Read [docs](https://example.org)",
+			"Normal code docs",
+		]);
+		await openTaskDetail("Use `literal`");
+		await waitFor(
+			() => container.querySelectorAll(".task-steps .task-step-label").length === 3,
+			"detail steps",
+		);
+		expect([...container.querySelectorAll(".task-steps .task-step-label")].map((el) => el.textContent)).toEqual([
+			"Use `literal`",
+			"Read [docs](https://example.org)",
+			"Normal code docs",
+		]);
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Escapes"), "reply draft");
+		expect(composerText()).toBe("Re: Escapes — Use `literal`\n");
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
 	test("Activity preserves emphasis before long links and keeps named links with spaces intact", async () => {
 		const url = `https://example.org/orders/view?id=1406&token=${"abcdefgh".repeat(30)}&end=1`;
 		const body = [
@@ -5689,6 +5895,87 @@ describe("app notes and chat navigation", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 	});
 
+	test("Activity task detail opens an older rolling chat beyond the chain and replies to current", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/roll-old" };
+		noteLastChatRolling = { "n-winter": true };
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(
+			() => container.querySelector(".rolling-history-bar")?.textContent?.includes("Back to latest") === true,
+			"older rolling chat opened",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".task-detail")).not.toBeNull();
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(
+			() => composerText().includes("Re: Winter print show — Confirm print size with gallery"),
+			"reply in latest roll",
+		);
+		expect(composerText()).toBe("Re: Winter print show — Confirm print size with gallery\n");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).not.toContain("Back to latest");
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
+	test("Activity rechecks an older rolling link archived while detail was open", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/roll-old" };
+		noteLastChatRolling = { "n-winter": true };
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		noteLastChatRolling = {};
+		const gate = hold();
+		noteGetHold = gate.promise;
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(() => noteGetHold === null, "checking the archived link");
+		await act(async () => gate.resolve());
+		await waitFor(
+			() => container.querySelector<HTMLButtonElement>(".task-detail-reply")?.disabled === false,
+			"detail refreshed",
+		);
+		expect(container.querySelector(".task-detail-chat")).toBeNull();
+		expect(container.querySelector(".rolling-history-bar")?.textContent).not.toContain("Back to latest");
+	});
+
+	test("Activity task detail ignores an older rolling indicator outside Little Goblin", async () => {
+		listBots = [{
+			id: "bot-cook",
+			name: "Cook",
+			instructions: "",
+			folder: null,
+			model: null,
+			thinking: null,
+			mainConversationId: "app/cook-main",
+			sideConversationIds: [],
+			canMoveBack: false,
+		}];
+		convs = [convRow("Cook", { id: "app/cook-main" })];
+		const body = "- [ ] Shared task";
+		notes = [noteRow("Shared", { id: "n-shared", botId: null, checklist: noteChecklist(body)! })];
+		noteBodies = { "n-shared": body };
+		noteLastChat = { "n-shared": "app/roll-old" };
+		noteLastChatRolling = { "n-shared": true };
+		win.history.replaceState(null, "", "/app/c/cook-main");
+		await mount();
+		await waitFor(
+			() => container.querySelector('.panel-checklist[data-note-id="n-shared"]') !== null,
+			"shared task in cook panel",
+		);
+		await openTaskDetailByFooter("n-shared");
+		await waitFor(() => container.querySelector('[aria-label="Complete Shared task"]') !== null, "detail loaded");
+		expect(container.querySelector(".task-detail-chat")).toBeNull();
+	});
+
 	test("Activity task detail hides a linked chat that is missing", async () => {
 		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
 		noteBodies = { "n-winter": winterTask };
@@ -5816,6 +6103,100 @@ describe("app notes and chat navigation", () => {
 		await waitFor(() => composerText().includes("Re: Side note"), "side reply");
 		expect(composerText()).toBe("Re: Side note\n");
 		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
+	test("Activity Reply cancels an undelivered task share after leaving and lets the operator reply again", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/winter" };
+		convs = [convRow("Winter print show", { id: "app/winter" })];
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		win.history.replaceState(null, "", "/app/rolling");
+		saveComposerDraft("app/winter", textDraft("existing side draft"));
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat");
+		const gate = hold();
+		messagesHoldFor = "winter/messages";
+		messagesHold = gate.promise;
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => win.location.pathname === "/app/c/winter", "destination route");
+		expect((container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled).toBe(true);
+		expect(container.querySelector("form.composer .message-box")).toBeNull();
+		await act(async () => {
+			win.history.replaceState(null, "", "/app/rolling");
+			win.dispatchEvent(new win.PopStateEvent("popstate"));
+		});
+		await settle();
+		await waitFor(() => win.location.pathname === "/app/rolling", "back to rolling");
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === false,
+			"reply enabled after leaving",
+		);
+		expect(loadComposerDraft("app/winter")).toEqual(textDraft("existing side draft"));
+		expect(composerText()).not.toContain("Re:");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => win.location.pathname === "/app/c/winter", "second destination route");
+		expect(container.querySelector("form.composer .message-box")).toBeNull();
+		messagesHoldFor = null;
+		messagesHold = null;
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "side composer");
+		await waitFor(() => composerText().includes("Re: Winter print show"), "reply in existing draft");
+		expect(composerText()).toBe(
+			"existing side draft\n\nRe: Winter print show — Confirm print size with gallery\n",
+		);
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === false,
+			"new share acknowledged",
+		);
+		await waitFor(
+			() => JSON.stringify(loadComposerDraft("app/winter")) === JSON.stringify(
+				textDraft("existing side draft\n\nRe: Winter print show — Confirm print size with gallery\n"),
+			),
+			"persisted reply draft",
+		);
+		expect(posts.some((post) => post.url === "/api/app/chat")).toBe(false);
+	});
+
+	test("Activity Reply cancels an undelivered rolling share when the rolling chat changes", async () => {
+		notes = [noteRow("Roll", { id: "n-roll", checklist: noteChecklist("- [ ] Check")! })];
+		noteBodies = { "n-roll": "- [ ] Check" };
+		rollingRows = [convRow("Roll one", { id: "app/roll-1" })];
+		await mount();
+		await openTaskDetail("Check");
+		await waitFor(() => container.querySelector('[aria-label="Complete Check"]') !== null, "detail loaded");
+		const gate = hold();
+		messagesHoldFor = "roll-1/messages";
+		messagesHold = gate.promise;
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => win.location.pathname === "/app/rolling", "rolling destination");
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === true,
+			"rolling share pending",
+		);
+		rollingRows = [
+			convRow("Roll two", { id: "app/roll-2" }),
+			convRow("Roll one", { id: "app/roll-1" }),
+		];
+		await act(async () => {
+			emitLiveVersions({ conversations: `c${++liveN}` });
+		});
+		await settle();
+		await waitFor(
+			() => (container.querySelector(".task-detail-reply") as HTMLButtonElement | null)?.disabled === false,
+			"rolling share canceled",
+		);
+		expect(composerText()).not.toContain("Re:");
+		messagesHoldFor = null;
+		messagesHold = null;
+		await act(async () => gate.resolve());
+		await settle();
+		expect(composerText()).not.toContain("Re:");
+		await click(container.querySelector(".task-detail-reply"));
+		await waitFor(() => composerText().includes("Re: Roll"), "reply in current rolling chat");
+		expect(composerText()).toBe("Re: Roll — Check\n");
 	});
 
 	test("Activity task detail refuses a stale stateRev and leaves the note body intact", async () => {

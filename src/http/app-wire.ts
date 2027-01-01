@@ -125,6 +125,7 @@ export interface AppNote {
 	createdAt: string;
 	updatedAt: string;
 	lastChat?: string;
+	lastChatRolling?: true;
 }
 
 export interface AppNoteSummary {

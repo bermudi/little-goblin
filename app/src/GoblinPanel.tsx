@@ -7,7 +7,7 @@ import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPo
 import type { AppPageKey } from "../../src/http/app-routes.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 import { PanelTodos } from "./PanelTodos.tsx";
-import { TaskDetail } from "./TaskDetail.tsx";
+import { TaskDetail, useTaskActions } from "./TaskDetail.tsx";
 import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
@@ -132,7 +132,7 @@ export interface GoblinPanelProps {
 	onOpenNote(id: string): void;
 	onOpenProfile: () => void;
 	onOpenBotMemory?(): void;
-	onOpenConversationLink?(id: string): void;
+	onOpenConversationLink?(id: string, historicalRolling?: boolean): void;
 	onReplyToTask?(input: TaskDetailReplyInput): Promise<boolean | void> | boolean | void;
 	replyBlocked?: boolean;
 }
@@ -518,6 +518,11 @@ export function otherBusyRow(otherBusy: number): ActivityItem {
 }
 
 export function GoblinPanel(props: GoblinPanelProps) {
+	return <GoblinPanelContent key={props.botId ?? ""} {...props} />;
+}
+
+function GoblinPanelContent(props: GoblinPanelProps) {
+	const actions = useTaskActions(props.token ?? null);
 	const { data } = props;
 	const [tab, setTab] = useState<GoblinPanelTab>(loadTab);
 	const [botMemory, setBotMemory] = useState<{ path: string | null; text: string | null } | null>(null);
@@ -525,7 +530,6 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const [hindsight, setHindsight] = useState<{ id: string; text: string }[] | null>(null);
 	const [selectedTodo, setSelectedTodo] = useState<{
 		noteId: string;
-		scope: string;
 		offset: number | null;
 		summary?: AppNoteSummary;
 	} | null>(null);
@@ -533,10 +537,6 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const panelRef = useRef<HTMLDivElement | null>(null);
 	const returnFocusRef = useRef<{ noteId: string; offset: number | null } | null>(null);
 	const hadDetailRef = useRef(false);
-	const scope = props.botId ?? "";
-	useEffect(() => {
-		setTodosExpanded(false);
-	}, [scope]);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
@@ -628,7 +628,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const activityNotes = props.additionalChecklists?.length
 		? [...notes, ...props.additionalChecklists.filter((n) => n.archivedAt === null)].sort(noteOrder)
 		: notes;
-	const selectedNote = selectedTodo !== null && selectedTodo.scope === scope
+	const selectedNote = selectedTodo !== null
 		? props.notes === null
 			? selectedTodo.summary
 			: activityNotes.find((n) => n.id === selectedTodo.noteId)
@@ -636,11 +636,8 @@ export function GoblinPanel(props: GoblinPanelProps) {
 	const detailOpen = selectedTodo !== null && selectedNote !== undefined;
 
 	useEffect(() => {
-		if (selectedTodo === null) return;
-		const wrongScope = selectedTodo.scope !== scope;
-		const removed = props.notes !== null && !activityNotes.some((n) => n.id === selectedTodo.noteId);
-		if (wrongScope || removed) setSelectedTodo(null);
-	}, [selectedTodo, scope, props.notes, activityNotes]);
+		if (selectedTodo !== null && props.notes !== null && selectedNote === undefined) setSelectedTodo(null);
+	}, [selectedTodo, props.notes, selectedNote]);
 
 	useEffect(() => {
 		if (detailOpen) {
@@ -676,7 +673,6 @@ export function GoblinPanel(props: GoblinPanelProps) {
 		const summary = activityNotes.find((n) => n.id === noteId);
 		setSelectedTodo({
 			noteId,
-			scope,
 			offset,
 			...(summary === undefined ? {} : { summary }),
 		});
@@ -688,13 +684,15 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				<TaskDetail
 					key={selectedNote.id}
 					note={selectedNote}
+					actions={actions}
 					token={props.token ?? null}
 					conversations={props.conversations ?? []}
 					initialSelectedOffset={selectedTodo.offset}
 					sharePending={props.replyBlocked === true}
+					littleGoblin={props.botId === undefined}
 					onBack={() => setSelectedTodo(null)}
 					onOpenNote={(id) => props.onOpenNote(id)}
-					onOpenChat={(id) => props.onOpenConversationLink?.(id)}
+					onOpenChat={(id, historicalRolling) => props.onOpenConversationLink?.(id, historicalRolling)}
 					onReply={(input) => props.onReplyToTask?.(input) ?? false}
 				/>
 			</div>
@@ -756,9 +754,8 @@ export function GoblinPanel(props: GoblinPanelProps) {
 						{props.notesError
 							? <p className="error" role="alert">Couldn't load to-dos.</p>
 							: <PanelTodos
-								key={props.botId}
 								notes={activityNotes}
-								token={props.token ?? null}
+								actions={actions}
 								expanded={todosExpanded}
 								onExpandedChange={setTodosExpanded}
 								onOpenDetail={openTodoDetail}

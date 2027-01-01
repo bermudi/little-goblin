@@ -9,7 +9,7 @@ import { deferred, waitUntil } from "../testkit.ts";
 import type { NoteEdit, NoteEditPage } from "../note-edit.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
 import { APP_LIVE_VERSION_HEADER } from "./app-live-topics.ts";
-import type { AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
+import type { AppConversationList, AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
 
 describe("app notes", () => {
 	const postJson = (call: ReturnType<typeof setup>["call"], path: string, body: unknown) =>
@@ -225,6 +225,77 @@ describe("app notes", () => {
 			const all = (await (await call("/api/app/notes")).json()) as AppNoteList;
 			expect(all.notes.length).toBeGreaterThan(0);
 			expect(all.notes.every((note) => !("lastChat" in note))).toBe(true);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("single note GET marks an eligible nonarchived rolling chat beyond the chain", async () => {
+		const { http, call, notes, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const rolls = Array.from({ length: 51 }, () => store.rollApp(configRef.current));
+			const old = rolls[0]!;
+			const created = await create(call, {
+				title: "Earlier chat",
+				body: "- [ ] check the old roll",
+				conversation: old.id,
+			});
+			expect(created.status).toBe(201);
+			const note = (await created.json()) as AppNote;
+			expect(note).not.toHaveProperty("lastChat");
+			expect(note).not.toHaveProperty("lastChatRolling");
+			const listed = (await (await call("/api/app/conversations")).json()) as AppConversationList;
+			expect(listed.rolling.chain).toHaveLength(50);
+			expect(listed.rolling.chain.some((chat) => chat.id === old.id)).toBe(false);
+			const get = async (id = note.id) =>
+				(await (await call(`/api/app/notes/${id}`)).json()) as AppNote;
+
+			expect(await get()).toMatchObject({ lastChat: old.id, lastChatRolling: true });
+			const patched = await patchJson(
+				call,
+				`/api/app/notes/${note.id}`,
+				{ body: "- [x] check the old roll" },
+				{ "if-match": '"1"' },
+			);
+			expect(patched.status).toBe(200);
+			const patchedBody = (await patched.json()) as AppNote;
+			expect(patchedBody).not.toHaveProperty("lastChat");
+			expect(patchedBody).not.toHaveProperty("lastChatRolling");
+			const append = await postJson(call, `/api/app/notes/${note.id}/append`, { text: "\nMore" });
+			expect(append.status).toBe(200);
+			expect(await append.json()).not.toHaveProperty("lastChatRolling");
+			const list = (await (await call("/api/app/notes")).json()) as AppNoteList;
+			const summary = list.notes.find((row) => row.id === note.id);
+			expect(summary).toBeDefined();
+			expect(summary).not.toHaveProperty("lastChat");
+			expect(summary).not.toHaveProperty("lastChatRolling");
+
+			store.setMeta(old.id, { archived: true });
+			const archived = await get();
+			expect(archived.lastChat).toBe(old.id);
+			expect(archived).not.toHaveProperty("lastChatRolling");
+			store.setMeta(old.id, { archived: false });
+			expect(await get()).toMatchObject({ lastChat: old.id, lastChatRolling: true });
+
+			const side = store.resolve(appAddress("side-chat"), "/workshop");
+			const sideNote = notes.create({ title: "Side chat", body: "- [ ] side", conversation: side.id });
+			const sideFull = await get(sideNote.id);
+			expect(sideFull.lastChat).toBe(side.id);
+			expect(sideFull).not.toHaveProperty("lastChatRolling");
+
+			const botChat = store.resolve(appAddress("bot-chat"), "/workshop");
+			const conversion = store.bots.convertSideChat(botChat.id, "Winter", 0, () => false);
+			if (conversion.kind !== "converted") throw new Error(`conversion ${conversion.kind}`);
+			const botNote = notes.create({ title: "Bot chat", body: "- [ ] bot", conversation: botChat.id });
+			store.db.run("UPDATE notes SET last_chat = ? WHERE id = ?", [old.id, botNote.id]);
+			const hidden = await get(botNote.id);
+			expect(hidden.lastChat).toBeUndefined();
+			expect(hidden).not.toHaveProperty("lastChatRolling");
+
+			store.deleteConversation(old.id);
+			const deleted = await get();
+			expect(deleted.lastChat).toBeUndefined();
+			expect(deleted).not.toHaveProperty("lastChatRolling");
 		} finally {
 			http.stop();
 		}

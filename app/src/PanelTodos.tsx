@@ -3,18 +3,18 @@ import { Check, ChevronRight } from "lucide-react";
 import type { AppNoteSummary } from "../../src/http/app-wire.ts";
 import { headOf } from "../../src/text-head.ts";
 import { PanelSection } from "./opsShared.tsx";
-import { useTaskActions } from "./TaskDetail.tsx";
+import type { TaskActions } from "./TaskDetail.tsx";
 
 const LISTS_SHOWN = 2;
 
-export function PanelTodos({ notes, token, expanded, onExpandedChange, onOpenDetail }: {
+export function PanelTodos({ notes, actions, expanded, onExpandedChange, onOpenDetail }: {
 	notes: AppNoteSummary[];
-	token: string | null;
+	actions: TaskActions;
 	expanded: boolean;
 	onExpandedChange: (expanded: boolean) => void;
 	onOpenDetail: (noteId: string, offset: number | null) => void;
 }) {
-	const { pending, error, setStepDone, toastView } = useTaskActions(token);
+	const { pending, error, setStepDone, toastView } = actions;
 	const lists = notes.flatMap((note) =>
 		note.checklist?.open ? [{ note, checklist: note.checklist }] : [],
 	);

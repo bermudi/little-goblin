@@ -205,10 +205,12 @@ export const appNoteSchema = z
 		createdAt: z.string(),
 		updatedAt: z.string(),
 		lastChat: z.string().optional(),
+		lastChatRolling: z.literal(true).optional(),
 	})
 	.transform((n): AppNote => ({
 		...(n.botId !== undefined ? { botId: n.botId } : {}),
 		...(n.lastChat !== undefined ? { lastChat: n.lastChat } : {}),
+		...(n.lastChatRolling ? { lastChatRolling: n.lastChatRolling } : {}),
 		id: n.id,
 		projectId: n.projectId,
 		title: n.title,

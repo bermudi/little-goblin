@@ -51,25 +51,37 @@ function autolinkHref(text: string, ref: MarkdownNode): string | null {
 	return href;
 }
 
+function protectTaskEscapes(text: string, hold: (body: string) => string): string {
+	if (!text.includes("\\")) return text;
+	let out = "";
+	let last = 0;
+	TASK_LABEL_MARK_PARSER.parse(text).iterate({
+		enter(ref) {
+			if (ref.from < last) return;
+			if (ref.name !== "Escape") return;
+			out += text.slice(last, ref.from) + hold(text.slice(ref.from + 1, ref.to));
+			last = ref.to;
+		},
+	});
+	return out + text.slice(last);
+}
+
 function protectTaskUrls(text: string, hold: (body: string) => string): string {
 	const hasUrl = /https?:\/\//i.test(text);
-	if (!hasUrl && !text.includes("\\")) return text;
+	if (!hasUrl) return text;
 	let masked = "";
 	let last = 0;
 	CHECKLIST_PARSER.parse(text).iterate({
 		enter(ref) {
 			if (ref.from < last) return;
-			if (ref.name !== "Autolink" && ref.name !== "Escape") return;
-			const literal = ref.name === "Autolink"
-				? autolinkHref(text, ref.node)
-				: text.slice(ref.from + 1, ref.to);
+			if (ref.name !== "Autolink") return;
+			const literal = autolinkHref(text, ref.node);
 			if (literal === null) return;
 			masked += text.slice(last, ref.from) + hold(literal);
 			last = ref.to;
 		},
 	});
 	masked += text.slice(last);
-	if (!hasUrl) return masked;
 	masked = masked.replace(/https?:\/\/(?:(?!https?:\/\/)[^\s<>\uE000])+/gi, (word) => {
 		const boundary = word.search(/(?<=[*_~])[\p{Pd}…'’"“”]/u);
 		const stop = boundary < 0 ? word.length : boundary;
@@ -92,7 +104,7 @@ function protectTaskUrls(text: string, hold: (body: string) => string): string {
 }
 
 export function flatTaskLine(text: string): string {
-	return flatLine(text, protectTaskUrls);
+	return flatLine(text, protectTaskUrls, protectTaskEscapes);
 }
 
 interface Task {

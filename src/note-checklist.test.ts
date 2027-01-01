@@ -925,6 +925,57 @@ describe("note checklist prose display", () => {
 		]);
 	});
 
+	test("protects parsed escapes before flattening task code and links", () => {
+		const slashes = (count: number) => "\\".repeat(count);
+		const cases: [string, string][] = [
+			["Use \\`literal\\`", "Use `literal`"],
+			["Read \\[docs](https://example.org)", "Read [docs](https://example.org)"],
+			["Use `real` and \\`literal\\`", "Use real and `literal`"],
+			["Read [real](https://example.org) and \\[docs](https://example.org)", "Read real and [docs](https://example.org)"],
+			[
+				"Use `C:\\\\temp` and `5\\*7` and \\`literal\\` and \\*best",
+				"Use C:\\\\temp and 5\\*7 and `literal` and *best",
+			],
+			[
+				`Use ${slashes(2)}\`literal${slashes(2)}\``,
+				`Use ${slashes(1)}literal${slashes(2)}`,
+			],
+			[
+				`Use ${slashes(3)}\`literal${slashes(3)}\``,
+				`Use ${slashes(1)}\`literal${slashes(1)}\``,
+			],
+			[`Read ${slashes(2)}[docs](https://example.org)`, `Read ${slashes(1)}docs`],
+			[
+				`Read ${slashes(3)}[docs](https://example.org)`,
+				`Read ${slashes(1)}[docs](https://example.org)`,
+			],
+			[
+				`Read ${slashes(4)}[docs](https://example.org)`,
+				`Read ${slashes(2)}docs`,
+			],
+		];
+		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(cases.map(([, expected]) => expected));
+		expect(flatTaskLine("Use \\`literal\\` and [docs](https://example.org)")).toBe(
+			"Use `literal` and docs",
+		);
+
+		const body = [
+			"* [ ] Use \\`literal\\`",
+			"* [ ] Read \\[docs](https://example.org)",
+			"* [ ] Mix `real` and \\`literal\\` and [docs](https://example.org) and \\[mail](https://example.org)",
+			"* [ ] Code `C:\\\\temp` and \\*best",
+		].join("\n");
+		const expected = [
+			"Use `literal`",
+			"Read [docs](https://example.org)",
+			"Mix real and `literal` and docs and [mail](https://example.org)",
+			"Code C:\\\\temp and *best",
+		];
+		const detail = checklistDetail(body);
+		expect(detail.steps.map((step) => flatTaskLine(step.text))).toEqual(expected);
+		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual(expected.slice(0, 3));
+	});
+
 	test("removes one escape layer from typed and doubled backslashes in labels", () => {
 		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
 		const typedDisplay = "Delete \\*.tmp and C:\\_old";

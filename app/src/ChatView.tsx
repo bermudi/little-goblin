@@ -1329,13 +1329,13 @@ function Chat({
   const returnLostEdits = async (waiting: AppPendingInput[]) => {
     const isGone = (messageId: string) => !waiting.some((item) => item.message.id === messageId);
     const mineToRestore = async () => {
-      const stored = pendingEdits(conversationId).filter((edit) => isGone(edit.messageId));
-      if (stored.length === 0) return [];
+      const stored = () => pendingEdits(conversationId).filter((edit) => isGone(edit.messageId));
+      if (stored().length === 0) return [];
       const currentTab = await holdTab();
       if (!alive.current) return [];
       const live = await liveTabs();
       if (!alive.current) return [];
-      return stored.filter((edit) => {
+      return stored().filter((edit) => {
         if (edit.owner === undefined || edit.owner === currentTab) return true;
         return !live.has(edit.owner);
       });

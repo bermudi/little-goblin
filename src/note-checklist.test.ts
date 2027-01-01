@@ -1074,6 +1074,35 @@ describe("note checklist prose display", () => {
 		);
 	});
 
+	test("keeps task links and emphasis after protecting code and escapes", () => {
+		const cases: [string, string][] = [
+			["Paste \\`<https://example.com/docs>\\` into the field", "Paste `https://example.com/docs` into the field"],
+			["Rename \\`*snake_case*\\` per https://example.com/guide", "Rename `snake_case` per https://example.com/guide"],
+			["Open https://example.com/a\\`b/__init__.py now", "Open https://example.com/a`b/__init__.py now"],
+			["\\`\\`\\` <https://example.com/guide>", "``` https://example.com/guide"],
+			["Use \\`~~foo_bar~~\\` per https://example.com/list", "Use `foo_bar` per https://example.com/list"],
+			["Paste `<https://example.com/docs>` into the field", "Paste <https://example.com/docs> into the field"],
+			["Rename *snake_case* per docs", "Rename snake_case per docs"],
+			["Rename *snake_case* per [docs](https://example.com)", "Rename snake_case per docs"],
+			["Rename *snake_case* per https://example.com/guide", "Rename snake_case per https://example.com/guide"],
+			["Rename \\`*snake_case*\\` per docs", "Rename `snake_case` per docs"],
+			["Rename \\`*snake_case*\\` per [docs](https://example.com)", "Rename `snake_case` per docs"],
+			["Rename \\`_snake_case_\\` per docs", "Rename `snake_case` per docs"],
+			["Use `*snake_case*` per docs", "Use *snake_case* per docs"],
+			["Use `~~foo_bar~~` per https://example.com/list", "Use ~~foo_bar~~ per https://example.com/list"],
+			["Paste \\`[docs](https://example.com)\\` here", "Paste `docs` here"],
+			["Plain **bold** and ~~strike~~ and *snake_case*", "Plain bold and strike and snake_case"],
+		];
+		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(cases.map(([, expected]) => expected));
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const body = cases.map(([label]) => `- [ ] ${label}`).join("\n");
+		expect(checklistDetail(body).steps.map((step) => flatTaskLine(step.text))).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+	});
+
 	test("removes one escape layer from typed and doubled backslashes in labels", () => {
 		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
 		const typedDisplay = "Delete \\*.tmp and C:\\_old";

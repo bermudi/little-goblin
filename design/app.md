@@ -1990,7 +1990,10 @@ navigates the frame there, the browser can look up the host and open a
 connection to it. No page request leaves, but host names can carry data, and a script can use
 many at once; (b) on a plain http address, when a page puts focus on a link, Firefox
 looks up the link's host — not on https, which is how `tailscale serve`
-serves the app.
+serves the app; (c) text only: when a
+script's `document.write` ends in `<`, the guard holds that `<` back and puts it in
+its place later. In unusual pages (scripts that add scripts inside an open tag, or
+after a script from another site) it can land a little off.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old

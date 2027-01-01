@@ -79,7 +79,7 @@ export function PanelTodos({ notes, actions, expanded, onExpandedChange, onOpenD
 					)}
 				</PanelSection>
 			)}
-			{error !== null && <p className="error" role="alert">{error}</p>}
+			{error !== null && <p className="error" role="alert">{error.message}</p>}
 			{toastView}
 		</>
 	);

@@ -1,4 +1,4 @@
-import { Children, cloneElement, isValidElement, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { Children, cloneElement, isValidElement, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { Checkbox, CheckboxIndicator } from "@ui-sdk/react/checkbox";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react/collapsible";
@@ -147,16 +147,19 @@ export function useTaskActions(token: string | null) {
 	const live = useLiveStoreOrNull();
 	const toast = useUndoToast();
 	const [pending, setPending] = useState<string | null>(null);
-	const [error, setError] = useState<string | null>(null);
+	const [error, setError] = useState<{ noteId: string; message: string } | null>(null);
 
 	const undoBody = async (id: string, body: string, rev: number, stateRev: number) => {
 		setError(null);
 		try {
 			await patchNote(token, id, { body }, { ifMatch: rev, expectedStateRev: stateRev });
 		} catch (err) {
-			setError(err instanceof NoteConflictError
-				? "The note changed. Open it to undo this item."
-				: "Couldn't undo. Check the note.");
+			setError({
+				noteId: id,
+				message: err instanceof NoteConflictError
+					? "The note changed. Open it to undo this item."
+					: "Couldn't undo. Check the note.",
+			});
 		} finally {
 			await live?.refresh("notes");
 		}
@@ -193,9 +196,12 @@ export function useTaskActions(token: string | null) {
 				undo: () => void undoBody(input.id, original, saved.data.rev, saved.data.stateRev),
 			});
 		} catch (err) {
-			setError(err instanceof NoteConflictError
-				? "The note changed. Check the list and try again."
-				: "Couldn't confirm this item. Check the note.");
+			setError({
+				noteId: input.id,
+				message: err instanceof NoteConflictError
+					? "The note changed. Check the list and try again."
+					: "Couldn't confirm this item. Check the note.",
+			});
 		} finally {
 			await live?.refresh("notes");
 			setPending(null);
@@ -273,6 +279,7 @@ export interface TaskDetailProps {
 	actions: TaskActions;
 	token: string | null;
 	conversations: readonly AppConversationListItem[];
+	openConversationId?: string | null;
 	initialSelectedOffset?: number | null;
 	sharePending?: boolean;
 	littleGoblin?: boolean;
@@ -287,6 +294,7 @@ export function TaskDetail({
 	actions,
 	token,
 	conversations,
+	openConversationId = null,
 	initialSelectedOffset = null,
 	sharePending = false,
 	littleGoblin = false,
@@ -307,15 +315,26 @@ export function TaskDetail({
 	const [replyError, setReplyError] = useState<string | null>(null);
 	const headingRef = useRef<HTMLHeadingElement | null>(null);
 	const requestedRoll = useRef<string | null>(null);
+	const openConversationSeq = useRef(0);
 	const openVerifiedRoll = useEffectEvent((id: string) => onOpenChat(id, true));
 
 	useEffect(() => {
 		headingRef.current?.focus({ preventScroll: true });
 	}, []);
 
+	useLayoutEffect(() => {
+		openConversationSeq.current += 1;
+		requestedRoll.current = null;
+		return () => {
+			openConversationSeq.current += 1;
+			requestedRoll.current = null;
+		};
+	}, [openConversationId]);
+
 	useEffect(() => {
 		let active = true;
 		const roll = requestedRoll.current;
+		const rollConversationSeq = openConversationSeq.current;
 		requestedRoll.current = null;
 		setRefreshing(true);
 		setLoadError(null);
@@ -331,7 +350,13 @@ export function TaskDetail({
 					return;
 				}
 				setFull(data);
-				if (roll !== null && data.lastChat === roll && data.lastChatRolling && data.archivedAt === null) {
+				if (
+					roll !== null &&
+					rollConversationSeq === openConversationSeq.current &&
+					data.lastChat === roll &&
+					data.lastChatRolling &&
+					data.archivedAt === null
+				) {
 					openVerifiedRoll(roll);
 				}
 			},
@@ -379,7 +404,8 @@ export function TaskDetail({
 	const historicalRolling = littleGoblin && !linkedConversation && full?.lastChatRolling && full.archivedAt === null
 		? lastChat
 		: undefined;
-	const shownError = loadError ?? actions.error;
+	const actionError = actions.error?.noteId === note.id ? actions.error.message : null;
+	const shownError = loadError ?? actionError;
 	const title = stale ? note.title : full.title;
 	const shownOpen = openSteps.slice(0, MAX_STEPS_RENDERED);
 	const shownDone = doneSteps.slice(0, MAX_STEPS_RENDERED);

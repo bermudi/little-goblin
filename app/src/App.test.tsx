@@ -4221,6 +4221,72 @@ describe("app notes and chat navigation", () => {
 		expect(container.querySelector(".goblin-panel [role=alert]")).toBeNull();
 	});
 
+	test("Activity scopes a failed Undo error to its own note in list and detail", async () => {
+		const winter = "- [ ] Winter task";
+		const packing = "- [ ] Packing task";
+		notes = [
+			noteRow("Winter", { id: "n-winter", checklist: noteChecklist(winter)! }),
+			noteRow("Packing", { id: "n-packing", checklist: noteChecklist(packing)! }),
+		];
+		noteBodies = { "n-winter": winter, "n-packing": packing };
+		await mount();
+		await click(container.querySelector('[aria-label="Complete Winter task"]'));
+		await waitFor(() => container.querySelector(".undo-action") !== null, "winter undo");
+		const edited = "- [ ] Winter task edited";
+		notes[0]!.rev = 3;
+		notes[0]!.stateRev = 3;
+		notes[0]!.checklist = noteChecklist(edited)!;
+		noteBodies["n-winter"] = edited;
+		await click(container.querySelector(".undo-action"));
+		await waitFor(
+			() => container.querySelector(".goblin-panel [role=alert]")?.textContent?.includes("Open it to undo this item") === true,
+			"failed undo feedback",
+		);
+		await openTaskDetailByFooter("n-packing");
+		await waitFor(() => container.querySelector('[aria-label="Complete Packing task"]') !== null, "packing detail loaded");
+		expect(container.querySelector(".task-detail-error")).toBeNull();
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back to list");
+		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("Open it to undo this item");
+		await openTaskDetailByFooter("n-winter");
+		await waitFor(
+			() => container.querySelector(".task-detail-error")?.textContent?.includes("Open it to undo this item") === true,
+			"same note undo error",
+		);
+	});
+
+	test("Activity scopes a failed tick error to its own note in list and detail", async () => {
+		const winter = "- [ ] Winter task";
+		const packing = "- [ ] Packing task";
+		notes = [
+			noteRow("Winter", { id: "n-winter", checklist: noteChecklist(winter)! }),
+			noteRow("Packing", { id: "n-packing", checklist: noteChecklist(packing)! }),
+		];
+		noteBodies = { "n-winter": winter, "n-packing": packing };
+		await mount();
+		noteGetOverride = noteFull(
+			noteRow("Winter", { id: "n-winter", rev: 2, stateRev: 2, checklist: noteChecklist(winter)! }),
+			winter,
+		);
+		await click(container.querySelector('[aria-label="Complete Winter task"]'));
+		noteGetOverride = null;
+		await waitFor(
+			() => container.querySelector(".goblin-panel [role=alert]")?.textContent?.includes("Check the list and try again") === true,
+			"failed tick feedback",
+		);
+		await openTaskDetailByFooter("n-packing");
+		await waitFor(() => container.querySelector('[aria-label="Complete Packing task"]') !== null, "packing detail loaded");
+		expect(container.querySelector(".task-detail-error")).toBeNull();
+		await click(container.querySelector('button[aria-label="Back to Activity"]'));
+		await waitFor(() => container.querySelector(".task-detail") === null, "back to list");
+		expect(container.querySelector(".goblin-panel [role=alert]")?.textContent).toContain("Check the list and try again");
+		await openTaskDetailByFooter("n-winter");
+		await waitFor(
+			() => container.querySelector(".task-detail-error")?.textContent?.includes("Check the list and try again") === true,
+			"same note tick error",
+		);
+	});
+
 	test("Activity refuses to tick a different item at the same position", async () => {
 		await mountPacking();
 		noteGetOverride = noteFull(noteRow("Packing", { rev: 2, stateRev: 2 }), packing.replace("Keys", "Coat"));
@@ -5945,6 +6011,54 @@ describe("app notes and chat navigation", () => {
 		);
 		expect(container.querySelector(".task-detail-chat")).toBeNull();
 		expect(container.querySelector(".rolling-history-bar")?.textContent).not.toContain("Back to latest");
+	});
+
+	test("Activity cancels a pending older rolling open after moving chats and still opens later", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/roll-old" };
+		noteLastChatRolling = { "n-winter": true };
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		convs = [convRow("Side chat", { id: "app/side" })];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		let gate = hold();
+		noteGetHold = gate.promise;
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(() => noteGetHold === null, "first old open parked");
+		await click(container.querySelector('nav[aria-label="Sidebar"] .conv-main[href="/app/c/side"]'));
+		await waitFor(() => win.location.pathname === "/app/c/side", "side chat");
+		await click(container.querySelector('nav[aria-label="Sidebar"] .conv-main[href="/app/rolling"]'));
+		await waitFor(() => win.location.pathname === "/app/rolling", "back to main chat");
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "detail refreshed after return");
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".rolling-history-bar")?.textContent ?? "").not.toContain("Back to latest");
+
+		gate = hold();
+		noteGetHold = gate.promise;
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(() => noteGetHold === null, "second old open parked");
+		await click(container.querySelector('nav[aria-label="Sidebar"] .conv-main[href="/app/c/side"]'));
+		await waitFor(() => win.location.pathname === "/app/c/side", "side chat with draft");
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "side composer");
+		await typeInto(container.querySelector("form.composer .message-box")!, "side draft", win.HTMLTextAreaElement.prototype);
+		expect(composerText()).toBe("side draft");
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "detail refreshed in side chat");
+		expect(win.location.pathname).toBe("/app/c/side");
+		expect(composerText()).toBe("side draft");
+		expect(container.querySelector(".rolling-history-bar")?.textContent ?? "").not.toContain("Back to latest");
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(
+			() => container.querySelector(".rolling-history-bar")?.textContent?.includes("Back to latest") === true,
+			"old roll opens deliberately",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
 	});
 
 	test("Activity task detail ignores an older rolling indicator outside Little Goblin", async () => {

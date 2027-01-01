@@ -687,6 +687,7 @@ function GoblinPanelContent(props: GoblinPanelProps) {
 					actions={actions}
 					token={props.token ?? null}
 					conversations={props.conversations ?? []}
+					openConversationId={props.openConversationId ?? null}
 					initialSelectedOffset={selectedTodo.offset}
 					sharePending={props.replyBlocked === true}
 					littleGoblin={props.botId === undefined}

@@ -11,7 +11,7 @@ export class ShapeTap {
 	private lastAppInput: number;
 	private lastDismissed: number | null = null;
 
-	constructor(private readonly now: () => number = () => Date.now()) {
+	constructor(private readonly now: () => number = () => performance.now()) {
 		this.lastAppInput = this.now();
 	}
 

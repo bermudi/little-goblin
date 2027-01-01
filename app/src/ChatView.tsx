@@ -2144,6 +2144,7 @@ function Chat({
           draftScope={conversationId}
           busy={busy}
           liveCtx={liveCtx}
+          messages={displayed}
           onOpenNote={rowOpenNote}
           notes={notePins ? { kind: "chat", conversationId, rolling } : undefined}
           onGoToQuote={(messageId) => {

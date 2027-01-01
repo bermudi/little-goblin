@@ -21,6 +21,7 @@ const mailbox = process.env.GOBLIN_VERIFY_MAILBOX === "1"
 const requestsPath = process.env.GOBLIN_HOME === undefined ? null : join(process.env.GOBLIN_HOME, "model-requests.jsonl");
 
 const requestSchema = z.object({
+	model: z.string().optional(),
 	stream: z.boolean().optional(),
 	tools: z.array(z.unknown()).optional(),
 	messages: z.array(
@@ -484,7 +485,15 @@ const server = Bun.serve({
 		const parsed = requestSchema.safeParse(raw);
 		if (!parsed.success)
 			return Response.json({ error: { message: "bad request" } }, { status: 400 });
-		const lastUserIndex = parsed.data.messages.findLastIndex((message) => message.role === "user");
+		const lastUserIndex = (() => {
+			const all = parsed.data.messages;
+			const real = all.findLastIndex(
+				(message) =>
+					message.role === "user" &&
+					!/^\[context: [^\]]*\]$/.test(textOf(message.content).trim()),
+			);
+			return real !== -1 ? real : all.findLastIndex((message) => message.role === "user");
+		})();
 		const lastUserText = textOf(parsed.data.messages[lastUserIndex]?.content);
 		const rawToolMarker = toolMarkerPattern.exec(lastUserText);
 		const sendHandover = findHandover(lastUserText, rawToolMarker);
@@ -753,7 +762,8 @@ const server = Bun.serve({
 		}
 		const headers = { "content-type": "text/event-stream" };
 		const controls = toolAfterLastUser && toolMarker !== null ? markerText : reply;
-		if (controls.includes("[quota]")) {
+		const quotaModel = /\[quota ([^\]\s]+)\]/.exec(controls);
+		if (controls.includes("[quota]") || (quotaModel !== null && parsed.data.model === quotaModel[1])) {
 			const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
 			return Response.json(
 				{ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt } },

@@ -248,6 +248,32 @@ for (const marker of ["[ask When?|Now]", "[post hi]", "[note Groceries]", "[agen
 	});
 }
 
+test("[quota <model-id>] refuses only that model and other models reply normally", async () => {
+	await withFakeServer(async (baseUrl) => {
+		const send = (model: string) =>
+			fetch(`${baseUrl}/v1/chat/completions`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					model,
+					stream: true,
+					messages: [
+						{ role: "user", content: "hello [quota claude-opus-5.6]" },
+						{ role: "user", content: "[context: 272k token limit]" },
+					],
+				}),
+			});
+		const refused = await send("claude-opus-5.6");
+		expect(refused.status).toBe(429);
+		expect(((await refused.json()) as { error: { type: string } }).error.type).toBe(
+			"usage_limit_reached",
+		);
+		const answered = await send("deepseek-v4.1-flash");
+		expect(answered.status).toBe(200);
+		expect(await answered.text()).toContain(JSON.stringify("verify-reply: hello [quota claude-opus-5.6]"));
+	});
+});
+
 for (const control of ["[hold]", "[slow]", "[fail]", "[quota]"]) {
 	test(`fake model tool marker streams a tool result holding ${control} as plain text`, async () => {
 		await withFakeServer(async (baseUrl) => {

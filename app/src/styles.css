@@ -3474,6 +3474,55 @@ button.pathchip:hover svg {
 	border-top: 1px solid var(--app-divider);
 	margin: 0.15rem 0;
 }
+.model-knob .knob-btn.has-fallback {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+}
+.knob-btn.has-fallback .knob-from {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.knob-btn.has-fallback .knob-arrow,
+.knob-btn.has-fallback .knob-to {
+	flex-shrink: 0;
+}
+.knob-btn.has-fallback .knob-arrow {
+	white-space: pre;
+}
+.knob-btn.has-fallback .knob-to {
+	max-width: calc(100% - 1.2em);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.model-fallback {
+	margin: 0;
+	font-size: 11px;
+	line-height: 1.35;
+	color: var(--app-fg-muted);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+	.composer-bar .knob select {
+		field-sizing: content;
+	}
+	.composer-bar .knob-btn.has-fallback {
+		padding-left: 0.1rem;
+		padding-right: 0.1rem;
+	}
+	.composer-bar .knob-btn.has-fallback .knob-arrow {
+		word-spacing: -0.12em;
+	}
+}
+@media (max-width: 380px) {
+	.composer-bar .knob-btn.has-fallback .knob-arrow {
+		word-spacing: -0.4em;
+	}
+}
 
 /* Context gauge — the composer's window-utilization readout. Reads as
    a knob until clicked; the popover floats above the bar like the

@@ -8643,7 +8643,7 @@ describe("composer model knob (happy-dom)", () => {
   let configPatches: { model?: string; thinking?: string }[];
   let favorites: string[];
 
-  const mount = async (cfg: typeof CFG = CFG) => {
+  const mount = async (cfg: typeof CFG = CFG, messages: unknown[] = []) => {
     favPosts = [];
     configPatches = [];
     favorites = cfg.favorites.slice();
@@ -8681,7 +8681,7 @@ describe("composer model knob (happy-dom)", () => {
       }
       if (url.endsWith("/messages"))
         return jsonResponse({
-          messages: [],
+          messages,
           ratings: [],
           rateableMessageIds: [],
         });
@@ -8835,6 +8835,45 @@ describe("composer model knob (happy-dom)", () => {
     // And the next menu open lists the new favorite.
     await click(knob());
     expect(popItem("Other Model")).toBeTruthy();
+  });
+
+  test("a history whose last reply came from a fallback marks the model button", async () => {
+    await mount(
+      {
+        ...CFG,
+        catalog: [
+          ...CFG.catalog,
+          {
+            provider: "deepseek",
+            models: [{ id: "v4", name: "DeepSeek V4.1 Flash 1214", releaseDate: "2026-05-01" }],
+          },
+        ],
+      },
+      [
+        { id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] },
+        {
+          id: "a1",
+          role: "assistant",
+          parts: [{ type: "text", text: "hi" }],
+          metadata: {
+            model: "deepseek/v4",
+            durationMs: 1000,
+            fallback: { from: [{ ref: "prov/current", reason: "quota exhausted" }] },
+          },
+        },
+      ],
+    );
+    expect(knob()?.textContent).toBe("Current Model → DeepSeek");
+    expect(knob()?.getAttribute("title")).toBe(
+      "prov/current — Current Model: quota exhausted. DeepSeek V4.1 Flash 1214 answered last.",
+    );
+    await click(knob());
+    expect(dom.container.querySelector(".model-fallback")?.textContent).toBe(
+      "Current Model: quota exhausted. DeepSeek V4.1 Flash 1214 answered last.",
+    );
+    expect(
+      dom.container.querySelector(".model-pop")?.querySelector("[role^='menuitem']"),
+    ).not.toBeNull();
   });
 
   test("a curated list gates the menu: enabled stars, then the rest; hidden favorites out", async () => {

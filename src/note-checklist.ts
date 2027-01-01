@@ -59,7 +59,8 @@ function protectTaskInline(text: string, hold: (body: string) => string): string
 		enter(ref) {
 			if (ref.from < last) return;
 			if (ref.name === "Escape") {
-				out += text.slice(last, ref.from) + hold(text.slice(ref.from + 1, ref.to));
+				const literal = text.slice(ref.from + 1, ref.to);
+				out += text.slice(last, ref.from) + (literal === "`" ? "`" : hold(literal));
 				last = ref.to;
 				return;
 			}
@@ -83,7 +84,7 @@ function protectTaskInline(text: string, hold: (body: string) => string): string
 			return false;
 		},
 	});
-	return (out + text.slice(last)).replace(/`+/g, (run) => hold(run));
+	return out + text.slice(last);
 }
 
 function protectTaskUrls(text: string, hold: (body: string) => string): string {

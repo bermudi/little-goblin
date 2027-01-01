@@ -13,7 +13,8 @@ import { join } from "node:path";
 import { setLogFile } from "../../log.ts";
 import { tmpDir } from "../../testkit.ts";
 import type { PromptMessage } from "../../prompt-message.ts";
-import type { MessageChunk } from "../../message.ts";
+import type { Message, MessageChunk } from "../../message.ts";
+import { STEER_PART } from "../steer-parts.ts";
 import { openCacheObservation } from "../../cache-observation.ts";
 import { z } from "zod";
 import { defineTool, type Tools } from "../../tool.ts";
@@ -481,6 +482,20 @@ describe("driveClaude — steers fold mid-turn (#582)", () => {
 		// The steer is a member now: it hears the rest of the reply.
 		expect(members).toContain(steer);
 		expect(steer.chunks.map((c) => c.type)).toContain("finish");
+		const markerIndex = steer.chunks.findIndex((c) => c.type === STEER_PART);
+		expect(markerIndex).toBeGreaterThanOrEqual(0);
+		expect(steer.chunks[markerIndex]).toMatchObject({
+			type: STEER_PART,
+			id: "u-7",
+			data: { messageId: "u-7" },
+		});
+		const markerAt = (steer.chunks[markerIndex] as { data: { at: string } }).data.at;
+		expect(Number.isNaN(Date.parse(markerAt))).toBe(false);
+		expect(steer.chunks.slice(markerIndex + 1).some((c) => c.type === "start-step")).toBe(true);
+		expect(outcome.responseMessage?.metadata).toMatchObject({
+			steers: [{ step: 1, seq: 7 }],
+		});
+		expect(outcome.responseMessage?.parts.some((p) => p.type === STEER_PART)).toBe(false);
 		// Ownership and the mark persist with the fold, and the outcome
 		// carries the mark forward.
 		expect(rec.checkpoints).toContainEqual(
@@ -599,6 +614,42 @@ describe("driveClaude — steers fold mid-turn (#582)", () => {
 			expect.objectContaining({ ownedInputSeqs: expect.arrayContaining([7]) }),
 		);
 		expect(outcome.steerMark).toBe(0);
+		expect(steer.chunks.some((c) => c.type === STEER_PART)).toBe(false);
+		expect((outcome.responseMessage?.metadata as { steers?: unknown } | undefined)?.steers).toBeUndefined();
+	});
+
+	test("a steer joined at resume emits its marker after start and records step 0", async () => {
+		const steer = steerMember();
+		const partial: Message = {
+			id: "live-partial",
+			role: "assistant",
+			parts: [
+				{ type: "step-start" },
+				{ type: "text", text: "partial" },
+			],
+		};
+		const { outcome, members } = await run(
+			[{ kind: "text", text: "finished" }],
+			{ tools: echoTools(), claimSteers: claimOnce(steer), partial },
+		);
+		if (outcome.kind !== "ok") throw new Error(`expected ok, got ${outcome.kind}`);
+		const startIndex = steer.chunks.findIndex((c) => c.type === "start");
+		const markerIndex = steer.chunks.findIndex((c) => c.type === STEER_PART);
+		expect(startIndex).toBeGreaterThanOrEqual(0);
+		expect(markerIndex).toBeGreaterThan(startIndex);
+		expect(steer.chunks[markerIndex]).toMatchObject({
+			type: STEER_PART,
+			id: "u-7",
+			data: { messageId: "u-7" },
+		});
+		expect(outcome.responseMessage?.metadata).toMatchObject({
+			steers: [{ step: 0, seq: 7 }],
+		});
+		expect(
+			outcome.responseMessage?.parts.filter((part) => part.type === "text").map((part) => part.text),
+		).toEqual(["finished"]);
+		expect(JSON.stringify(outcome.responseMessage?.parts)).not.toContain("partial");
+		expect(members).toContain(steer);
 	});
 
 	test("an error result before ack returns the steer instead of admitting it", async () => {

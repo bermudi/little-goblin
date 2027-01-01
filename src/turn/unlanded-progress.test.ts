@@ -264,6 +264,55 @@ describe("replyFromWire", () => {
 		expect(toolPart.output).toBe("done");
 	});
 
+	test("a data-steer chunk rides the unlanded reply for display but leaves its model text unchanged", async () => {
+		const base = textChunks("m6", ["Hello "]);
+		const without = [
+			...base,
+			{ type: "text-delta", id: "t1", delta: "world" },
+		] as MessageChunk[];
+		const marker = {
+			type: "data-steer",
+			id: "u-7",
+			data: { messageId: "u-7", at: "2026-12-30T10:00:00.000Z" },
+		} as MessageChunk;
+		const withMarker = [
+			...base,
+			marker,
+			{ type: "text-delta", id: "t1", delta: "world" },
+		] as MessageChunk[];
+		const plainReply = await replyFromWire(without);
+		const steeredReply = await replyFromWire(withMarker);
+		expect(steeredReply?.parts).toContainEqual({
+			type: "data-steer",
+			id: "u-7",
+			data: { messageId: "u-7", at: "2026-12-30T10:00:00.000Z" },
+		});
+		const plain = renderUnlandedTurnProgress({
+			runId: "r-steer",
+			outcome: { kind: "aborted", cause: "stopped" },
+			calls: [],
+			partial: [],
+			reply: plainReply,
+		});
+		const steered = renderUnlandedTurnProgress({
+			runId: "r-steer",
+			outcome: { kind: "aborted", cause: "stopped" },
+			calls: [],
+			partial: [],
+			reply: steeredReply,
+		});
+		expect(steered?.text).toBe(plain?.text);
+		expect(steered?.text).toContain("Hello world");
+		const event = unlandedProgressEvent(steered!.text, {
+			kind: "aborted",
+			runId: "r-steer",
+			reply: steeredReply,
+		});
+		expect(event.parts).toEqual([{ type: "text", text: steered!.text }]);
+		expect(JSON.stringify(event.parts)).not.toContain("data-steer");
+		expect(JSON.stringify(event.metadata)).toContain("data-steer");
+	});
+
 	test("an error chunk in the log is ignored, not fatal", async () => {
 		const reply = await replyFromWire([
 			...textChunks("m3", ["partial words"]),

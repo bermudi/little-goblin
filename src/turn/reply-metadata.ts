@@ -2,6 +2,7 @@ import type { FinishReason } from "../message.ts";
 import type { AppQuota } from "../http/app-wire.ts";
 import type { PromptSegments } from "./itemize.ts";
 import type { ForcedKind } from "./state.ts";
+import type { SteerRecord } from "../agent/steer-parts.ts";
 
 export interface ReplyMetadata {
 	model: string;
@@ -10,6 +11,7 @@ export interface ReplyMetadata {
 	createdAt: string;
 	ttftMs?: number;
 	forcedCompletion?: ForcedKind;
+	steers?: SteerRecord[];
 	usage: {
 		input: number | null;
 		output: number | null;

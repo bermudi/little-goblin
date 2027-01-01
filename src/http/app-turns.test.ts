@@ -206,8 +206,9 @@ describe("app conversation events", () => {
 			expect(await nextEvent(reader)).toEqual({ type: "pending" });
 			const afterRemove = (await call("/api/app/conversations/pending-remove/pending")).json() as Promise<{
 				items: unknown[];
+				removed: string[];
 			}>;
-			expect((await afterRemove).items).toEqual([]);
+			expect(await afterRemove).toEqual({ items: [], removed: [pendingId] });
 			await reader.cancel();
 			gate.resolve();
 			await waitUntil(
@@ -215,6 +216,9 @@ describe("app conversation events", () => {
 				"first reply completes",
 			);
 			expect(store.history("app/pending-remove").map((message) => message.id)).not.toContain("pending");
+			await waitUntil(() => !runtime.conversationLive("app/pending-remove"), "first turn ends");
+			const nextTurn = await call("/api/app/conversations/pending-remove/pending");
+			expect(await nextTurn.json()).toEqual({ items: [], removed: [pendingId] });
 		} finally {
 			gate.resolve();
 			http.stop();

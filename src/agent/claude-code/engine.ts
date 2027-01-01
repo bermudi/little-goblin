@@ -46,6 +46,7 @@ import { openAttemptRecorder } from '../../turn/attempt-recorder.ts';
 import type { AttemptRecorder, StreamOutcome } from '../../turn/attempt-recorder.ts';
 import { emitChunk } from '../../turn/live-wire.ts';
 import { admitSteers, claimSteerBatch, returnSteers } from '../../turn/stream.ts';
+import type { SteerRecord } from '../steer-parts.ts';
 import type { WireMember } from '../../turn/live-wire.ts';
 import type { StreamDeps, SteerBatch } from '../../turn/stream.ts';
 import { serializeToolDefs } from '../../window-capture.ts';
@@ -778,6 +779,9 @@ export async function driveClaude<M extends WireMember>(
 	const steers = recorder.steers;
 	const sdkTools = toToolSet(deps.tools);
 	const steeredMessages: PromptMessage[] = [];
+	const steersTaken: SteerRecord[] = [];
+	const stepStartCount = (): number =>
+		run.parts.filter((part) => part.type === "step-start").length;
 	// Pushed to the CLI, not yet admitted by a `folded` acknowledgement.
 	const unacked = new Map<string, SteerBatch<M>>();
 	const silence = openSilenceLimit(deps.silenceMs);
@@ -818,7 +822,10 @@ export async function driveClaude<M extends WireMember>(
 	const withJoined = (messages: PromptMessage[]): PromptMessage[] =>
 		joinedOnResume === null ? messages : [...messages, ...joinedOnResume.messages];
 	if (joinedOnResume !== null && joinedOnResume.members.length > 0) {
-		admitSteers(deps, steers, recorder.stepCount, joinedOnResume);
+		const markers = admitSteers(deps, steers, recorder.stepCount, joinedOnResume);
+		for (const marker of markers) emit(marker);
+		const step = stepStartCount();
+		for (const member of joinedOnResume.members) steersTaken.push({ step, seq: member.seq });
 		engineState.sentMessages = withJoined(deps.messages);
 		engineState.hashes = hashesFor(engineState.sentMessages);
 	}
@@ -959,7 +966,12 @@ export async function driveClaude<M extends WireMember>(
 						for (const uuid of ev.uuids) {
 							const batch = unacked.get(uuid);
 							if (batch !== undefined) {
-								admitSteers(deps, steers, recorder.stepCount, batch);
+								const step = stepStartCount();
+								const markers = admitSteers(deps, steers, recorder.stepCount, batch);
+								for (const marker of markers) emit(marker);
+								for (const member of batch.members) {
+									steersTaken.push({ step, seq: member.seq });
+								}
 								steeredMessages.push(...batch.messages);
 								unacked.delete(uuid);
 								log.info("claude steer folded", { conversation: convId, steer: uuid });
@@ -1158,17 +1170,20 @@ export async function driveClaude<M extends WireMember>(
 		deps.tools,
 		[...engineState.sentMessages, ...steeredMessages],
 	);
-	const metadata = recorder.metadata({
-		finishReason,
-		forcedCompletion: null,
-		usage: {
-			input: run.totalInput,
-			output: run.totalOutput,
-			cacheRead: run.totalCacheRead,
-			cacheWrite: run.totalCacheWrite,
-		},
-		promptChars: segments,
-	});
+	const metadata = {
+		...recorder.metadata({
+			finishReason,
+			forcedCompletion: null,
+			usage: {
+				input: run.totalInput,
+				output: run.totalOutput,
+				cacheRead: run.totalCacheRead,
+				cacheWrite: run.totalCacheWrite,
+			},
+			promptChars: segments,
+		}),
+		...(steersTaken.length > 0 ? { steers: steersTaken } : {}),
+	};
 	emit({ type: "finish", finishReason, messageMetadata: metadata });
 	const responseMessage: Message | null =
 		run.parts.length > 0 ? { id: messageId, role: "assistant", parts: run.parts, metadata } : null;

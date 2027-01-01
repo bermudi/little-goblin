@@ -795,14 +795,24 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   client opens a new one after the 202. A send without its 202 stays Working.
 - **Pending input (#678 PR2).** Every app submit names `whenBusy:
   "steer" | "followUp"` (default `steer`; ignored on an idle lane). A busy
-  send writes an `app_pending_input` row, not a history event, and appears
-  below the transcript as **Pending input** with a Steer or Queued badge.
-  The operator can edit a row back into the composer or remove it until a
-  lane claim; a delete after claim returns 409. The claim splice and
-  pending-row deletion plus history append run synchronously in one SQLite
-  transaction. A steer may fold into the running turn; follow-up does not
-  fold and runs as the next turn. Telegram is unchanged: its message enters
-  history at intake. Mechanism sources: Pi
+  send writes an `app_pending_input` row, not a history event. A waiting
+  follow-up appears below the transcript as **Pending input** with a Queued
+  badge; a waiting steer draws as a right-aligned user bubble after the
+  running reply or its waiting card, labelled `Steer · waiting to be read`,
+  with its edit and remove controls. The operator can edit a row back into
+  the composer or remove it until a lane claim; a delete after claim returns
+  409. The pending list also names the newest removed inputs, also after the
+  turn ended, so every device can tell a removed steer from a taken one: a
+  taken one stays on screen until its landing marker arrives. The claim
+  splice and pending-row deletion plus history append run synchronously in
+  one SQLite transaction. A steer may fold into the running
+  turn; follow-up does not fold and runs as the next turn. A steer the
+  turn took shows as a user bubble inside that reply at its landing point,
+  live and after reload, labelled `Steer`; the work after it is headed
+  `Continued for X`. Back-to-back steers in the same state show the label
+  once. Old chats without a saved landing point keep the steer above the
+  answer (ruling 2026-12-30, #1405). Telegram is unchanged: its message
+  enters history at intake. Mechanism sources: Pi
   `packages/durable/src/harness/submissions.ts:148-161,253-300` and
   `inbox.ts:73-96`, with app transcript subscription from
   `apps/p2/plugins/chat/web.tsx`.

@@ -346,13 +346,13 @@ describe("srcdoc", () => {
 			expect(writes.at(-1)).toBe("<b>c");
 			writes.length = 0;
 			for (const [text, written] of [
-				["<svg><![CDATA[a<", "<svg><![CDATA[a"],
+				["<![CDATA[a>z<", "<![CDATA[a>z"],
 				["<b a=x='y'>z<", "<b a=x='y'>z"],
 				["<!-->z<", "<!-->z"],
 				["<b title='a<", "<b title='a&lt;"],
 			] as const) {
 				pageDoc.write(text);
-				expect(writes[0]).toBe(written);
+				expect(writes.join("")).toBe(written);
 				pageDoc.close();
 				writes.length = 0;
 			}

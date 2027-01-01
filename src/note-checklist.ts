@@ -83,7 +83,7 @@ function protectTaskInline(text: string, hold: (body: string) => string): string
 			return false;
 		},
 	});
-	return (out + text.slice(last)).replace(/`{3,}/g, (run) => hold(run));
+	return (out + text.slice(last)).replace(/`+/g, (run) => hold(run));
 }
 
 function protectTaskUrls(text: string, hold: (body: string) => string): string {

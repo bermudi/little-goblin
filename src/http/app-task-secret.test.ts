@@ -425,10 +425,14 @@ test.each([
 	["extra whitespace", "Weather API", "Weather  API"],
 	["canonically equivalent accents", "Caf\u00e9 API", "Cafe\u0301 API"],
 	["a zero-width space", "Weather API", "Weather\u200b API"],
+	["a word joiner", "Invisible API", "Invisible\u2060 API"],
+	["a variation selector", "Map API", "Map\ufe0f API"],
+	["compatible letter forms", "Key API", "\uff2bey API"],
 ])("private picker blocks duplicate display titles with %s during listing and selection", async (_case, title, duplicateTitle) => {
 	const original = { ref: stubRef, title };
 	const duplicate = { ref: `pass://${fakeTaskShare}/duplicate-item-1011/api_key`, title: duplicateTitle };
-	const unique = { ref: `pass://${fakeTaskShare}/another-item-1011/api_key`, title: "Maps API" };
+	const unique = { ref: `pass://${fakeTaskShare}/another-item-1011/api_key`, title: "Maps \u2139\ufe0f" };
+	const blank = { ref: `pass://${fakeTaskShare}/unnamed-item-1011/api_key`, title: "\u2060\u200b" };
 	let keys = [original, unique];
 	const app = rig({
 		shareId: fakeTaskShare,
@@ -439,12 +443,13 @@ test.each([
 		const list = () => app.call(path, post({ action: "list" }));
 		const option = z.strictObject({ id: z.string(), title: z.string() });
 		const before = z.object({ candidates: z.tuple([option, option]) }).parse(await (await list()).json());
-		keys = [original, duplicate, unique];
+		keys = [original, duplicate, unique, blank];
 		expect((await app.call(path, post({ action: "choose", candidateId: before.candidates[0].id }))).status).toBe(409);
 		expect(await (await list()).json()).toEqual({
 			state: "open",
-			candidates: [{ id: null, title: original.title }, before.candidates[1]],
+			candidates: [{ id: null, title: original.title }, before.candidates[1], { id: null, title: "" }],
 		});
+		expect(before.candidates[1].title).toBe(unique.title);
 		expect(app.model.calls()).toBe(2);
 
 		keys = [original, { ...duplicate, title: "Weather backup" }, unique];

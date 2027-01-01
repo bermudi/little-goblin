@@ -7992,6 +7992,7 @@ describe("MessageParts private key request", () => {
       return Response.json({ state: "open", candidates: [
         { id: renamed ? "weather" : null, title: "Weather API" },
         { id: "maps", title: "Maps API" },
+        ...(renamed ? [] : [{ id: null, title: "" }]),
       ] });
     }) as typeof fetch;
     dom.root = createRoot(dom.container);
@@ -8008,6 +8009,7 @@ describe("MessageParts private key request", () => {
     expect(button("Use Weather API")).toBeUndefined();
     expect(button("Use Maps API")).toBeDefined();
     expect(dom.container.textContent).toContain("Give the items named “Weather API” different names in Proton Pass.");
+    expect(dom.container.textContent).toContain("Give items with blank titles names in Proton Pass.");
     renamed = true;
     await click("Refresh list");
     expect(button("Use Weather API")).toBeDefined();

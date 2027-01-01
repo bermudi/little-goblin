@@ -165,15 +165,17 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 					status(scope) !== "open") return status(scope);
 				const byTitle = new Map<string, (typeof keys)[number] | null>();
 				for (const key of keys) {
-					const title = key.title.replaceAll("\u200b", "").normalize("NFC").trim().replace(/\s+/g, " ");
+					const title = key.title.replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+						.normalize("NFKC").trim().replace(/\s+/g, " ");
 					const previous = byTitle.get(title);
-					if (previous === undefined) byTitle.set(title, key);
+					if (title === "") byTitle.set(title, null);
+					else if (previous === undefined) byTitle.set(title, key);
 					else if (previous?.ref !== key.ref) byTitle.set(title, null);
 				}
 				const candidates = [...byTitle].map(([title, key]) => key === null ? { id: null, ref: null, title } : {
 					id: createHash("sha256").update(JSON.stringify([scope.id, current.epoch, key.ref, key.title])).digest("hex"),
 					ref: key.ref,
-					title,
+					title: key.title,
 				});
 				if (candidateId === undefined) return candidates.map(({ id, title }) => ({ id, title }));
 				const selected = candidates.find(({ id }) => id === candidateId);

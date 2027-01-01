@@ -25,7 +25,8 @@ in a new request. It should tell you to rename the items and show no **Use**
 button for that title. Items with unique titles remain available. Rename
 one of the fake items, click **Refresh list**, and check that you can now
 choose either item by its title. Repeat with a composed and decomposed
-accent, and with a zero-width space in one title.
+accent, a zero-width space, and a word joiner. A title with only invisible
+characters should show the blank-title notice.
 
 To check chat ownership, branch from a reply with an open key request.
 In the branch the card says **This request belongs to another chat.**

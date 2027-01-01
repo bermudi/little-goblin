@@ -1051,6 +1051,29 @@ describe("note checklist prose display", () => {
 		);
 	});
 
+	test("keeps literal backticks inside task URLs and beside emphasis and code", () => {
+		const cases: [string, string][] = [
+			["Open https://example.com/a`b/__init__.py now", "Open https://example.com/a`b/__init__.py now"],
+			["Open https://example.com/`/**bold**/end", "Open https://example.com/`/**bold**/end"],
+			["Open https://example.com/q?a=`&b=*x*", "Open https://example.com/q?a=`&b=*x*"],
+			["**Go https://example.com/a**`then`", "Go https://example.com/athen"],
+			["**Go https://example.com/a**<https://example.org/b>", "Go https://example.com/ahttps://example.org/b"],
+			["Open https://example.com/a``b/__init__.py now", "Open https://example.com/a``b/__init__.py now"],
+			["Open https://example.com/a\\`b/__init__.py now", "Open https://example.com/a`b/__init__.py now"],
+			["**Open https://example.com/a`b/__init__.py** now", "Open https://example.com/a`b/__init__.py now"],
+			["Open <https://example.com/a`b/__init__.py> now", "Open https://example.com/a`b/__init__.py now"],
+			["Open https://example.com/a```b/__init__.py now", "Open https://example.com/a```b/__init__.py now"],
+		];
+		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(cases.map(([, expected]) => expected));
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const body = cases.map(([label]) => `- [ ] ${label}`).join("\n");
+		expect(checklistDetail(body).steps.map((step) => flatTaskLine(step.text))).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+	});
+
 	test("removes one escape layer from typed and doubled backslashes in labels", () => {
 		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
 		const typedDisplay = "Delete \\*.tmp and C:\\_old";

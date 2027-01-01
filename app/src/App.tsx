@@ -314,8 +314,6 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const conversations = conversationsLive.data?.conversations ?? null;
 	const bots = conversationsLive.data?.bots ?? [];
 	const rollingChain = conversationsLive.data?.rolling.chain ?? EMPTY_CHAIN;
-	const rollingHeadRef = useRef<string | undefined>(undefined);
-	rollingHeadRef.current = rollingChain[0]?.id;
 	const notes = notesLive.data?.notes ?? null;
 	const notesError = notesLive.error !== null;
 	const convError = conversationsLive.error;
@@ -514,20 +512,15 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	// the route where their callback was created.
 	const routeRef = useRef(route);
 	routeRef.current = route;
-	const shareOnDestination = (target: ShareTarget, rollingHead?: string): boolean => {
-		if (target.kind === "conversation") return route.kind === "conversation" && route.id === target.id;
-		if (target.kind === "new") return route.kind === "home" && route.composing;
-		return route.kind === "page" && route.page === "rolling" &&
-			rollingViewing === null &&
-			rollingRouted === null &&
-			(rollingHead === undefined || rollingChain[0]?.id === rollingHead);
-	};
 	const current = route.kind === "conversation" ? route.id : null;
 	const rollingCurrent = rollingChain[0] ?? null;
-	const rollingId = rollingViewing ?? rollingRouted ?? rollingCurrent?.id ?? null;
-	const rollingDraftTarget =
-		route.kind === "page" && route.page === "rolling" ? (rollingRouted ?? rollingCurrent?.id ?? null) : null;
 	const newestRoll = rollingCurrent?.id ?? null;
+	const rollingRoutedSeen = rollingRouted !== null && rollingChain.some((roll) => roll.id === rollingRouted);
+	const rollHead = rollingRouted !== null && !rollingRoutedSeen ? rollingRouted : newestRoll;
+	const rollingId = rollingViewing ?? rollHead;
+	const rollingDraftTarget = route.kind === "page" && route.page === "rolling" ? rollHead : null;
+	const rollHeadRef = useRef<string | undefined>(undefined);
+	rollHeadRef.current = rollHead ?? undefined;
 	const notedRoll = useRef(newestRoll);
 	useLayoutEffect(() => {
 		if (newestRoll === null) return;
@@ -551,7 +544,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		handOffDraft("rolling", rollingDraftTarget);
 		setStarterDraftMoved(true);
 	}, [rollingDraftTarget, starterDraftMoved, handOffDraft]);
-	const rollHead = rollingRouted ?? newestRoll;
+	const shareOnDestination = (target: ShareTarget, rollingHead?: string): boolean => {
+		if (target.kind === "conversation") return route.kind === "conversation" && route.id === target.id;
+		if (target.kind === "new") return route.kind === "home" && route.composing;
+		return route.kind === "page" && route.page === "rolling" &&
+			rollingViewing === null &&
+			(rollingHead === undefined || rollHead === rollingHead);
+	};
 	const [draftRoll, setDraftRoll] = useState(rollHead);
 	const olderRollByHand = useRef(false);
 	const listBehind = rollingChain.some((roll) => roll.id === rollHead) && !rollingChain.some((roll) => roll.id === draftRoll);
@@ -718,10 +717,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	}, [navigation]);
 
 	useEffect(() => {
-		if (rollingRouted !== null && rollingChain[0]?.id === rollingRouted) {
-			setRollingRouted(null);
-		}
-	}, [rollingRouted, rollingChain]);
+		if (rollingRoutedSeen) setRollingRouted(null);
+	}, [rollingRoutedSeen]);
 	const sharedApplied = useCallback((n: number) => {
 		if (shareSequence.current !== n) return;
 		replyPendingRef.current = false;
@@ -990,13 +987,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		if (!(await leaveDirty(next))) return false;
 		if (target.kind === "rolling") {
 			setRollingViewing(null);
-			setRollingRouted(null);
+			if (opts.task !== true) setRollingRouted(null);
 		}
 		if (target.kind === "new") setComposerFocus((value) => value + 1);
 		await navigate(next, { skipDirtyGuard: true });
 		if (!sameRoute(routeRef.current, next)) return false;
 		const n = ++shareSequence.current;
-		const rollingHead = target.kind === "rolling" ? rollingHeadRef.current : undefined;
+		const rollingHead = target.kind === "rolling" && opts.task === true ? rollHeadRef.current : undefined;
 		setShareDraft({
 			share,
 			target,

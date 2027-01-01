@@ -51,16 +51,36 @@ function autolinkHref(text: string, ref: MarkdownNode): string | null {
 	return href;
 }
 
-function protectTaskEscapes(text: string, hold: (body: string) => string): string {
-	if (!text.includes("\\")) return text;
+function protectTaskInline(text: string, hold: (body: string) => string): string {
+	if (!text.includes("\\") && !text.includes("`")) return text;
 	let out = "";
 	let last = 0;
 	TASK_LABEL_MARK_PARSER.parse(text).iterate({
 		enter(ref) {
 			if (ref.from < last) return;
-			if (ref.name !== "Escape") return;
-			out += text.slice(last, ref.from) + hold(text.slice(ref.from + 1, ref.to));
+			if (ref.name === "Escape") {
+				out += text.slice(last, ref.from) + hold(text.slice(ref.from + 1, ref.to));
+				last = ref.to;
+				return;
+			}
+			if (ref.name !== "InlineCode") return;
+			let marks = 0;
+			let openTo = 0;
+			let closeFrom = 0;
+			for (let child = ref.node.firstChild; child !== null; child = child.nextSibling) {
+				if (child.name !== "CodeMark") continue;
+				if (marks === 0) openTo = child.to;
+				closeFrom = child.from;
+				marks++;
+			}
+			if (marks < 2) return;
+			let body = text.slice(openTo, closeFrom).replace(/\r\n|\n|\r/g, " ");
+			if (body.length >= 2 && body.startsWith(" ") && body.endsWith(" ") && /[^ ]/.test(body)) {
+				body = body.slice(1, -1);
+			}
+			out += text.slice(last, ref.from) + hold(body);
 			last = ref.to;
+			return false;
 		},
 	});
 	return out + text.slice(last);
@@ -104,7 +124,7 @@ function protectTaskUrls(text: string, hold: (body: string) => string): string {
 }
 
 export function flatTaskLine(text: string): string {
-	return flatLine(text, protectTaskUrls, protectTaskEscapes);
+	return flatLine(text, protectTaskUrls, protectTaskInline);
 }
 
 interface Task {

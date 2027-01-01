@@ -423,10 +423,15 @@ test("private picker rechecks the selected item and resumes with only its refere
 
 test.each([
 	["extra whitespace", "Weather API", "Weather  API"],
+	["a tab and line break", "Weather API", "Weather\t\nAPI"],
 	["canonically equivalent accents", "Caf\u00e9 API", "Cafe\u0301 API"],
 	["a zero-width space", "Weather API", "Weather\u200b API"],
 	["a word joiner", "Invisible API", "Invisible\u2060 API"],
 	["a variation selector", "Map API", "Map\ufe0f API"],
+	["a delete control", "Del API", "Del\u007f API"],
+	["an annotation anchor", "Annotated API", "Annotated\ufff9 API"],
+	["an annotation separator", "Annotated API", "Annotated\ufffa API"],
+	["an annotation terminator", "Annotated API", "Annotated\ufffb API"],
 	["compatible letter forms", "Key API", "\uff2bey API"],
 ])("private picker blocks duplicate display titles with %s during listing and selection", async (_case, title, duplicateTitle) => {
 	const original = { ref: stubRef, title };

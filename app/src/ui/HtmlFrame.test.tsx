@@ -194,7 +194,7 @@ describe("srcdoc", () => {
 			if (typeof originalWrite !== "function") throw new Error("document.write missing");
 			const nativeWrite = function (this: unknown, content: string) {
 				if (recordWrites) {
-					const probe = /^<wbr (held-\d+)>$/.exec(content)?.[1];
+					const probe = /^<wbr (held-[\d-]+)\/>$/.exec(content)?.[1];
 					if (probe !== undefined && this instanceof HappyDocument) {
 						const marker = this.createElement("wbr");
 						marker.setAttribute(probe, "");
@@ -345,6 +345,17 @@ describe("srcdoc", () => {
 			pageDoc.write("b>c");
 			expect(writes.at(-1)).toBe("<b>c");
 			writes.length = 0;
+			for (const [text, written] of [
+				["<svg><![CDATA[a<", "<svg><![CDATA[a"],
+				["<b a=x='y'>z<", "<b a=x='y'>z"],
+				["<!-->z<", "<!-->z"],
+				["<b title='a<", "<b title='a&lt;"],
+			] as const) {
+				pageDoc.write(text);
+				expect(writes[0]).toBe(written);
+				pageDoc.close();
+				writes.length = 0;
+			}
 			const pager = dom.document.createElement("p");
 			dom.document.body.append(pager);
 			const runs = (label: string, removed = false) => {

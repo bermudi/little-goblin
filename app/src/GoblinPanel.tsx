@@ -1,22 +1,24 @@
 import { headOf } from "../../src/text-head.ts";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { BookOpen, Brain, Check, Clock, FileText, List } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
+import type { Route } from "./routing.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
+import { PanelTodos } from "./PanelTodos.tsx";
+import { TaskDetail, useTaskActions } from "./TaskDetail.tsx";
+import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
-import { relTime } from "./opsShared.tsx";
-import { ts } from "./opsShared.tsx";
+import { capitalized, PanelSection, relTime, ts, yearIfOther } from "./opsShared.tsx";
 import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
 import { scheduleWords } from "./RemindersSection.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
 import { newestFirst } from "./homeList.ts";
 import { ApiError, getBotMemory, getMemoryDocument, listMemoryDocuments } from "./api.ts";
-import { capitalized, yearIfOther } from "./opsShared.tsx";
 
 export type ActivityData = ReturnType<typeof useGoblinActivity>;
 type GoblinPanelTab = "activity" | "memory" | "library";
@@ -116,8 +118,10 @@ export interface GoblinPanelProps {
 	data: ActivityData;
 	conversations?: readonly AppConversationListItem[];
 	openConversationId?: string | null;
+	route?: Route;
 	rollingConversationIds?: readonly string[];
 	notes: AppNoteSummary[] | null;
+	additionalChecklists?: AppNoteSummary[] | null | undefined;
 	notesError?: boolean;
 	botName?: string | undefined;
 	botId?: string | undefined;
@@ -130,6 +134,9 @@ export interface GoblinPanelProps {
 	onOpenNote(id: string): void;
 	onOpenProfile: () => void;
 	onOpenBotMemory?(): void;
+	onOpenConversationLink?(id: string, historicalRolling?: boolean): void;
+	onReplyToTask?(input: TaskDetailReplyInput): Promise<boolean | void> | boolean | void;
+	replyBlocked?: boolean;
 }
 
 interface PanelRowData {
@@ -254,15 +261,6 @@ export function ActivityRow({ row }: { row: ActivityItem }) {
 				</div>
 			)}
 		</div>
-	);
-}
-
-function PanelSection({ title, children }: { title: string; children: ReactNode }) {
-	return (
-		<details className="panel-section" open>
-			<summary><h2 className="goblin-panel-group">{title}</h2></summary>
-			{children}
-		</details>
 	);
 }
 
@@ -522,11 +520,25 @@ export function otherBusyRow(otherBusy: number): ActivityItem {
 }
 
 export function GoblinPanel(props: GoblinPanelProps) {
+	return <GoblinPanelContent key={props.botId ?? ""} {...props} />;
+}
+
+function GoblinPanelContent(props: GoblinPanelProps) {
+	const actions = useTaskActions(props.token ?? null);
 	const { data } = props;
 	const [tab, setTab] = useState<GoblinPanelTab>(loadTab);
 	const [botMemory, setBotMemory] = useState<{ path: string | null; text: string | null } | null>(null);
 	const [botMemoryError, setBotMemoryError] = useState<string | null>(null);
 	const [hindsight, setHindsight] = useState<{ id: string; text: string }[] | null>(null);
+	const [selectedTodo, setSelectedTodo] = useState<{
+		noteId: string;
+		offset: number | null;
+		summary?: AppNoteSummary;
+	} | null>(null);
+	const [todosExpanded, setTodosExpanded] = useState(false);
+	const panelRef = useRef<HTMLDivElement | null>(null);
+	const returnFocusRef = useRef<{ noteId: string; offset: number | null } | null>(null);
+	const hadDetailRef = useRef(false);
 	useEffect(() => {
 		if (tab !== "memory") return;
 		let active = true;
@@ -610,20 +622,93 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				? "Couldn't load reminders."
 				: null;
 
-	const notes = [...(props.notes ?? [])]
+	const noteOrder = (a: AppNoteSummary, b: AppNoteSummary) =>
+		Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) || at(b.updatedAt) - at(a.updatedAt);
+	const notes = (props.notes ?? [])
 		.filter((n) => n.archivedAt === null)
-		.sort(
-			(a, b) =>
-				Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) || at(b.updatedAt) - at(a.updatedAt),
-		)
-		.slice(0, LIBRARY_ROWS);
+		.sort(noteOrder);
+	const activityNotes = props.additionalChecklists?.length
+		? [...notes, ...props.additionalChecklists.filter((n) => n.archivedAt === null)].sort(noteOrder)
+		: notes;
+	const selectedNote = selectedTodo !== null
+		? props.notes === null
+			? selectedTodo.summary
+			: activityNotes.find((n) => n.id === selectedTodo.noteId)
+		: undefined;
+	const detailOpen = selectedTodo !== null && selectedNote !== undefined;
+
+	useEffect(() => {
+		if (selectedTodo !== null && props.notes !== null && selectedNote === undefined) setSelectedTodo(null);
+	}, [selectedTodo, props.notes, selectedNote]);
+
+	useEffect(() => {
+		if (detailOpen) {
+			hadDetailRef.current = true;
+			return;
+		}
+		if (!hadDetailRef.current) return;
+		hadDetailRef.current = false;
+		const focus = returnFocusRef.current;
+		returnFocusRef.current = null;
+		const root = panelRef.current;
+		let target: HTMLElement | null = null;
+		if (focus !== null && root !== null) {
+			if (focus.offset !== null) {
+				const row = [...root.querySelectorAll<HTMLElement>(".panel-todo-row")].find(
+					(item) => item.dataset.noteId === focus.noteId && item.dataset.offset === String(focus.offset),
+				);
+				target = row?.querySelector<HTMLElement>(".panel-todo-text") ?? null;
+			}
+			if (target === null) {
+				const list = [...root.querySelectorAll<HTMLElement>(".panel-checklist")].find(
+					(item) => item.dataset.noteId === focus.noteId,
+				);
+				target = list?.querySelector<HTMLElement>(".panel-checklist-open") ?? null;
+			}
+		}
+		if (target !== null) target.focus();
+		else root?.querySelector<HTMLElement>('[role="tab"]')?.focus();
+	}, [detailOpen]);
+
+	const openTodoDetail = (noteId: string, offset: number | null) => {
+		returnFocusRef.current = { noteId, offset };
+		const summary = activityNotes.find((n) => n.id === noteId);
+		setSelectedTodo({
+			noteId,
+			offset,
+			...(summary === undefined ? {} : { summary }),
+		});
+	};
+
+	if (selectedTodo !== null && selectedNote !== undefined) {
+		return (
+			<div ref={panelRef} className={`goblin-panel goblin-panel-${props.variant} goblin-panel-task`}>
+				<TaskDetail
+					key={selectedNote.id}
+					note={selectedNote}
+					actions={actions}
+					token={props.token ?? null}
+					conversations={props.conversations ?? []}
+					openConversationId={props.openConversationId ?? null}
+					route={props.route}
+					initialSelectedOffset={selectedTodo.offset}
+					sharePending={props.replyBlocked === true}
+					littleGoblin={props.botId === undefined}
+					onBack={() => setSelectedTodo(null)}
+					onOpenNote={(id) => props.onOpenNote(id)}
+					onOpenChat={(id, historicalRolling) => props.onOpenConversationLink?.(id, historicalRolling)}
+					onReply={(input) => props.onReplyToTask?.(input) ?? false}
+				/>
+			</div>
+		);
+	}
 
 	const attention = newestFirst(data.attention ?? []);
 	const showNeeds = attention.length > 0 || data.attentionError;
 	const name = props.botName ?? "Little Goblin";
 
 	return (
-		<div className={`goblin-panel goblin-panel-${props.variant}`}>
+		<div ref={panelRef} className={`goblin-panel goblin-panel-${props.variant}`}>
 			<header className="goblin-panel-header">
 				<button
 					type="button"
@@ -670,6 +755,15 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				)}
 				<TabsPanel value="activity">
 					<div className="goblin-panel-rows">
+						{props.notesError
+							? <p className="error" role="alert">Couldn't load to-dos.</p>
+							: <PanelTodos
+								notes={activityNotes}
+								actions={actions}
+								expanded={todosExpanded}
+								onExpandedChange={setTodosExpanded}
+								onOpenDetail={openTodoDetail}
+							/>}
 						{(scheduledRows.length > 0 || scheduledError !== null) && (
 							<PanelSection title={scheduledRows.length === 0 ? "Scheduled" : `${scheduledRows.length} scheduled`}>
 								{scheduledError !== null && <p className="error" role="alert">{scheduledError}</p>}
@@ -753,13 +847,15 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				</TabsPanel>
 				<TabsPanel value="library">
 					<div className="goblin-panel-rows">
-						{notes.map((n) => (
+						{notes.slice(0, LIBRARY_ROWS).map((n) => (
 							<PanelRow
 								key={n.id}
 								row={{
 									key: n.id,
 									label: oneLine(n.title) || "Untitled note",
-									detail: `note · ${relTime(n.updatedAt)}`,
+									detail: n.checklist
+										? `${n.checklist.total - n.checklist.open} of ${n.checklist.total} done · ${relTime(n.updatedAt)}`
+										: `note · ${relTime(n.updatedAt)}`,
 									action: () => props.onOpenNote(n.id),
 								}}
 							/>

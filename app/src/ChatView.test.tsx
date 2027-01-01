@@ -3762,13 +3762,13 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
         }),
       );
     });
-    await waitFor(() => boxText() === "first one.png message\n\nsecond\n\ntyped");
+    await waitFor(() => boxText() === "first ☒ message\n\nsecond\n\ntyped");
     expect(
       dom.container.querySelector('.box-shelf button[aria-label="Remove one.png"]'),
     ).not.toBeNull();
     await waitFor(() => deletes.length >= 2);
     expect(deletes.map((entry) => entry.id).sort()).toEqual(["p1", "p2"]);
-    for (const entry of deletes) expect(entry.box).toBe("first one.png message\n\nsecond\n\ntyped");
+    for (const entry of deletes) expect(entry.box).toBe("first ☒ message\n\nsecond\n\ntyped");
     await waitFor(
       () => dom.container.querySelector(".pending-inputs") === null,
     );
@@ -4756,12 +4756,12 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     await act(async () => {
       (notSent.querySelector('.pending-input-edit[aria-label="Edit not sent message"]') as HTMLElement).click();
     });
-    await waitFor(() => boxText() === "lost steer.png one");
+    await waitFor(() => boxText() === "lost ☒ one");
     await act(async () => {
       (dom.container.querySelector('.pending-input-remove[aria-label="Remove not sent message"]') as HTMLElement).click();
     });
     await waitFor(() => deletes.includes("n2"));
-    expect(boxText()).toBe("lost steer.png one");
+    expect(boxText()).toBe("lost ☒ one");
     expect(
       dom.container.querySelector('section[aria-label="Pending input"]')?.textContent,
     ).toContain("queued [Budget] text");
@@ -5241,7 +5241,7 @@ describe("ChatView edit and branch", () => {
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
     };
-    const chips = (label: string) => [...(dom.container.querySelector(`.message-box[aria-label="${label}"]`)?.closest(".message-box-host")?.querySelectorAll('[aria-label="Attachments"] li') ?? [])].map((el) => el.textContent);
+    const chips = (label: string) => [...dom.container.querySelectorAll(`.message-box[aria-label="${label}"] .goblin-chip-name`)].map((el) => el.textContent);
     await drop(dom.container.querySelector(".msg-edit")!);
     expect(uploads).toBe(1);
     expect(chips("Edit message")).toEqual(["drop-1.pdf"]);
@@ -5368,7 +5368,7 @@ describe("ChatView edit and branch", () => {
     const view = boxView(editBox);
     expect(editBox).not.toBeNull();
     expect(view).toBeDefined();
-    expect(editBox?.querySelectorAll(".goblin-chip")).toHaveLength(1);
+    expect(editBox?.querySelectorAll(".goblin-chip")).toHaveLength(2);
     let notePos: number | null = null;
     view!.state.doc.descendants((node, pos) => {
       if (node.type.name !== "goblinChip") return;
@@ -5392,9 +5392,16 @@ describe("ChatView edit and branch", () => {
         new CE("paste", { bubbles: true, cancelable: true, clipboardData: clipboard }) as unknown as Event,
       );
     });
-    const remove = dom.container.querySelector<HTMLButtonElement>('.msg-edit button[aria-label="Remove report.pdf"]');
-    expect(remove).not.toBeNull();
-    await act(async () => remove?.click());
+    await act(async () => {
+      dom.container
+        .querySelector('.msg-edit .goblin-chip[aria-label="File report.pdf"]')
+        ?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true }) as unknown as Event);
+    });
+    const remove = [...dom.win.document.querySelectorAll('[role="dialog"] button')].find(
+      (button) => button.textContent === "Remove",
+    );
+    expect(remove).toBeDefined();
+    await act(async () => (remove as unknown as { click(): void } | undefined)?.click());
     expect(dom.container.querySelector('.msg-edit button[aria-label="Attach a note"]')).toBeNull();
     await act(async () => {
       dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary")?.click();
@@ -5403,7 +5410,7 @@ describe("ChatView edit and branch", () => {
     expect(chatPosts).toHaveLength(1);
     expect(chatPosts[0]?.editMessageId).toBe("u-inline-edit");
     expect(chatPosts[0]?.message.parts).toEqual([
-      { type: "text", text: "Look  at report.pdf please" },
+      { type: "text", text: "Look  at  please" },
       { type: "data-note", data: { id: "n-old", title: "Budget", inline: true } },
       { type: "data-context", data: { id: "ctx-1", keep: true } },
     ]);
@@ -5450,7 +5457,7 @@ describe("ChatView edit and branch", () => {
     await act(async () => {
       input!.dispatchEvent(new dom.win.Event("change", { bubbles: true }) as unknown as Event);
     });
-    await settle(() => dom.container.querySelector('.msg-edit [data-state="uploading"]') !== null);
+    await settle(() => dom.container.querySelector(".msg-edit .goblin-chip.uploading") !== null);
     expect(dom.container.querySelector('[role="status"]')?.textContent).toContain(
       "Upload still running. Save when it finishes.",
     );
@@ -5471,6 +5478,89 @@ describe("ChatView edit and branch", () => {
     });
     await settle(() => dom.container.querySelector('[role="status"]') === null);
     expect(sends).toBe(0);
+  });
+
+  test("in Android Chrome the message editor offers Photos, Camera and Files and Files uploads", async () => {
+    const restore: (() => void)[] = [];
+    const stub = (target: object, key: string, value: unknown) => {
+      const descriptor = Object.getOwnPropertyDescriptor(target, key);
+      Object.defineProperty(target, key, { configurable: true, writable: true, value });
+      restore.push(() => {
+        if (descriptor === undefined) Reflect.deleteProperty(target, key);
+        else Object.defineProperty(target, key, descriptor);
+      });
+    };
+    stub(
+      dom.win.navigator,
+      "userAgent",
+      "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+    );
+    const picked = new dom.win.File(["file"], "picked.pdf", { type: "application/pdf" });
+    const read = Promise.withResolvers<typeof picked>();
+    stub(dom.win, "showOpenFilePicker", async () => [{ getFile: () => read.promise }]);
+    let uploads = 0;
+    globalThis.fetch = Object.assign(
+      async (input: RequestInfo | URL) => {
+        const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+        if (url.endsWith("/messages")) {
+          return jsonResponse({
+            messages: [userMsg("u-split", "original")],
+            ratings: [],
+            rateableMessageIds: [],
+          });
+        }
+        if (url.endsWith("/stream")) return new Response(null, { status: 204 });
+        if (url === "/api/app/attachments") {
+          uploads++;
+          return jsonResponse({
+            ref: {
+              path: "attachments/picked.pdf",
+              mediaType: "application/pdf",
+              filename: "picked.pdf",
+              size: 4,
+            },
+          });
+        }
+        return jsonResponse(configFallback());
+      },
+      { preconnect: dom.realFetch.preconnect },
+    );
+    try {
+      await mountChat();
+      await settle(() => dom.container.querySelector('button[aria-label="Edit message"]') !== null);
+      await act(async () => {
+        dom.container.querySelector<HTMLButtonElement>('button[aria-label="Edit message"]')?.click();
+      });
+      expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.textContent)).toEqual([
+        "Photos",
+        "Camera",
+        "Files",
+        "Skill",
+      ]);
+      expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.getAttribute("aria-label"))).toEqual([
+        "Attach photos",
+        "Open the camera",
+        "Attach files",
+        "Add a skill",
+      ]);
+      const filesButton = dom.container.querySelector<HTMLButtonElement>(
+        '.msg-edit-tools button[aria-label="Attach files"]',
+      );
+      expect(filesButton).not.toBeNull();
+      await act(async () => {
+        filesButton?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      });
+      const save = dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary");
+      expect(save?.disabled).toBe(true);
+      await act(async () => read.resolve(picked));
+      await settle(() => dom.container.querySelector(".msg-edit .goblin-chip-name") !== null);
+      expect(dom.container.querySelector(".msg-edit .goblin-chip-name")?.textContent).toBe("picked.pdf");
+      await settle(() => save?.disabled === false);
+      expect(uploads).toBe(1);
+    } finally {
+      for (const restoreOne of restore.splice(0)) restoreOne();
+    }
   });
 
   test("Enter adds a line in the edit box and does not save", async () => {

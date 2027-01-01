@@ -39,6 +39,7 @@ const notePatchBody = z
 		archived: z.boolean().optional(),
 		source: z.enum(["app", "rewrite"]).optional(),
 		reason: z.string().trim().max(NOTE_EDIT_MESSAGE_MAX).optional(),
+		expectedStateRev: z.number().int().positive().optional(),
 	})
 	.strict()
 	.refine(
@@ -85,7 +86,9 @@ function rewriteFailure(err: unknown): string {
 	return errorMessage(err);
 }
 
-function appNote(n: Note): AppNote {
+type NoteChat = Pick<AppNote, "lastChat" | "lastChatRolling">;
+
+function appNote(n: Note, link?: NoteChat): AppNote {
 	return {
 		id: n.id,
 		projectId: n.projectId,
@@ -99,7 +102,20 @@ function appNote(n: Note): AppNote {
 		archivedAt: n.archivedAt,
 		createdAt: n.createdAt,
 		updatedAt: n.updatedAt,
+		...link,
 	};
+}
+
+function visibleLastChat(deps: AppChannelDeps, note: Note): NoteChat | undefined {
+	const chat = note.lastChat;
+	if (chat === undefined || appIdOf(chat) === null) return undefined;
+	const row = deps.store.get(chat);
+	if (row === null) return undefined;
+	const chatBot = deps.store.bots.membership(chat)?.botId ?? LITTLE_GOBLIN_NOTE_OWNER;
+	if (note.botId !== null && note.botId !== chatBot) return undefined;
+	return row.archivedAt === null && deps.store.isAppRoll(chat)
+		? { lastChat: chat, lastChatRolling: true }
+		: { lastChat: chat };
 }
 
 function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummary {
@@ -114,11 +130,12 @@ function appNoteSummary(s: ReturnType<NoteStore["list"]>[number]): AppNoteSummar
 		archivedAt: s.archivedAt,
 		updatedAt: s.updatedAt,
 		preview: s.preview,
+		...(s.checklist && { checklist: s.checklist }),
 	};
 }
 
-function noteResponse(n: Note, status = 200): Response {
-	return Response.json(appNote(n), {
+function noteResponse(n: Note, status = 200, link?: NoteChat): Response {
+	return Response.json(appNote(n, link), {
 		status,
 		headers: { ...NO_STORE, etag: `"${n.rev}"` },
 	});
@@ -168,9 +185,18 @@ export function noteListBody(
 		...(query.archivedOnly ? { archived: true } : {}),
 		limit: NOTE_LIST_LIMIT + 1,
 	});
+	const notes = rows.slice(0, NOTE_LIST_LIMIT).map(appNoteSummary);
+	const truncated = rows.length > NOTE_LIST_LIMIT;
+	const additionalChecklists = truncated
+		&& query.owner === undefined
+		&& (query.q === null || query.q === "")
+		&& !query.archivedOnly
+		? deps.notes.listChecklists(NOTE_LIST_LIMIT).map(appNoteSummary)
+		: [];
 	return {
-		notes: rows.slice(0, NOTE_LIST_LIMIT).map(appNoteSummary),
-		truncated: rows.length > NOTE_LIST_LIMIT,
+		notes,
+		truncated,
+		...(additionalChecklists.length > 0 ? { additionalChecklists } : {}),
 	};
 }
 
@@ -397,7 +423,7 @@ export async function handleNotesRoute(
 			if (note === null) {
 				return Response.json({ error: "This note was deleted." }, { status: 404, headers: NO_STORE });
 			}
-			return noteResponse(note);
+			return noteResponse(note, 200, visibleLastChat(deps, note));
 		}
 		if (req.method === "DELETE") {
 			try {
@@ -442,6 +468,7 @@ export async function handleNotesRoute(
 		try {
 			const updated = deps.notes.patch(noteId, parsed, parsed.source ?? "app", {
 				expectedRev,
+				expectedStateRev: parsed.expectedStateRev,
 				reason: parsed.reason,
 			});
 			return noteResponse(updated);

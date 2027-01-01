@@ -652,7 +652,17 @@ test("a bot's folder keeps workspace identity and skill links absolute", () => {
 test("the rule to save what the operator mentions rides the note tool", () => {
 	useHome("goblin-prompt-");
 	mkdirSync(paths.workspace(), { recursive: true });
-	expect(buildSystemPrompt(conv, [...tools, "note"]).text).toContain("something you did not save");
+	for (const text of [
+		buildSystemPrompt(conv, [...tools, "note"]).text,
+		buildSystemPrompt(conv, tools, undefined, ["note"]).text,
+	]) {
+		expect(text).toContain("something you did not save");
+		expect(text).toContain("Put a pin in this");
+		expect(text).toContain("a titled note with a short summary");
+		expect(text).toContain('"- [ ]"');
+		expect(text).toContain('"- [x]"');
+		expect(text).toContain("note to list and read");
+	}
 	expect(buildSystemPrompt(conv, tools).text).not.toContain("something you did not save");
 });
 

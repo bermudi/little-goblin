@@ -235,7 +235,7 @@ provider expresses it.
 
 ```json5
 // tts: { kind: "edge", voice: "en-US-AriaNeural", rate: "+0%" },
-// transcription: { kind: "whistle", keywords: ["goblin", "bermudi"] },
+// transcription: { kind: "tinyasr", keywords: ["goblin", "bermudi"] },
 ```
 
 TTS is on by default with Edge's `en-US-AriaNeural` voice; configure `tts`
@@ -250,11 +250,11 @@ shares the `onemin` auth record with its chat provider), or set
 spoken replies (`/voice`, the 🔊 button, the `speak` tool). Transcription
 is off when unset; configuring it transcribes incoming voice and video
 notes so text-only models can read them, and gives the bot a `transcribe`
-tool for other audio files on request. `kind: "whistle"` runs locally
-(keyless, private — artifacts auto-download once); groq, openai,
+tool for other audio files on request. `kind: "tinyasr"` runs locally
+(keyless, private — pinned artifacts auto-download once); groq, openai,
 openrouter, mistral, elevenlabs, gemini, mimo, logfare, and onemin are
 the cloud kinds, each defaulting its model and auth record. TTS needs `ffmpeg` in `PATH`;
-whistle and mimo transcription need it always (their wav profile is the
+tinyasr and mimo transcription need it always (their wav profile is the
 decoder), and onemin's `qwen3-asr-flash` too (every note transcodes to
 wav — its format table is the one without MP4); other cloud kinds only
 over the upload cap. Details in [Voice](voice.md).
@@ -495,16 +495,17 @@ http: { port: 8787 },
   app registration on the server side. The Telegram client reads this at
   startup: a change saved from Settings is written at once but applies on
   the next restart (the status card lists it under "Restart applies").
-- `telegram.richReplies` — default `true`. Bot API 10.3 rich replies in
-  your DM: the answer streams as a live draft bubble and lands as one
-  formatted markdown message. `false` restores plain-text delivery
-  (chunked messages edited in place). Groups, topics and guests always
-  use the plain path. Editable in Settings → Telegram; applies to new
-  turns.
+- `telegram.richReplies` — default `true`. Rich replies in your DM: a
+  normal message is edited in place as the answer streams, then one
+  formatted markdown message lands and the live message is deleted.
+  `false` restores plain-text delivery (chunked messages edited in
+  place). Groups, topics and guests always use the plain path. Editable
+  in Settings → Telegram; applies to new turns.
 - `telegram.showReasoning` — default `false`. With rich replies on, the
-  model's thinking streams into its own draft bubble and lands as a
-  collapsed "Thinking" block above the answer. DMs only; guests never
-  see it regardless of the flag. Same edit path as `richReplies`.
+  model's thinking streams into its own live `💭` message (the last
+  3500 characters) and lands as a collapsed "Thinking" block above the
+  answer. DMs only; guests never see it regardless of the flag. Same
+  edit path as `richReplies`.
 - `publicUrl` — the external HTTPS address of the web surfaces (the mini
   app and the app channel both hang off it — e.g. via `tailscale serve`,
   `tailscale funnel`, or any reverse proxy pointing at

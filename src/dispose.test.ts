@@ -22,7 +22,6 @@ const GET_READER_ALLOWLIST = new Map([
 	["http/check.ts", "function-scoped, try/finally releases on every exit"],
 	["health/http.ts", "function-scoped, try/finally releases on every exit"],
 	["agent/tools/", "deferred until #657 lands"],
-	["agent/transcribe-whistle.ts", "deferred until #657 lands: its readCapped moves to agent/tools/web.ts"],
 ]);
 
 function walk(dir: string, out: string[] = []): string[] {

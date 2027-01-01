@@ -3,6 +3,7 @@
 
 import { z } from "zod";
 import { taskVaultShareId } from "./task-pass.ts";
+import { TINYASR_LANGUAGE_SET } from "./tinyasr-catalog.ts";
 import { cachePruningSchema } from "./cache-pruning-policy.ts";
 import { hindsightConnectionSchema, minScoresSchema } from "./memory/hindsight.ts";
 import { MEMORY_DEFAULTS } from "./memory/policy.ts";
@@ -450,11 +451,10 @@ export const ttsConfigSchema = z.discriminatedUnion("kind", [
 ]);
 export type TtsConfig = z.infer<typeof ttsConfigSchema>;
 
-// Speech kinds — whistle (local) first, then the cloud menu.
 // config.test.ts pins this array against the union below in both
 // directions, like providerKinds.
 export const transcriptionKinds = [
-	"whistle",
+	"tinyasr",
 	"groq",
 	"openai",
 	"openrouter",
@@ -501,13 +501,17 @@ const cloudTranscriptionSchema = (
 
 // One chain link — a fallback entry carries no fallbacks of its own,
 // so the chain is depth-one by construction.
-const whistleEntry = z
+const tinyasrEntry = z
 	.object({
-		kind: z.literal("whistle"),
-		engine: z.string().min(1).optional(),
-		weights: z.string().min(1).optional(),
+		kind: z.literal("tinyasr"),
 		keywords: z.array(z.string().min(1)).max(100).optional(),
-		language: z.enum(["en", "de", "fr", "es", "it", "nl", "pl"]).optional(),
+		language: z
+			.string()
+			.min(1)
+			.refine((language) => TINYASR_LANGUAGE_SET.has(language), {
+				message: "unknown TinyASR language; omit for auto-detect",
+			})
+			.optional(),
 	})
 	.strict();
 const groqEntry = cloudTranscriptionSchema("groq");
@@ -548,7 +552,7 @@ const oneminEntry = z
 	.strict();
 
 const transcriptionEntrySchema = z.union([
-	whistleEntry,
+	tinyasrEntry,
 	groqEntry,
 	openaiEntry,
 	openrouterEntry,
@@ -569,10 +573,7 @@ const fallbackField = {
 };
 
 export const transcriptionSchema = z.union([
-	// Local engine — no model, no auth. engine/weights bypass the
-	// digest-pinned auto-fetch for managed installs; keywords bias the
-	// decoder toward names (the personal-assistant failure mode).
-	whistleEntry.extend(fallbackField),
+	tinyasrEntry.extend(fallbackField),
 	groqEntry.extend(fallbackField),
 	openaiEntry.extend(fallbackField),
 	openrouterEntry.extend(fallbackField),
@@ -742,9 +743,6 @@ export const configSchema = z
 					.transform((v) => v || undefined)
 					.optional(),
 				dmGapMinutes: z.number().int().min(1).default(45),
-				// Rich replies (Bot API 10.3): draft streaming and one markdown
-				// render per DM turn. A kill switch, not a feature flag — a
-				// phone-only operator needs config off, not a redeploy.
 				richReplies: z.boolean().default(true),
 				// Reasoning as a collapsed block above the reply. DMs only;
 				// guests never see it regardless.

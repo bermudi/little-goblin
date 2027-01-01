@@ -1,4 +1,4 @@
-import { GrammyError, HttpError } from 'grammy';
+import { GrammyError } from 'grammy';
 import type { Api } from 'grammy';
 import type { Conversation, ConversationReads } from "../conversation-read.ts";
 import { channelOf } from "../conversation-address.ts";
@@ -7,14 +7,18 @@ import { STATUS_TAIL_MARK } from "../agent/tts.ts";
 import { log } from "../log.ts";
 import { after, every } from '../timing.ts';
 import type { Timer } from '../timing.ts';
-import { isNotModifiedError, isParseEntitiesError } from "./delivery-errors.ts";
+import {
+	isAmbiguousDeliveryError,
+	isNotModifiedError,
+	isParseEntitiesError,
+} from "./delivery-errors.ts";
 import { makeFileDelivery } from "./delivery-files.ts";
 import { makeRichDelivery } from "./delivery-rich.ts";
 import { makeVoiceDelivery } from "./delivery-voice.ts";
 import { rollMarkerInFlight } from "./notify.ts";
 import { escapeHtml, renderTelegramHtml, renderWindow } from './tg-html.ts';
 import type { WindowText } from './tg-html.ts';
-import { CHUNK_LIMIT, forcedNotice, isPrivateDmAddress, RICH_LIMIT, TG_MESSAGE_LIMIT, TYPING_INTERVAL_MS, fenceReopen, fenceStateAfter, windowEnd } from './delivery-text.ts';
+import { CHUNK_LIMIT, forcedNotice, isPrivateDmAddress, TG_MESSAGE_LIMIT, TYPING_INTERVAL_MS, fenceReopen, fenceStateAfter, windowEnd } from './delivery-text.ts';
 import type { FenceState } from './delivery-text.ts';
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
 import { rateCallbackData } from "./rate-button.ts";
@@ -24,7 +28,7 @@ import { remoteMediaPreview } from "./rich-text.ts";
 import { headOf } from "../text-head.ts";
 
 const EDIT_INTERVAL_MS = 1_000;
-const DRAFT_TTL_MS = 20_000;
+const PREVIEW_DELETE_RETRY_DELAYS_MS = [1_000, 5_000, 30_000];
 const MAX_DRAIN_ITERATIONS = 25;
 const MAX_STAGNANT = 3;
 const UNCERTAIN_NOTICE = "⚠ Delivery uncertain—check Telegram before retrying.";
@@ -118,7 +122,6 @@ export interface DeliverySinkOptions {
 	deliveries?: DeliveryRecording;
 	rich?: RichSinkOpts;
 	mediaGroupWindowMs?: number;
-	draftTtlMs?: number;
 }
 
 const settledTurns = new WeakSet<TurnDone>();
@@ -136,7 +139,6 @@ export function makeDeliverySink(
 		deliveries,
 		rich,
 		mediaGroupWindowMs = 400,
-		draftTtlMs = DRAFT_TTL_MS,
 	}: DeliverySinkOptions = {},
 ): TurnSink {
 	if (channelOf(conv.id) === "app") {
@@ -146,12 +148,15 @@ export function makeDeliverySink(
 	let retracted = false;
 	const toolStatus: string[] = [];
 	const chunks: Chunk[] = [];
+	let previewChunks: Chunk[] = [];
 	let lastEdit = 0;
 	let chain: Promise<void> = rollMarkerInFlight(api, conv.chatId) ?? Promise.resolve();
 	let replyTo = replyToMessageId;
 	let authoritative = () => true;
 	let cancelled = false;
 	let uncertain = false;
+	let previewClosed = false;
+	let previewLost = false;
 	const mayDeliver = () => !cancelled && !uncertain && authoritative();
 
 	function markUncertain(error: unknown, kind: string, chunk?: number): void {
@@ -252,19 +257,21 @@ export function makeDeliverySink(
 			notifyUncertain,
 			markUncertain,
 			buildKeyboard,
+			removePreviewMessage,
+			removeRetainedPreviews: () => deletePreviewMessages(previewChunkIds(chunks)),
 			recordRichDelivery(messageId) {
 				if (!voice || deliveries === undefined) return;
 				const seq = deliveries.lastEntry(conv.id, "assistant")?.seq ?? null;
 				if (seq !== null) deliveries.recordDelivery(conv.id, messageId, seq);
 			},
 		},
-		{ ...(rich?.reasoning !== undefined ? { reasoning: rich.reasoning } : {}), draftTtlMs },
+		{ ...(rich?.reasoning !== undefined ? { reasoning: rich.reasoning } : {}) },
 	);
 
 	function sendTyping(): void {
 		if (!mayDeliver()) return;
 		if (recordings.size === 0) pingTyping();
-		if (richMode) richDelivery.refreshRichDrafts();
+		if (richMode && (text !== "" || toolStatus.length > 0 || richDelivery.hasReasoning())) flush();
 	}
 	sendTyping();
 	function pingTyping(): void {
@@ -314,8 +321,6 @@ export function makeDeliverySink(
 		recordingIntervals: () => recordings,
 		addRecording: (interval) => recordings.add(interval),
 		removeRecording: (interval) => recordings.delete(interval),
-		richMode: () => richMode,
-		refreshRichDrafts: richDelivery.refreshRichDrafts,
 	});
 
 	function rendered(): string {
@@ -327,19 +332,7 @@ export function makeDeliverySink(
 	function flush(): void {
 		if (!mayDeliver()) return;
 		const body = rendered();
-		if (richMode) {
-			if (body.length > RICH_LIMIT) {
-				log.warn("rich reply over cap — plain chunks from here", {
-					conversation: conv.id,
-					chars: body.length,
-				});
-				richMode = false;
-			} else {
-				richDelivery.pushDrafts(body);
-				lastEdit = Date.now();
-				return;
-			}
-		}
+		if (richMode) richDelivery.flushReasoning();
 		materialize(body, false);
 		lastEdit = Date.now();
 	}
@@ -420,33 +413,53 @@ export function makeDeliverySink(
 				c.shown = d.text;
 				c.shownFormatted = d.formatted;
 				const fallback = wm.markdown === "" ? "…" : wm.markdown;
-				const send = (text: string, formatted: boolean) =>
-					withTimeout(
-						api.sendMessage(conv.chatId, text, {
-							...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
-							...(formatted ? { parse_mode: "HTML" as const } : {}),
-							...remoteMediaPreview(rendered()),
-							...(idx === 0 && replyTo !== undefined
-								? { reply_parameters: { message_id: replyTo } }
-								: {}),
-						}),
-						"sendMessage",
+				const preview = richMode;
+				const startSend = (text: string, formatted: boolean) => {
+					const raw = api.sendMessage(
+						conv.chatId,
+						text,
+						preview
+							? {
+									...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
+									...(formatted ? { parse_mode: "HTML" as const } : {}),
+									disable_notification: true,
+									link_preview_options: { is_disabled: true },
+								}
+							: {
+									...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
+									...(formatted ? { parse_mode: "HTML" as const } : {}),
+									...remoteMediaPreview(rendered()),
+									...(idx === 0 && replyTo !== undefined
+										? { reply_parameters: { message_id: replyTo } }
+										: {}),
+								},
 					);
+					return { raw, timed: withTimeout(raw, "sendMessage") };
+				};
 				enqueue(async () => {
-					if (uncertain || (!force && !mayDeliver())) {
+					if (
+						uncertain ||
+						(!force && !mayDeliver()) ||
+						(preview && !force && (previewClosed || previewLost))
+					) {
 						c.id = -1;
 						return;
 					}
+					let raw: Promise<{ message_id: number }> | null = null;
 					try {
 						let sent;
 						try {
-							sent = await send(d.text, d.formatted);
+							const call = startSend(d.text, d.formatted);
+							raw = call.raw;
+							sent = await call.timed;
 						} catch (err) {
 							// A 400 entity rejection is definite — nothing landed,
 							// so the chunk retries once raw and stays plain.
 							if (!d.formatted || !isParseEntitiesError(err)) throw err;
 							c.plain = true;
-							sent = await send(fallback, false);
+							const call = startSend(fallback, false);
+							raw = call.raw;
+							sent = await call.timed;
 							c.shown = fallback;
 							c.shownFormatted = false;
 						}
@@ -458,15 +471,54 @@ export function makeDeliverySink(
 						});
 						repingTyping();
 					} catch (err) {
-						const transportCause =
-							err instanceof HttpError && isObject(err.error) ? err.error : null;
-						const transportError =
-							transportCause !== null && typeof transportCause.code === "string";
-						if (
-							err instanceof TelegramTimeoutError ||
-							(!(err instanceof GrammyError) && transportError)
-						) {
+						if (preview) {
+							c.id = -1;
+							if (isAmbiguousDeliveryError(err)) {
+								previewLost = true;
+								log.warn("live preview send ambiguous — previews stopped", err, {
+									conversation: conv.id,
+									chat: conv.chatId,
+									chunk: idx,
+								});
+								if (err instanceof TelegramTimeoutError && raw !== null) {
+									const pending = raw;
+									void pending.then(
+										(sent) => {
+											enqueue(() => removePreviewMessage(sent.message_id));
+										},
+										() => {},
+									);
+								}
+							} else {
+								log.warn("live preview send failed", err, {
+									conversation: conv.id,
+									chat: conv.chatId,
+									chunk: idx,
+								});
+							}
+							return;
+						}
+						if (isAmbiguousDeliveryError(err)) {
 							markUncertain(err, "sendMessage", idx);
+							const previewIds =
+								windowTexts(rendered()).length === 1 ? previewChunkIds(previewChunks) : [];
+							if (
+								err instanceof TelegramTimeoutError &&
+								raw !== null &&
+								previewIds.length > 0
+							) {
+								const pending = raw;
+								void pending.then(
+									(sent) => {
+										log.info("late plain reply landed", {
+											conversation: conv.id,
+											message: sent.message_id,
+										});
+										deletePreviewMessages(previewIds);
+									},
+									() => {},
+								);
+							}
 						} else {
 							replyTo = undefined;
 							c.id = -1;
@@ -482,24 +534,35 @@ export function makeDeliverySink(
 				const out = d.text;
 				const formatted = d.formatted;
 				const fallback = wm.markdown === "" ? "…" : wm.markdown;
+				const preview = richMode;
 				c.queued = out;
 				const clearQueued = () => {
 					if (c.queued === out) c.queued = null;
 				};
+				const editOptions = (optsFormatted: boolean) =>
+					preview
+						? {
+								...(optsFormatted ? { parse_mode: "HTML" as const } : {}),
+								link_preview_options: { is_disabled: true },
+							}
+						: {
+								...(optsFormatted ? { parse_mode: "HTML" as const } : {}),
+								...remoteMediaPreview(rendered()),
+							};
 				enqueue(async () => {
-					if (uncertain || (!force && !mayDeliver())) {
+					if (preview && c.queued !== out) return;
+					if (
+						uncertain ||
+						(!force && !mayDeliver()) ||
+						(preview && !force && (previewClosed || previewLost))
+					) {
 						clearQueued();
 						return;
 					}
 					try {
 						try {
 							await withTimeout(
-								api.editMessageText(
-									conv.chatId,
-									mid,
-									out,
-									{ ...(formatted ? { parse_mode: "HTML" as const } : {}), ...remoteMediaPreview(rendered()) },
-								),
+								api.editMessageText(conv.chatId, mid, out, editOptions(formatted)),
 								"editMessageText",
 							);
 						} catch (err) {
@@ -507,7 +570,7 @@ export function makeDeliverySink(
 							if (formatted && isParseEntitiesError(err)) {
 								c.plain = true;
 								await withTimeout(
-									api.editMessageText(conv.chatId, mid, fallback, remoteMediaPreview(rendered())),
+									api.editMessageText(conv.chatId, mid, fallback, editOptions(false)),
 									"editMessageText",
 								);
 								c.shown = fallback;
@@ -528,6 +591,13 @@ export function makeDeliverySink(
 							c.shownFormatted = formatted;
 							return;
 						}
+						if (preview) {
+							log.warn("live preview edit failed — will retry", err, {
+								conversation: conv.id,
+								message: mid,
+							});
+							return;
+						}
 						throw err;
 					}
 					c.shown = out;
@@ -536,6 +606,105 @@ export function makeDeliverySink(
 				});
 			}
 		}
+	}
+
+	function previewChunkIds(list: Chunk[]): number[] {
+		const ids: number[] = [];
+		for (const c of list) if (c.id > 0) ids.push(c.id);
+		return ids;
+	}
+
+	function isDeleteNotFound(err: unknown): boolean {
+		if (!(err instanceof GrammyError) || err.error_code !== 400) return false;
+		return `${err.description} ${err.message}`.toLowerCase().includes("message to delete not found");
+	}
+
+	function isDefiniteDeleteError(err: unknown): boolean {
+		return err instanceof GrammyError && (err.error_code === 400 || err.error_code === 403);
+	}
+
+	async function attemptPreviewDelete(
+		id: number,
+	): Promise<{ outcome: "removed" | "retry" | "final"; error?: unknown }> {
+		try {
+			await withTimeout(api.deleteMessage(conv.chatId, id), "deleteMessage");
+			return { outcome: "removed" };
+		} catch (err) {
+			if (isDeleteNotFound(err)) return { outcome: "removed" };
+			if (isDefiniteDeleteError(err)) return { outcome: "final", error: err };
+			return { outcome: "retry", error: err };
+		}
+	}
+
+	function warnPreviewDeleteFailure(id: number, error: unknown): void {
+		log.warn("live preview delete failed", error, { conversation: conv.id, message: id });
+	}
+
+	function schedulePreviewDeleteRetry(id: number, delayIndex: number): void {
+		const delay = PREVIEW_DELETE_RETRY_DELAYS_MS[delayIndex];
+		if (delay === undefined) return;
+		after(
+			delay,
+			"telegram preview delete retry",
+			() => {
+				void (async () => {
+					const result = await attemptPreviewDelete(id);
+					if (result.outcome === "removed") {
+						log.info("live preview removed", { conversation: conv.id, count: 1 });
+						return;
+					}
+					if (result.outcome === "final") {
+						warnPreviewDeleteFailure(id, result.error);
+						return;
+					}
+					if (delayIndex + 1 < PREVIEW_DELETE_RETRY_DELAYS_MS.length) {
+						log.info("live preview delete attempt failed", {
+							conversation: conv.id,
+							message: id,
+							error: String(result.error),
+						});
+						schedulePreviewDeleteRetry(id, delayIndex + 1);
+					} else {
+						warnPreviewDeleteFailure(id, result.error);
+					}
+				})();
+			},
+			{ unref: true },
+		);
+	}
+
+	async function removePreviewMessage(messageId: number, onRemoved?: () => void): Promise<void> {
+		const result = await attemptPreviewDelete(messageId);
+		if (result.outcome === "removed") {
+			if (onRemoved !== undefined) onRemoved();
+			else log.info("live preview removed", { conversation: conv.id, count: 1 });
+			return;
+		}
+		if (result.outcome === "final") {
+			warnPreviewDeleteFailure(messageId, result.error);
+			return;
+		}
+		log.info("live preview delete attempt failed", {
+			conversation: conv.id,
+			message: messageId,
+			error: String(result.error),
+		});
+		schedulePreviewDeleteRetry(messageId, 0);
+	}
+
+	function deletePreviewMessages(ids: number[]): void {
+		if (ids.length === 0) return;
+		let removed = 0;
+		for (const id of ids) {
+			enqueue(() =>
+				removePreviewMessage(id, () => {
+					removed++;
+				}),
+			);
+		}
+		enqueue(async () => {
+			if (removed > 0) log.info("live preview removed", { conversation: conv.id, count: removed });
+		});
 	}
 
 	function dropReplacedWindows(): void {
@@ -606,15 +775,6 @@ export function makeDeliverySink(
 
 	async function stampSuperseded(): Promise<void> {
 		await chain;
-		if (richMode) {
-			// A rich reply has no editable bubble — the draft is the only
-			// visible surface, so the stamp goes on the draft itself,
-			// carrying whatever deltas were still unflushed. No draft was
-			// ever pushed → nothing visible → nothing to stamp — but a
-			// fenced drop still gets its ack.
-			if (!(await richDelivery.stampSuperseded())) await ackDropped();
-			return;
-		}
 		// Nothing landed → nothing shown to preserve: acknowledge the
 		// fenced drop, no stamp, no tail.
 		if (!chunks.some((c) => c.id > 0)) {
@@ -641,6 +801,7 @@ export function makeDeliverySink(
 			marked = `${wm.markdown}${STATUS_TAIL_MARK}⏹ superseded`;
 			formatted = false;
 		}
+		const preview = richMode;
 		enqueue(async () => {
 			try {
 				await withTimeout(
@@ -648,7 +809,12 @@ export function makeDeliverySink(
 						conv.chatId,
 						mid,
 						marked,
-						{ ...(formatted ? { parse_mode: "HTML" as const } : {}), ...remoteMediaPreview(marked) },
+						{
+							...(formatted ? { parse_mode: "HTML" as const } : {}),
+							...(preview
+								? { link_preview_options: { is_disabled: true } }
+								: remoteMediaPreview(marked)),
+						},
 					),
 					"editMessageText",
 				);
@@ -732,6 +898,8 @@ export function makeDeliverySink(
 			const joinedTurn =
 				done.kind !== "fenced" && settledTurns.has(done) && text === "" && toolStatus.length === 0;
 			settledTurns.add(done);
+			if (richMode) previewClosed = true;
+			richDelivery.closeReasoning();
 			if (joinedTurn) {
 				sinkDone = true;
 				typing.cancel();
@@ -761,6 +929,7 @@ export function makeDeliverySink(
 			if (done.kind === "error") {
 				toolStatus.push(`⚠ ${done.message.slice(0, 200)}`);
 			}
+			let drainLimit = maxDrainIterations;
 			if (richMode) {
 				await chain;
 				if (uncertain) {
@@ -771,14 +940,37 @@ export function makeDeliverySink(
 					await stampSuperseded();
 					return;
 				}
-				if (richMode && (await richDelivery.finalize(done))) return;
+				const outcome = await richDelivery.finalize(done);
+				if (outcome === "landed" || outcome === "empty") {
+					deletePreviewMessages(previewChunkIds(chunks));
+					await chain;
+					return;
+				}
+				if (outcome === "uncertain") return;
+				if (outcome === "fenced") {
+					await stampSuperseded();
+					return;
+				}
+				previewChunks = chunks.splice(0);
+				drainLimit += windowTexts(rendered()).length;
+			}
+			async function stampFenced(): Promise<void> {
+				if (previewChunks.length > 0) {
+					if (chunks.some((c) => c.id > 0)) {
+						deletePreviewMessages(previewChunkIds(previewChunks));
+					} else {
+						chunks.splice(0, chunks.length, ...previewChunks);
+					}
+					previewChunks = [];
+				}
+				await stampSuperseded();
 			}
 			await chain;
 			if (retracted && !uncertain && mayDeliver()) dropReplacedWindows();
 			let prevPending = Number.POSITIVE_INFINITY;
 			let stagnant = 0;
 			let gaveUp = false;
-			for (let i = 0; i < maxDrainIterations; i++) {
+			for (let i = 0; i < drainLimit; i++) {
 				flush();
 				await chain;
 				if (uncertain) {
@@ -786,7 +978,7 @@ export function makeDeliverySink(
 					return;
 				}
 				if (!mayDeliver()) {
-					await stampSuperseded();
+					await stampFenced();
 					return;
 				}
 				const pending = pendingCount();
@@ -798,7 +990,7 @@ export function makeDeliverySink(
 						return;
 					}
 					if (!mayDeliver()) {
-						await stampSuperseded();
+						await stampFenced();
 						return;
 					}
 					break;
@@ -824,7 +1016,7 @@ export function makeDeliverySink(
 				return;
 			}
 			if (!mayDeliver()) {
-				await stampSuperseded();
+				await stampFenced();
 				return;
 			}
 			const unsent = pendingCount();
@@ -835,6 +1027,11 @@ export function makeDeliverySink(
 				});
 			}
 			if (unsent > 0) await notifyTruncated(unsent);
+			if (!gaveUp && unsent === 0 && previewChunks.length > 0) {
+				deletePreviewMessages(previewChunkIds(previewChunks));
+				previewChunks = [];
+				await chain;
+			}
 			if (done.kind === "completed" && voice) recordDeliveries();
 			if (unsent === 0) {
 				const landed = chunks.filter((c) => c.id > 0).length;
@@ -877,7 +1074,7 @@ export function makeDeliverySink(
 						});
 					}
 					await chain;
-					if (!mayDeliver()) await stampSuperseded();
+					if (!mayDeliver()) await stampFenced();
 				} else {
 					log.warn("completed turn rendered empty", {
 						conversation: conv.id,

@@ -7,8 +7,8 @@ import { copyInlineSelection, MessageParts } from "./MessageParts.tsx";
 import { UserActions } from "./MetaLine.tsx";
 import { MessageBox } from "./MessageBox.tsx";
 import type { MessageBoxHandle } from "./MessageBox.tsx";
+import { useAttachSources } from "./useAttachSources.tsx";
 import { useAttachments } from "./useAttachments.ts";
-import { useCamera } from "./useCamera.tsx";
 import { useSkillStaging } from "./useSkillStaging.ts";
 import { SkillPickerSheet } from "../SkillPickerSheet.tsx";
 import { isEmptyDraft, uploadState } from "./draft.ts";
@@ -50,16 +50,19 @@ export function EditMessageBox({
 		const root = editRef.current;
 		return root !== null && root.contains(nodeOf(target));
 	}, []);
-	const { fileInput, pickFile, uploadErrors, noteUploadError } = useAttachments({
+	const { pickFile, uploadErrors, noteUploadError } = useAttachments({
 		token,
 		busy: false,
 		onSend: () => false,
 		insertChips,
 		dropTarget,
 	});
-	const camera = useCamera(pickFile);
+	const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources, reading } = useAttachSources(
+		pickFile,
+		noteUploadError,
+	);
 	const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
-	const currentUploadState = uploadState(editing.draft);
+	const currentUploadState = reading ? "uploading" : uploadState(editing.draft);
 	const cancel = () => {
 		const row = editRef.current?.parentElement;
 		flushSync(onCancel);
@@ -77,18 +80,8 @@ export function EditMessageBox({
 				}
 			}}
 		>
-			<input
-				ref={fileInput}
-				type="file"
-				hidden
-				multiple
-				onChange={(event) => {
-					for (const file of Array.from(event.target.files ?? [])) void pickFile(file);
-					event.target.value = "";
-				}}
-			/>
-			{camera.input}
-			{camera.refusal}
+			{attachInputs}
+			{cameraRefusal}
 			<MessageBox
 				ref={boxRef}
 				initial={editing.draft}
@@ -101,14 +94,11 @@ export function EditMessageBox({
 				placeholder="Edit message"
 			/>
 			<div className="msg-edit-tools">
-				<button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
-					File
-				</button>
-				{camera.available && (
-					<button type="button" aria-label="Take a photo" onClick={camera.take}>
-						Photo
+				{attachSources.map((source) => (
+					<button key={source.id} type="button" aria-label={source.ariaLabel} onClick={source.pick}>
+						{source.short}
 					</button>
-				)}
+				))}
 				<button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
 					Skill
 				</button>

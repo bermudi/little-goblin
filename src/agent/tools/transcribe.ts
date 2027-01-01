@@ -86,8 +86,6 @@ export function transcribeTool(
 				}
 				context?.noteRead?.({ trust: "untrusted", origins: ["transcription"] });
 				if (text.length <= TRANSCRIPT_BUDGET) return { transcript: text };
-				// read_file pages by line and clamps at 2,000 chars; Whistle
-				// output is one line, so wrap the spill for reliable paging.
 				const file = trySpill(paths.transcriptcache(), wrapTranscript(text));
 				log.info("transcript spilled", { path: target, file, chars: text.length });
 				return {

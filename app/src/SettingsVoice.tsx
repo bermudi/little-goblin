@@ -1,12 +1,7 @@
-// Voice — speaking (tts) and transcription. Keys ride KeyStatus; the
-// whistle engine/weights stay opaque and round-trip through the draft.
-
 import { emptyTranscription, emptyTrEntry, switchTranscriptionKind, switchTtsKind, TTS_KINDS, VOICE_SUGGESTIONS } from './settingsDraft.ts';
 import type { TranscriptionKind, TrEntryDraft } from './settingsDraft.ts';
 import { ChipsEditor, displayName, Field, KeyStatus, OrderedList, Row, SectionHead, Switch } from './settingsKit.tsx';
 import type { SettingsCtx } from './settingsKit.tsx';
-
-const WHISTLE_LANGS = ["en", "de", "fr", "es", "it", "nl", "pl"] as const;
 
 function TrFallbackCard({
 	entry,
@@ -21,10 +16,9 @@ function TrFallbackCard({
 }) {
 	const { kinds, token, authNames, authCommandNames, serviceNames, rememberAuthName } = ctx;
 	// Rollout skew — an old server's trDefaults answers no defaults
-	// for a kind this client offers. Degrade like the whistle arm;
 	// never throw here.
 	const def =
-		entry.kind === "whistle"
+		entry.kind === "tinyasr"
 			? { model: "", auth: "" }
 			: (kinds.trDefaults[entry.kind] ?? { model: "", auth: "" });
 	const effective = entry.auth.trim() || def.auth;
@@ -45,7 +39,7 @@ function TrFallbackCard({
 					</option>
 				))}
 			</select>
-			{entry.kind === "whistle" ? (
+			{entry.kind === "tinyasr" ? (
 				<div className="cap">Local — no model or key. Ideal last resort.</div>
 			) : (
 				<>
@@ -297,7 +291,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 						<Row
 							label="Engine"
 							cap={
-								tr.kind === "whistle"
+								tr.kind === "tinyasr"
 									? "Runs on this machine — no key."
 									: `Uses your ${displayName(serviceNames, tr.kind)} key.`
 							}
@@ -330,7 +324,7 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 								))}
 							</select>
 						</Row>
-						{tr.kind === "whistle" ? (
+						{tr.kind === "tinyasr" ? (
 							<>
 								<ChipsEditor
 									values={tr.keywords}
@@ -344,20 +338,14 @@ export function SettingsVoice({ ctx }: { ctx: SettingsCtx }) {
 									ariaLabel="add keyword"
 									cap="Names and words to recognize better."
 								/>
-								<Row label="Language" cap="Whistle recognizes these languages only.">
-									<select
-										aria-label="Transcription language"
-										value={tr.language}
-										onChange={(e) => patchTranscription({ language: e.target.value })}
-									>
-										<option value="">Automatic</option>
-										{WHISTLE_LANGS.map((l) => (
-											<option key={l} value={l}>
-												{l}
-											</option>
-										))}
-									</select>
-								</Row>
+								<Field
+									label="Language"
+									value={tr.language}
+									onChange={(v) => patchTranscription({ language: v })}
+									placeholder="detect"
+									mono
+									cap="A TinyASR language code like es, zh-Hant, or uz-Cyrl. Blank detects it automatically."
+								/>
 							</>
 						) : (
 							<>

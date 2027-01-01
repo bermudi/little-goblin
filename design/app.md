@@ -160,10 +160,25 @@ the reader leaves playback running.
 editor have the same action. It is a plain `capture` file input, so the
 app's own camera takes the picture and it uploads like any attached file.
 Android asks for the camera once. A refusal is said in the composer, with
-where to allow it, like the microphone line. Phone browsers get no extra
-item: their file picker already offers the camera. An installed app built
+where to allow it, like the microphone line. Other phone browsers, and
+Android Chrome without `showOpenFilePicker`, get no extra item: their file
+picker already offers the camera. An installed app built
 before this gets no "Take a photo", and a refused microphone there says to
 install the newest app: that app asks Android for neither.
+
+**Three attach items in Android browsers (proposed 2027-01-01, #1427).**
+On Android Chrome and the installed PWA, when `showOpenFilePicker` exists,
+the add menu and the message editor show "Photos", "Take a photo" and
+"Files" instead of "Attach a file". Photos opens the photo picker for
+images and video. Take a photo opens the capture input. Files opens the
+system file picker directly with `showOpenFilePicker`. The single "Attach a
+file" item stays everywhere else: desktop, iOS, Firefox, older Android
+browsers, WebViews (including Telegram), and the Android app. Why: an
+unrestricted file input opens Android's generic app chooser first, and
+Android 13+'s photo picker has no camera tile, so the camera needs its own
+item. Accepted costs: two more menu items, and no direct "record a video"
+item any more; record in the camera app, then pick the video under Photos.
+If merged, this replaces that part of the 2026-12-24 ruling.
 
 **Never lose a recording (ruling 2026-12-24).** Three things could destroy
 a voice note.
@@ -356,15 +371,17 @@ draft before it is sent, so a failed first send returns it to the composer. An u
 error line until the first write replaces it. The draft holds its chips
 too (below).
 
-**Files sit above the text; quotes and skills sit in it (ruling
-2026-12-28, #1388; replaces the inline file chip of 2026-11-25, #942).** Each
-attached file or image shows once, above the text, with an ×. Backspace at the
-start of the text removes the last one; a held Backspace stops at the text.
-Undo and redo cover files and text in one order. An
-image used to show twice, as a chip and a thumbnail: Backspace removed only
-the chip, the image was still sent, and on a phone a long file name in the
-text pushed the cursor onto the wrong line. Accepted cost: a file can no
-longer be placed at an exact spot in a sentence.
+**Attachments sit in the text, as in T3 Code (ruling 2026-12-29, #1399;
+replaces the files-above-the-text ruling of 2026-12-28, #1388).** An image is
+a thumbnail above the text and a chip at the cursor. The chip is only a
+mention: deleting it keeps the thumbnail, and the image is still sent. The
+thumbnail's × removes the image and its chips, and asks first if the text has
+one. An image added while the message has no words gets no chip. Any other file
+is only a chip in the text, and goes when its last chip goes. Backspace at the
+start of the text removes the last image, as × does; a held Backspace stops at
+the text. Undo and redo cover files and text in one order. Rejected: a chip
+whose deletion also drops the image, because then a mention cannot be taken
+back alone.
 
 A skill or a [quote chip](../GLOSSARY.md) is added at the cursor, and is cut,
 pasted and deleted like one character (rulings 2026-11-25, #942; 2026-11-26,
@@ -390,12 +407,11 @@ bubble shows a normal quote.
   the box, and an error line above the box names the file and the reason. An
   upload cut off by a reload fails the same way: the bytes are gone, so the
   line says to attach the file again. A send waits for running uploads.
-- *A file inside older text* (a saved draft, or a sent message that is edited,
-  given back or pasted) moves above the text. Inside a sentence its name stays
-  as plain words, so "compare a.png with b.png" still reads.
+- *A file saved above the text* (a draft or message from 2026-12-28) that is
+  not an image becomes a chip after the words.
 - *Stored shape:* a chip is the same part as before with `inline: true` in its
-  data, at its place between text parts. Files follow the text without the
-  flag. Old messages keep their bytes for the model and their look in the
+  data, at its place between text parts. Images without a chip
+  follow the text without the flag. Old messages keep their bytes for the model and their look in the
   transcript.
 - *Model view:* only for a flagged message, one text part with a label at
   each chip's place (`[image 1: a.png]`), then each item once, files behind
@@ -404,7 +420,7 @@ bubble shows a normal quote.
 - *Plain readings* (title, search, memory, copy) show a chip as its name in
   brackets.
 - *A message given back* (Stop, Not sent, a cancelled send) puts its chips
-  back in their places and its files above the text.
+  back in their places and its images above the text.
 
 **The thread view's composer steals focus when it can (ruling
 2026-11-07, operator ask).** It claims keyboard focus at the moments
@@ -535,7 +551,7 @@ icons beside the avatar. The operator tried both on a throwaway instance and
 picked the menu. Accepted cost: the tools take two clicks.
 
 **The phone bar folds three tools into a + menu (ruling 2026-11-22,
-#897).** Desktop uses the same menu since 2026-12-28 (#1386). On phone widths, Attach a file, Notes and Invoke a
+#897).** Desktop uses the same menu since 2026-12-28 (#1386). On phone widths, the attach items (Photos, Take a photo and Files on Android browsers; Attach a file elsewhere), Notes and Invoke a
 skill sit behind one **Add** (+) button; Mic stays on the bar, since
 voice notes are a main phone action. The tools are gated in JSX on
 `usePhoneWidth`, not hidden by CSS. Send, Stop and Queue never shrink;
@@ -1179,8 +1195,25 @@ Muse):
   page, newest first inside each of its sections. Each item opens its
   target, where its evidence already shows. The panel never decides an
   approval: an approval shows its diff before the decision (#168).
-- Three icon tabs (operator, 2026-12-28, #1386). Activity: scheduled work,
-  then busy conversations, delegations, program runs and
+- Three icon tabs (operator, 2026-12-28, #1386). Activity starts with
+  open [to-dos from Notes](projects.md) when there are any. It previews
+  three items per list and two lists at first. The count and expanded
+  view include checklists beyond the first page of active notes. Tick
+  an item in place or open its text to select it for a reply (#1406).
+  The title opens the whole list. Detail stays beside chat, with a
+  summary, progress, open steps, collapsible completed steps and updates.
+  Back brings the step or list back into view and returns focus to it.
+  Undo stays available when switching between the list and detail in
+  the same panel, even if the save finishes after the switch.
+  Open note leads to the editor. Open chat opens the exact conversation
+  linked to the note if it is unarchived and in the current bot's scope.
+  This includes earlier main conversations beyond the history list.
+  Reply adds the title and any selected step to the existing draft.
+  It uses the linked side chat or the latest main conversation, even
+  when the link points to an earlier main conversation. Without a link
+  it uses the bot's main chat. Leaving before the composer loads cancels
+  the pending reply. The operator sends the reply.
+  Scheduled work follows, then busy conversations, delegations, program runs and
   [feed posts](posts.md) (#845). Scheduled work is programs and active
   reminders, each with its next time, soonest first together, with paused
   programs last (operator, 2026-12-25, #1244). It shows two and hides the
@@ -2038,7 +2071,7 @@ where yes inserts the chip and no drops it; nothing is fetched into a
 send the card didn't approve. The chip lands at the cursor and its
 `data-skill` part (ruling: design/skills.md → Skill invocation) is stored
 at that place; the transcript renders it there, like files and notes
-(quotes and skills sit in the text, above). The listing endpoint's response gains the
+(attachments sit in the text, above). The listing endpoint's response gains the
 picker's catalog view; the operator Skills page is unchanged.
 
 **Picker presentation (ruling 2026-11-16).** A picker takes one of two

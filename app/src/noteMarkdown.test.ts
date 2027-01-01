@@ -16,6 +16,7 @@ import { listener } from "@milkdown/kit/plugin/listener";
 import { commonmark } from "@milkdown/kit/preset/commonmark";
 import { gfm } from "@milkdown/kit/preset/gfm";
 import { getMarkdown, replaceAll } from "@milkdown/kit/utils";
+import { checklistDetail, noteChecklist } from "../../src/note-checklist.ts";
 
 let win: Window;
 let installed: string[] = [];
@@ -139,6 +140,31 @@ Some *emphasis* and **strong** text with a [link](https://a.dev/x).
 ];
 
 describe("note markdown round-trip", () => {
+	test("checklist progress and labels agree before and after the editor saves", async () => {
+		const editor = await makeEditor();
+		try {
+			for (const prefix of [
+				"\t",
+				"continued text\n    ",
+				"  ```\n  wall: brick\n  ```\n    ",
+				"  - ```\n    - [ ] example\n    ```\n  ",
+			]) {
+				const input = `- [x] Hang\n${prefix}- [ ] Buy anchors\\\n      Waiting for dimensions`;
+				for (const body of [input, await sp(editor, input)]) {
+					const checklist = noteChecklist(body);
+					expect(checklist, body).toEqual({
+						total: 2,
+						open: 1,
+						items: [{ text: "Buy anchors", offset: body.indexOf("[ ] Buy anchors") + 1 }],
+					});
+					expect(checklistDetail(body).steps[1]?.context, body).toBe("Waiting for dimensions");
+				}
+			}
+		} finally {
+			await editor.destroy();
+		}
+	});
+
 	test("serialization is idempotent over the GFM fixture set", async () => {
 		const editor = await makeEditor();
 		try {

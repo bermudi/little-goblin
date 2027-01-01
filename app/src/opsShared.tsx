@@ -11,6 +11,15 @@ export function describe(err: unknown): string {
 	return "Something went wrong in the app. Reload and try again.";
 }
 
+export function PanelSection({ title, children }: { title: string; children: ReactNode }) {
+	return (
+		<details className="panel-section" open>
+			<summary><h2 className="goblin-panel-group">{title}</h2></summary>
+			{children}
+		</details>
+	);
+}
+
 export function capitalized(text: string): string {
 	return text.charAt(0).toUpperCase() + text.slice(1);
 }

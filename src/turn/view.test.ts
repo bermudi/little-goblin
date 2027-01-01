@@ -133,6 +133,35 @@ describe("the model view", () => {
 		expect(texts(view.slice(prefix.length))).toEqual(["A request from a bot, not the operator", "Next input"]);
 	});
 
+	test("metadata.steers leaves the next turn's prompt byte-identical and out of it", async () => {
+		const reply = (metadata: unknown): Message =>
+			({
+				id: "a-steers",
+				role: "assistant",
+				metadata,
+				parts: [
+					{ type: "step-start" },
+					{ type: "text", text: "one" },
+					{ type: "step-start" },
+					{ type: "text", text: "two" },
+				],
+			}) as Message;
+		const plain = await build(entries([
+			user("u1", "start"),
+			reply({ model: "claude/claude-sonnet-4-5" }),
+			user("u3", "next"),
+		]));
+		const steered = await build(entries([
+			user("u1", "start"),
+			reply({ model: "claude/claude-sonnet-4-5", steers: [{ step: 1, seq: 1 }] }),
+			user("u3", "next"),
+		]));
+		expect(promptText(serializePrompt(steered))).toBe(promptText(serializePrompt(plain)));
+		expect(JSON.stringify(steered)).toBe(JSON.stringify(plain));
+		expect(promptText(serializePrompt(steered))).not.toContain("data-steer");
+		expect(promptText(serializePrompt(steered))).not.toContain("steers");
+	});
+
 	test("splitting a two-step assistant reply preserves conversion and drops its data-only head", async () => {
 		const reply = {
 			id: "a-split",

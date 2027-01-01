@@ -455,3 +455,14 @@ describe("a phone on its side with the keyboard open", () => {
 		expect(block).toMatch(/\.chat > \.composer \{\s*margin-block:\s*0/);
 	});
 });
+
+describe("steer row spacing", () => {
+	const rule = /(?:^|\n)\.steer-row \{([^}]*)\}/.exec(css)?.[1] ?? "";
+
+	test("the steer bubble starts with the transcript's message gap", () => {
+		const msg = /(?:^|\n)\.msg \{([^}]*)\}/.exec(css)?.[1] ?? "";
+		const gap = /margin-bottom:\s*([0-9.]+rem)/.exec(msg)?.[1];
+		expect(gap).toBeDefined();
+		expect(rule).toMatch(new RegExp(`margin-top:\\s*${gap ?? ""}`));
+	});
+});

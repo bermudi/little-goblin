@@ -115,7 +115,7 @@ const ALLOWED_CYCLES: readonly string[][] = [
 	[
 		"src/agent/onemin-speech.ts",
 		"src/agent/transcribe-cloud.ts",
-		"src/agent/transcribe-whistle.ts",
+		"src/agent/transcribe-tinyasr.ts",
 		"src/agent/transcribe.ts",
 		"src/agent/tts-cloud.ts",
 		"src/agent/tts.ts",

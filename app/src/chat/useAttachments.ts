@@ -24,7 +24,6 @@ export function useAttachments({
 	dropTarget?: ((target: EventTarget | null) => boolean) | undefined;
 	scope?: string;
 }) {
-	const fileInput = useRef<HTMLInputElement>(null);
 	// The mic's failure mode is silent by browser default (a denied
 	// permission throws) — surface it like every other composer failure.
 	const [micError, setMicError] = useState<"denied" | "unavailable" | null>(null);
@@ -209,7 +208,6 @@ export function useAttachments({
 	return {
 		keptNotes,
 		retryNote,
-		fileInput,
 		micError,
 		uploadErrors,
 		noteUploadError,

@@ -82,8 +82,11 @@ function hasClaimable(lane: Lane, headStreams: boolean): boolean {
 		.some((turn) => turn.pending?.mode !== "followUp");
 }
 
+const REMOVED_KEPT = 100;
+
 export class LaneRegistry {
 	private lanes = new Map<string, Lane>();
+	private removed = new Map<string, string[]>();
 	private subscribers = new Map<string, Set<(event: ConversationEvent) => void>>();
 
 	subscribeConversation(convId: string, listener: (event: ConversationEvent) => void): () => void {
@@ -263,6 +266,14 @@ export class LaneRegistry {
 		if (index === -1) return null;
 		const turn = lane.pending.splice(index, 1)[0];
 		return turn === undefined ? null : { turn, index };
+	}
+
+	noteRemoved(convId: string, id: string): void {
+		this.removed.set(convId, [...this.removedIds(convId), id].slice(-REMOVED_KEPT));
+	}
+
+	removedIds(convId: string): string[] {
+		return this.removed.get(convId) ?? [];
 	}
 
 	restorePending(convId: string, turn: QueuedTurn, index: number): void {

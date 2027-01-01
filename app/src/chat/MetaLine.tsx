@@ -2,6 +2,8 @@
 // (MetaLine), fold marks, and the copy/read/rate/edit action bars.
 
 import { headOf } from "../../../src/text-head.ts";
+import { STEER_PART } from "../../../src/agent/steer-parts.ts";
+import { INSERTS_PART } from "../../../src/agent/turn-inserts.ts";
 import type { UIMessage } from "ai";
 import { isObject } from "../../../src/narrow.ts";
 import { hasInlineParts, proseOf } from "../../../src/inline-parts.ts";
@@ -178,6 +180,7 @@ export function unlandedMeta(m: UIMessage): {
 export function messageText(m: UIMessage): string {
 	if (hasInlineParts(m.parts)) return proseOf(m.parts);
 	return m.parts
+		.filter((p) => p.type !== STEER_PART && p.type !== INSERTS_PART)
 		.map((p) => (p.type === "text" ? p.text : ""))
 		.join("\n")
 		.trim();

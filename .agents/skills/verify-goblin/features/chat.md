@@ -117,6 +117,21 @@ calls uses the present tense. Check that the final reply has a Worked timer
 and closed activity folds. Repeat on
 phone width. Send `[think]` and check the settled reply has no timer.
 
+### Steering
+
+Turn the rule of two off first ("Actions in a marked chat" says how), or the
+later commands are blocked.
+
+Send `[work]`. While it runs, type `[work] steer check` in the composer and
+press **Send**. A right-aligned bubble appears after the work with the label
+`Steer · waiting to be read` and its edit and remove controls; no Copy /
+Branch footer sits between the work and the bubble. When Goblin takes it, the
+label becomes `Steer` inside the reply, between the work before and after it.
+After the turn ends, the work after it is headed `Continued for`. Reload and
+check the bubble stays in place. In a new side chat, send `[work]`, steer
+`[slow] stop check`, wait for the `Steer` label, then press **Stop**: the
+Stopped record shows the bubble where it landed.
+
 ### Return before confirmation
 
 Hold the successful response to POST `/api/app/chat` in the browser.

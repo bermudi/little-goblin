@@ -6,6 +6,7 @@ import type { Message } from "../message.ts";
 import type { AppConversationSummary } from "../conversation-read.ts";
 import type { AttachmentRef } from "../agent/attachments.ts";
 import type { DiffLine } from "../line-diff.ts";
+import type { NoteChecklist } from "../note-checklist.ts";
 import type { NoteBatchAction, NoteSelection } from "../note-owner.ts";
 import type { GmailMailChoice, GmailMailForm } from "../mail-mcp.ts";
 import type { TaskSecretState } from "../task-secrets.ts";
@@ -123,9 +124,12 @@ export interface AppNote {
 	archivedAt: string | null;
 	createdAt: string;
 	updatedAt: string;
+	lastChat?: string;
+	lastChatRolling?: true;
 }
 
 export interface AppNoteSummary {
+	checklist?: NoteChecklist;
 	botId?: string | null;
 	id: string;
 	projectId: string | null;
@@ -140,6 +144,7 @@ export interface AppNoteSummary {
 export interface AppNoteList {
 	notes: AppNoteSummary[];
 	truncated: boolean;
+	additionalChecklists?: AppNoteSummary[];
 }
 export interface AppNoteBatch {
 	selection: NoteSelection[];
@@ -263,6 +268,11 @@ export interface AppPendingInput {
 	message: Message;
 	createdAt: string;
 	status: "waiting" | "notSent";
+}
+
+export interface AppPendingList {
+	items: AppPendingInput[];
+	removed: string[];
 }
 
 export interface SentMediaMetadata {
@@ -420,6 +430,7 @@ export interface TurnMetadata {
 	 * nothing streamed and on pre-stamp history. */
 	ttftMs?: number;
 	forcedCompletion: "repeat" | "watchdog" | "context" | "approval" | null;
+	steers?: Array<{ step: number; seq: number }>;
 	usage: {
 		/** Whole turn's billed prompt, summed across the tool loop's steps. */
 		input: number | null;

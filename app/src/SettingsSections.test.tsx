@@ -67,7 +67,7 @@ const SERVICE_NAMES = {
 	edge: "Edge voices (free)",
 	openrouter: "OpenRouter",
 	onemin: "1min.AI",
-	whistle: "Whistle (on this machine)",
+	tinyasr: "TinyASR (on this machine)",
 	groq: "Groq",
 	openai: "OpenAI",
 	codex: "ChatGPT",
@@ -447,7 +447,7 @@ describe("Accounts & keys", () => {
 		settings = parseConfig({
 			...BASE,
 			search: [{ kind: "brave" }],
-			transcription: { kind: "whistle", fallbacks: [{ kind: "groq" }] },
+			transcription: { kind: "tinyasr", fallbacks: [{ kind: "groq" }] },
 		});
 		await mountSettings();
 		await openSection("Accounts & keys");
@@ -666,10 +666,10 @@ describe("Delegation", () => {
 });
 
 describe("Voice", () => {
-	test("whistle keywords edit and round-trip to the saved block", async () => {
+	test("tinyasr keywords edit and round-trip to the saved block", async () => {
 		settings = parseConfig({
 			...BASE,
-			transcription: { kind: "whistle", keywords: ["goblin"] },
+			transcription: { kind: "tinyasr", keywords: ["goblin"] },
 		});
 		await mountSettings();
 		await openSection("Voice");
@@ -684,7 +684,7 @@ describe("Voice", () => {
 	});
 
 	test("no secret-name inputs in transcription or speaking", async () => {
-		settings = parseConfig({ ...BASE, transcription: { kind: "whistle" } });
+		settings = parseConfig({ ...BASE, transcription: { kind: "tinyasr" } });
 		await mountSettings();
 		await openSection("Voice");
 		expect(container.querySelector('input[aria-label*="secret name"]')).toBeNull();
@@ -769,17 +769,14 @@ describe("Capabilities + memory", () => {
 			language: "en",
 			fallbacks: [
 				{
-					kind: "whistle",
-					engine: "saved-engine",
-					weights: "/fixture/weights",
+					kind: "tinyasr",
 					keywords: ["goblin"],
+					language: "es",
 				},
 			],
 		},
 		{
-			kind: "whistle",
-			engine: "saved-engine",
-			weights: "/fixture/weights",
+			kind: "tinyasr",
 			keywords: ["goblin"],
 			language: "en",
 			fallbacks: [{ kind: "openai", model: "whisper-1", auth: "saved-openai", language: "es" }],

@@ -140,7 +140,7 @@
     "src/agent/tools/web.test.ts": 65,
     "src/agent/tools/write.test.ts": 38,
     "src/agent/transcribe-cloud.test.ts": 72,
-    "src/agent/transcribe-whistle.test.ts": 409,
+    "src/agent/transcribe-tinyasr.test.ts": 409,
     "src/agent/transcribe.test.ts": 52,
     "src/agent/tts-cloud.test.ts": 46,
     "src/agent/tts.test.ts": 173,

@@ -7,7 +7,7 @@ import { within } from "../timing.ts";
 import { appSseWriter, eventStream } from "./app-sse.ts";
 import { conversationFromSegment, NO_STORE, parsedJson } from './app-shared.ts';
 import type { AppChannelDeps } from './app-shared.ts';
-import type { AppCompactResponse, AppStopResponse } from "./app-wire.ts";
+import type { AppCompactResponse, AppPendingList, AppStopResponse } from "./app-wire.ts";
 import type { AppConversationEvent } from "./app-wire.ts";
 import { compactFailureMessage } from "../turn/compact-failure.ts";
 import { matchGroup } from "../match-group.ts";
@@ -85,7 +85,8 @@ export async function handleTurnsRoute(
 					createdAt,
 					status,
 				})),
-			},
+				removed: runtime.removedPending(convId.id),
+			} satisfies AppPendingList,
 			{ headers: NO_STORE },
 		);
 	}

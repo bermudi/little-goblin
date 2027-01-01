@@ -1,14 +1,25 @@
 const FENCED_CODE = /^[ \t]*(```+|~~~+)(?![`~]|note\s)[^\n]*\n([\s\S]*?)\n[ \t]*\1[ \t]*$/gm;
 
-export function flatLine(text: string): string {
+export function flatLine(
+	text: string,
+	protect?: (text: string, hold: (body: string) => string) => string,
+	inlineCode?: (text: string, hold: (body: string) => string) => string,
+): string {
 	const code: string[] = [];
 	const restore = (held: string) => held.replace(/\uE000(\d+)\uE000/g, (mark, index: string) => code[Number(index)] ?? mark);
 	const hold = (body: string) => `\uE000${code.push(restore(body)) - 1}\uE000`;
-	const marked = flattenTables(text.replace(FENCED_CODE, (_block, _fence, body: string) => hold(body)))
-		.replace(/^[ \t]*(?:```+|~~~+)[ \t]*([^\n`]*)$/gm, (_line, info: string) => /^note\s+title="([^"]*)"\s*$/.exec(info)?.[1] ?? "")
-		.replace(/```+[ \t]*[^\s`\n]*/g, " ")
-		.replace(/`([^`]*)`/g, (_span, body: string) => hold(body))
-		.replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1")
+	let source = inlineCode
+		? inlineCode(text, hold)
+		: text.replace(FENCED_CODE, (_block, _fence, body: string) => hold(body));
+	let marked = flattenTables(source);
+	if (!inlineCode)
+		marked = marked
+			.replace(/^[ \t]*(?:```+|~~~+)[ \t]*([^\n`]*)$/gm, (_line, info: string) => /^note\s+title="([^"]*)"\s*$/.exec(info)?.[1] ?? "")
+			.replace(/```+[ \t]*[^\s`\n]*/g, " ")
+			.replace(/`([^`]*)`/g, (_span, body: string) => hold(body));
+	marked = marked.replace(/!?\[([^\]]*)\]\((?:[^()]|\([^()]*\))*\)/g, "$1");
+	if (protect) marked = protect(marked, hold);
+	marked = marked
 		.replace(/(\*\*|~~)(.+?)\1/g, "$2")
 		.replace(/(?<![\p{L}\p{N}_])__(?=[^\s_])(.+?)(?<=[^\s_])__(?![\p{L}\p{N}_])/gu, "$1")
 		.replace(/\*([^\s*_][^*_]*?[^\s*]|[^\s*_])\*/g, "$1")

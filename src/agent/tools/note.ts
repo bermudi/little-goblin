@@ -310,6 +310,11 @@ export const noteTool = (deps: NoteToolDeps) =>
 								...ownerFields(s, deps, chatBot),
 								updated: localTime(s.updatedAt),
 								preview: s.preview,
+								...(s.checklist && {
+									open: s.checklist.open,
+									total: s.checklist.total,
+									next: s.checklist.items.map((item) => item.text),
+								}),
 							})),
 						};
 					}

@@ -26,15 +26,11 @@ import {
 	openaiEngine,
 	openrouterEngine,
 } from "./transcribe-cloud.ts";
-import { whistleArtifactPresence, whistleEngine } from "./transcribe-whistle.ts";
+import { tinyasrArtifactPresence, tinyasrEngine } from "./transcribe-tinyasr.ts";
 
 const FFMPEG_TIMEOUT_MS = 180_000;
 
-// One bound in audio time for every engine, on both single-upload and
-// segmented paths, so a paid cloud engine can't bill hours more than
-// local Whistle would grind. Floor: a partial last segment still bills,
-// so the cap errs short.
-const MAX_AUDIO_SECONDS = 240 * 28;
+export const MAX_AUDIO_SECONDS = 240 * 28;
 
 export interface SpeechFile {
 	path: string;
@@ -53,7 +49,6 @@ export interface SpeechEngine {
 	// profiles segment at.
 	limits: { maxBytes?: number; maxSeconds?: number };
 	// keep: original bytes under the cap, ffmpeg segmentation over it.
-	// wav: always segment, shaped by sampleRateHz/mono (whistle: 16 kHz mono).
 	prep: { container: "keep" | "wav"; sampleRateHz?: number; mono?: boolean };
 	transcribe(file: SpeechFile): Promise<EngineTranscript>;
 }
@@ -70,8 +65,8 @@ export function speechEngine(
 	deps: EngineDeps = {},
 ): SpeechEngine {
 	switch (cfg.kind) {
-		case "whistle":
-			return whistleEngine(cfg, deps);
+		case "tinyasr":
+			return tinyasrEngine(cfg, deps);
 		case "groq":
 			return groqEngine(cfg, auth, deps);
 		case "openai":
@@ -387,9 +382,6 @@ export async function transcribeChain(
 }
 
 // Live config read per call so a mini-app save applies to the next
-// note; absent block answers null. `fallbacks` run in order after the
-// block's own kind — whistle-last is the free safety net, cloud kinds
-// bill per call.
 export function makeTranscriber(deps: {
 	configRef: ConfigRef;
 	auth: AuthStore;
@@ -408,14 +400,9 @@ export function transcriptionChainIsLocal(
 	transcription: Config["transcription"],
 ): boolean {
 	return transcription === undefined ||
-		[transcription, ...(transcription.fallbacks ?? [])].every((engine) => engine.kind === "whistle");
+		[transcription, ...(transcription.fallbacks ?? [])].every((engine) => engine.kind === "tinyasr");
 }
 
-// Voice replies need ffmpeg. Keep-profile transcription needs ffprobe on
-// every file and ffmpeg only for segmentation; wav-profile engines
-// (whistle's ogg→wav decode, mimo's wav-only input, onemin's qwen3
-// transcode) always need ffmpeg. Probe failure on a configured tts block
-// writes configRef.ttsDown.
 export async function checkBootMedia(
 	config: Config,
 	configRef: ConfigRef,
@@ -451,15 +438,13 @@ export async function checkBootMedia(
 	}
 	if (config.transcription) {
 		const tr = config.transcription;
-		const whistle = [tr, ...(tr.fallbacks ?? [])].find((e) => e.kind === "whistle");
+		const local = [tr, ...(tr.fallbacks ?? [])].find((e) => e.kind === "tinyasr");
 		log.info("transcription enabled", {
 			kind: tr.kind,
-			...(tr.kind === "whistle" ? whistleArtifactPresence(tr) : { model: tr.model, auth: tr.auth }),
+			...(tr.kind === "tinyasr" ? tinyasrArtifactPresence() : { model: tr.model, auth: tr.auth }),
 			...(tr.fallbacks?.length ? { fallbacks: tr.fallbacks.map((f) => f.kind) } : {}),
-			// A whistle fallback's artifacts matter too — first real use
-			// hits the digest-pinned fetch.
-			...(whistle !== undefined && tr.kind !== "whistle"
-				? { whistle: whistleArtifactPresence(whistle) }
+			...(local !== undefined && tr.kind !== "tinyasr"
+				? { tinyasr: tinyasrArtifactPresence() }
 				: {}),
 		});
 	}

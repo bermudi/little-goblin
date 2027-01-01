@@ -9,16 +9,19 @@ declare global {
 
 const permissionSchema = z.object({ camera: z.string() });
 
-export function useCamera(onPhoto: (photo: File) => void) {
+export function useCamera(onPhoto: (photo: File) => void, inBrowser = false) {
 	const input = useRef<HTMLInputElement>(null);
 	const [denied, setDenied] = useState(false);
-	const available = typeof window !== "undefined" && window.Capacitor?.Plugins?.GoblinCamera !== undefined;
+	const plugin = typeof window !== "undefined" ? window.Capacitor?.Plugins?.GoblinCamera : undefined;
+	const available = plugin !== undefined || inBrowser;
 
 	useEffect(() => {
 		const node = input.current;
 		if (node === null) return;
+		const cameraPlugin = window.Capacitor?.Plugins?.GoblinCamera;
+		if (cameraPlugin === undefined) return;
 		const closed = () => {
-			void window.Capacitor?.Plugins?.GoblinCamera?.checkPermissions().then((value) => {
+			void cameraPlugin.checkPermissions().then((value) => {
 				if (permissionSchema.parse(value).camera !== "granted") setDenied(true);
 			});
 		};

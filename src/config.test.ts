@@ -221,7 +221,7 @@ test("a bad value names the field and what it wants", () => {
 		[{ sandbox: { idleHours: "1" } }, "sandbox.idleHours: invalid_type (expected number)"],
 		[{ tts: { kind: "edge" } }, "tts.voice: invalid_type (expected string)"],
 		[{ search: { kind: "braev" } }, "search.kind: invalid_value (expected brave, exa, jina, tavily, firecrawl, parallel, ddg)"],
-		[{ transcription: { kind: "gorq" } }, "transcription.kind: invalid_value (expected whistle, groq, openai, openrouter, mistral, elevenlabs, gemini, mimo, logfare, onemin)"],
+		[{ transcription: { kind: "gorq" } }, "transcription.kind: invalid_value (expected tinyasr, groq, openai, openrouter, mistral, elevenlabs, gemini, mimo, logfare, onemin)"],
 		[{ delegation: { harnesses: { mine: {} } } }, "delegation.harnesses.*.kind: invalid_type (expected string)"],
 		[{ publicUrl: "http://x.test" }, "publicUrl: custom (Public URL must use HTTPS for Telegram Web Apps)"],
 	] as const) {
@@ -582,9 +582,14 @@ describe("goblin.json5", () => {
 			{ kind: "groq", model: "whisper-large-v3", auth: "groq" },
 		],
 		[
-			"whistle parses with keywords and its language set",
-			`,transcription:{kind:"whistle",keywords:["goblin","bermudi"],language:"es"}`,
-			{ kind: "whistle", keywords: ["goblin", "bermudi"], language: "es" },
+			"tinyasr parses with keywords and a supported language",
+			`,transcription:{kind:"tinyasr",keywords:["goblin","bermudi"],language:"es"}`,
+			{ kind: "tinyasr", keywords: ["goblin", "bermudi"], language: "es" },
+		],
+		[
+			"tinyasr accepts a variant and a language alias",
+			`,transcription:{kind:"tinyasr",language:"zh"}`,
+			{ kind: "tinyasr", language: "zh" },
 		],
 		// onemin takes the ISO code, qwen3's 3-letter codes, or the
 		// locale form the short/long/phone/telephony/medical models
@@ -601,10 +606,9 @@ describe("goblin.json5", () => {
 		],
 	]);
 	throwRows("transcription", P_ZAI, [
-		// Whistle's language is an enum, not any 2-letter code.
 		[
-			"whistle language is an enum",
-			`,transcription:{kind:"whistle",language:"ja"}`,
+			"tinyasr rejects an unsupported language",
+			`,transcription:{kind:"tinyasr",language:"xx"}`,
 			"goblin.json5",
 		],
 		[
@@ -979,6 +983,39 @@ describe("goblin.json5", () => {
 		expect(() => loadConfig()).toThrow("was removed — native subagents replaced it");
 		writeFileSync(join(dir, "goblin.json5"), `${base},parked:{subagents:{maxRuns:2}}}`);
 		expect(() => loadConfig()).toThrow("parked.subagents was removed");
+	});
+
+	test("whistle: a removed transcription kind is a loud boot error naming its replacement", () => {
+		const dir = useHome();
+		const base = `{providers:{zai:{kind:"openai-compatible",baseUrl:"https://api.z.ai/v4",auth:"zai"}},model:"zai/glm-4.6",operators:[7]`;
+		writeFileSync(join(dir, "goblin.json5"), `${base},transcription:{kind:"whistle"}}`);
+		expect(() => loadConfig()).toThrow('transcription.kind "whistle" was removed — use "tinyasr"');
+		writeFileSync(
+			join(dir, "goblin.json5"),
+			`${base},transcription:{kind:"groq",fallbacks:[{kind:"whistle"}]}}`,
+		);
+		expect(() => loadConfig()).toThrow(
+			'transcription.fallbacks[0].kind "whistle" was removed — use "tinyasr"',
+		);
+		writeFileSync(
+			join(dir, "goblin.json5"),
+			`${base},transcription:{kind:"groq",fallbacks:[{kind:"openai"},{kind:"whistle"}]}}`,
+		);
+		expect(() => loadConfig()).toThrow(
+			'transcription.fallbacks[1].kind "whistle" was removed — use "tinyasr"',
+		);
+		writeFileSync(
+			join(dir, "goblin.json5"),
+			`${base},parked:{transcription:{kind:"whistle"}}}`,
+		);
+		expect(() => loadConfig()).toThrow('parked.transcription.kind "whistle" was removed');
+		writeFileSync(
+			join(dir, "goblin.json5"),
+			`${base},parked:{transcription:{kind:"groq",fallbacks:[{kind:"whistle"}]}}}`,
+		);
+		expect(() => loadConfig()).toThrow(
+			'parked.transcription.fallbacks[0].kind "whistle" was removed',
+		);
 	});
 
 	test("desktops: absent block is off; block applies the design defaults", () => {
@@ -1356,11 +1393,9 @@ describe("authReferences", () => {
 			allowedUsers: [7],
 			transcription: {
 				kind: "groq",
-				fallbacks: [{ kind: "openrouter", auth: "or-asr" }, { kind: "whistle" }],
+				fallbacks: [{ kind: "openrouter", auth: "or-asr" }, { kind: "tinyasr" }],
 			},
 		});
-		// Primary default "groq", the fallback's explicit "or-asr"; a
-		// keyless whistle entry adds nothing.
 		expect([...authReferences(c)].sort()).toEqual(["groq", "or-asr", "telegram", "zai"]);
 	});
 
@@ -1445,7 +1480,7 @@ describe("transcriptionKinds", () => {
 		for (const kind of transcriptionKinds) {
 			const parsed = transcriptionSchema.safeParse({ kind });
 			expect(parsed.success).toBe(true);
-			if (parsed.success && parsed.data.kind !== "whistle") {
+			if (parsed.success && parsed.data.kind !== "tinyasr") {
 				expect(parsed.data.model).toBe(transcriptionDefaults[parsed.data.kind].model);
 				expect(parsed.data.auth).toBe(transcriptionDefaults[parsed.data.kind].auth);
 			}
@@ -1471,20 +1506,20 @@ describe("transcriptionKinds", () => {
 		expect(transcriptionSchema.safeParse({ kind: "mimo", language: "es" }).success).toBe(false);
 	});
 
-	test("whistle keywords cap at 100 non-empty entries", () => {
+	test("tinyasr keywords cap at 100 non-empty entries", () => {
 		expect(
-			transcriptionSchema.safeParse({ kind: "whistle", keywords: Array(101).fill("x") }).success,
+			transcriptionSchema.safeParse({ kind: "tinyasr", keywords: Array(101).fill("x") }).success,
 		).toBe(false);
-		expect(transcriptionSchema.safeParse({ kind: "whistle", keywords: [""] }).success).toBe(false);
+		expect(transcriptionSchema.safeParse({ kind: "tinyasr", keywords: [""] }).success).toBe(false);
 		expect(
-			transcriptionSchema.safeParse({ kind: "whistle", keywords: Array(100).fill("x") }).success,
+			transcriptionSchema.safeParse({ kind: "tinyasr", keywords: Array(100).fill("x") }).success,
 		).toBe(true);
 	});
 
 	test("fallbacks are ordered chain entries with kind-scoped validation", () => {
 		const parsed = transcriptionSchema.parse({
 			kind: "groq",
-			fallbacks: [{ kind: "openrouter" }, { kind: "whistle", keywords: ["goblin"] }],
+			fallbacks: [{ kind: "openrouter" }, { kind: "tinyasr", keywords: ["goblin"] }],
 		});
 		expect(parsed.fallbacks).toHaveLength(2);
 		expect(parsed.fallbacks?.[0]).toMatchObject({
@@ -1492,7 +1527,7 @@ describe("transcriptionKinds", () => {
 			model: transcriptionDefaults.openrouter.model,
 			auth: transcriptionDefaults.openrouter.auth,
 		});
-		expect(parsed.fallbacks?.[1]).toMatchObject({ kind: "whistle" });
+		expect(parsed.fallbacks?.[1]).toMatchObject({ kind: "tinyasr" });
 	});
 
 	test("a fallback entry's own kind rules still apply — no free-for-all", () => {
@@ -1514,10 +1549,10 @@ describe("transcriptionKinds", () => {
 		expect(() =>
 			transcriptionSchema.parse({
 				kind: "groq",
-				fallbacks: [{ kind: "whistle", fallbacks: [{ kind: "groq" }] }],
+				fallbacks: [{ kind: "tinyasr", fallbacks: [{ kind: "groq" }] }],
 			}),
 		).toThrow();
-		const five = Array.from({ length: 5 }, () => ({ kind: "whistle" }));
+		const five = Array.from({ length: 5 }, () => ({ kind: "tinyasr" }));
 		expect(transcriptionSchema.safeParse({ kind: "groq", fallbacks: five }).success).toBe(false);
 		expect(
 			transcriptionSchema.safeParse({ kind: "groq", fallbacks: five.slice(0, 4) }).success,

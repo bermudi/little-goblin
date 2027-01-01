@@ -15,6 +15,7 @@ import { defineTool } from "../tool.ts";
 import type { Message, MessageChunk } from "../message.ts";
 import { z } from "zod";
 import { ATTACHMENT_PART } from "../agent/attachments.ts";
+import { STEER_PART } from "../agent/steer-parts.ts";
 import { isTransientTurnFailure } from "../agent/provider-errors.ts";
 import { log } from "../log.ts";
 import { LOOP_DETECT_WARN } from "../loop-detect.ts";
@@ -49,6 +50,7 @@ import {
 	stubSupersededFrames,
 	type StreamDeps,
 } from "./stream.ts";
+import { replyFromWire } from "./unlanded-progress.ts";
 
 const fifoDirs: string[] = [];
 afterEach(() => {
@@ -201,7 +203,7 @@ function probeTool() {
 }
 
 function rig(
-	scripts: Array<LanguageModelV4StreamPart[] | Error>,
+	scripts: StreamAttempt[],
 	over: Partial<StreamDeps<RecMember>> = {},
 	rulesOver: Partial<StepRulesInit> = {},
 ) {
@@ -1022,6 +1024,140 @@ describe("driveStream", () => {
 		expect(steered.chunks.some((c) => c.type === "tool-input-available")).toBe(true);
 		expect(steered.chunks.some((c) => c.type === "text-delta")).toBe(true);
 		expect(outcome.steerMark).toBe(7);
+	});
+
+	test("a mid-turn steer yields data-steer after the previous tool output and before the next start-step", async () => {
+		const probe = probeTool();
+		const r = rig([toolCallStep("c1", 1), textReply("folded answer")]);
+		r.deps.tools = { probe };
+		const steered = member("steered mid-turn", true, 7);
+		r.queue.push(steered);
+		let claims = 0;
+		r.deps.claimSteers = () => (++claims === 1 ? [] : r.queue.splice(0));
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("ok");
+		if (outcome.kind !== "ok") return;
+		const chunks = r.live.chunks;
+		const toolOutput = chunks.findIndex(
+			(c) => c.type === "tool-output-available" && c.toolCallId === "c1",
+		);
+		const starts = chunks.flatMap((c, i) => (c.type === "start-step" ? [i] : []));
+		const marker = chunks.findIndex((c) => c.type === STEER_PART);
+		expect(toolOutput).toBeGreaterThanOrEqual(0);
+		expect(starts).toHaveLength(2);
+		expect(marker).toBeGreaterThan(toolOutput);
+		expect(marker).toBeLessThan(starts[1]!);
+		const part = chunks[marker];
+		expect(part).toMatchObject({
+			type: STEER_PART,
+			id: "u-steered mid-turn",
+			data: { messageId: "u-steered mid-turn" },
+		});
+		const at = (part as { data: { at: string } }).data.at;
+		expect(Number.isNaN(Date.parse(at))).toBe(false);
+		expect(outcome.responseMessage?.parts.some((p) => p.type === STEER_PART)).toBe(false);
+		expect(outcome.inserts).toEqual([{ step: 1, items: [{ kind: "steer", seq: 7 }] }]);
+	});
+
+	test("two steers in one batch keep their order", async () => {
+		const probe = probeTool();
+		const r = rig([toolCallStep("c1", 1), textReply("folded answer")]);
+		r.deps.tools = { probe };
+		const first = member("first steer", true, 7);
+		first.message = { ...first.message, id: "u-first" };
+		const second = member("second steer", true, 8);
+		second.message = { ...second.message, id: "u-second" };
+		r.queue.push(first, second);
+		let claims = 0;
+		r.deps.claimSteers = () => (++claims === 1 ? [] : r.queue.splice(0));
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("ok");
+		const markers = r.live.chunks.filter((c) => c.type === STEER_PART);
+		expect(markers.map((c) => (c as { id?: string }).id)).toEqual(["u-first", "u-second"]);
+	});
+
+	test("a rejoining reader is replayed the data-steer chunk", async () => {
+		const probe = probeTool();
+		const r = rig([toolCallStep("c1", 1), textReply("folded answer")]);
+		r.deps.tools = { probe };
+		const steered = member("steered mid-turn", true, 7);
+		r.queue.push(steered);
+		let claims = 0;
+		r.deps.claimSteers = () => (++claims === 1 ? [] : r.queue.splice(0));
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("ok");
+		const markers = r.live.chunks.filter((c) => c.type === STEER_PART);
+		expect(markers).toHaveLength(1);
+		const late = member("late joiner");
+		joinMember("c1", r.live, r.members, late);
+		expect(late.chunks.filter((c) => c.type === STEER_PART)).toEqual(markers);
+	});
+
+	test("a steer admitted before a failing next step flushes before the terminal chunk", async () => {
+		const probe = probeTool();
+		const r = rig([toolCallStep("c1", 1), new Error("next step failed")]);
+		r.deps.tools = { probe };
+		const steered = member("steered mid-turn", true, 7);
+		r.queue.push(steered);
+		let claims = 0;
+		r.deps.claimSteers = () => (++claims === 1 ? [] : r.queue.splice(0));
+		const outcome = await driveStream(r.deps);
+		expect(outcome.kind).toBe("failed");
+		const chunks = r.live.chunks;
+		const marker = chunks.findIndex((c) => c.type === STEER_PART);
+		const terminal = chunks.findIndex((c) => c.type === "error" || c.type === "finish");
+		expect(marker).toBeGreaterThanOrEqual(0);
+		expect(terminal).toBeGreaterThan(marker);
+	});
+
+	test("a steer admitted while the next model never answers emits on the wire after the previous step", async () => {
+		const probe = probeTool();
+		const controller = new AbortController();
+		const r = rig(
+			[
+				toolCallStep("c1", 1),
+				{
+					drive: async ({ options }) => {
+						if (options.abortSignal?.aborted) return;
+						await new Promise<void>((resolve) => {
+							options.abortSignal?.addEventListener("abort", () => resolve(), { once: true });
+						});
+					},
+				},
+			],
+			{ signal: controller.signal },
+		);
+		r.deps.tools = { probe };
+		const steered = member("steered mid-turn", true, 7);
+		r.queue.push(steered);
+		let claims = 0;
+		r.deps.claimSteers = () => (++claims === 1 ? [] : r.queue.splice(0));
+		const driving = driveStream(r.deps);
+		for (
+			let i = 0;
+			i < 200 && !r.live.chunks.some((c) => c.type === STEER_PART);
+			i++
+		) {
+			await new Promise((resolve) => setTimeout(resolve, 5));
+		}
+		const chunks = r.live.chunks;
+		const toolOutput = chunks.findIndex(
+			(c) => c.type === "tool-output-available" && c.toolCallId === "c1",
+		);
+		const marker = chunks.findIndex((c) => c.type === STEER_PART);
+		expect(toolOutput).toBeGreaterThanOrEqual(0);
+		expect(marker).toBeGreaterThan(toolOutput);
+		expect(chunks.slice(marker).some((c) => c.type === "start-step")).toBe(false);
+		controller.abort();
+		await driving.catch((err: unknown) => err);
+		const reply = await replyFromWire(chunks);
+		expect(reply?.parts).toContainEqual(
+			expect.objectContaining({
+				type: STEER_PART,
+				id: "u-steered mid-turn",
+				data: expect.objectContaining({ messageId: "u-steered mid-turn" }),
+			}),
+		);
 	});
 
 	test("a fenced claim goes back to the queue — no join, no fold", async () => {

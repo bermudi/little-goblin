@@ -2298,6 +2298,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						data={panelData}
 						conversations={panelConversations}
 						openConversationId={railCurrent ?? openRoll}
+						route={route}
 						rollingConversationIds={panelRolls}
 						notes={panelNotes}
 						additionalChecklists={panelAdditionalChecklists}
@@ -2342,6 +2343,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							data={panelData}
 							conversations={panelConversations}
 							openConversationId={railCurrent ?? openRoll}
+							route={route}
 							rollingConversationIds={panelRolls}
 							notes={panelNotes}
 							additionalChecklists={panelAdditionalChecklists}

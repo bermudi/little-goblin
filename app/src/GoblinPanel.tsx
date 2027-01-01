@@ -5,6 +5,7 @@ import { BookOpen, Brain, Check, Clock, FileText, List } from "lucide-react";
 import { Tabs, TabsList, TabsPanel, TabsTab } from "@ui-sdk/react/tabs";
 import type { AppAttentionTarget, AppConversationListItem, AppNoteSummary, AppPost } from "../../src/http/app-wire.ts";
 import type { AppPageKey } from "../../src/http/app-routes.ts";
+import type { Route } from "./routing.ts";
 import type { OperatorDelegationItem } from "../../src/http/operator-wire.ts";
 import { PanelTodos } from "./PanelTodos.tsx";
 import { TaskDetail, useTaskActions } from "./TaskDetail.tsx";
@@ -117,6 +118,7 @@ export interface GoblinPanelProps {
 	data: ActivityData;
 	conversations?: readonly AppConversationListItem[];
 	openConversationId?: string | null;
+	route?: Route;
 	rollingConversationIds?: readonly string[];
 	notes: AppNoteSummary[] | null;
 	additionalChecklists?: AppNoteSummary[] | null | undefined;
@@ -688,6 +690,7 @@ function GoblinPanelContent(props: GoblinPanelProps) {
 					token={props.token ?? null}
 					conversations={props.conversations ?? []}
 					openConversationId={props.openConversationId ?? null}
+					route={props.route}
 					initialSelectedOffset={selectedTodo.offset}
 					sharePending={props.replyBlocked === true}
 					littleGoblin={props.botId === undefined}

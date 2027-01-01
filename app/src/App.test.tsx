@@ -6061,6 +6061,79 @@ describe("app notes and chat navigation", () => {
 		expect(win.location.pathname).toBe("/app/rolling");
 	});
 
+	test("Activity cancels a pending older rolling open from profile to a new side chat draft", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/roll-old" };
+		noteLastChatRolling = { "n-winter": true };
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		convs = [convRow("Side chat", { id: "app/side" })];
+		win.history.replaceState(null, "", "/app/c/side");
+		await mount();
+		await waitFor(() => container.querySelector(".goblin-profile-button") !== null, "panel profile button");
+		await click(container.querySelector(".goblin-profile-button"));
+		await waitFor(() => win.location.pathname === "/app/b/little-goblin", "profile page");
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		const gate = hold();
+		noteGetHold = gate.promise;
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(() => noteGetHold === null, "old open parked");
+		await click(container.querySelector('nav[aria-label="Sidebar"] button[aria-label="New side chat"]'));
+		await waitFor(() => win.location.pathname === "/app/", "new side chat");
+		await waitFor(() => container.querySelector("form.composer .message-box") !== null, "new side composer");
+		await typeInto(container.querySelector("form.composer .message-box")!, "new side draft", win.HTMLTextAreaElement.prototype);
+		expect(composerText()).toBe("new side draft");
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "detail refreshed");
+		expect(win.location.pathname).toBe("/app/");
+		expect(composerText()).toBe("new side draft");
+		expect(container.querySelector(".rolling-history-bar")?.textContent ?? "").not.toContain("Back to latest");
+	});
+
+	test("Activity cancels a pending older rolling open from profile to Memory and back", async () => {
+		notes = [noteRow("Winter print show", { checklist: noteChecklist(winterTask)! })];
+		noteBodies = { "n-winter": winterTask };
+		noteLastChat = { "n-winter": "app/roll-old" };
+		noteLastChatRolling = { "n-winter": true };
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		convs = [convRow("Side chat", { id: "app/side" })];
+		win.history.replaceState(null, "", "/app/c/side");
+		await mount();
+		await waitFor(() => container.querySelector(".goblin-profile-button") !== null, "panel profile button");
+		await click(container.querySelector(".goblin-profile-button"));
+		await waitFor(() => win.location.pathname === "/app/b/little-goblin", "profile page");
+		await openTaskDetail("Confirm print size with gallery");
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "open chat link");
+		let gate = hold();
+		noteGetHold = gate.promise;
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(() => noteGetHold === null, "first old open parked");
+		const profileNav = 'nav[aria-label="Little Goblin\'s profile"]';
+		await click(container.querySelector(`${profileNav} a[href="/app/memory"]`));
+		await waitFor(() => win.location.pathname === "/app/memory", "memory page");
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "detail refreshed on memory");
+		expect(win.location.pathname).toBe("/app/memory");
+		expect(container.querySelector(".rolling-history-bar")?.textContent ?? "").not.toContain("Back to latest");
+
+		gate = hold();
+		noteGetHold = gate.promise;
+		await click(container.querySelector(".task-detail-chat"));
+		await waitFor(() => noteGetHold === null, "second old open parked");
+		await click(container.querySelector(`${profileNav} a[href="/app/b/little-goblin"]`));
+		await waitFor(() => win.location.pathname === "/app/b/little-goblin", "profile again");
+		await click(container.querySelector(`${profileNav} a[href="/app/memory"]`));
+		await waitFor(() => win.location.pathname === "/app/memory", "memory again");
+		await act(async () => gate.resolve());
+		await settle();
+		await waitFor(() => container.querySelector(".task-detail-chat") !== null, "detail refreshed after return");
+		expect(win.location.pathname).toBe("/app/memory");
+		expect(container.querySelector(".rolling-history-bar")?.textContent ?? "").not.toContain("Back to latest");
+	});
+
 	test("Activity task detail ignores an older rolling indicator outside Little Goblin", async () => {
 		listBots = [{
 			id: "bot-cook",

@@ -5,6 +5,7 @@ import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "@ui-sdk/react
 import { Check, ChevronDown, ChevronLeft, MessageSquare } from "lucide-react";
 import type { AppConversationListItem, AppNote, AppNoteSummary } from "../../src/http/app-wire.ts";
 import { checklistDetail, flatTaskLine, taskProseInline, taskProseMarkdown } from "../../src/note-checklist.ts";
+import type { Route } from "./routing.ts";
 import type { ChecklistDetail, ChecklistStep, TaskProseInline } from "../../src/note-checklist.ts";
 import { headOf } from "../../src/text-head.ts";
 import { getNote, NoteConflictError, patchNote } from "./api.ts";
@@ -280,6 +281,7 @@ export interface TaskDetailProps {
 	token: string | null;
 	conversations: readonly AppConversationListItem[];
 	openConversationId?: string | null;
+	route?: Route | undefined;
 	initialSelectedOffset?: number | null;
 	sharePending?: boolean;
 	littleGoblin?: boolean;
@@ -295,6 +297,7 @@ export function TaskDetail({
 	token,
 	conversations,
 	openConversationId = null,
+	route,
 	initialSelectedOffset = null,
 	sharePending = false,
 	littleGoblin = false,
@@ -322,14 +325,10 @@ export function TaskDetail({
 		headingRef.current?.focus({ preventScroll: true });
 	}, []);
 
-	useLayoutEffect(() => {
+	useLayoutEffect(() => () => {
 		openConversationSeq.current += 1;
 		requestedRoll.current = null;
-		return () => {
-			openConversationSeq.current += 1;
-			requestedRoll.current = null;
-		};
-	}, [openConversationId]);
+	}, [route, openConversationId]);
 
 	useEffect(() => {
 		let active = true;

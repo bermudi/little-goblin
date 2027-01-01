@@ -517,6 +517,47 @@ describe("search and scope", () => {
 		expect(notes.list({ archived: true }).map((s) => s.id)).toEqual([archived.id]);
 	});
 
+	test("lists overflow checklist candidates in top-list order and skips false or archived matches", () => {
+		const { notes, clock } = setup();
+		const at = (h: number) => {
+			clock.t = new Date(`2026-10-10T${String(h).padStart(2, "0")}:00:00.000Z`);
+		};
+		at(12);
+		const plain = notes.create({ title: "plain", body: "ordinary text" });
+		at(11);
+		const open = notes.create({ title: "open", body: "- [ ] open item" });
+		at(10);
+		const done = notes.create({ title: "done", body: "- [x] done item" });
+		at(9);
+		const fenced = notes.create({ title: "fenced", body: "```\n- [ ] example\n```" });
+		at(8);
+		const archived = notes.create({ title: "archived", body: "- [ ] archived item" });
+		notes.setArchived(archived.id, true);
+		at(7);
+		const tiedPlain = notes.create({ title: "tied plain", body: "plain tie" });
+		const tiedOpen = notes.create({ title: "tied open", body: "- [ ] tied open" });
+		const tiedDone = notes.create({ title: "tied done", body: "- [X] tied done" });
+		at(6);
+		const pinned = notes.create({ title: "pinned", body: "pinned plain" });
+		notes.setPinned(pinned.id, true);
+
+		expect(notes.list({ limit: 1000 }).map((note) => note.id)).toEqual([
+			pinned.id, plain.id, open.id, done.id, fenced.id, tiedPlain.id, tiedOpen.id, tiedDone.id,
+		]);
+		expect(notes.list({ limit: 3 }).map((note) => note.id)).toEqual([pinned.id, plain.id, open.id]);
+		expect(notes.listChecklists(3).map((note) => note.id)).toEqual([
+			done.id, tiedOpen.id, tiedDone.id,
+		]);
+		expect(notes.listChecklists(0).map((note) => note.id)).toEqual([
+			open.id, done.id, tiedOpen.id, tiedDone.id,
+		]);
+		expect(notes.listChecklists(3)[0]?.checklist).toEqual({ total: 1, open: 0, items: [] });
+		expect(notes.listChecklists(3)[1]?.checklist).toMatchObject({ total: 1, open: 1 });
+		expect(notes.listChecklists(8)).toEqual([]);
+		const top = notes.list({ limit: 3 }).map((note) => note.id);
+		const overflow = notes.listChecklists(3).map((note) => note.id);
+		expect(new Set([...top, ...overflow]).size).toBe(top.length + overflow.length);
+	});
 });
 
 describe("flags, moves, and delete", () => {

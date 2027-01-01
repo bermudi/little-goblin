@@ -239,6 +239,7 @@ const VERSION_CAP = 100;
 // whitespace/markup under-fills the 200-char preview.
 const LIST_PREVIEW_SOURCE_CHARS = 4096;
 const LIST_DEFAULT_LIMIT = 200;
+const CHECKLIST_CANDIDATE_SQL = "(instr(body_md, '[ ]') OR instr(body_md, '[x]') OR instr(body_md, '[X]'))";
 
 export class NoteSelectionError extends Error {}
 
@@ -253,6 +254,7 @@ export interface NoteStore {
 		archived?: boolean | undefined;
 		limit?: number | undefined;
 	}): NoteSummary[];
+	listChecklists(offset: number): NoteSummary[];
 	// The one content-write path. expectedRev refuses a stale writer
 	// with the live note; a no-op write bumps nothing.
 	write(
@@ -333,6 +335,9 @@ export function ensureNotesSchema(db: Database): void {
 	if (db.query("SELECT 1 FROM pragma_table_info('notes') WHERE name = 'last_chat'").get() === null) {
 		db.run("ALTER TABLE notes ADD COLUMN last_chat TEXT");
 	}
+	db.run(`CREATE INDEX IF NOT EXISTS notes_checklist_candidates
+		ON notes ((pinned_at IS NOT NULL) DESC, updated_at DESC)
+		WHERE archived_at IS NULL AND ${CHECKLIST_CANDIDATE_SQL}`);
 	// Full pre-write copies — `source` names the write that superseded
 	// this state.
 	db.run(`
@@ -519,6 +524,35 @@ export function openNotes(
 		if (longLists.size >= 1024) longLists.clear();
 		longLists.set(row.id, { rev: row.rev, checklist });
 		return checklist;
+	}
+	const qChecklistCandidates = db.query<NoteListRow, [number]>(
+		`SELECT id, project_id, bot_id, title, rev, state_rev, pinned_at, archived_at, updated_at,
+			substr(body_md, 1, ${LIST_PREVIEW_SOURCE_CHARS}) AS body_md
+		 FROM notes
+		 WHERE archived_at IS NULL AND ${CHECKLIST_CANDIDATE_SQL}
+			AND rowid NOT IN (
+				SELECT rowid FROM notes
+				WHERE archived_at IS NULL
+				ORDER BY pinned_at IS NOT NULL DESC, updated_at DESC, rowid ASC
+				LIMIT ?
+			)
+		 ORDER BY pinned_at IS NOT NULL DESC, updated_at DESC, rowid ASC`,
+	);
+	function summarizeNote(r: NoteListRow): NoteSummary {
+		const checklist = r.archived_at === null ? checklistFor(r) : undefined;
+		return {
+			id: r.id,
+			projectId: r.project_id,
+			botId: r.bot_id,
+			title: r.title,
+			rev: r.rev,
+			stateRev: r.state_rev,
+			pinnedAt: r.pinned_at,
+			archivedAt: r.archived_at,
+			updatedAt: r.updated_at,
+			preview: headOf(flatLine(r.body_md), 200),
+			...(checklist && { checklist }),
+		};
 	}
 	const qExists = db.query<{ ok: number }, [string]>("SELECT 1 AS ok FROM notes WHERE id = ?");
 	const qNewestVersion = db.query<{ at: string }, [string]>(
@@ -824,26 +858,16 @@ export function openNotes(
 						substr(n.body_md, 1, ${LIST_PREVIEW_SOURCE_CHARS}) AS body_md
 					 FROM notes n ${join}
 					 WHERE ${clauses.join(" AND ")}
-					 ORDER BY n.pinned_at IS NOT NULL DESC, n.updated_at DESC
+					 ORDER BY n.pinned_at IS NOT NULL DESC, n.updated_at DESC, n.rowid ASC
 					 LIMIT ?`,
 				)
 				.all(...params);
-			return rows.map((r) => {
-				const checklist = r.archived_at === null ? checklistFor(r) : undefined;
-				return {
-					id: r.id,
-					projectId: r.project_id,
-					botId: r.bot_id,
-					title: r.title,
-					rev: r.rev,
-					stateRev: r.state_rev,
-					pinnedAt: r.pinned_at,
-					archivedAt: r.archived_at,
-					updatedAt: r.updated_at,
-					preview: headOf(flatLine(r.body_md), 200),
-					...(checklist && { checklist }),
-				};
-			});
+			return rows.map(summarizeNote);
+		},
+		listChecklists(offset) {
+			return qChecklistCandidates.all(offset)
+				.map(summarizeNote)
+				.filter((summary) => summary.checklist !== undefined);
 		},
 		write,
 		patch,

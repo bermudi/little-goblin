@@ -119,6 +119,7 @@ export interface GoblinPanelProps {
 	openConversationId?: string | null;
 	rollingConversationIds?: readonly string[];
 	notes: AppNoteSummary[] | null;
+	additionalChecklists?: AppNoteSummary[] | null | undefined;
 	notesError?: boolean;
 	botName?: string | undefined;
 	botId?: string | undefined;
@@ -619,25 +620,27 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				? "Couldn't load reminders."
 				: null;
 
+	const noteOrder = (a: AppNoteSummary, b: AppNoteSummary) =>
+		Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) || at(b.updatedAt) - at(a.updatedAt);
 	const notes = (props.notes ?? [])
 		.filter((n) => n.archivedAt === null)
-		.sort(
-			(a, b) =>
-				Number(b.pinnedAt !== null) - Number(a.pinnedAt !== null) || at(b.updatedAt) - at(a.updatedAt),
-		);
+		.sort(noteOrder);
+	const activityNotes = props.additionalChecklists?.length
+		? [...notes, ...props.additionalChecklists.filter((n) => n.archivedAt === null)].sort(noteOrder)
+		: notes;
 	const selectedNote = selectedTodo !== null && selectedTodo.scope === scope
 		? props.notes === null
 			? selectedTodo.summary
-			: notes.find((n) => n.id === selectedTodo.noteId)
+			: activityNotes.find((n) => n.id === selectedTodo.noteId)
 		: undefined;
 	const detailOpen = selectedTodo !== null && selectedNote !== undefined;
 
 	useEffect(() => {
 		if (selectedTodo === null) return;
 		const wrongScope = selectedTodo.scope !== scope;
-		const removed = props.notes !== null && !notes.some((n) => n.id === selectedTodo.noteId);
+		const removed = props.notes !== null && !activityNotes.some((n) => n.id === selectedTodo.noteId);
 		if (wrongScope || removed) setSelectedTodo(null);
-	}, [selectedTodo, scope, props.notes, notes]);
+	}, [selectedTodo, scope, props.notes, activityNotes]);
 
 	useEffect(() => {
 		if (detailOpen) {
@@ -664,13 +667,13 @@ export function GoblinPanel(props: GoblinPanelProps) {
 				target = list?.querySelector<HTMLElement>(".panel-checklist-open") ?? null;
 			}
 		}
-		if (target !== null) target.focus({ preventScroll: true });
-		else root?.querySelector<HTMLElement>('[role="tab"]')?.focus({ preventScroll: true });
+		if (target !== null) target.focus();
+		else root?.querySelector<HTMLElement>('[role="tab"]')?.focus();
 	}, [detailOpen]);
 
 	const openTodoDetail = (noteId: string, offset: number | null) => {
 		returnFocusRef.current = { noteId, offset };
-		const summary = notes.find((n) => n.id === noteId);
+		const summary = activityNotes.find((n) => n.id === noteId);
 		setSelectedTodo({
 			noteId,
 			scope,
@@ -754,7 +757,7 @@ export function GoblinPanel(props: GoblinPanelProps) {
 							? <p className="error" role="alert">Couldn't load to-dos.</p>
 							: <PanelTodos
 								key={props.botId}
-								notes={notes}
+								notes={activityNotes}
 								token={props.token ?? null}
 								expanded={todosExpanded}
 								onExpandedChange={setTodosExpanded}

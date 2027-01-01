@@ -5,9 +5,10 @@ import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
 import { NOTE_BODY_MAX } from "../notes.ts";
-import { deferred } from "../testkit.ts";
+import { deferred, waitUntil } from "../testkit.ts";
 import type { NoteEdit, NoteEditPage } from "../note-edit.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
+import { APP_LIVE_VERSION_HEADER } from "./app-live-topics.ts";
 import type { AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
 
 describe("app notes", () => {
@@ -55,6 +56,90 @@ describe("app notes", () => {
 			notes.setArchived(note.id, false);
 			expect((await list()).notes[0]?.checklist).toEqual(first?.checklist);
 		} finally {
+			http.stop();
+		}
+	});
+
+	test("the full active feed returns overflow checklists in order, refreshes their version and omits them from filtered reads", async () => {
+		const { http, call, store, appDeps } = setup({ token: APP_TOKEN_NAME });
+		let liveSub: { unsubscribe(): void } | null = null;
+		try {
+			const insert = store.db.query(
+				"INSERT INTO notes (id, title, body_md, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			);
+			const createdAt = "2026-11-22T00:00:00.000Z";
+			store.db.transaction(() => {
+				for (let i = 0; i < 1000; i++) {
+					insert.run(`plain-${i}`, `Plain ${i}`, "ordinary note", null, createdAt, "2099-01-01T00:00:00.000Z");
+				}
+				insert.run("older-open", "Older open", "- [ ] Older open", null, createdAt, "2026-11-22T09:00:00.000Z");
+				insert.run("older-plain", "Plain overflow", "ordinary note", null, createdAt, "2026-11-22T10:00:00.000Z");
+				insert.run("older-done", "Older done", "- [x] Older done", null, createdAt, "2026-11-22T08:00:00.000Z");
+				insert.run("older-tied-a", "Tied A", "- [ ] Tied A", null, createdAt, "2026-11-22T07:00:00.000Z");
+				insert.run("older-tied-b", "Tied B", "- [X] Tied B", null, createdAt, "2026-11-22T07:00:00.000Z");
+				insert.run("older-fenced", "Fenced", "```\n- [ ] code fence\n```", null, createdAt, "2026-11-22T06:00:00.000Z");
+				insert.run("older-archived", "Archived", "- [ ] Archived", "2026-11-22T05:00:00.000Z", createdAt, "2026-11-22T05:00:00.000Z");
+			})();
+
+			const full = async () => {
+				const res = await call("/api/app/notes");
+				return {
+					version: res.headers.get(APP_LIVE_VERSION_HEADER),
+					body: (await res.json()) as AppNoteList,
+				};
+			};
+			const first = await full();
+			expect(first.body.truncated).toBe(true);
+			expect(first.body.notes).toHaveLength(1000);
+			expect(first.body.notes.every((note) => note.checklist === undefined)).toBe(true);
+			expect(first.body.additionalChecklists?.map((note) => note.id)).toEqual([
+				"older-open", "older-done", "older-tied-a", "older-tied-b",
+			]);
+			expect(first.body.additionalChecklists?.[0]?.checklist).toEqual({
+				total: 1, open: 1, items: [{ text: "Older open", offset: 3 }],
+			});
+			expect(first.body.additionalChecklists?.[1]?.checklist).toEqual({ total: 1, open: 0, items: [] });
+			expect(new Set([
+				...first.body.notes.map((note) => note.id),
+				...(first.body.additionalChecklists ?? []).map((note) => note.id),
+			]).size).toBe(1004);
+			expect(first.version).toBeTruthy();
+
+			const owner = (await (await call("/api/app/notes?owner=little-goblin")).json()) as AppNoteList;
+			expect(owner.truncated).toBe(true);
+			expect(owner.notes).toHaveLength(1000);
+			expect("additionalChecklists" in owner).toBe(false);
+			const search = (await (await call("/api/app/notes?q=plain")).json()) as AppNoteList;
+			expect(search.truncated).toBe(true);
+			expect("additionalChecklists" in search).toBe(false);
+			const archived = (await (await call("/api/app/notes?archived=1")).json()) as AppNoteList;
+			expect(archived.notes.map((note) => note.id)).toEqual(["older-archived"]);
+			expect("additionalChecklists" in archived).toBe(false);
+
+			const seen = new Set<string>();
+			liveSub = appDeps.live.subscribe((versions) => seen.add(versions.notes));
+			const patch = await patchJson(
+				call,
+				"/api/app/notes/older-open",
+				{ body: "- [x] Older open" },
+				{ "if-match": '"1"' },
+			);
+			expect(patch.status).toBe(200);
+			const second = await full();
+			expect(second.version).not.toBe(first.version);
+			expect(second.body.additionalChecklists?.find((note) => note.id === "older-open")?.checklist).toEqual({
+				total: 1, open: 0, items: [],
+			});
+			await waitUntil(() => second.version !== null && seen.has(second.version), "updated checklist version");
+
+			expect((await patchJson(call, "/api/app/notes/older-done", { archived: true })).status).toBe(200);
+			const third = await full();
+			expect(third.version).not.toBe(second.version);
+			expect(third.body.additionalChecklists?.map((note) => note.id)).toEqual([
+				"older-open", "older-tied-a", "older-tied-b",
+			]);
+		} finally {
+			liveSub?.unsubscribe();
 			http.stop();
 		}
 	});

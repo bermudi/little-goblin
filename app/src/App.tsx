@@ -920,9 +920,11 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const panelConversations = currentBot === undefined
 		? [...all.filter((chat) => isBotChat(chat.id)), ...rollingChain] : all.filter((chat) => isBotChat(chat.id));
 	const panelRolls = currentBot === undefined ? rollingChain.map((chat) => chat.id) : [];
-	const panelNotes = notes?.filter((note) => currentBot === undefined
+	const panelNoteVisible = (note: AppNoteSummary) => currentBot === undefined
 		? (note.botId ?? LITTLE_GOBLIN_NOTE_OWNER) === LITTLE_GOBLIN_NOTE_OWNER
-		: note.botId === currentBot.id || note.botId === null) ?? null;
+		: note.botId === currentBot.id || note.botId === null;
+	const panelNotes = notes?.filter(panelNoteVisible) ?? null;
+	const panelAdditionalChecklists = notesLive.data?.additionalChecklists?.filter(panelNoteVisible) ?? [];
 	const panelDelegations = goblin.delegations?.filter((job) =>
 		job.appConversation === null ? currentBot === undefined : isBotChat(job.appConversation)) ?? null;
 	const panelActivity = goblin.activity === null ? null : {
@@ -983,13 +985,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		const linked = input.linkedChat === null
 			? undefined
 			: panelConversations.find((chat) => chat.id === input.linkedChat && chat.archivedAt === null);
-		const target: ShareTarget = linked !== undefined
-			? panelRolls.includes(linked.id)
-				? { kind: "rolling" }
-				: { kind: "conversation", id: linked.id }
-			: currentBot !== undefined
-				? { kind: "conversation", id: currentBot.mainConversationId }
-				: { kind: "rolling" };
+		const replyChat = linked === undefined || botPreviousIds.includes(linked.id)
+			? currentBot?.mainConversationId
+			: linked.id;
+		const target: ShareTarget = replyChat === undefined || panelRolls.includes(replyChat)
+			? { kind: "rolling" }
+			: { kind: "conversation", id: replyChat };
 		const fromSheet = phone && goblinSheetOpen;
 		replyPendingRef.current = true;
 		let applied = false;
@@ -2268,6 +2269,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						openConversationId={railCurrent ?? openRoll}
 						rollingConversationIds={panelRolls}
 						notes={panelNotes}
+						additionalChecklists={panelAdditionalChecklists}
 						notesError={notesError}
 						onOpenTarget={(target) => {
 							void openAttentionTarget(target).catch((err: unknown) =>
@@ -2311,6 +2313,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							openConversationId={railCurrent ?? openRoll}
 							rollingConversationIds={panelRolls}
 							notes={panelNotes}
+							additionalChecklists={panelAdditionalChecklists}
 							notesError={notesError}
 							onOpenTarget={(target) => {
 								setGoblinSheetOpen(false);

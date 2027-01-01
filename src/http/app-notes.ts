@@ -179,9 +179,18 @@ export function noteListBody(
 		...(query.archivedOnly ? { archived: true } : {}),
 		limit: NOTE_LIST_LIMIT + 1,
 	});
+	const notes = rows.slice(0, NOTE_LIST_LIMIT).map(appNoteSummary);
+	const truncated = rows.length > NOTE_LIST_LIMIT;
+	const additionalChecklists = truncated
+		&& query.owner === undefined
+		&& (query.q === null || query.q === "")
+		&& !query.archivedOnly
+		? deps.notes.listChecklists(NOTE_LIST_LIMIT).map(appNoteSummary)
+		: [];
 	return {
-		notes: rows.slice(0, NOTE_LIST_LIMIT).map(appNoteSummary),
-		truncated: rows.length > NOTE_LIST_LIMIT,
+		notes,
+		truncated,
+		...(additionalChecklists.length > 0 ? { additionalChecklists } : {}),
 	};
 }
 

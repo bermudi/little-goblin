@@ -143,6 +143,7 @@ export interface AppNoteSummary {
 export interface AppNoteList {
 	notes: AppNoteSummary[];
 	truncated: boolean;
+	additionalChecklists?: AppNoteSummary[];
 }
 export interface AppNoteBatch {
 	selection: NoteSelection[];

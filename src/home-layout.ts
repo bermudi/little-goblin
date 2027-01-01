@@ -11,6 +11,7 @@ import {
 	openSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	statSync,
 	symlinkSync,
 	unlinkSync,
@@ -21,6 +22,7 @@ import { durableWriteFile } from "./durable.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { log } from "./log.ts";
 import { isErrno } from "./errno.ts";
+import type { SourceStore } from "./sources.ts";
 
 export const paths = {
 	config: () => join(goblinHome(), "goblin.json5"),
@@ -208,6 +210,18 @@ export function ensureHomeLayout(): void {
 			"",
 		].join("\n"),
 	);
+}
+
+export function recordShippedFeedPage(sources: Pick<SourceStore, "recordShipped">): void {
+	let key: string;
+	try {
+		key = realpathSync(join(paths.skills(), "feed", "feed.html"));
+	} catch (err) {
+		if (isErrno(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return;
+		throw err;
+	}
+	const bytes = readFileSync(join(import.meta.dir, "..", "deploy", "skills", "feed", "feed.html"));
+	sources.recordShipped("file", key, bytes);
 }
 
 // First-boot scaffolding: create iff absent — operator and agent edits

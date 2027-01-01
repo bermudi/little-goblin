@@ -35,7 +35,7 @@ import { loadConfig, missingAuthNames, warnOnExampleOperator } from "./config.ts
 import type { ConfigRef } from "./config.ts";
 import type { Config } from "./config-schema.ts";
 import { goblinHome } from "./goblin-home.ts";
-import { ensureDir, ensureHomeLayout, paths } from "./home-layout.ts";
+import { ensureDir, ensureHomeLayout, paths, recordShippedFeedPage } from "./home-layout.ts";
 import { acquireHomeLock } from "./home-lock.ts";
 import { sandboxConfigured, wireConfigWrite } from "./config-pins.ts";
 import type { BootPins } from "./config-pins.ts";
@@ -194,6 +194,7 @@ async function boot() {
 	actionRequests.recover();
 	deliverActionRequestRecoveryNotices(actionRequests, store);
 	const sources = openSources(store.db);
+	recordShippedFeedPage(sources);
 	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
 	const reminders = makeReminders(store.db, watches, wallClock);

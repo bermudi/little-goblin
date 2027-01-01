@@ -38,6 +38,24 @@ describe("source records", () => {
 		}
 	});
 
+	test("shipped bytes are trusted under the shipped origin and changed bytes are unknown", () => {
+		const db = database();
+		try {
+			const sources = openSources(db);
+			sources.recordShipped("file", "/app/skills/feed/feed.html", "release bytes");
+			expect(sources.lookup("file", "/app/skills/feed/feed.html", "release bytes")).toEqual({
+				trust: "trusted",
+				origins: ["shipped"],
+			});
+			expect(sources.lookup("file", "/app/skills/feed/feed.html", "release bytes ")).toEqual({
+				trust: "untrusted",
+				origins: ["unknown"],
+			});
+		} finally {
+			db.close();
+		}
+	});
+
 	test("writes inherit the conversation mark and legacy history stays unknown", () => {
 		const db = database();
 		try {

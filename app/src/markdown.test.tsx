@@ -32,6 +32,18 @@ describe("Markdown", () => {
 		expect(html).not.toContain("9");
 	});
 
+	test("only literal characters are substituted in link destinations", () => {
+		const html = renderToStaticMarkup(
+			<Markdown
+				text={"https://example.org/a\uE0000\uE001b\n\n[ref](https://example.org/\uE0001\uE001)"}
+				chips={["_", <span key="file">Private file</span>]}
+				chipLabels={["_", "Private file"]}
+			/>,
+		);
+		expect(html).toContain('href="https://example.org/a_b"');
+		expect(html).not.toContain("Private file");
+	});
+
 	test("an attachment on a quoted line still shows, and reads as its label in quoted code", () => {
 		const token = "\uE0000\uE001";
 		const html = renderToStaticMarkup(

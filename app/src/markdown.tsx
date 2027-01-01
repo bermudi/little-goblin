@@ -89,6 +89,63 @@ const INLINE =
 
 const URL_TRAIL = /[.,:;!?*_~]+$/;
 
+export function inlineLinkHref(url: string, chips?: readonly unknown[]) {
+	return chips === undefined ? url : url.replace(/\uE000(\d+)\uE001/g, (marker, raw: string) => {
+		const literal = chips[Number(raw)];
+		return typeof literal === "string" ? literal : marker;
+	});
+}
+
+function inlineAt(text: string, at: number) {
+	for (const match of text.matchAll(INLINE)) {
+		if (match.index > at) break;
+		if (match.index + match[0].length > at) return match;
+	}
+	return null;
+}
+
+export function previewLinkContext(text: string, at: number) {
+	let body = text;
+	let from = 0;
+	let closing = "";
+	while (from <= at) {
+		const wrapper = inlineAt(body, at - from);
+		if (!wrapper) break;
+		if (wrapper[1] !== undefined && wrapper[2] !== undefined) {
+			const start = from + wrapper.index;
+			const end = start + wrapper[0].length;
+			const after = text.slice(end, from + body.length).split(/\s/, 1)[0] ?? "";
+			const named = { start, end, label: wrapper[1], href: wrapper[2] };
+			return { source: text.slice(0, end) + after, closing, named };
+		}
+		const inner = wrapper[4] ?? wrapper[5] ?? wrapper[6] ?? wrapper[7];
+		if (!inner) break;
+		const width = (wrapper[0].length - inner.length) / 2;
+		const after = body.slice(wrapper.index + wrapper[0].length).split(/\s/, 1)[0] ?? "";
+		const punctuation = /^[\p{P}~]*$/u.test(after) ? after : "";
+		closing = wrapper[0].slice(-width) + punctuation + closing;
+		from += wrapper.index + width;
+		body = inner;
+	}
+	const target = text.slice(at, from + body.length).split(/\s/, 1)[0] ?? "";
+	return { source: text.slice(0, at) + target, closing };
+}
+
+export function previewLink(text: string, edge: "start" | "end") {
+	if (!text.includes("://")) return null;
+	for (const match of text.matchAll(INLINE)) {
+		if (edge === "start" && match.index !== 0) return null;
+		const end = match.index + match[0].length;
+		if (edge === "end" && end !== text.length) continue;
+		if (match[8] !== undefined) {
+			const href = match[8].replace(URL_TRAIL, "");
+			return { href, label: href, start: match.index, end: match.index + href.length };
+		}
+		if (edge === "start") return null;
+	}
+	return null;
+}
+
 // The file a link destination names, as a URI: the fragment selects a
 // part of the document, not a filesystem location, so it splits off
 // BEFORE decoding — an escaped %23 stays inside a real name — then the
@@ -143,7 +200,7 @@ export function inline(
 		if (linkText && (m[1] !== undefined || m[8] !== undefined || m[9] !== undefined)) addText(m[0]);
 		else if (m[1] !== undefined)
 			out.push(
-				<a key={i} href={m[2]} target="_blank" rel="noreferrer">
+				<a key={i} href={inlineLinkHref(matchGroup(m, 2), chips)} target="_blank" rel="noreferrer">
 					{nested(m[1], true)}
 				</a>,
 			);
@@ -155,7 +212,7 @@ export function inline(
 		else if (m[8] !== undefined) {
 			const url = m[8].replace(URL_TRAIL, "");
 			out.push(
-				<a key={i} href={url} target="_blank" rel="noreferrer">
+				<a key={i} href={inlineLinkHref(url, chips)} target="_blank" rel="noreferrer">
 					{tokenNodes(url)}
 				</a>,
 			);
@@ -180,7 +237,7 @@ export function inline(
 	return out;
 }
 
-function labelsIn(text: string, labels?: readonly string[]): string {
+export function labelsIn(text: string, labels?: readonly string[]): string {
 	if (labels === undefined) return text;
 	return text.replace(/\uE000(\d+)\uE001/g, (_token, raw: string) => {
 		const index = Number(raw);

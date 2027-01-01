@@ -5,10 +5,11 @@ import { appAddress } from "../conversation-address.ts";
 import { setLogLevel } from "../log.ts";
 import { LITTLE_GOBLIN_NOTE_OWNER } from "../note-owner.ts";
 import { NOTE_BODY_MAX } from "../notes.ts";
-import { deferred } from "../testkit.ts";
+import { deferred, waitUntil } from "../testkit.ts";
 import type { NoteEdit, NoteEditPage } from "../note-edit.ts";
 import { APP_TOKEN_NAME, setup } from "./app-testing.ts";
-import type { AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
+import { APP_LIVE_VERSION_HEADER } from "./app-live-topics.ts";
+import type { AppConversationList, AppNote, AppNoteBatch, AppNoteList, ChatNotePinCandidates, ChatNotePinsView } from "./app-wire.ts";
 
 describe("app notes", () => {
 	const postJson = (call: ReturnType<typeof setup>["call"], path: string, body: unknown) =>
@@ -30,6 +31,373 @@ describe("app notes", () => {
 		});
 	const create = (call: ReturnType<typeof setup>["call"], body: unknown) =>
 		postJson(call, "/api/app/notes", body);
+
+	test("the active note list carries a bounded checklist with exact checkbox positions", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const body = [
+				"🎒 Trip", "~~~md", "- [ ] sample", "~~~~", "    - [ ] code", "> - [ ] quoted",
+				"* [X] done", "- [ ] First", "  * [ ] Second", "1. [ ] First", "+ [ ] Fourth",
+				"```", "- [ ] unfinished example",
+			].join("\r\n");
+			const note = notes.create({ title: "Packing", body });
+			const list = async () => (await (await call("/api/app/notes")).json()) as AppNoteList;
+			const first = (await list()).notes[0];
+			expect(first?.checklist).toEqual({
+				total: 5, open: 4,
+				items: [
+					{ text: "First", offset: body.indexOf("[ ] First") + 1 },
+					{ text: "Second", offset: body.indexOf("[ ] Second") + 1 },
+					{ text: "First", offset: body.lastIndexOf("[ ] First") + 1 },
+				],
+			});
+			notes.setArchived(note.id, true);
+			expect((await list()).notes).toEqual([]);
+			notes.setArchived(note.id, false);
+			expect((await list()).notes[0]?.checklist).toEqual(first?.checklist);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("the full active feed returns overflow checklists in order, refreshes their version and omits them from filtered reads", async () => {
+		const { http, call, store, appDeps } = setup({ token: APP_TOKEN_NAME });
+		let liveSub: { unsubscribe(): void } | null = null;
+		try {
+			const insert = store.db.query(
+				"INSERT INTO notes (id, title, body_md, archived_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
+			);
+			const createdAt = "2026-11-22T00:00:00.000Z";
+			store.db.transaction(() => {
+				for (let i = 0; i < 1000; i++) {
+					insert.run(`plain-${i}`, `Plain ${i}`, "ordinary note", null, createdAt, "2099-01-01T00:00:00.000Z");
+				}
+				insert.run("older-open", "Older open", "- [ ] Older open", null, createdAt, "2026-11-22T09:00:00.000Z");
+				insert.run("older-plain", "Plain overflow", "ordinary note", null, createdAt, "2026-11-22T10:00:00.000Z");
+				insert.run("older-done", "Older done", "- [x] Older done", null, createdAt, "2026-11-22T08:00:00.000Z");
+				insert.run("older-tied-a", "Tied A", "- [ ] Tied A", null, createdAt, "2026-11-22T07:00:00.000Z");
+				insert.run("older-tied-b", "Tied B", "- [X] Tied B", null, createdAt, "2026-11-22T07:00:00.000Z");
+				insert.run("older-fenced", "Fenced", "```\n- [ ] code fence\n```", null, createdAt, "2026-11-22T06:00:00.000Z");
+				insert.run("older-archived", "Archived", "- [ ] Archived", "2026-11-22T05:00:00.000Z", createdAt, "2026-11-22T05:00:00.000Z");
+			})();
+
+			const full = async () => {
+				const res = await call("/api/app/notes");
+				return {
+					version: res.headers.get(APP_LIVE_VERSION_HEADER),
+					body: (await res.json()) as AppNoteList,
+				};
+			};
+			const first = await full();
+			expect(first.body.truncated).toBe(true);
+			expect(first.body.notes).toHaveLength(1000);
+			expect(first.body.notes.every((note) => note.checklist === undefined)).toBe(true);
+			expect(first.body.additionalChecklists?.map((note) => note.id)).toEqual([
+				"older-open", "older-done", "older-tied-a", "older-tied-b",
+			]);
+			expect(first.body.additionalChecklists?.[0]?.checklist).toEqual({
+				total: 1, open: 1, items: [{ text: "Older open", offset: 3 }],
+			});
+			expect(first.body.additionalChecklists?.[1]?.checklist).toEqual({ total: 1, open: 0, items: [] });
+			expect(new Set([
+				...first.body.notes.map((note) => note.id),
+				...(first.body.additionalChecklists ?? []).map((note) => note.id),
+			]).size).toBe(1004);
+			expect(first.version).toBeTruthy();
+
+			const owner = (await (await call("/api/app/notes?owner=little-goblin")).json()) as AppNoteList;
+			expect(owner.truncated).toBe(true);
+			expect(owner.notes).toHaveLength(1000);
+			expect("additionalChecklists" in owner).toBe(false);
+			const search = (await (await call("/api/app/notes?q=plain")).json()) as AppNoteList;
+			expect(search.truncated).toBe(true);
+			expect("additionalChecklists" in search).toBe(false);
+			const archived = (await (await call("/api/app/notes?archived=1")).json()) as AppNoteList;
+			expect(archived.notes.map((note) => note.id)).toEqual(["older-archived"]);
+			expect("additionalChecklists" in archived).toBe(false);
+
+			const seen = new Set<string>();
+			liveSub = appDeps.live.subscribe((versions) => seen.add(versions.notes));
+			const patch = await patchJson(
+				call,
+				"/api/app/notes/older-open",
+				{ body: "- [x] Older open" },
+				{ "if-match": '"1"' },
+			);
+			expect(patch.status).toBe(200);
+			const second = await full();
+			expect(second.version).not.toBe(first.version);
+			expect(second.body.additionalChecklists?.find((note) => note.id === "older-open")?.checklist).toEqual({
+				total: 1, open: 0, items: [],
+			});
+			await waitUntil(() => second.version !== null && seen.has(second.version), "updated checklist version");
+
+			expect((await patchJson(call, "/api/app/notes/older-done", { archived: true })).status).toBe(200);
+			const third = await full();
+			expect(third.version).not.toBe(second.version);
+			expect(third.body.additionalChecklists?.map((note) => note.id)).toEqual([
+				"older-open", "older-tied-a", "older-tied-b",
+			]);
+		} finally {
+			liveSub?.unsubscribe();
+			http.stop();
+		}
+	});
+
+	test("checklist chat link follows app conversations and hides Telegram, deleted, moved, and list sources", async () => {
+		const { http, call, notes, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const chatA = store.resolve(appAddress("chat-a"), "/workshop");
+			const chatB = store.resolve(appAddress("chat-b"), "/workshop");
+			const created = await create(call, {
+				title: "Frame show",
+				body: "- [ ] one",
+				conversation: chatA.id,
+			});
+			expect(created.status).toBe(201);
+			const createdNote = (await created.json()) as AppNote;
+			expect(createdNote).not.toHaveProperty("lastChat");
+			const get = async (id = createdNote.id) =>
+				(await (await call(`/api/app/notes/${id}`)).json()) as AppNote;
+			expect((await get()).lastChat).toBe(chatA.id);
+			expect(notes.get(createdNote.id)?.lastChat).toBe(chatA.id);
+
+			notes.append(createdNote.id, "- [ ] two", "agent", chatB.id);
+			expect((await get()).lastChat).toBe(chatB.id);
+
+			const manual = await patchJson(
+				call,
+				`/api/app/notes/${createdNote.id}`,
+				{ body: "- [x] two" },
+				{ "if-match": '"2"' },
+			);
+			expect(manual.status).toBe(200);
+			expect((await manual.json()) as AppNote).not.toHaveProperty("lastChat");
+			expect((await get()).lastChat).toBe(chatB.id);
+
+			notes.append(createdNote.id, "- [ ] three", "agent", "dm:42");
+			expect(notes.get(createdNote.id)).not.toHaveProperty("lastChat");
+			expect((await get()).lastChat).toBeUndefined();
+
+			const telegram = notes.create(
+				{ title: "Telegram note", body: "- [ ] t", conversation: "dm:42" },
+				"agent",
+			);
+			expect(telegram).not.toHaveProperty("lastChat");
+			expect((await get(telegram.id)).lastChat).toBeUndefined();
+
+			notes.append(createdNote.id, "- [ ] four", "agent", chatA.id);
+			expect((await get()).lastChat).toBe(chatA.id);
+			store.deleteConversation(chatA.id);
+			expect(notes.get(createdNote.id)?.lastChat).toBe(chatA.id);
+			expect((await get()).lastChat).toBeUndefined();
+
+			const chatC = store.resolve(appAddress("chat-c"), "/workshop");
+			notes.append(createdNote.id, "- [ ] five", "agent", chatC.id);
+			expect((await get()).lastChat).toBe(chatC.id);
+			const beforeMove = notes.get(createdNote.id)!;
+			const moved = await postJson(call, "/api/app/notes/batch", {
+				selection: [{ id: createdNote.id, stateRev: beforeMove.stateRev }],
+				change: { action: "move", owner: { botId: null } },
+			});
+			expect(moved.status).toBe(200);
+			expect(notes.get(createdNote.id)).not.toHaveProperty("lastChat");
+			expect((await get()).lastChat).toBeUndefined();
+
+			const botChat = store.resolve(appAddress("bot-chat"), "/workshop");
+			const conversion = store.bots.convertSideChat(botChat.id, "Winter", 0, () => false);
+			if (conversion.kind !== "converted") throw new Error(`conversion ${conversion.kind}`);
+			const botNote = notes.create(
+				{ title: "Bot list", body: "- [ ] b", conversation: botChat.id },
+				"agent",
+			);
+			store.db.run("UPDATE notes SET last_chat = ? WHERE id = ?", [chatC.id, botNote.id]);
+			expect((await get(botNote.id)).lastChat).toBeUndefined();
+			store.db.run("UPDATE notes SET last_chat = ? WHERE id = ?", [botChat.id, botNote.id]);
+			expect((await get(botNote.id)).lastChat).toBe(botChat.id);
+
+			const globalNote = notes.create({ title: "Shared", body: "- [ ] g" }, "agent");
+			notes.batch([notes.get(globalNote.id)!], { action: "move", owner: { botId: null } });
+			notes.append(globalNote.id, "- [ ] h", "agent", botChat.id);
+			expect(notes.get(globalNote.id)?.lastChat).toBe(botChat.id);
+			expect((await get(globalNote.id)).lastChat).toBe(botChat.id);
+
+			const all = (await (await call("/api/app/notes")).json()) as AppNoteList;
+			expect(all.notes.length).toBeGreaterThan(0);
+			expect(all.notes.every((note) => !("lastChat" in note))).toBe(true);
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("single note GET marks an eligible nonarchived rolling chat beyond the chain", async () => {
+		const { http, call, notes, store, configRef } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const rolls = Array.from({ length: 51 }, () => store.rollApp(configRef.current));
+			const old = rolls[0]!;
+			const created = await create(call, {
+				title: "Earlier chat",
+				body: "- [ ] check the old roll",
+				conversation: old.id,
+			});
+			expect(created.status).toBe(201);
+			const note = (await created.json()) as AppNote;
+			expect(note).not.toHaveProperty("lastChat");
+			expect(note).not.toHaveProperty("lastChatRolling");
+			const listed = (await (await call("/api/app/conversations")).json()) as AppConversationList;
+			expect(listed.rolling.chain).toHaveLength(50);
+			expect(listed.rolling.chain.some((chat) => chat.id === old.id)).toBe(false);
+			const get = async (id = note.id) =>
+				(await (await call(`/api/app/notes/${id}`)).json()) as AppNote;
+
+			expect(await get()).toMatchObject({ lastChat: old.id, lastChatRolling: true });
+			const patched = await patchJson(
+				call,
+				`/api/app/notes/${note.id}`,
+				{ body: "- [x] check the old roll" },
+				{ "if-match": '"1"' },
+			);
+			expect(patched.status).toBe(200);
+			const patchedBody = (await patched.json()) as AppNote;
+			expect(patchedBody).not.toHaveProperty("lastChat");
+			expect(patchedBody).not.toHaveProperty("lastChatRolling");
+			const append = await postJson(call, `/api/app/notes/${note.id}/append`, { text: "\nMore" });
+			expect(append.status).toBe(200);
+			expect(await append.json()).not.toHaveProperty("lastChatRolling");
+			const list = (await (await call("/api/app/notes")).json()) as AppNoteList;
+			const summary = list.notes.find((row) => row.id === note.id);
+			expect(summary).toBeDefined();
+			expect(summary).not.toHaveProperty("lastChat");
+			expect(summary).not.toHaveProperty("lastChatRolling");
+
+			store.setMeta(old.id, { archived: true });
+			const archived = await get();
+			expect(archived.lastChat).toBe(old.id);
+			expect(archived).not.toHaveProperty("lastChatRolling");
+			store.setMeta(old.id, { archived: false });
+			expect(await get()).toMatchObject({ lastChat: old.id, lastChatRolling: true });
+
+			const side = store.resolve(appAddress("side-chat"), "/workshop");
+			const sideNote = notes.create({ title: "Side chat", body: "- [ ] side", conversation: side.id });
+			const sideFull = await get(sideNote.id);
+			expect(sideFull.lastChat).toBe(side.id);
+			expect(sideFull).not.toHaveProperty("lastChatRolling");
+
+			const botChat = store.resolve(appAddress("bot-chat"), "/workshop");
+			const conversion = store.bots.convertSideChat(botChat.id, "Winter", 0, () => false);
+			if (conversion.kind !== "converted") throw new Error(`conversion ${conversion.kind}`);
+			const botNote = notes.create({ title: "Bot chat", body: "- [ ] bot", conversation: botChat.id });
+			store.db.run("UPDATE notes SET last_chat = ? WHERE id = ?", [old.id, botNote.id]);
+			const hidden = await get(botNote.id);
+			expect(hidden.lastChat).toBeUndefined();
+			expect(hidden).not.toHaveProperty("lastChatRolling");
+
+			store.deleteConversation(old.id);
+			const deleted = await get();
+			expect(deleted.lastChat).toBeUndefined();
+			expect(deleted).not.toHaveProperty("lastChatRolling");
+		} finally {
+			http.stop();
+		}
+	});
+
+	test("checklist stateRev guard refuses a stale owner move and leaves the original body", async () => {
+		const { http, call, notes } = setup({ token: APP_TOKEN_NAME });
+		try {
+			const body = "- [ ] one\n- [ ] two";
+			const created = (await (await create(call, { title: "To-do", body })).json()) as AppNote;
+			const path = `/api/app/notes/${created.id}`;
+			const moved = await postJson(call, "/api/app/notes/batch", {
+				selection: [{ id: created.id, stateRev: created.stateRev }],
+				change: { action: "move", owner: { botId: null } },
+			});
+			expect(moved.status).toBe(200);
+			const afterMove = (await (await call(path)).json()) as AppNote;
+			expect(afterMove.rev).toBe(1);
+			expect(afterMove.stateRev).toBe(2);
+			const nextBody = "- [x] one\n- [ ] two";
+			const stale = await patchJson(
+				call,
+				path,
+				{ body: nextBody, expectedStateRev: created.stateRev },
+				{ "if-match": `"${afterMove.rev}"` },
+			);
+			expect(stale.status).toBe(409);
+			const conflict = (await stale.json()) as { note: AppNote };
+			expect(conflict.note.body).toBe(body);
+			expect(conflict.note.stateRev).toBe(2);
+			expect(notes.get(created.id)?.body).toBe(body);
+			expect(notes.get(created.id)?.rev).toBe(1);
+
+			const ok = await patchJson(
+				call,
+				path,
+				{ body: nextBody, expectedStateRev: 2 },
+				{ "if-match": '"1"' },
+			);
+			expect(ok.status).toBe(200);
+			const saved = (await ok.json()) as AppNote;
+			expect(saved.body).toBe(nextBody);
+			expect(saved.rev).toBe(2);
+			expect(saved.stateRev).toBe(3);
+
+			for (const expectedStateRev of [0, -1, 1.5]) {
+				expect(
+					(
+						await patchJson(
+							call,
+							path,
+							{ body: "x", expectedStateRev },
+							{ "if-match": '"2"' },
+						)
+					).status,
+				).toBe(422);
+			}
+			expect(
+				(
+					await patchJson(
+						call,
+						path,
+						{ body: "x", pinned: true, expectedStateRev: 1 },
+						{ "if-match": '"2"' },
+					)
+				).status,
+			).toBe(409);
+			expect(notes.get(created.id)?.pinnedAt).toBeNull();
+			expect(notes.get(created.id)?.body).toBe(nextBody);
+
+			const combined = await patchJson(
+				call,
+				path,
+				{ body: "- [ ] back\n- [ ] two", pinned: true, expectedStateRev: 3 },
+				{ "if-match": '"2"' },
+			);
+			expect(combined.status).toBe(200);
+			const combinedNote = (await combined.json()) as AppNote;
+			expect(combinedNote.body).toBe("- [ ] back\n- [ ] two");
+			expect(combinedNote.pinnedAt).not.toBeNull();
+			expect(combinedNote.rev).toBe(3);
+			expect(combinedNote.stateRev).toBe(5);
+			expect(
+				(
+					await patchJson(
+						call,
+						path,
+						{ body: "stale", archived: true, expectedStateRev: 3 },
+						{ "if-match": '"3"' },
+					)
+				).status,
+			).toBe(409);
+			const afterStale = (await (await call(path)).json()) as AppNote;
+			expect(afterStale.body).toBe("- [ ] back\n- [ ] two");
+			expect(afterStale.archivedAt).toBeNull();
+			expect(afterStale.pinnedAt).not.toBeNull();
+			expect(afterStale.rev).toBe(3);
+			expect(afterStale.stateRev).toBe(5);
+		} finally {
+			http.stop();
+		}
+	});
 
 	test("a refused note title or rewrite says why in plain words", async () => {
 		const { http, call, notes } = setup({ token: APP_TOKEN_NAME, rewriteNote: async () => "x" });

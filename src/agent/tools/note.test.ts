@@ -129,6 +129,203 @@ describe("note tool actions", () => {
 		}
 	});
 
+	test("a fresh chat finds open items beyond the preview and can tick the original list", async () => {
+		const { deps, store, tool } = setup();
+		const body = ["# Plans", "a".repeat(5000), "- [x] Packed", "- [ ] **Book** a train", "- [ ] Buy tea"].join("\r\n");
+		const { note } = await exec(tool, { action: "create", title: "To-do", body }) as { note: { id: string } };
+		const chat = store.resolve(appAddress("later"), "/workshop");
+		const later = noteTool({ ...deps, conversation: chat.id, editHistory: true });
+		expect(await exec(later, { action: "list" })).toMatchObject({
+			notes: [{ id: note.id, open: 2, total: 3, next: ["Book a train", "Buy tea"] }],
+		});
+		await exec(later, {
+			action: "replace_range", id: note.id, what: "Booked", reason: "Confirmed",
+			edits: [{ expected: "- [ ] **Book** a train", text: "- [x] **Book** a train" }],
+		});
+		expect(await exec(tool, { action: "list" })).toMatchObject({
+			notes: [{ id: note.id, rev: 2, open: 1, total: 3, next: ["Buy tea"] }],
+		});
+		expect(deps.notes.get(note.id)?.body).toBe(body.replace("[ ]", "[x]"));
+	});
+
+	test("fresh chat note tool next strips autolink brackets and keeps URL characters", async () => {
+		const { deps, tool } = setup();
+		const expected = ["Order from https://example.org/new today", "Star https://example.org/a*b*c today"];
+		const plain = deps.notes.create({
+			title: "Plain",
+			body: "- [ ] Order from https://example.org/new today\n- [ ] Star https://example.org/a*b*c today\n- [x] Double https://example.org/__init__/x today",
+		}, "app");
+		const saved = deps.notes.create({
+			title: "Saved",
+			body: "* [ ] Order from <https://example.org/new> today\n* [ ] Star <https://example.org/a*b*c> today\n* [x] Double <https://example.org/__init__/x> today",
+		}, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		expect(out.notes.find((note) => note.id === plain.id)?.next).toEqual(expected);
+		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual(expected);
+	});
+
+	test("fresh chat note tool next keeps emphasized URL labels plain with punctuation", async () => {
+		const { deps, tool } = setup();
+		const expected = [
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"See https://example.org/new?",
+		];
+		const plain = deps.notes.create({
+			title: "Plain emphasis",
+			body: [
+				"- [ ] Order the **frames at https://example.org/foo**, then call",
+				"- [ ] **Buy https://example.org/foo**.",
+				"- [ ] *See https://example.org/new*?",
+				"- [x] ~~Skip https://example.org/old~~: done",
+			].join("\n"),
+		}, "app");
+		const saved = deps.notes.create({
+			title: "Saved emphasis",
+			body: [
+				"* [ ] Order the **frames at <https://example.org/foo>**, then call",
+				"* [ ] **Buy <https://example.org/foo>**.",
+				"* [ ] ~~Skip <https://example.org/old>~~: done",
+			].join("\n"),
+		}, "app");
+		const tailBody = "* [ ] **Tail <https://example.org/dir/_draft>\\_**";
+		const tail = deps.notes.create({
+			title: "Saved tail",
+			body: tailBody,
+		}, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		expect(out.notes.find((note) => note.id === plain.id)?.next).toEqual(expected);
+		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual([
+			"Order the frames at https://example.org/foo, then call",
+			"Buy https://example.org/foo.",
+			"Skip https://example.org/old: done",
+		]);
+		expect(out.notes.find((note) => note.id === tail.id)?.next).toEqual([
+			"Tail https://example.org/dir/_draft_",
+		]);
+		expect(deps.notes.get(tail.id)?.body).toBe(tailBody);
+	});
+
+	test("fresh chat note tool next renders emphasized and struck URL labels plain", async () => {
+		const { deps, tool } = setup();
+		const raw = deps.notes.create({
+			title: "Raw styled",
+			body: [
+				"- [ ] **Buy https://example.org/foo**—today",
+				"- [ ] *See https://example.org/dir/a*b*c*…",
+				"- [ ] ~~**Skip https://example.org/old**~~;",
+			].join("\n"),
+		}, "app");
+		const savedBody = [
+			"* [ ] **Read <https://example.org/done>**'s page",
+			"* [ ] **_Send <https://example.org/baz>_**;",
+			"* [ ] ~~Buy <https://example.org/dir/a~~b~~c>~~;",
+		].join("\n");
+		const saved = deps.notes.create({
+			title: "Saved styled",
+			body: savedBody,
+		}, "app");
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		expect(out.notes.find((note) => note.id === raw.id)?.next).toEqual([
+			"Buy https://example.org/foo—today",
+			"See https://example.org/dir/a*b*c…",
+			"Skip https://example.org/old;",
+		]);
+		expect(out.notes.find((note) => note.id === saved.id)?.next).toEqual([
+			"Read https://example.org/done's page",
+			"Send https://example.org/baz;",
+			"Buy https://example.org/dir/a~~b~~c;",
+		]);
+		expect(deps.notes.get(saved.id)?.body).toBe(savedBody);
+	});
+
+	test("fresh chat note tool next formats wildcard, archive, unmatched and adjacent styled URLs", async () => {
+		const { deps, tool } = setup();
+		const cases = [
+			["*See <https://example.org/glob/*.js>*—then", "See https://example.org/glob/*.js—then"],
+			["*Find <https://example.org/search?q=*&n=1>*…", "Find https://example.org/search?q=*&n=1…"],
+			["_Open <https://example.org/a/_/b>_;", "Open https://example.org/a/_/b;"],
+			["*Check <https://web.archive.org/web/*/example.org>*;", "Check https://web.archive.org/web/*/example.org;"],
+			["Rate *best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["**Old <https://example.org/a>**—**new <https://example.org/b>**;", "Old https://example.org/a—new https://example.org/b;"],
+			["*<https://example.org/c>*…*<https://example.org/d>*", "https://example.org/c…https://example.org/d"],
+			["~~<https://example.org/e>~~—~~<https://example.org/f>~~;", "https://example.org/e—https://example.org/f;"],
+			["[~~https://example.org/e~~](https://example.org/e)—[~~https://example.org/f~~](https://example.org/f);", "https://example.org/e—https://example.org/f;"],
+		] as const;
+		const created = [];
+		for (const saved of [true, false]) {
+			for (let i = 0; i < cases.length; i += 3) {
+				const batch = cases.slice(i, i + 3);
+				const body = batch.map(([source]) => `- [ ] ${saved ? source : source.replace(/[<>]/g, "")}`).join("\n");
+				const title = `${saved ? "Saved" : "Raw"} links ${i}`;
+				const { id } = deps.notes.create({ title, body }, "app");
+				created.push({ id, body, expected: batch.map(([, expected]) => expected) });
+			}
+		}
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		for (const { id, body, expected } of created) {
+			expect(out.notes.find((note) => note.id === id)?.next).toEqual(expected);
+			expect(deps.notes.get(id)?.body).toBe(body);
+		}
+	});
+
+	test("fresh chat note tool next unescapes label punctuation with and without URLs", async () => {
+		const { deps, tool } = setup();
+		const fixtures: [string, string][] = [
+			["Rate \\*best <https://example.org/glob/*.js> today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate \\*best https://example.org/glob/*.js today", "Rate *best https://example.org/glob/*.js today"],
+			["Rate \\*best frame", "Rate *best frame"],
+			["\\_Draft \\*notes\\* \\& more", "_Draft *notes* & more"],
+			["[Frame \\*A\\* order](https://example.org/a) after", "Frame *A* order after"],
+			["[https://example.org/search?q=a\\&b=c](https://example.org/search?q=a&b=c)", "https://example.org/search?q=a&b=c"],
+			["Use `5\\*7` and `C:\\temp` and Rate \\*best", "Use 5\\*7 and C:\\temp and Rate *best"],
+		];
+		const created = fixtures.map(([label, expected], index) => {
+			const body = `- [ ] ${label}`;
+			const note = deps.notes.create({ title: `Escaped ${index}`, body }, "app");
+			return { note, body, expected };
+		});
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		for (const { note, body, expected } of created) {
+			expect(out.notes.find((entry) => entry.id === note.id)?.next).toEqual([expected]);
+			expect(deps.notes.get(note.id)?.body).toBe(body);
+		}
+	});
+
+	test("fresh chat note tool next removes one escape layer from typed backslashes", async () => {
+		const { deps, tool } = setup();
+		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
+		const typedDisplay = "Delete \\*.tmp and C:\\_old";
+		const backSource = `Back up C:${"\\".repeat(2)}temp before Friday`;
+		const backDisplay = "Back up C:\\temp before Friday";
+		const fixtures = [
+			{
+				title: "Typed",
+				body: `- [ ] ${typedSource}`,
+				expected: [typedDisplay],
+			},
+			{
+				title: "Back",
+				body: `- [ ] ${backSource}\n  ${backSource}`,
+				expected: [backDisplay],
+			},
+			{
+				title: "Consecutive",
+				body: `- [ ] Type ${"\\".repeat(4)} twice`,
+				expected: [`Type ${"\\".repeat(2)} twice`],
+			},
+		];
+		const created = fixtures.map((fixture) => ({
+			...fixture,
+			note: deps.notes.create({ title: fixture.title, body: fixture.body }, "app"),
+		}));
+		const out = (await exec(tool, { action: "list" })) as { notes: { id: string; next?: string[] }[] };
+		for (const fixture of created) {
+			expect(out.notes.find((note) => note.id === fixture.note.id)?.next).toEqual(fixture.expected);
+			expect(deps.notes.get(fixture.note.id)?.body).toBe(fixture.body);
+		}
+	});
+
 	test("a note preview never ends in half of a character pair", async () => {
 		const { tool, deps } = setup();
 		deps.notes.create({ title: "Emoji", body: `${"a".repeat(199)}\u{1F600} more` }, "app");

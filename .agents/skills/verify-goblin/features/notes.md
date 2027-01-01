@@ -97,6 +97,30 @@ start a new conversation and type a draft there. Open chat should take you
 back to the original conversation. Reply should take you to the latest
 conversation with the draft intact and the reference appended.
 
+Repeat with a note linked to Little Goblin's main conversation and more
+than 50 newer conversations. Open chat should show the original with
+Back to latest. Reply should return to the newest one.
+
+Hold the messages request when replying to a linked side chat. Go Back
+before the composer appears, then release the request. Reply to another
+task. Check the new reference arrives once and the abandoned reference
+never appears, even after revisiting the side chat.
+
+Hold the note save after ticking a step in Activity. Open the list title
+and release the save. Undo in detail must restore the original text.
+Repeat in reverse by ticking a step in detail and going Back before the
+save completes. Change bots and check the other panel has no such Undo.
+
+Save these steps as Markdown. The first two should show literal backticks
+and the full bracketed link syntax in Activity, detail and the draft.
+The last should read “Normal code docs”.
+
+~~~md
+- [ ] Use \`literal\`
+- [ ] Read \[docs](https://example.org)
+- [ ] Normal `code` [docs](https://example.org)
+~~~
+
 Expand enough lists to scroll past the first screen. Use Enter to open
 a step near the bottom, then Back. Check that the focused step is visible
 in both the column and the phone sheet. With 1,000 newer plain notes,

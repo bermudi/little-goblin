@@ -1177,12 +1177,16 @@ Muse):
   The title opens the whole list. Detail stays beside chat, with a
   summary, progress, open steps, collapsible completed steps and updates.
   Back brings the step or list back into view and returns focus to it.
+  Undo stays available when switching between the list and detail in
+  the same panel, even if the save finishes after the switch.
   Open note leads to the editor. Open chat opens the exact conversation
   linked to the note if it is unarchived and in the current bot's scope.
+  This includes earlier main conversations beyond the history list.
   Reply adds the title and any selected step to the existing draft.
   It uses the linked side chat or the latest main conversation, even
   when the link points to an earlier main conversation. Without a link
-  it uses the bot's main chat. The operator sends the reply.
+  it uses the bot's main chat. Leaving before the composer loads cancels
+  the pending reply. The operator sends the reply.
   Scheduled work follows, then busy conversations, delegations, program runs and
   [feed posts](posts.md) (#845). Scheduled work is programs and active
   reminders, each with its next time, soonest first together, with paused

@@ -94,6 +94,21 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		Reflect.set(globalThis, name, value);
 		installed.push(name);
 	};
+	const restores: (() => void)[] = [];
+	const stub = (target: object, key: string, value: unknown) => {
+		const descriptor = Object.getOwnPropertyDescriptor(target, key);
+		Object.defineProperty(target, key, { configurable: true, writable: true, value });
+		restores.push(() => {
+			if (descriptor === undefined) Reflect.deleteProperty(target, key);
+			else Object.defineProperty(target, key, descriptor);
+		});
+	};
+	const ANDROID_UA =
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+	const DESKTOP_UA =
+		"Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+	const WEBVIEW_UA =
+		"Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36";
 
 	beforeEach(() => {
 		win = new Window();
@@ -111,6 +126,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		sentModelSettings = undefined;
 		configCalls.length = 0;
 		installed = [];
+		restores.length = 0;
 		// React's client scheduler and event system need a coherent DOM
 		// world; happy-dom's window provides it, Bun provides the rest
 		// (crypto, Response, MessageChannel).
@@ -214,6 +230,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		await act(async () => {
 			for (const upload of uploads) upload.settle.ok(refFor("/a/left-over.png"));
 		});
+		for (const restore of restores.splice(0)) restore();
 		await win.happyDOM.close();
 		globalThis.fetch = realFetch;
 		Reflect.deleteProperty(globalThis, "IS_REACT_ACT_ENVIRONMENT");
@@ -718,6 +735,10 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect((win.document.activeElement as unknown) === (add as unknown)).toBe(true);
 	});
 
+	const openAddMenu = async () => {
+		await click(container.querySelector('button[aria-label="Add"]'));
+		return [...win.document.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent?.trim());
+	};
 	const chooseFromAddMenu = async (label: string) => {
 		await click(container.querySelector('button[aria-label="Add"]'));
 		const item = [...win.document.querySelectorAll('[role="menuitem"]')].find(
@@ -782,6 +803,144 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(cameraInput()).toBeNull();
 		await click(container.querySelector('button[aria-label="Add"]'));
 		expect(win.document.body.textContent).not.toContain("Take a photo");
+	});
+
+	test("Android Chrome splits attaching into Photos, Take a photo and Files", async () => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		stub(win, "showOpenFilePicker", async () => []);
+		await mount();
+		expect(await openAddMenu()).toEqual(["Photos", "Take a photo", "Files", "Invoke a skill"]);
+		expect(container.querySelectorAll('input[type="file"]')).toHaveLength(2);
+		expect(container.querySelector('input[type="file"]:not([accept])')).toBeNull();
+	});
+
+	test("Android Chrome Photos opens the image and video picker and uploads", async () => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		stub(win, "showOpenFilePicker", async () => []);
+		await mount();
+		const input = container.querySelector<HTMLInputElement>('input[type="file"][accept="image/*,video/*"]');
+		expect(input).not.toBeNull();
+		expect(input?.multiple).toBe(true);
+		let opened = 0;
+		input?.addEventListener("click", () => opened++);
+		await chooseFromAddMenu("Photos");
+		expect(opened).toBe(1);
+		const photo = new File(["jpeg"], "IMG_1.jpg", { type: "image/jpeg" });
+		Object.defineProperty(input, "files", { configurable: true, value: [photo] });
+		await act(async () => {
+			input?.dispatchEvent(new win.Event("change", { bubbles: true }) as unknown as Event);
+		});
+		expect(uploads).toHaveLength(1);
+		await act(async () => uploads[0]?.settle.ok(refFor("/a/uuid-IMG_1.jpg")));
+		await settle();
+		expect(container.querySelectorAll('[aria-label="Images"] li')).toHaveLength(1);
+	});
+
+	test("Android Chrome Take a photo opens the capture input and cancel is silent", async () => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		stub(win, "showOpenFilePicker", async () => []);
+		await mount();
+		const input = cameraInput();
+		expect(input?.getAttribute("capture")).toBe("environment");
+		let opened = 0;
+		input?.addEventListener("click", () => opened++);
+		await chooseFromAddMenu("Take a photo");
+		expect(opened).toBe(1);
+		await act(async () => {
+			input?.dispatchEvent(new win.Event("cancel") as unknown as Event);
+		});
+		await settle();
+		expect(container.querySelector('[role="alert"]')).toBeNull();
+	});
+
+	test("Android Chrome Files picks through showOpenFilePicker and uploads in order", async () => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		const calls: unknown[] = [];
+		const handles = ["first.txt", "second.txt"].map((name) => ({
+			getFile: async () => new File([name], name, { type: "text/plain" }),
+		}));
+		stub(win, "showOpenFilePicker", async (options?: { multiple?: boolean }) => {
+			calls.push(options);
+			return handles;
+		});
+		const order: string[] = [];
+		const baseFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === "/api/app/attachments") {
+				const form = init?.body as FormData;
+				order.push((form.get("file") as File).name);
+			}
+			return baseFetch(input, init);
+		}) as typeof fetch;
+		await mount();
+		await chooseFromAddMenu("Files");
+		await settle();
+		expect(calls).toEqual([{ multiple: true }]);
+		expect(uploads).toHaveLength(2);
+		expect(order).toEqual(["first.txt", "second.txt"]);
+	});
+
+	test.each([
+		{
+			name: "cancel",
+			reject: () => new DOMException("The user aborted a request.", "AbortError"),
+			alert: undefined,
+		},
+		{ name: "error", reject: () => new Error("denied"), alert: "Could not open the file picker: denied" },
+	])("Android Chrome Files picker $name", async ({ reject, alert }) => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		stub(win, "showOpenFilePicker", async () => {
+			throw reject();
+		});
+		await mount();
+		await chooseFromAddMenu("Files");
+		await settle();
+		expect(uploads).toHaveLength(0);
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe(alert);
+	});
+
+	test("Android Chrome Files keeps good picks when one handle cannot be read", async () => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		const good = new File(["ok"], "good.txt", { type: "text/plain" });
+		stub(win, "showOpenFilePicker", async () => [
+			{
+				getFile: async () => {
+					throw new Error("gone");
+				},
+			},
+			{ getFile: async () => good },
+		]);
+		await mount();
+		await chooseFromAddMenu("Files");
+		await settle();
+		expect(uploads).toHaveLength(1);
+		expect(container.querySelector('[role="alert"]')?.textContent).toBe("Could not read a picked file: gone");
+	});
+
+	test.each([
+		{ name: "Android without the picker", ua: ANDROID_UA, picker: false, capacitor: undefined },
+		{ name: "desktop with the picker", ua: DESKTOP_UA, picker: true, capacitor: undefined },
+		{ name: "Android WebView with the picker", ua: WEBVIEW_UA, picker: true, capacitor: undefined },
+		{
+			name: "Android app shell with the picker",
+			ua: ANDROID_UA,
+			picker: true,
+			capacitor: { Plugins: {} },
+		},
+	])("the single attach item stays for $name", async ({ ua, picker, capacitor }) => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ua);
+		stub(win, "showOpenFilePicker", picker ? async () => [] : undefined);
+		stub(win, "Capacitor", capacitor);
+		await mount();
+		expect(await openAddMenu()).toEqual(["Attach a file", "Invoke a skill"]);
 	});
 
 	const chatNotes: NotesTarget = { kind: "chat", conversationId: "app/c1", rolling: false };

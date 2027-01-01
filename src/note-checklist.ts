@@ -34,6 +34,7 @@ export interface TaskProseInline {
 
 const CHECKLIST_PARSER = parser.configure(TaskList);
 const TASK_LABEL_MARK_PARSER = parser.configure(Strikethrough);
+const TASK_LABEL_TEXT_PARSER = TASK_LABEL_MARK_PARSER.configure({ remove: ["InlineCode", "FencedCode"] });
 const ASCII_PUNCTUATION_ESCAPE = /\\([\u0021-\u002f\u003a-\u0040\u005b-\u0060\u007b-\u007e])/g;
 const TAB_WIDTH = 4;
 
@@ -87,12 +88,26 @@ function protectTaskInline(text: string, hold: (body: string) => string): string
 	return out + text.slice(last);
 }
 
+function stripTaskEmphasis(text: string): string {
+	if (!/[*_~]/.test(text)) return text;
+	let out = "";
+	let last = 0;
+	TASK_LABEL_TEXT_PARSER.parse(text).iterate({
+		enter(ref) {
+			if (ref.name !== "EmphasisMark" && ref.name !== "StrikethroughMark") return;
+			out += text.slice(last, ref.from);
+			last = ref.to;
+		},
+	});
+	return out + text.slice(last);
+}
+
 function protectTaskUrls(text: string, hold: (body: string) => string): string {
 	const hasUrl = /https?:\/\//i.test(text);
-	if (!hasUrl) return text;
+	if (!hasUrl) return stripTaskEmphasis(text);
 	let masked = "";
 	let last = 0;
-	CHECKLIST_PARSER.parse(text).iterate({
+	TASK_LABEL_TEXT_PARSER.parse(text).iterate({
 		enter(ref) {
 			if (ref.from < last) return;
 			if (ref.name !== "Autolink") return;
@@ -112,16 +127,7 @@ function protectTaskUrls(text: string, hold: (body: string) => string): string {
 		if (marks < 0) return hold(word);
 		return hold(word.slice(0, end + marks)) + word.slice(end + marks);
 	});
-	let out = "";
-	last = 0;
-	TASK_LABEL_MARK_PARSER.parse(masked).iterate({
-		enter(ref) {
-			if (ref.name !== "EmphasisMark" && ref.name !== "StrikethroughMark") return;
-			out += masked.slice(last, ref.from);
-			last = ref.to;
-		},
-	});
-	return out + masked.slice(last);
+	return stripTaskEmphasis(masked);
 }
 
 export function flatTaskLine(text: string): string {

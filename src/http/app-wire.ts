@@ -270,6 +270,11 @@ export interface AppPendingInput {
 	status: "waiting" | "notSent";
 }
 
+export interface AppPendingList {
+	items: AppPendingInput[];
+	removed: string[];
+}
+
 export interface SentMediaMetadata {
 	sentMedia: { replyId: string; toolCallId: string };
 }
@@ -425,6 +430,7 @@ export interface TurnMetadata {
 	 * nothing streamed and on pre-stamp history. */
 	ttftMs?: number;
 	forcedCompletion: "repeat" | "watchdog" | "context" | "approval" | null;
+	steers?: Array<{ step: number; seq: number }>;
 	usage: {
 		/** Whole turn's billed prompt, summed across the tool loop's steps. */
 		input: number | null;

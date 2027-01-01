@@ -73,10 +73,7 @@ function forwardWheel(event: WheelEvent, el: HTMLElement) {
 }
 
 function sectionRows(scroller: HTMLElement): HTMLElement[] {
-	const rows = scroller.firstElementChild?.children ?? [];
-	return Array.from(rows).filter(
-		(row): row is HTMLElement => row instanceof window.HTMLElement && row.hasAttribute("data-outline-anchor"),
-	);
+	return Array.from(scroller.querySelectorAll<HTMLElement>("[data-outline-anchor]"));
 }
 
 export function Outline({

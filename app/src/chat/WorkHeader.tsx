@@ -8,26 +8,28 @@ function elapsed(ms: number): string {
 export function WorkHeader({
   startedAt,
   durationMs = 0,
+  continued = false,
   now = Date.now,
 }: {
   startedAt?: number;
   durationMs?: number;
+  continued?: boolean;
   now?: () => number;
 }) {
   const ref = useRef<HTMLSpanElement>(null);
+  const live = startedAt !== undefined && !continued;
   useEffect(() => {
-    if (startedAt === undefined) return;
+    if (!live || startedAt === undefined) return;
     const tick = () => {
       if (ref.current !== null) ref.current.textContent = elapsed(now() - startedAt);
     };
     tick();
     const id = setInterval(tick, 1000);
     return () => clearInterval(id);
-  }, [startedAt, now]);
-  const live = startedAt !== undefined;
+  }, [live, startedAt, now]);
   return (
     <div className="work-header">
-      {live ? "Working for " : "Worked for "}
+      {continued ? "Continued for " : live ? "Working for " : "Worked for "}
       <span ref={ref}>{elapsed(live ? now() - startedAt : durationMs)}</span>
     </div>
   );

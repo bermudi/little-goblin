@@ -1701,6 +1701,52 @@ header h1 {
 	padding: 0 0.75rem;
 	color: var(--app-fg-muted);
 }
+.steer-row {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-end;
+	margin-top: 1.25rem;
+}
+.transcript-inner > .steer-row,
+.steer-row + .steer-row {
+	margin-top: 0;
+}
+.steer-row .msg.user {
+	margin-left: 0;
+}
+.steer-label {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 0.25rem;
+	margin-bottom: 0.25rem;
+	padding-right: 0.35rem;
+	color: var(--app-fg-muted);
+	font-size: 12px;
+	line-height: 1.2;
+}
+.steer-label svg {
+	flex: none;
+}
+.steer-pending-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.5rem;
+	margin-top: 0.2rem;
+}
+.steer-pending-actions .pending-input-edit,
+.steer-pending-actions .pending-input-remove {
+	flex: none;
+	padding: 0.1rem 0.35rem;
+	color: var(--app-fg-subtle);
+	font-size: 11px;
+	border-radius: 4px;
+}
+.steer-pending-actions .pending-input-edit:hover,
+.steer-pending-actions .pending-input-remove:hover {
+	color: var(--app-fg);
+	background: var(--app-hover);
+}
 .queue-btn {
 	padding: 0.3rem 0.55rem;
 	border-radius: 6px;
@@ -7052,8 +7098,9 @@ select.ui-input option {
 
 /* ---------- live chat state (t3code mechanisms, goblin styling) ----------
    Blocks arriving in a streaming message fade in once; history never
-   animates because the class only exists while the message streams. */
-.msg.assistant.streaming > *,
+   animates because the class only exists while the message streams. A
+   taken steer was on screen already, so it does not fade in again. */
+.msg.assistant.streaming > :not(.steer-row),
 .msg.assistant.streaming > .md-prose > * {
 	animation: stream-in 600ms ease-out both;
 }

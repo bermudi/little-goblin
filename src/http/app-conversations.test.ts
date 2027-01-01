@@ -1,7 +1,10 @@
 import { unlandedProgressEvent } from "../turn/unlanded-progress.ts";
 import type { Message } from "../message.ts";
 import { foldSummary } from "../testkit/fake-summary.ts";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { log } from "../log.ts";
+import { STEER_PART, steerDisplayPart } from "../agent/steer-parts.ts";
+import { INSERTS_PART } from "../agent/turn-inserts.ts";
 import { join } from "node:path";
 import { z } from "zod";
 import {
@@ -3620,4 +3623,355 @@ describe("patches racing a delete", () => {
 			store.close();
 		}
 	});
+});
+
+describe("steer landing projection in history", () => {
+	const postJson = (call: ReturnType<typeof setup>["call"], path: string, body: unknown) =>
+		call(path, {
+			method: "POST",
+			headers: { "content-type": "application/json" },
+			body: JSON.stringify(body),
+		});
+	type ServedMessage = {
+		id: string;
+		role: string;
+		parts: { type: string; id?: string; data?: unknown; text?: string }[];
+		metadata?: Record<string, unknown>;
+	};
+	type Served = { messages: ServedMessage[]; start: number };
+
+	test("data-inserts steer items project into place and text inserts and data-inserts are not served", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-01" });
+			store.append("app/steer-01", [{ id: "u1", role: "user", parts: [{ type: "text", text: "start" }] }]);
+			const steerSeq = store.append("app/steer-01", [
+				{ id: "u7", role: "user", parts: [{ type: "text", text: "steer me" }] },
+			])[0]!;
+			store.append(
+				"app/steer-01",
+				[{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{
+							type: INSERTS_PART,
+							data: {
+								inserts: [{
+									step: 1,
+									items: [
+										{ kind: "text", text: "hidden context" },
+										{ kind: "steer", seq: steerSeq },
+									],
+								}],
+							},
+						} as Message["parts"][number],
+						{ type: "step-start" },
+						{ type: "text", text: "before" },
+						{ type: "step-start" },
+						{ type: "text", text: "after" },
+					],
+				}],
+				{ anchorSeq: steerSeq },
+			);
+			const at = store.historySlim("app/steer-01").find((entry) => entry.seq === steerSeq)!.createdAt;
+			const body = (await (await call("/api/app/conversations/steer-01/messages")).json()) as Served;
+			const reply = body.messages.find((m) => m.id === "a1")!;
+			expect(reply.parts).toEqual([
+				{ type: "step-start" },
+				{ type: "text", text: "before" },
+				{ type: STEER_PART, id: "u7", data: { messageId: "u7", at } },
+				{ type: "step-start" },
+				{ type: "text", text: "after" },
+			]);
+			expect(JSON.stringify(body)).not.toContain(INSERTS_PART);
+			expect(JSON.stringify(body)).not.toContain("hidden context");
+			expect(body.messages.some((m) => m.id === "u7")).toBe(true);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("metadata.steers projects at its step and past the last step lands at the end", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-02" });
+			store.append("app/steer-02", [{ id: "u1", role: "user", parts: [{ type: "text", text: "start" }] }]);
+			const firstSeq = store.append("app/steer-02", [
+				{ id: "u-first", role: "user", parts: [{ type: "text", text: "first steer" }] },
+			])[0]!;
+			const secondSeq = store.append("app/steer-02", [
+				{ id: "u-second", role: "user", parts: [{ type: "text", text: "second steer" }] },
+			])[0]!;
+			store.append(
+				"app/steer-02",
+				[{
+					id: "a2",
+					role: "assistant",
+					parts: [
+						{ type: "step-start" },
+						{ type: "text", text: "one" },
+						{ type: "step-start" },
+						{ type: "text", text: "two" },
+					],
+					metadata: {
+						model: "claude/claude-sonnet-4-5",
+						steers: [{ step: 0, seq: firstSeq }, { step: 5, seq: secondSeq }],
+					},
+				}],
+				{ anchorSeq: secondSeq },
+			);
+			const slim = store.historySlim("app/steer-02");
+			const firstAt = slim.find((entry) => entry.seq === firstSeq)!.createdAt;
+			const secondAt = slim.find((entry) => entry.seq === secondSeq)!.createdAt;
+			const body = (await (await call("/api/app/conversations/steer-02/messages")).json()) as Served;
+			const reply = body.messages.find((m) => m.id === "a2")!;
+			expect(reply.parts).toEqual([
+				{ type: STEER_PART, id: "u-first", data: { messageId: "u-first", at: firstAt } },
+				{ type: "step-start" },
+				{ type: "text", text: "one" },
+				{ type: "step-start" },
+				{ type: "text", text: "two" },
+				{ type: STEER_PART, id: "u-second", data: { messageId: "u-second", at: secondAt } },
+			]);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a steer target before the page cut is served with its reply", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-page" });
+			const steerSeq = store.append("app/steer-page", [
+				{ id: "u-steer", role: "user", parts: [{ type: "text", text: "steer outside" }] },
+			])[0]!;
+			for (let i = 0; i < 199; i++) {
+				store.append("app/steer-page", [
+					{ id: `filler-${i}`, role: "user", parts: [{ type: "text", text: `f${i}` }] },
+				]);
+			}
+			store.append(
+				"app/steer-page",
+				[{
+					id: "a-late",
+					role: "assistant",
+					parts: [
+						{
+							type: INSERTS_PART,
+							data: { inserts: [{ step: 0, items: [{ kind: "steer", seq: steerSeq }] }] },
+						} as Message["parts"][number],
+						{ type: "step-start" },
+						{ type: "text", text: "answer" },
+					],
+				}],
+				{ anchorSeq: steerSeq },
+			);
+			const at = store.historySlim("app/steer-page").find((entry) => entry.seq === steerSeq)!.createdAt;
+			const body = (await (await call("/api/app/conversations/steer-page/messages")).json()) as Served & {
+				olderCursor: string | null;
+			};
+			expect(body.start).toBe(0);
+			expect(body.messages.some((m) => m.id === "u-steer")).toBe(true);
+			expect(body.olderCursor).toBeNull();
+			const reply = body.messages.find((m) => m.id === "a-late")!;
+			expect(reply.parts[0]).toEqual({
+				type: STEER_PART,
+				id: "u-steer",
+				data: { messageId: "u-steer", at },
+			});
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a missing steer target is skipped and logged", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		const warn = spyOn(log, "warn").mockImplementation(() => {});
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-miss" });
+			store.append(
+				"app/steer-miss",
+				[{
+					id: "a-miss",
+					role: "assistant",
+					parts: [{ type: "step-start" }, { type: "text", text: "answer" }],
+					metadata: { steers: [{ step: 0, seq: 999 }] },
+				}],
+			);
+			const body = (await (await call("/api/app/conversations/steer-miss/messages")).json()) as Served;
+			const reply = body.messages.find((m) => m.id === "a-miss")!;
+			expect(reply.parts).toEqual([
+				{ type: "step-start" },
+				{ type: "text", text: "answer" },
+			]);
+			expect(warn).toHaveBeenCalledWith(
+				"steer landing target missing from served history — marker skipped",
+				{ conversation: "app/steer-miss", messageId: "a-miss", seq: 999 },
+			);
+		} finally {
+			warn.mockRestore();
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a branch copy keeps its projected steer landing", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-src" });
+			store.append("app/steer-src", [{ id: "u1", role: "user", parts: [{ type: "text", text: "start" }] }]);
+			const steerSeq = store.append("app/steer-src", [
+				{ id: "u7", role: "user", parts: [{ type: "text", text: "steer me" }] },
+			])[0]!;
+			store.append(
+				"app/steer-src",
+				[{
+					id: "a-steer",
+					role: "assistant",
+					parts: [
+						{ type: "step-start" },
+						{ type: "text", text: "one" },
+						{ type: "step-start" },
+						{ type: "text", text: "two" },
+					],
+					metadata: { steers: [{ step: 1, seq: steerSeq }] },
+				}],
+				{ anchorSeq: steerSeq },
+			);
+			const at = store.historySlim("app/steer-src").find((entry) => entry.seq === steerSeq)!.createdAt;
+			const branched = await postJson(call, "/api/app/conversations/steer-src/branch", {
+				messageId: "a-steer",
+			});
+			expect(branched.status).toBe(201);
+			const { id } = (await branched.json()) as { id: string };
+			const branchId = id.slice("app/".length);
+			const body = (await (await call(`/api/app/conversations/${branchId}/messages`)).json()) as Served;
+			const reply = body.messages.find((m) => m.id === "a-steer")!;
+			expect(reply.parts).toEqual([
+				{ type: "step-start" },
+				{ type: "text", text: "one" },
+				{ type: STEER_PART, id: "u7", data: { messageId: "u7", at } },
+				{ type: "step-start" },
+				{ type: "text", text: "two" },
+			]);
+			expect(body.messages.some((m) => m.id === "u7")).toBe(true);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	test("a page cut between a steer and its reply pulls the steer in without paging overlap", async () => {
+		const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+		try {
+			await postJson(call, "/api/app/conversations", { id: "steer-cut" });
+			store.append("app/steer-cut", [
+				{ id: "u0", role: "user", parts: [{ type: "text", text: "opener" }] },
+			]);
+			const steerSeq = store.append("app/steer-cut", [
+				{ id: "u1", role: "user", parts: [{ type: "text", text: "steer me" }] },
+			])[0]!;
+			store.append(
+				"app/steer-cut",
+				[{
+					id: "a1",
+					role: "assistant",
+					parts: [
+						{ type: "step-start" },
+						{ type: "text", text: "one" },
+						{ type: "step-start" },
+						{ type: "text", text: "two" },
+					],
+					metadata: { steers: [{ step: 0, seq: steerSeq }] },
+				}],
+				{ anchorSeq: steerSeq },
+			);
+			for (let i = 0; i < 199; i++) {
+				store.append("app/steer-cut", [
+					{ id: `r${i}`, role: "user", parts: [{ type: "text", text: `r${i}` }] },
+				]);
+			}
+			const first = (await (
+				await call("/api/app/conversations/steer-cut/messages")
+			).json()) as Served & { olderCursor: string | null };
+			expect(first.start).toBe(1);
+			expect(first.messages).toHaveLength(201);
+			expect(first.messages[0]?.id).toBe("u1");
+			expect(first.messages[1]?.id).toBe("a1");
+			expect(first.messages[1]?.parts[0]).toEqual({
+				type: STEER_PART,
+				id: "u1",
+				data: expect.objectContaining({ messageId: "u1" }),
+			});
+			expect(first.olderCursor).not.toBeNull();
+			const older = (await (
+				await call(
+					`/api/app/conversations/steer-cut/messages?before=${encodeURIComponent(first.olderCursor ?? "")}`,
+				)
+			).json()) as Served & { olderCursor: string | null };
+			expect(older.start).toBe(0);
+			expect(older.messages.map((m) => m.id)).toEqual(["u0"]);
+			expect(older.olderCursor).toBeNull();
+			const newestIds = new Set(first.messages.map((m) => m.id));
+			expect(older.messages.some((m) => newestIds.has(m.id))).toBe(false);
+		} finally {
+			http.stop();
+			store.close();
+		}
+	});
+
+	for (const kind of ["aborted", "failed"] as const) {
+		test(`a page cut between a steer and its ${kind} record pulls the steer in`, async () => {
+			const { http, call, store } = setup({ token: APP_TOKEN_NAME });
+			try {
+				await postJson(call, "/api/app/conversations", { id: "steer-record-cut" });
+				store.append("app/steer-record-cut", [
+					{ id: "u0", role: "user", parts: [{ type: "text", text: "opener" }] },
+				]);
+				const steerSeq = store.append("app/steer-record-cut", [
+					{ id: "u1", role: "user", parts: [{ type: "text", text: "steer me" }] },
+				])[0]!;
+				const record = unlandedProgressEvent("n", {
+					kind,
+					runId: "r-1",
+					reply: {
+						id: "a1",
+						role: "assistant",
+						parts: [
+							{ type: "text", text: "one" },
+							steerDisplayPart("u1", "2026-01-01T00:00:00.000Z"),
+							{ type: "text", text: "two" },
+						],
+					},
+				});
+				store.append("app/steer-record-cut", [record], { anchorSeq: steerSeq });
+				store.append(
+					"app/steer-record-cut",
+					Array.from({ length: 199 }, (_, i) => ({
+						id: `r${i}`,
+						role: "user" as const,
+						parts: [{ type: "text" as const, text: `r${i}` }],
+					})),
+				);
+				const first = (await (
+					await call("/api/app/conversations/steer-record-cut/messages")
+				).json()) as Served & { olderCursor: string | null };
+				expect(first.start).toBe(1);
+				expect(first.messages.slice(0, 2).map((m) => m.id)).toEqual(["u1", record.id]);
+				const older = (await (
+					await call(
+						`/api/app/conversations/steer-record-cut/messages?before=${encodeURIComponent(first.olderCursor ?? "")}`,
+					)
+				).json()) as Served;
+				expect(older.messages.map((m) => m.id)).toEqual(["u0"]);
+			} finally {
+				http.stop();
+				store.close();
+			}
+		});
+	}
 });

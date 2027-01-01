@@ -1006,7 +1006,7 @@ describe("note checklist prose display", () => {
 		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual(expected);
 	});
 
-	test("preserves unmatched fence-like backtick runs before task inline code", () => {
+	test("preserves literal unmatched backtick runs of any length beside task inline code", () => {
 		const cases: [string, string][] = [
 			["Type ``` `ts` to open a TypeScript block", "Type ``` ts to open a TypeScript block"],
 			["Type ``` ``a`b`` here", "Type ``` a`b here"],
@@ -1022,7 +1022,25 @@ describe("note checklist prose display", () => {
 			["Type **``` `ts`** here", "Type ``` ts here"],
 			["Type ``` \\`ts\\` here", "Type ``` `ts` here"],
 			["Type ``` ``a\\`b`` here", "Type ``` a\\`b here"],
+			["Use `` to quote `code`", "Use `` to quote code"],
+			["Type `` `ts` here", "Type `` ts here"],
+			["Type ` ``a`b`` here", "Type ``ab`` here"],
+			["Use ` before ``code``", "Use ` before code"],
+			["Use `` `ts` ``` here", "Use `` ts ``` here"],
+			["Type `` before \\`x\\`", "Type `` before `x`"],
+			["Label `` in **bold**", "Label `` in bold"],
+			["Type ` now", "Type ` now"],
+			["Type `` now", "Type `` now"],
+			["Type \\`now", "Type `now"],
+			["Type `x` and `` literal", "Type x and `` literal"],
+			["Type `` literal and `x`", "Type `` literal and x"],
 		];
+		for (let length = 1; length <= 9; length++) {
+			const run = "`".repeat(length);
+			const delimiter = "`".repeat((length % 3) + 1);
+			cases.push([`Type ${run} ${delimiter}x${delimiter} here`, `Type ${run} x here`]);
+			cases.push([`Type ${delimiter}x${delimiter} ${run} here`, `Type x ${run} here`]);
+		}
 		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(cases.map(([, expected]) => expected));
 		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
 			cases.map(([, expected]) => expected),

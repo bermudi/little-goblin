@@ -663,6 +663,38 @@ describe("home screen", () => {
 		expect(label()).toBe("Side chat with Workshop");
 	});
 
+	for (const [from, expected] of [
+		["workshop", "Side chat with Workshop"],
+		["side", "Side chat with Workshop"],
+		["child", "Side chat"],
+		["plain", "Side chat"],
+	] as const) {
+		test(`a branch of ${from} has its label while the list is slow`, async () => {
+			conversations = [conv("workshop"), conv("side"), conv("child", { parentId: "app/side" }), conv("plain")];
+			bots = [workshopBot({ sideConversationIds: ["app/side"] })];
+			const list = Promise.withResolvers<Response>();
+			let branched = false;
+			intercept = (method, url) => {
+				if (url === `/api/app/conversations/${from}/messages`)
+					return Response.json({
+						messages: [{ id: "m1", role: "assistant", parts: [{ type: "text", text: "hi there" }] }],
+						start: 0, olderCursor: null, ratings: [], rateableMessageIds: [], compactions: [],
+					});
+				if (method === "POST" && url === `/api/app/conversations/${from}/branch`) {
+					branched = true;
+					return Response.json({ id: "app/fresh", title: "Drill bits", createdAt: "2026-12-31T00:00:00Z" }, { status: 201 });
+				}
+				return branched && url === "/api/app/conversations" ? list.promise : null;
+			};
+			await open(`/app/c/${from}`);
+			await waitFor(() => container.querySelector('button[aria-label="Branch conversation"]') !== null, "the branch button");
+			await click('button[aria-label="Branch conversation"]');
+			await waitFor(() => win.location.pathname === "/app/c/fresh", "the branch");
+			await waitFor(() => container.querySelector("form.composer .message-box") !== null, "its message box");
+			expect(label()).toBe(expected);
+		});
+	}
+
 	test("a side chat's label stays when the box has a draft", async () => {
 		conversations = [conv("plain", { title: "Tomato plan" })];
 		saveComposerDraft("app/plain", textDraft("Two bags of soil"));

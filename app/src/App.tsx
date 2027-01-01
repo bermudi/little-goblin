@@ -2049,6 +2049,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								onOpenNote={openNote}
 								notePins={notesChat === current}
 								onBranched={(id) => {
+									const inBot = currentMainBot !== undefined || currentBot?.sideConversationIds.includes(current) === true;
+									setStartedChat({ id, botId: inBot ? currentBotId : undefined });
 									void acted("conversations");
 									openConversation(id);
 								}}

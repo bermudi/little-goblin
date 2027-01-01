@@ -165,7 +165,7 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 					status(scope) !== "open") return status(scope);
 				const byTitle = new Map<string, (typeof keys)[number] | null>();
 				for (const key of keys) {
-					const title = key.title.trim().replace(/\s+/g, " ");
+					const title = key.title.replaceAll("\u200b", "").normalize("NFC").trim().replace(/\s+/g, " ");
 					const previous = byTitle.get(title);
 					if (previous === undefined) byTitle.set(title, key);
 					else if (previous?.ref !== key.ref) byTitle.set(title, null);

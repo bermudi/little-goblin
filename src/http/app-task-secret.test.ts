@@ -421,9 +421,13 @@ test("private picker rechecks the selected item and resumes with only its refere
 	}
 });
 
-test("private picker blocks duplicate display titles during listing and selection", async () => {
-	const original = { ref: stubRef, title: "Weather API" };
-	const duplicate = { ref: `pass://${fakeTaskShare}/duplicate-item-1011/api_key`, title: "Weather  API" };
+test.each([
+	["extra whitespace", "Weather API", "Weather  API"],
+	["canonically equivalent accents", "Caf\u00e9 API", "Cafe\u0301 API"],
+	["a zero-width space", "Weather API", "Weather\u200b API"],
+])("private picker blocks duplicate display titles with %s during listing and selection", async (_case, title, duplicateTitle) => {
+	const original = { ref: stubRef, title };
+	const duplicate = { ref: `pass://${fakeTaskShare}/duplicate-item-1011/api_key`, title: duplicateTitle };
 	const unique = { ref: `pass://${fakeTaskShare}/another-item-1011/api_key`, title: "Maps API" };
 	let keys = [original, unique];
 	const app = rig({

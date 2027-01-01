@@ -32,15 +32,21 @@ retrieve it himself.
 
 ## Limited access through the broker
 
-When the operator has configured `GOBLIN_PASS_SOCKET`, check for a
-matching approved operation first. The broker runs a fixed command.
-Use only a listed name and never supply extra arguments or credentials.
+The broker runs a fixed command and checks approval. When
+`GOBLIN_PASS_SOCKET` is configured, use the exact operation name given by
+the operator. Names start with a lowercase letter and contain only
+lowercase letters, digits and hyphens. Never supply extra arguments or
+credentials.
+
+If the operator needs to see the available names, list them and show the
+result. The chat's security policy can block subsequent Bash calls after
+a Bash result. If Bash blocks a call, tell the operator and stop.
 
 ```bash
 curl --unix-socket "$GOBLIN_PASS_SOCKET" -fsS http://localhost/operations
 ```
 
-For the requested operation, replace NAME with its listed name and pass
+For the requested operation, replace NAME with its exact name and pass
 these arguments to the Bash tool. The timeout gives the broker time to
 return its result.
 

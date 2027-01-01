@@ -1793,7 +1793,7 @@ test("renamedProviders validation refuses bad maps without touching config or ch
 });
 
 describe("transcription config", () => {
-	test("the kind lists ride the GET; a whistle save keeps hand-edited keywords", async () => {
+	test("the kind lists ride the GET; a tinyasr save keeps hand-edited keywords", async () => {
 		const { configRef, http, post, get } = setup();
 		try {
 			const loaded = await get("/api/settings");
@@ -1804,7 +1804,7 @@ describe("transcription config", () => {
 				authDefaults: Record<string, string>;
 				authNames: string[];
 			};
-			expect(body.transcriptionKinds[0]).toBe("whistle");
+			expect(body.transcriptionKinds[0]).toBe("tinyasr");
 			expect(body.transcriptionDefaults.mimo).toEqual({
 				model: "mimo-v2.5-asr",
 				auth: "mimo",
@@ -1819,24 +1819,21 @@ describe("transcription config", () => {
 			expect(body.authNames).toEqual([]);
 
 			configRef.current.transcription = {
-				kind: "whistle",
+				kind: "tinyasr",
 				keywords: ["goblin", "bermudi"],
-				engine: "/opt/whistle/needle",
 			};
 			const saved = await post({
 				transcription: {
-					kind: "whistle",
+					kind: "tinyasr",
 					language: "es",
 					keywords: ["goblin", "bermudi"],
-					engine: "/opt/whistle/needle",
 				},
 			});
 			expect(saved.ok).toBe(true);
 			const after = loadConfig()?.transcription;
 			expect(after).toEqual({
-				kind: "whistle",
+				kind: "tinyasr",
 				keywords: ["goblin", "bermudi"],
-				engine: "/opt/whistle/needle",
 				language: "es",
 			});
 

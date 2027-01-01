@@ -143,7 +143,7 @@ describe("main branch regressions", () => {
 								logfare: "Logfare",
 								mimo: "Xiaomi MiMo",
 								onemin: "1min.AI",
-								whistle: "Whistle (on this machine)",
+								tinyasr: "TinyASR (on this machine)",
 								groq: "Groq",
 								openai: "OpenAI",
 								codex: "ChatGPT",
@@ -404,7 +404,7 @@ describe("main branch regressions", () => {
 			settings = parseConfig({
 				...SETTINGS,
 				transcription: {
-					kind: "whistle",
+					kind: "tinyasr",
 					fallbacks: [{ kind: "groq" }, { kind: "openai", auth: "openai" }],
 				},
 			});
@@ -1609,7 +1609,7 @@ describe("quiet harbor regressions", () => {
 				transcriptionDefaults: trDefaultsNoOnemin,
 				config: {
 					...SETTINGS_BODY.config,
-					transcription: { kind: "whistle", fallbacks: [{ kind: "onemin" }] },
+					transcription: { kind: "tinyasr", fallbacks: [{ kind: "onemin" }] },
 				},
 			};
 			await mount();

@@ -14,6 +14,7 @@ import type {
 } from "../../src/config-schema.ts";
 import type { ConfigPostBody, ConfigResponse } from "../../src/http/operator-wire.ts";
 import { typedFromEntries } from "../../src/narrow.ts";
+import { TINYASR_LANGUAGE_SET } from "../../src/tinyasr-catalog.ts";
 
 // Mirrors src/config-schema.ts's capabilityNames — the server module isn't
 // bundle-safe, so the client keeps its own copy (a test pins parity).
@@ -150,8 +151,6 @@ export function switchTtsKind(t: TtsDraft, kind: TtsKind, stash?: TtsKindStash):
 export type TranscriptionKind = (typeof transcriptionKinds)[number];
 
 // One chain link, widened — the primary block and each fallback entry
-// share this shape. Whistle arms carry no model/auth; cloud arms carry
-// no keywords/engine/weights. Every field survives in the draft so a
 // save never drops a hand edit.
 export interface TrEntryDraft {
 	kind: TranscriptionKind;
@@ -159,8 +158,6 @@ export interface TrEntryDraft {
 	auth: string;
 	language: string;
 	keywords: string[];
-	engine: string;
-	weights: string;
 }
 
 export interface TrDraft extends TrEntryDraft {
@@ -169,26 +166,53 @@ export interface TrDraft extends TrEntryDraft {
 	fallbacks: TrEntryDraft[];
 }
 
-export function emptyTrEntry(kind: TranscriptionKind = "whistle"): TrEntryDraft {
-	return { kind, model: "", auth: "", language: "", keywords: [], engine: "", weights: "" };
+export function emptyTrEntry(kind: TranscriptionKind = "tinyasr"): TrEntryDraft {
+	return { kind, model: "", auth: "", language: "", keywords: [] };
 }
 
-export function emptyTranscription(kind: TranscriptionKind = "whistle"): TrDraft {
+export function emptyTranscription(kind: TranscriptionKind = "tinyasr"): TrDraft {
 	return { ...emptyTrEntry(kind), fallbacks: [] };
 }
 
 // The identity fields — model + auth — don't carry across kinds: a groq
 // model + secret left under openai sends groq's credential to openai.
 // Blank is always safe — cloud blanks fall back to the kind's defaults
-// server-side. Whistle-only fields (keywords/engine/weights) DO ride
-// along: they are hand-edit-only, so clearing them would destroy config
-// the form cannot restore, and transcriptionBody emits them on the
-// whistle arm only — they cannot leak into a cloud save. The stash
 // restores each kind's fields on a switch back — session memory only,
 // never part of the saved body.
 export type TrKindStash = Partial<
 	Record<TranscriptionKind, { model: string; auth: string; language: string }>
 >;
+
+const MIMO_LANGUAGES = new Set(["auto", "zh", "en"]);
+const ONEMIN_LANGUAGE = /^(?:[a-z]{2}|fil|yue)(?:-[A-Z]{2})?$/;
+const ISO_LANGUAGE = /^[a-z]{2}$/;
+
+function baseLanguage(language: string): string {
+	const match = /^([a-z]{2})(?:[-_]|$)/.exec(language);
+	return match?.[1] ?? "";
+}
+
+function fitLanguage(kind: TranscriptionKind, language: string): string {
+	if (language === "") return "";
+	if (kind === "tinyasr") {
+		if (TINYASR_LANGUAGE_SET.has(language)) return language;
+		const base = baseLanguage(language);
+		return TINYASR_LANGUAGE_SET.has(base) ? base : "";
+	}
+	if (kind === "mimo") {
+		if (MIMO_LANGUAGES.has(language)) return language;
+		const base = baseLanguage(language);
+		return MIMO_LANGUAGES.has(base) ? base : "";
+	}
+	if (kind === "onemin") {
+		if (ONEMIN_LANGUAGE.test(language)) return language;
+		const base = baseLanguage(language);
+		return ONEMIN_LANGUAGE.test(base) ? base : "";
+	}
+	if (ISO_LANGUAGE.test(language)) return language;
+	const base = baseLanguage(language);
+	return ISO_LANGUAGE.test(base) ? base : "";
+}
 
 export function switchTranscriptionKind<T extends TrEntryDraft>(
 	t: T,
@@ -198,27 +222,8 @@ export function switchTranscriptionKind<T extends TrEntryDraft>(
 	if (kind === t.kind) return t;
 	if (stash !== undefined) stash[t.kind] = { model: t.model, auth: t.auth, language: t.language };
 	const back = stash?.[kind];
-	let language = back?.language ?? t.language;
-	// MiMo has a closed vocabulary; its explicit auto is not an ISO code
-	// for other cloud kinds, and Whistle cannot accept Chinese either.
-	// A stashed value is verbatim by construction — it was valid on
-	// that kind when it was stashed — so only carried text needs this.
-	if (back === undefined) {
-		// onemin accepts what other kinds reject: locales like "en-US"
-		// and qwen3's 3-letter codes. Carried text gets downgraded to
-		// the region-stripped ISO code (all cloud kinds take it) or
-		// blanked (nothing valid survives the strip); stashed values
-		// stay verbatim by construction.
-		if (t.kind === "onemin" && kind !== "onemin") {
-			if (/^[a-z]{2}-[A-Z]{2}$/.test(language)) language = language.slice(0, 2);
-			else if (!/^[a-z]{2}$/.test(language)) language = "";
-		}
-		if (
-			(kind === "mimo" && !["auto", "zh", "en"].includes(language)) ||
-			(t.kind === "mimo" && (language === "auto" || (kind === "whistle" && language === "zh")))
-		)
-			language = "";
-	}
+	const language =
+		back !== undefined ? back.language : fitLanguage(kind, t.language.trim());
 	return { ...t, kind, model: back?.model ?? "", auth: back?.auth ?? "", language };
 }
 
@@ -248,8 +253,6 @@ function transcriptionEntryDraft(e: TranscriptionEntry): TrEntryDraft {
 		auth?: string | undefined;
 		language?: string | undefined;
 		keywords?: string[] | undefined;
-		engine?: string | undefined;
-		weights?: string | undefined;
 	} = e;
 	return {
 		kind: w.kind,
@@ -257,8 +260,6 @@ function transcriptionEntryDraft(e: TranscriptionEntry): TrEntryDraft {
 		auth: w.auth || "",
 		language: w.language || "",
 		keywords: [...(w.keywords ?? [])],
-		engine: w.engine || "",
-		weights: w.weights || "",
 	};
 }
 
@@ -275,17 +276,13 @@ type TrBodyArm = Extract<NonNullable<ConfigPostBody["transcription"]>, { kind: s
 type TrBodyEntry = NonNullable<TrBodyArm["fallbacks"]>[number];
 
 // One chain link → its wire arm. Same field rules as the primary:
-// whistle drops model/auth, cloud drops keywords/engine/weights, and
-// blanks stay blank for the server's defaults.
 function transcriptionEntryBody(t: TrEntryDraft): Omit<TrBodyArm, "fallbacks"> {
 	const language = t.language.trim();
-	if (t.kind === "whistle") {
+	if (t.kind === "tinyasr") {
 		return {
-			kind: "whistle",
+			kind: "tinyasr",
 			...(language ? { language } : {}),
 			...(t.keywords.length ? { keywords: [...t.keywords] } : {}),
-			...(t.engine.trim() ? { engine: t.engine.trim() } : {}),
-			...(t.weights.trim() ? { weights: t.weights.trim() } : {}),
 		};
 	}
 	// Blank cloud fields fall back to the kind's defaults on the server.
@@ -573,8 +570,6 @@ export function validateDraft(draft: SettingsDraft, provs: ProvDraft[]): string 
 	if (draft.telegramEnabled && !draft.telegramModel) return "Pick a Telegram model.";
 	if (draft.tts && draft.tts.kind === "edge" && !draft.tts.voice.trim())
 		return "Text to speech is on — set a voice.";
-	// No transcription secret check: whistle takes none, and a blank cloud
-	// secret means the kind's default record — the server fills it.
 	if (draft.vision && !draft.vision.model.trim()) return "Vision is on — pick a model.";
 	if (draft.image && !draft.image.model.trim()) return "Image generation is on — pick a model.";
 	{

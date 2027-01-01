@@ -17,11 +17,11 @@ import { configSchema, transcriptionSchema } from "../config-schema.ts";
 import type { AuthStore } from "../auth.ts";
 import type { ConfigRef } from "../config.ts";
 
-test("transcription chain is local only when every configured engine is Whistle", () => {
-	const local = transcriptionSchema.parse({ kind: "whistle" });
+test("transcription chain is local only when every configured engine is TinyASR", () => {
+	const local = transcriptionSchema.parse({ kind: "tinyasr" });
 	const remote = transcriptionSchema.parse({ kind: "openai" });
 	const localThenRemote = transcriptionSchema.parse({
-		kind: "whistle",
+		kind: "tinyasr",
 		fallbacks: [{ kind: "openai" }],
 	});
 	expect(transcriptionChainIsLocal(local)).toBe(true);
@@ -338,7 +338,7 @@ describe("transcribeAudio", () => {
 		const seen: { path: string; bytes: Uint8Array }[] = [];
 		let n = 0;
 		const engine: SpeechEngine = {
-			id: "whistle",
+			id: "tinyasr",
 			limits: { maxSeconds: 28 },
 			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
 			transcribe: async (seg) => {
@@ -366,7 +366,7 @@ describe("transcribeAudio", () => {
 		genBrokenAudio(src, 9);
 		let n = 0;
 		const engine: SpeechEngine = {
-			id: "whistle",
+			id: "tinyasr",
 			limits: { maxSeconds: 28 },
 			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
 			transcribe: async () => {
@@ -449,7 +449,7 @@ describe("transcribeAudio", () => {
 		const src = join(dir, "long.ogg");
 		genAudio(src, 5);
 		const engine: SpeechEngine = {
-			id: "whistle",
+			id: "tinyasr",
 			limits: { maxSeconds: 28 },
 			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
 			transcribe: async () => ({ text: "", language: "" }),
@@ -460,7 +460,7 @@ describe("transcribeAudio", () => {
 	test("wav profile allows 240 28-second segments and rejects 241", async () => {
 		let allowedCalls = 0;
 		const engine: SpeechEngine = {
-			id: "whistle",
+			id: "tinyasr",
 			limits: { maxSeconds: 28 },
 			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
 			transcribe: async () => {
@@ -543,7 +543,7 @@ describe("transcribeChain", () => {
 		const result = await transcribeChain(
 			[
 				idEngine("groq/x", async () => ({ text: "primary answer" })),
-				idEngine("whistle", async () => {
+				idEngine("tinyasr", async () => {
 					fallbackCalls += 1;
 					return { text: "fallback answer" };
 				}),
@@ -561,7 +561,7 @@ describe("transcribeChain", () => {
 		const result = await transcribeChain(
 			[
 				idEngine("groq/x", () => Promise.reject(new Error("HTTP 413"))),
-				idEngine("whistle", async () => ({ text: "rescued" })),
+				idEngine("tinyasr", async () => ({ text: "rescued" })),
 			],
 			file(f),
 		);
@@ -576,7 +576,7 @@ describe("transcribeChain", () => {
 		const result = await transcribeChain(
 			[
 				idEngine("groq/x", async () => ({ text: "   " })),
-				idEngine("whistle", async () => {
+				idEngine("tinyasr", async () => {
 					fallbackCalls += 1;
 					return { text: "hallucinated speech" };
 				}),
@@ -597,11 +597,11 @@ describe("transcribeChain", () => {
 			transcribeChain(
 				[
 					idEngine("groq/x", () => Promise.reject(new Error("HTTP 413"))),
-					idEngine("whistle", () => Promise.reject(new Error("engine binary missing"))),
+					idEngine("tinyasr", () => Promise.reject(new Error("engine binary missing"))),
 				],
 				file(f),
 			),
-		).rejects.toThrow("groq/x: HTTP 413 | whistle: engine binary missing");
+		).rejects.toThrow("groq/x: HTTP 413 | tinyasr: engine binary missing");
 	});
 
 	test("a lone engine throws verbatim — no chain decoration", async () => {
@@ -641,7 +641,7 @@ describe("a configured transcription chain", () => {
 		const src = join(tmpDir("goblin-tr-"), "long.ogg");
 		genAudio(src, 25);
 		const engine: SpeechEngine = {
-			id: "whistle",
+			id: "tinyasr",
 			limits: { maxSeconds: 10 },
 			prep: { container: "wav", sampleRateHz: 16_000, mono: true },
 			transcribe: async (part) => ({ text: part.filename.replace(/^.*\//, "") }),

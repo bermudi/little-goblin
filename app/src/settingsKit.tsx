@@ -494,7 +494,6 @@ export function KeyStatus({
 }: {
 	token: string | null;
 	name: string;
-	/** Kind carries no credential at all (ddg, local, edge, whistle…). */
 	keyless?: boolean;
 	commandNames: readonly string[];
 	authNames: readonly string[];

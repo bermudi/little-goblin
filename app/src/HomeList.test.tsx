@@ -488,7 +488,7 @@ test.each([
 	["the phone list", undefined],
 ] as const)("shapes are links in %s, and the heading goes away with the last one", (_name, rail) => {
 	const list = buildHome(input([]), null).list;
-	const draw = (shapes: { id: string; name: string; version: number; savedVersion: number; updatedAt: string }[]) => {
+	const draw = (shapes: { id: string; name: string; version: number; savedVersion: number; createdAt: string; updatedAt: string }[]) => {
 		const page = new Window().document;
 		page.body.innerHTML = renderToStaticMarkup(<HomeList
 			home={staticHome(list)}
@@ -508,7 +508,10 @@ test.each([
 		/>);
 		return page;
 	};
-	const page = draw([{ id: "feed", name: "Feed", version: 1, savedVersion: 0, updatedAt: "2026-12-29T08:00:00.000Z" }]);
+	const page = draw([{
+		id: "feed", name: "Feed", version: 1, savedVersion: 0,
+		createdAt: "2026-12-29T08:00:00.000Z", updatedAt: "2026-12-29T08:00:00.000Z",
+	}]);
 	expect(page.querySelector('a[href="/app/s/feed"] .conv-title')?.textContent).toBe("Feed");
 	expect(page.body.textContent).toContain("Shapes");
 	expect(draw([]).body.textContent).not.toContain("Shapes");

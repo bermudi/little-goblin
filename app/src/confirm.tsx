@@ -10,6 +10,7 @@ import {
 
 export type ConfirmRequest = {
 	message: string;
+	detail?: string;
 	confirmLabel?: string;
 	cancelLabel?: string;
 	danger?: boolean;
@@ -19,6 +20,7 @@ type Shown = { id: number; req: ConfirmRequest };
 
 export function useConfirm(): {
 	ask: (req: ConfirmRequest) => Promise<boolean>;
+	asking: () => boolean;
 	view: ReactNode;
 } {
 	const [shown, setShown] = useState<Shown | null>(null);
@@ -42,6 +44,7 @@ export function useConfirm(): {
 	}, []);
 
 	useEffect(() => () => pending.current?.(false), []);
+	const asking = useCallback(() => pending.current !== null, []);
 
 	const view =
 		shown === null ? null : (
@@ -56,6 +59,11 @@ export function useConfirm(): {
 				<AlertDialogContent className="msheet confirm-sheet">
 					<div className="confirm-body">
 						<AlertDialogTitle className="confirm-msg">{shown.req.message}</AlertDialogTitle>
+						{shown.req.detail !== undefined && (
+							<div className="confirm-detail" tabIndex={0} role="group" aria-label="Full link">
+								{shown.req.detail}
+							</div>
+						)}
 						<div className="confirm-actions">
 							<AlertDialogClose className="ghost confirm-cancel">
 								{shown.req.cancelLabel ?? "Cancel"}
@@ -71,5 +79,5 @@ export function useConfirm(): {
 				</AlertDialogContent>
 			</AlertDialog>
 		);
-	return { ask, view };
+	return { ask, asking, view };
 }

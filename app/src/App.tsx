@@ -2335,6 +2335,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							console.error("open chat from shape failed", err));
 					}}
 					ask={confirm.ask}
+					asking={confirm.asking}
 				/>
 			)}
 			{undoToast.view}

@@ -22,5 +22,5 @@ ab snapshot -i            # buttons inside the frame have refs too
 
 ## Gotchas
 
-- `[tool shape {"action":"read",...}]` of a page loaded from a file marks the chat, and an update in that chat is then refused, because a throwaway home enforces the Rule of Two. Start a new conversation first.
+- The seeded feed page is trusted by exact bytes. A clean chat can create from, read and update it. Reading a skill through `bash` marks the chat and then an update is refused, because a throwaway home enforces the Rule of Two. A changed copy or a page loaded from another file still counts as unknown. Start a new conversation first.
 - To check the frame, write a page into `$HOME_DIR/workspace/` that tries `fetch`, `parent.document` and `location.href` against a local listener. The listener must get nothing.

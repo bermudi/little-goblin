@@ -10,11 +10,13 @@ function rig() {
 }
 const base = { id: "feed", owner: "little-goblin", name: "Feed", page: "<p>one</p>" };
 const picture = (bytes: number) => ({ mediaType: "image/png", data: new Uint8Array(bytes) });
+const order = { screen: "test", seq: 1 };
 
 test("a shape survives a restart with its data, pictures and saved taps", () => {
 	const { db, now, shapes } = rig();
 	shapes.create({ ...base, data: { title: "Today" }, images: { sky: picture(3) }, origins: ["tool:fetch"] });
-	shapes.save("feed", { "did:report": "tomorrow" });
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", { "did:report": "tomorrow" }, createdAt, order);
 	const again = makeShapes(db, now);
 	expect(again.get("feed")).toMatchObject({
 		name: "Feed", page: "<p>one</p>", data: { title: "Today" }, saved: { "did:report": "tomorrow" },
@@ -26,7 +28,8 @@ test("a shape survives a restart with its data, pictures and saved taps", () => 
 test("an update changes only the keys it names and never the saved taps", () => {
 	const { shapes } = rig();
 	shapes.create({ ...base, data: { title: "Today", posts: [1] }, images: { sky: picture(1), sea: picture(2) } });
-	shapes.save("feed", { a: 1, b: 2 });
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", { a: 1, b: 2 }, createdAt, order);
 	shapes.update("feed", { data: { posts: [2], title: null }, images: { sky: null }, forget: ["a", "never-there"], origins: ["tool:search"] });
 	expect(shapes.get("feed")).toMatchObject({ data: { posts: [2] }, saved: { b: 2 }, version: 2, pageVersion: 1, savedVersion: 2, origins: ["tool:search"] });
 	expect(shapes.get("feed")?.data).not.toHaveProperty("title");
@@ -38,16 +41,18 @@ test("an update changes only the keys it names and never the saved taps", () => 
 test("two screens that save different keys both keep their tap", () => {
 	const { shapes } = rig();
 	shapes.create(base);
-	shapes.save("feed", { "less:1": true });
-	shapes.save("feed", { "less:2": true });
-	expect(shapes.save("feed", { "less:1": null })).toMatchObject({ shape: { savedVersion: 3, version: 1 } });
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", { "less:1": true }, createdAt, order);
+	shapes.save("feed", { "less:2": true }, createdAt, order);
+	expect(shapes.save("feed", { "less:1": null }, createdAt, order)).toMatchObject({ shape: { savedVersion: 3, version: 1 } });
 	expect(shapes.get("feed")?.saved).toEqual({ "less:2": true });
 });
 
 test("a key named like a built-in property is stored as an ordinary key", () => {
 	const { shapes } = rig();
 	shapes.create(base);
-	shapes.save("feed", JSON.parse('{"__proto__":{"x":1},"constructor":2}'));
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", JSON.parse('{"__proto__":{"x":1},"constructor":2}'), createdAt, order);
 	expect(JSON.stringify(shapes.get("feed")?.saved)).toContain('"constructor":2');
 	expect(({} as { x?: number }).x).toBeUndefined();
 });
@@ -56,6 +61,7 @@ test("a refused write leaves the shape as it was", () => {
 	const { shapes } = rig();
 	shapes.create({ ...base, images: { sky: picture(5) } });
 	const before = shapes.get("feed");
+	const createdAt = before!.createdAt;
 	const refused = [
 		shapes.update("feed", { page: "x".repeat(SHAPE_PAGE_MAX_BYTES + 1) }),
 		shapes.update("feed", { data: { big: "x".repeat(SHAPE_DATA_MAX_BYTES) } }),
@@ -65,23 +71,69 @@ test("a refused write leaves the shape as it was", () => {
 				Array.from({ length: SHAPE_IMAGES_MAX_BYTES / SHAPE_IMAGE_MAX_BYTES }, (_, i) => [`p${i}`, picture(SHAPE_IMAGE_MAX_BYTES)]),
 			),
 		}),
-		shapes.save("feed", { big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }),
+		shapes.save("feed", { big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }, createdAt, order),
 	];
 	expect(refused.map((r) => "code" in r && r.code)).toEqual(Array(5).fill("refused"));
 	expect(shapes.get("feed")).toEqual(before);
 	expect(Object.keys(shapes.images("feed"))).toEqual(["sky"]);
 	expect(shapes.create(base)).toMatchObject({ code: "exists" });
 	expect(shapes.update("nope", {})).toMatchObject({ code: "missing" });
-	expect(shapes.save("nope", {})).toMatchObject({ code: "missing" });
+	expect(shapes.save("nope", {}, createdAt, order)).toMatchObject({ code: "missing" });
 });
 
 test("a removed shape takes its pictures with it, and frees its place", () => {
 	const { shapes } = rig();
 	for (let i = 0; i < SHAPES_MAX; i++) shapes.create({ ...base, id: `s${i}`, images: { sky: picture(1) } });
+	const at0 = shapes.get("s0")!.createdAt;
 	expect(shapes.create(base)).toMatchObject({ code: "refused" });
-	expect(shapes.remove("s0")).toBe(true);
-	expect(shapes.remove("s0")).toBe(false);
+	expect(shapes.remove("s0", at0)).toBe(true);
+	expect(shapes.remove("s0", at0)).toBe(false);
 	expect(shapes.create({ ...base, id: "s0" })).toHaveProperty("shape");
 	expect(shapes.images("s0")).toEqual({});
 	expect(shapes.list()[0]?.id).toBe("s0");
+});
+
+test("a shape identity is its id and createdAt", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	expect(shapes.save("feed", { a: 1 }, "2026-01-01T00:00:00.000Z", order)).toMatchObject({ code: "missing" });
+	expect(shapes.remove("feed", "2026-01-01T00:00:00.000Z")).toBe(false);
+	expect(shapes.get("feed")?.saved).toEqual({});
+	expect(shapes.get("feed")?.createdAt).toBe(createdAt);
+});
+
+test("an older seq is skipped per key, other keys are kept, and a refused write does not burn its seq", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	expect(shapes.save("feed", { a: 1, b: 1 }, createdAt, { screen: "one", seq: 2 })).toHaveProperty("shape");
+	expect(shapes.save("feed", { a: "old", b: "old", c: "kept" }, createdAt, { screen: "one", seq: 1 })).toMatchObject({
+		shape: { savedVersion: 2 },
+	});
+	expect(shapes.get("feed")?.saved).toEqual({ a: 1, b: 1, c: "kept" });
+	expect(shapes.save("feed", { big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }, createdAt, { screen: "one", seq: 5 })).toMatchObject({ code: "refused" });
+	expect(shapes.save("feed", { a: 3 }, createdAt, { screen: "one", seq: 3 })).toHaveProperty("shape");
+	expect(shapes.get("feed")?.saved.a).toBe(3);
+	expect(shapes.save("feed", { a: "stale" }, createdAt, { screen: "one", seq: 2 })).toMatchObject({ shape: { savedVersion: 3 } });
+	expect(shapes.get("feed")?.saved.a).toBe(3);
+});
+
+test("an undo that arrives before its own tap still wins", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", { k1: null }, createdAt, { screen: "one", seq: 2 });
+	shapes.save("feed", { k1: 1, k2: 1 }, createdAt, { screen: "one", seq: 1 });
+	expect(shapes.get("feed")?.saved).toEqual({ k2: 1 });
+});
+
+test("a screen that deletes endless made-up keys only keeps the order of the newest", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	const gone = Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`k${i}`, null]));
+	shapes.save("feed", gone, createdAt, { screen: "one", seq: 5 });
+	shapes.save("feed", { k0: 1, k2000: 1 }, createdAt, { screen: "one", seq: 1 });
+	expect(shapes.get("feed")?.saved).toEqual({ k0: 1 });
 });

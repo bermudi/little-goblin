@@ -28,6 +28,29 @@ operator taps a card in the chat, or a row under "Shapes" in the chat list.
   change a post. Both change by key, so two open screens do not overwrite each
   other ([`shapes.ts`](../src/shapes.ts)). The one exception is
   `forget_saved`, which lets Goblin drop taps it has dealt with.
+- **Identity.** A shape's identity is its id and `createdAt`. A save or delete
+  that carries another `createdAt` is refused as missing. A screen that sees a
+  new `createdAt` in the live list reads it again, drops its unsaved taps, and
+  shows the new shape in a new frame.
+- **Saves.** Each mounted screen sends a random `screen` id and a rising `seq`
+  with every save. Quick taps go together; the app sends one normal save at a
+  time and sends the rest at once on `pagehide` and on unmount. A save uses
+  `keepalive` when its body is small enough. The server keeps the highest `seq`
+  per shape, screen and key, skips a lower `seq` for that key, and records a
+  `seq` only when the write was accepted. A save refused for size is never
+  requeued as is: a batch is split key by key, and a key still too big is
+  dropped with a note while the screen reads the shape again.
+- **Taps.** The app judges `say` and `open` from the browser's user activation
+  on the app and, when the browser exposes it, on the frame. A tap in the app
+  alone never arms a page; only a tap in the frame does. While an app dialog is
+  open, the page's asks are ignored, and a closed dialog counts as a dismissal
+  that holds the next ask. In Firefox a tap in the first 5 s after a tap in the
+  app acts only when those 5 s are over. Refusals are logged once per burst.
+- **Shipped files.** The seeded feed page `skills/feed/feed.html` is recorded
+  trusted as `shipped` under the seeded file's real path with the release's own
+  bytes. A clean chat can create from, read and update it. A copy that changed
+  has another hash and counts as unknown, as before. Reading a skill through
+  `bash` marks the chat, so an update after that is refused.
 - **Mounting.** The operator's own app chats and their program runs. Not
   Telegram, guests, or child agents. A bot reaches only the shapes it made;
   Goblin reaches all. An open chat keeps its old tool list
@@ -43,12 +66,15 @@ A page is code that a model wrote, maybe after it read a hostile web page.
   read the app, its storage or its token.
 - It cannot leave with data. The app sends `frame-src 'none'`, so a script
   that sets `location` gets a blocked page. This also covers the `html` blocks
-  in chat replies, on `/app` only.
+  in chat replies, on `/app` only. Known hole: today two routes still get data
+  out in Chromium, a prerender link and WebRTC. Issue #1404 / PR #1409 closes
+  them.
 - It cannot act. `say` puts text in the message box and the operator sends it.
-  `open` shows the full link first. Both need a recent tap in the frame.
+  `open` shows the full link first. Both need a tap in the frame, never only a
+  tap in the app, and the app's dialogs win over the page.
 - It cannot trap the operator. The bar is outside the frame. If a page never
-  finished opening, the next try asks first. A page error shows a line with
-  "Ask Goblin to fix it".
+  finished opening, the next try asks first, and each shape keeps its own mark.
+  A page error shows a line with "Ask Goblin to fix it".
 
 ## Accepted risks
 
@@ -56,8 +82,11 @@ A page is code that a model wrote, maybe after it read a hostile web page.
   bar. The bar names the shape.
 - With `ruleOfTwo.enforce` on, a chat that has read outside content cannot
   change a shape. A feed made from the web then cannot refresh in the same
-  turn. Each shape remembers the outside sources of the chat that wrote it, so
-  a clean chat can still read and change a clean shape.
+  turn. A chat that reads the feed skill through `bash` is marked too, so with
+  the rule on the feed works only when the skill comes with the message (the
+  operator picks it with `/`), not when Goblin looks it up itself. Each shape
+  remembers the outside sources of the chat that wrote it, so a clean chat can
+  still read and change a clean shape.
 - In a browser that does not run sandboxed frames in their own process, an
   endless loop in a page can freeze the tab. The app opens on the main chat
   after a restart.

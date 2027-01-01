@@ -111,14 +111,19 @@ function tooBig(what: string, text: string, max: number): string | null {
 	return size > max ? `${what} is ${kib(size)}; the limit is ${kib(max)}` : null;
 }
 
+export interface ShapeSaveOrder {
+	screen: string;
+	seq: number;
+}
+
 export interface Shapes {
 	list(): ShapeSummary[];
 	get(id: string): Shape | null;
 	images(id: string): Record<string, ShapeImage>;
 	create(input: { id: string; owner: BotId; name: string; page: string } & Pick<ShapeChange, "data" | "images" | "origins">): ShapeResult;
 	update(id: string, change: ShapeChange): ShapeResult;
-	save(id: string, patch: ShapeValues): ShapeResult;
-	remove(id: string): boolean;
+	save(id: string, patch: ShapeValues, createdAt: string, order: ShapeSaveOrder): ShapeResult;
+	remove(id: string, createdAt: string): boolean;
 }
 
 export function makeShapes(db: Database, now: () => Date): Shapes {
@@ -163,6 +168,30 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 	const qDropImage = db.query<null, [string, string]>("DELETE FROM shape_images WHERE shape_id = ? AND key = ?");
 	const qDropImages = db.query<null, [string]>("DELETE FROM shape_images WHERE shape_id = ?");
 	const qDelete = db.query<null, [string]>("DELETE FROM shapes WHERE id = ?");
+	const screenOrders = new Map<string, Map<string, number>>();
+	const SCREEN_ORDERS_MAX = 200;
+	const SCREEN_KEYS_MAX = 2000;
+	const screenKey = (id: string, screen: string) => `${id}\u0000${screen}`;
+	const rememberOrder = (id: string, screen: string, keys: string[], seq: number) => {
+		const key = screenKey(id, screen);
+		const held = screenOrders.get(key);
+		if (held !== undefined) screenOrders.delete(key);
+		const next = held ?? new Map<string, number>();
+		screenOrders.set(key, next);
+		for (const k of keys) {
+			next.delete(k);
+			next.set(k, seq);
+		}
+		for (const k of next.keys()) {
+			if (next.size <= SCREEN_KEYS_MAX) break;
+			next.delete(k);
+		}
+		while (screenOrders.size > SCREEN_ORDERS_MAX) {
+			const oldest = screenOrders.keys().next().value;
+			if (oldest === undefined) break;
+			screenOrders.delete(oldest);
+		}
+	};
 
 	const get = (id: string): Shape | null => {
 		const row = qGet.get(id);
@@ -253,20 +282,36 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		return { shape: summaryOf(mustGet(id)) };
 	});
 
-	const save = db.transaction((id: string, patch: ShapeValues): ShapeResult => {
+	const save = db.transaction((id: string, patch: ShapeValues, createdAt: string, order: ShapeSaveOrder): ShapeResult => {
 		const before = get(id);
-		if (before === null) return missing(id);
-		const saved = JSON.stringify(merged(before.saved, patch));
+		if (before === null || before.createdAt !== createdAt) return missing(id);
+		const known = screenOrders.get(screenKey(id, order.screen));
+		let applied = patch;
+		if (known !== undefined) {
+			const kept = Object.entries(patch).filter(([key]) => {
+				const highest = known.get(key);
+				return highest === undefined || order.seq >= highest;
+			});
+			if (Object.keys(patch).length > 0 && kept.length === 0) return { shape: summaryOf(before) };
+			applied = Object.fromEntries(kept);
+		}
+		const saved = JSON.stringify(merged(before.saved, applied));
 		const refusal = tooBig("what this shape saved", saved, SHAPE_SAVED_MAX_BYTES);
 		if (refusal !== null) return { error: refusal, code: "refused" };
 		qSave.run(saved, id);
+		rememberOrder(id, order.screen, Object.keys(applied), order.seq);
 		return { shape: summaryOf(mustGet(id)) };
 	});
 
-	const remove = db.transaction((id: string): boolean => {
-		if (get(id) === null) return false;
+	const remove = db.transaction((id: string, createdAt: string): boolean => {
+		const before = get(id);
+		if (before === null || before.createdAt !== createdAt) return false;
 		qDropImages.run(id);
 		qDelete.run(id);
+		const prefix = `${id}\u0000`;
+		for (const key of [...screenOrders.keys()]) {
+			if (key.startsWith(prefix)) screenOrders.delete(key);
+		}
 		return true;
 	});
 
@@ -289,9 +334,9 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		images: readImages,
 		create: (input) => logged("created", input.id, create.immediate(input)),
 		update: (id, change) => logged("updated", id, update.immediate(id, change)),
-		save: (id, patch) => logged("saved", id, save.immediate(id, patch)),
-		remove(id) {
-			const removed = remove.immediate(id);
+		save: (id, patch, createdAt, order) => logged("saved", id, save.immediate(id, patch, createdAt, order)),
+		remove(id, createdAt) {
+			const removed = remove.immediate(id, createdAt);
 			if (removed) log.info("shape removed", { shape: id });
 			return removed;
 		},

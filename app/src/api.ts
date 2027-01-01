@@ -67,6 +67,7 @@ import type {
 	AppReminderCancelResponse,
 	AppShapeRemovedResponse,
 	AppShapeResponse,
+	AppShapeSaveRequest,
 	AppShapeSavedResponse,
 	AppReplyRating,
 	AppReplyRatingResponse,
@@ -1384,17 +1385,27 @@ export function getShape(token: string | null, id: string): Promise<AppShapeResp
 export function saveToShape(
 	token: string | null,
 	id: string,
-	saved: Record<string, unknown>,
+	body: AppShapeSaveRequest,
+	opts: { keepalive?: boolean } = {},
 ): Promise<AppShapeSavedResponse> {
 	return request(token, `/api/app/shapes/${encodeURIComponent(id)}/saved`, {
 		method: "PATCH",
 		headers: { "content-type": "application/json" },
-		body: JSON.stringify({ saved }),
+		body: JSON.stringify(body),
+		...(opts.keepalive === true ? { keepalive: true } : {}),
 	});
 }
 
-export function deleteShape(token: string | null, id: string): Promise<AppShapeRemovedResponse> {
-	return request(token, `/api/app/shapes/${encodeURIComponent(id)}`, { method: "DELETE" });
+export function deleteShape(
+	token: string | null,
+	id: string,
+	createdAt: string,
+): Promise<AppShapeRemovedResponse> {
+	return request(
+		token,
+		`/api/app/shapes/${encodeURIComponent(id)}?createdAt=${encodeURIComponent(createdAt)}`,
+		{ method: "DELETE" },
+	);
 }
 
 export function deleteProgram(

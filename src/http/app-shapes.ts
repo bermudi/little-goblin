@@ -16,7 +16,12 @@ import { fail } from "./operator-http.ts";
 type ShapeDeps = Pick<AppChannelDeps, "shapes">;
 
 const ROUTE = new RegExp(`^/api/app/shapes(?:/(${SHAPE_ID})(/saved)?)?$`);
-const savedBody = z.object({ saved: z.record(z.string().min(1).max(200), z.unknown()) }).strict();
+const savedBody = z.object({
+	saved: z.record(z.string().min(1).max(200), z.unknown()),
+	createdAt: z.string().min(1),
+	screen: z.string().min(1).max(100),
+	seq: z.number().int().positive(),
+}).strict();
 
 function itemOf(shape: ShapeSummary): AppShapeItem {
 	return {
@@ -24,6 +29,7 @@ function itemOf(shape: ShapeSummary): AppShapeItem {
 		name: shape.name,
 		version: shape.version,
 		savedVersion: shape.savedVersion,
+		createdAt: shape.createdAt,
 		updatedAt: shape.updatedAt,
 	};
 }
@@ -47,13 +53,15 @@ export async function handleShapeRoutes(req: Request, url: URL, deps: ShapeDeps)
 		if (req.method !== "PATCH") return fail("use PATCH to save to a shape", 405);
 		const body = await parsedJson(req, savedBody);
 		if (body instanceof Response) return body;
-		const result = shapes.save(id, body.saved);
+		const result = shapes.save(id, body.saved, body.createdAt, { screen: body.screen, seq: body.seq });
 		if ("error" in result) return result.code === "missing" ? gone() : fail(result.error, 413);
 		const answer: AppShapeSavedResponse = { savedVersion: result.shape.savedVersion };
 		return Response.json(answer, { headers: NO_STORE });
 	}
 	if (req.method === "DELETE") {
-		if (!shapes.remove(id)) return gone();
+		const createdAt = url.searchParams.get("createdAt");
+		if (createdAt === null || createdAt === "") return fail("createdAt is required", 400);
+		if (!shapes.remove(id, createdAt)) return gone();
 		const answer: AppShapeRemovedResponse = { removed: id };
 		return Response.json(answer, { headers: NO_STORE });
 	}

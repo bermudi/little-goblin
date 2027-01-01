@@ -39,7 +39,7 @@ test("Goblin makes a shape from files and gets back only what the card needs", a
 	expect(shapeOf(output)).toEqual({ id: "feed", name: "Feed" });
 	expect(shapes.get("feed")?.page).toBe("<p>hi</p>");
 	expect(shapes.images("feed")).toEqual({ sky: { mediaType: "image/png", data: PNG } });
-	shapes.save("feed", { "less:1": true });
+	shapes.save("feed", { "less:1": true }, shapes.get("feed")!.createdAt, { screen: "test", seq: 1 });
 	const read = await run({ action: "read", id: "feed" });
 	expect(read).toMatchObject({ data: { posts: [] }, saved: { "less:1": true }, images: ["sky"] });
 	expect(read).not.toHaveProperty("page");

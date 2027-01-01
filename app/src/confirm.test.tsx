@@ -109,6 +109,24 @@ describe("useConfirm", () => {
 		expect(await second.answer).toBe(true);
 	});
 
+	test("a full long detail is shown in its own focusable block while asking", async () => {
+		await mount();
+		expect(confirm.asking()).toBe(false);
+		const link = `https://example.com/${"a".repeat(4000)}?stolen=secret`;
+		const pending = await ask({ message: "Open this page on example.com?", detail: link, confirmLabel: "Open" });
+		expect(confirm.asking()).toBe(true);
+		const detail = container.querySelector<HTMLElement>(".confirm-detail");
+		expect(detail?.textContent).toContain(link);
+		expect(detail?.getAttribute("tabindex")).toBe("0");
+		expect(detail?.getAttribute("role")).toBe("group");
+		expect(detail?.getAttribute("aria-label")).toBe("Full link");
+		expect(active()?.classList.contains("confirm-cancel")).toBe(true);
+		await press(".confirm-cancel");
+		expect(await pending.answer).toBe(false);
+		expect(confirm.asking()).toBe(false);
+		expect(dialog()).toBeNull();
+	});
+
 	test("unmounting the host declines the open ask", async () => {
 		await mount();
 		const pending = await ask({ message: "Leave?" });

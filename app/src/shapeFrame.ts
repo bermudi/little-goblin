@@ -27,7 +27,7 @@ const inline = (value: unknown) => JSON.stringify(value).replace(/</g, "\\u003c"
 function bridge(state: ShapeState): string {
 	return `<script>(function(){
 var state=${inline(state)},listeners=[],told=false;
-function send(message){parent.postMessage({goblinShape:message},"*")}
+function send(message){var m={goblinShape:message};try{parent.postMessage(m,{targetOrigin:"*",includeUserActivation:true})}catch(error){parent.postMessage(m,"*")}}
 function broke(error){send({type:"broke",message:String(error&&error.message||error).slice(0,300)})}
 function run(fn){try{fn(goblin)}catch(error){console.error(error);broke(error)}}
 function tell(){if(told)return;told=true;setTimeout(function(){told=false;listeners.forEach(run)},0)}

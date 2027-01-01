@@ -1,0 +1,173 @@
+import { expect, test } from "bun:test";
+import { ApiError } from "./api.ts";
+import { KEEPALIVE_BODY_MAX, ShapeSaves } from "./shapeSaves.ts";
+import type { ShapeSaveBody, ShapeSaveNotes } from "./shapeSaves.ts";
+
+const wait = (ms = 320) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function failure(status: number, message: string): Error {
+	return new ApiError(status, message);
+}
+
+function rig(sendImpl?: (body: ShapeSaveBody) => Promise<{ savedVersion: number }>) {
+	const sent: { body: ShapeSaveBody; keepalive: boolean }[] = [];
+	const notes: ShapeSaveNotes[] = [];
+	let reads = 0;
+	const savedVersion = { value: 0 };
+	const saves = new ShapeSaves({
+		shapeId: "feed",
+		createdAt: "2026-12-29T08:00:00.000Z",
+		send: async (body, options) => {
+			sent.push({ body, keepalive: options.keepalive });
+			if (sendImpl !== undefined) return sendImpl(body);
+			savedVersion.value += 1;
+			return { savedVersion: savedVersion.value };
+		},
+		onNotes: (next) => notes.push(next),
+		onRead: () => { reads += 1; },
+	});
+	return { saves, sent, notes, reads: () => reads };
+}
+
+test("a refused single change is dropped with a note, a later small tap saves, and the note stays", async () => {
+	const { saves, sent, notes, reads } = rig(async (body) => {
+		if ("big" in body.saved) throw failure(413, "what this shape saved is 200 KiB; the limit is 128 KiB");
+		return { savedVersion: 1 };
+	});
+	saves.tap({ big: "x".repeat(200_000) });
+	await wait();
+	expect(sent.map((s) => s.body.saved)).toEqual([{ big: "x".repeat(200_000) }]);
+	expect(saves.tooBig()).toBe("what this shape saved is 200 KiB; the limit is 128 KiB");
+	expect(saves.saveError()).toBeNull();
+	expect(reads()).toBe(1);
+	expect(saves.overlay()).toEqual({});
+	saves.tap({ small: 1 });
+	await wait();
+	expect(sent.map((s) => s.body.saved)).toEqual([{ big: "x".repeat(200_000) }, { small: 1 }]);
+	expect(saves.tooBig()).toBe("what this shape saved is 200 KiB; the limit is 128 KiB");
+	expect(saves.saveError()).toBeNull();
+	expect(saves.overlay()).toEqual({});
+	saves.dismissTooBig();
+	expect(saves.tooBig()).toBeNull();
+	expect(notes.at(-1)).toEqual({ saveError: null, tooBig: null });
+});
+
+test("a refused batch is split key by key, deletions first, and the small keys are kept", async () => {
+	const { saves, sent, reads } = rig(async (body) => {
+		const keys = Object.keys(body.saved);
+		if (keys.length > 1 || "big" in body.saved) {
+			throw failure(413, "what this shape saved is 200 KiB; the limit is 128 KiB");
+		}
+		return { savedVersion: 1 };
+	});
+	saves.tap({ small: 1, big: "x".repeat(200_000), gone: null });
+	await wait(700);
+	expect(sent.map((s) => s.body.saved)).toEqual([
+		{ small: 1, big: "x".repeat(200_000), gone: null },
+		{ gone: null },
+		{ small: 1 },
+		{ big: "x".repeat(200_000) },
+	]);
+	expect(saves.tooBig()).toBe("what this shape saved is 200 KiB; the limit is 128 KiB");
+	expect(saves.saveError()).toBeNull();
+	expect(reads()).toBe(1);
+	expect(saves.overlay()).toEqual({});
+});
+
+test("a transient failure keeps the taps for a retry or a later tap", async () => {
+	let fail = true;
+	const { saves, sent } = rig(async () => {
+		if (fail) throw new ApiError(500, "network down");
+		return { savedVersion: 1 };
+	});
+	saves.tap({ a: 1 });
+	await wait();
+	expect(saves.saveError()).toBe("network down");
+	expect(saves.overlay()).toEqual({ a: 1 });
+	fail = false;
+	saves.tap({ b: 2 });
+	await wait();
+	expect(sent.at(-1)?.body.saved).toEqual({ a: 1, b: 2 });
+	expect(saves.saveError()).toBeNull();
+	expect(saves.overlay()).toEqual({});
+});
+
+test("leaving during an in-flight save sends the rest at once, with increasing seq", async () => {
+	const gates: ((value: { savedVersion: number }) => void)[] = [];
+	const { saves, sent } = rig(() => new Promise((resolve) => gates.push(resolve)));
+	saves.tap({ a: 1 });
+	await wait();
+	expect(sent.map((s) => s.body.saved)).toEqual([{ a: 1 }]);
+	saves.tap({ b: 2 });
+	await wait();
+	expect(sent.length).toBe(1);
+	saves.leave();
+	expect(sent.map((s) => s.body.saved)).toEqual([{ a: 1 }, { b: 2 }]);
+	expect(sent.map((s) => s.body.seq)).toEqual([1, 2]);
+	const screen = sent[0]!.body.screen;
+	expect(screen).toBeTruthy();
+	expect(sent.map((s) => s.body.screen)).toEqual([screen, screen]);
+	expect(sent.map((s) => s.body.createdAt)).toEqual([
+		"2026-12-29T08:00:00.000Z",
+		"2026-12-29T08:00:00.000Z",
+	]);
+	gates[1]!({ savedVersion: 2 });
+	gates[0]!({ savedVersion: 1 });
+	await wait(10);
+	expect(saves.overlay()).toEqual({});
+});
+
+test("each ShapeSaves gets its own screen id", async () => {
+	const first = rig();
+	const second = rig();
+	first.saves.tap({ a: 1 });
+	second.saves.tap({ a: 1 });
+	await wait();
+	expect(first.sent[0]!.body.screen).toBeTruthy();
+	expect(second.sent[0]!.body.screen).toBeTruthy();
+	expect(first.sent[0]!.body.screen).not.toBe(second.sent[0]!.body.screen);
+});
+
+test("every failed save is logged with shape, seq and status, even after unmount", async () => {
+	const errors: unknown[][] = [];
+	const original = console.error;
+	console.error = (...args: unknown[]) => {
+		errors.push(args);
+	};
+	try {
+		const rejections: ((err: unknown) => void)[] = [];
+		const { saves } = rig(() => new Promise((_, reject) => rejections.push(reject)));
+		saves.tap({ a: 1 });
+		await wait();
+		rejections[0]!(new ApiError(500, "down"));
+		await wait(10);
+		const first = errors.find((args) => args[0] === "shape save failed");
+		expect(first?.[1]).toEqual({ shape: "feed", seq: 1, status: 500 });
+
+		saves.tap({ b: 2 });
+		await wait();
+		saves.dispose();
+		rejections[1]!(new ApiError(404, "gone"));
+		await wait(10);
+		const logged = errors.filter((args) => args[0] === "shape save failed");
+		expect(logged.at(-1)?.[1]).toEqual({ shape: "feed", seq: 2, status: 404 });
+	} finally {
+		console.error = original;
+	}
+});
+
+test("keepalive is used only up to the body limit", async () => {
+	const { saves, sent } = rig();
+	saves.tap({ a: 1 });
+	await wait();
+	const small = sent[0]!;
+	const smallBytes = new TextEncoder().encode(JSON.stringify(small.body)).byteLength;
+	expect(smallBytes).toBeLessThanOrEqual(KEEPALIVE_BODY_MAX);
+	expect(small.keepalive).toBe(true);
+	const bigText = "x".repeat(KEEPALIVE_BODY_MAX);
+	saves.tap({ big: bigText });
+	await wait();
+	const big = sent[1]!;
+	expect(new TextEncoder().encode(JSON.stringify(big.body)).byteLength).toBeGreaterThan(KEEPALIVE_BODY_MAX);
+	expect(big.keepalive).toBe(false);
+});

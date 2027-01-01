@@ -806,7 +806,15 @@ export interface AppShapeItem {
 	name: string;
 	version: number;
 	savedVersion: number;
+	createdAt: string;
 	updatedAt: string;
+}
+
+export interface AppShapeSaveRequest {
+	saved: Record<string, unknown>;
+	createdAt: string;
+	screen: string;
+	seq: number;
 }
 
 export interface AppShapesResponse {

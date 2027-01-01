@@ -3,7 +3,7 @@
 ## Sub-features
 
 Upload audio to a conversation as a speech attachment, transcribe it with the
-local `whistle` engine, and keep the transcript on the durable message.
+local `tinyasr` engine, and keep the transcript on the durable message.
 
 ## How to get to it (user POV)
 
@@ -38,7 +38,7 @@ curl -sS -D /tmp/voice-settings.headers "$BASE/api/app/settings" \
 ETAG=$(awk 'tolower($1)=="etag:" {gsub("\r", "", $2); print $2}' /tmp/voice-settings.headers)
 curl -sS -i -X POST "$BASE/api/app/settings" \
   -H 'content-type: application/json' -H "if-match: $ETAG" \
-  --data '{"transcription":{"kind":"whistle"}}'
+  --data '{"transcription":{"kind":"tinyasr","language":"en"}}'
 ```
 
 Create a conversation, upload the audio as multipart field `file`, then send
@@ -78,19 +78,23 @@ sqlite3 -readonly "$HOME_DIR/state/goblin.sqlite" \
 ```
 
 The log must also have an `app speech transcribed` line with `conversation`,
-`filename`, and `chars`. The first use fetches the `whistle` executable and
-model artifacts into the instance's `cache/whistle/`; later use reuses them.
+`filename`, and `chars`. The first use fetches the TinyASR WebAssembly engine
+and support models into the instance's `cache/tinyasr/`, then the English
+language pack (~33 MB); later use reuses them.
 
 ## Gotchas
 
-The throwaway config starts with transcription disabled. `whistle` is local
+The throwaway config starts with transcription disabled. `tinyasr` is local
 and needs no API key, but its first use needs network access to fetch its
-artifacts. Check `state/goblin.log` if setup or transcription fails.
+artifacts. Pin `language: "en"` for the synthetic `espeak` sample: auto
+detection (`tinylid`) can misread synthetic speech as another language and
+then return no transcript. Check `state/goblin.log` if setup or transcription
+fails.
 
 The `espeak` WAV is synthetic. It proved the upload, transcription, event
 storage, and app log path on this instance, but its transcript was inaccurate;
-use a real short recording to judge recognition quality. The fake model does
-not prove general model behavior.
+use a real short recording to judge recognition quality and language
+detection. The fake model does not prove general model behavior.
 
 The browser's hold-to-record microphone flow was not exercised in this run;
 the curl journey proves the same uploaded-audio and `speech: true` chat path.

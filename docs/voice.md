@@ -3,33 +3,35 @@
 Voice works in both directions: the bot listens (transcription) and speaks
 (text-to-speech). Transcription is opt-in; speech is on by default, but can
 be turned off independently with `tts: ""`. Speech needs `ffmpeg` in the
-bot's `PATH`; transcription needs it for whistle and mimo (always — it is
+bot's `PATH`; transcription needs it for tinyasr and mimo (always — it is
 the wav decoder/converter), for onemin's `qwen3-asr-flash` (always —
 every note transcodes to wav), and for cloud files over the provider
 upload cap.
 
 ## Hearing you: transcription
 
-The default engine is **whistle** — a small speech model that runs on the
-same machine as the bot. No key, no account, and the audio never leaves
-the box: the engine binary has no network code at all.
+The default engine is **tinyasr** — Telegram Messenger's TinyASR speech
+model, run on the same machine as the bot in WebAssembly. No key, no
+account, and the audio never leaves the box.
 
 ```json5
 transcription: {
-  kind: "whistle",
+  kind: "tinyasr",
   keywords: ["goblin", "bermudi"], // optional — names it keeps misspelling
 },
 ```
 
-Its ~18 MB engine and weights download automatically the first time a
-voice note arrives, once, into `~/goblin/cache/whistle` (digest-pinned —
-upstream tampering fails loud instead of running different weights).
-It understands English, German, French, Spanish, Italian, Dutch, and
-Polish and auto-detects which; add `language: "es"` to pin one.
+Its ~1 MB WebAssembly engine plus the voice-activity, language-detection,
+and paragraph models (~6 MB) download automatically on first use into
+`~/goblin/cache/tinyasr`, and the 30–38 MB language pack follows; all are
+digest-pinned, so upstream tampering fails loud instead of running
+different weights. TinyASR covers 75 languages and auto-detects the
+spoken one when `language` is left blank; add `language: "es"` (or a
+variant such as `zh-Hant` / `uz-Cyrl`) to pin one.
 
-Whistle is small and local — fast and private, but its accuracy is a notch
-below the big cloud models and its language list is short. Every cloud
-speech API is one config flip away, with audio sent to that provider:
+TinyASR is small and local — fast and private, with punctuation and
+capitalization. Every cloud speech API is one config flip away, with
+audio sent to that provider:
 
 ```json5
 transcription: { kind: "groq" },        // whisper-large-v3-turbo (default)
@@ -51,7 +53,7 @@ like `es` or a locale like `en-US` — the `latest_short`/`latest_long`
 models require the locale form, while `whisper-1` and `qwen3-asr-flash`
 detect without it). Long
 files are segmented automatically whatever the kind; openrouter warns
-of ~60 s upstream processing per request, so prefer whistle or groq
+of ~60 s upstream processing per request, so prefer tinyasr or groq
 for hour-long recordings. One file can be at most 1 h 52 min; cut a longer
 one first.
 
@@ -60,7 +62,7 @@ outage — `fallbacks` lists the backups, tried in order after the
 primary throws. Settings → Voice edits the chain directly (add, order,
 remove; each entry gets its own model/secret/language fields). A
 produced transcript (or genuine silence) ends the chain; nothing falls
-back implicitly, so whistle only runs where you place it — last, as
+back implicitly, so tinyasr only runs where you place it — last, as
 the free keyless safety net:
 
 ```json5
@@ -68,7 +70,7 @@ transcription: {
   kind: "groq",
   fallbacks: [
     { kind: "openrouter", model: "openai/whisper-large-v3" },
-    { kind: "whistle" }, // last resort — local, no key
+    { kind: "tinyasr" }, // last resort — local, no key
   ],
 },
 ```
@@ -93,9 +95,10 @@ Practical notes:
 - Files over the provider's upload cap (25 MB for the cloud kinds; the
   chat-based kinds cap lower) are split into chunks, transcribed piece by
   piece, and joined — video notes shrink a lot here, since the audio
-  track alone is a fraction of the file. Whistle and mimo always convert
-  to 16 kHz mono wav first — whistle splits at its 30 s ceiling, mimo at
-  3 minutes (sized so every request stays under its base64 cap).
+  track alone is a fraction of the file. TinyASR and mimo always convert
+  to 16 kHz mono wav first — tinyasr segments at 14 minutes and runs each
+  piece through its full-context pass, while mimo splits at 3 minutes
+  (sized so every request stays under its base64 cap).
 - If transcription fails (provider down, `ffmpeg` missing, corrupt file),
   the attachment stays as a file reference and the log says why. A failed
   transcript never eats your message.

@@ -140,6 +140,29 @@ function retiredSubagentsKey(raw: unknown): string | null {
 	return null;
 }
 
+function whistleEntryPath(entry: unknown): string | null {
+	if (!isObject(entry) || Array.isArray(entry)) return null;
+	if (entry.kind === "whistle") return "";
+	const fallbacks = entry.fallbacks;
+	if (!Array.isArray(fallbacks)) return null;
+	for (const [index, fallback] of fallbacks.entries()) {
+		if (isObject(fallback) && !Array.isArray(fallback) && fallback.kind === "whistle") {
+			return `.fallbacks[${index}]`;
+		}
+	}
+	return null;
+}
+
+function retiredWhistleTranscription(raw: unknown): string | null {
+	if (!isObject(raw) || Array.isArray(raw)) return null;
+	const top = whistleEntryPath(raw.transcription);
+	if (top !== null) return `transcription${top}`;
+	const parked = raw.parked;
+	if (!isObject(parked) || Array.isArray(parked)) return null;
+	const parkedChain = whistleEntryPath(parked.transcription);
+	return parkedChain === null ? null : `parked.transcription${parkedChain}`;
+}
+
 let knownWords: Set<string> | undefined;
 
 // Unknown keys anywhere in the object are rejected, not stripped: a typo
@@ -154,6 +177,12 @@ export function parseConfig(raw: unknown, sourceText?: string): Config {
 	const retiredDelegation = retiredDelegationKey(raw);
 	if (retiredDelegation !== null) {
 		throw new ConfigValidationError(`${paths.config()}: invalid config — ${retiredDelegation}`);
+	}
+	const retiredWhistle = retiredWhistleTranscription(raw);
+	if (retiredWhistle !== null) {
+		throw new ConfigValidationError(
+			`${paths.config()}: invalid config — ${retiredWhistle}.kind "whistle" was removed — use "tinyasr" (local; keep language/keywords, drop engine/weights) or a cloud kind`,
+		);
 	}
 	const result = configSchema.safeParse(raw);
 	if (!result.success) {

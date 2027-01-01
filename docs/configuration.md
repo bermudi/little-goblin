@@ -235,7 +235,7 @@ provider expresses it.
 
 ```json5
 // tts: { kind: "edge", voice: "en-US-AriaNeural", rate: "+0%" },
-// transcription: { kind: "whistle", keywords: ["goblin", "bermudi"] },
+// transcription: { kind: "tinyasr", keywords: ["goblin", "bermudi"] },
 ```
 
 TTS is on by default with Edge's `en-US-AriaNeural` voice; configure `tts`
@@ -250,11 +250,11 @@ shares the `onemin` auth record with its chat provider), or set
 spoken replies (`/voice`, the 🔊 button, the `speak` tool). Transcription
 is off when unset; configuring it transcribes incoming voice and video
 notes so text-only models can read them, and gives the bot a `transcribe`
-tool for other audio files on request. `kind: "whistle"` runs locally
-(keyless, private — artifacts auto-download once); groq, openai,
+tool for other audio files on request. `kind: "tinyasr"` runs locally
+(keyless, private — pinned artifacts auto-download once); groq, openai,
 openrouter, mistral, elevenlabs, gemini, mimo, logfare, and onemin are
 the cloud kinds, each defaulting its model and auth record. TTS needs `ffmpeg` in `PATH`;
-whistle and mimo transcription need it always (their wav profile is the
+tinyasr and mimo transcription need it always (their wav profile is the
 decoder), and onemin's `qwen3-asr-flash` too (every note transcodes to
 wav — its format table is the one without MP4); other cloud kinds only
 over the upload cap. Details in [Voice](voice.md).

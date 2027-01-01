@@ -21,7 +21,7 @@ export const serviceNames: Record<string, string> = {
 	logfare: "Logfare",
 	mimo: "Xiaomi MiMo",
 	onemin: "1min.AI",
-	whistle: "Whistle (on this machine)",
+	tinyasr: "TinyASR (on this machine)",
 	groq: "Groq",
 	openai: "OpenAI",
 	mistral: "Mistral",

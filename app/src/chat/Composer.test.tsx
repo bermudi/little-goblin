@@ -885,6 +885,32 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(order).toEqual(["first.txt", "second.txt"]);
 	});
 
+	test("Android Chrome Files stages nothing and blocks Send until every picked file is read", async () => {
+		phoneWidth = true;
+		stub(win.navigator, "userAgent", ANDROID_UA);
+		const second = Promise.withResolvers<File>();
+		stub(win, "showOpenFilePicker", async () => [
+			{ getFile: async () => new File(["1"], "first.txt", { type: "text/plain" }) },
+			{ getFile: () => second.promise },
+		]);
+		await mount();
+		await type("words");
+		const sendButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
+		expect(sendButton()?.disabled).toBe(false);
+		await chooseFromAddMenu("Files");
+		await settle();
+		expect(uploads).toHaveLength(0);
+		expect(sendButton()?.disabled).toBe(true);
+		await act(async () => second.resolve(new File(["2"], "second.txt", { type: "text/plain" })));
+		await settle();
+		expect(uploads).toHaveLength(2);
+		await act(async () => {
+			for (const upload of uploads) upload.settle.ok(refFor("/a/x.txt"));
+		});
+		await settle();
+		expect(sendButton()?.disabled).toBe(false);
+	});
+
 	test.each([
 		{
 			name: "cancel",

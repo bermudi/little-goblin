@@ -313,12 +313,12 @@ function EditMessageBox({
     insertChips,
     dropTarget,
   });
-  const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources } = useAttachSources(
+  const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources, reading } = useAttachSources(
     pickFile,
     noteUploadError,
   );
   const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
-  const currentUploadState = uploadState(editing.draft);
+  const currentUploadState = reading ? "uploading" : uploadState(editing.draft);
   const cancel = () => {
     const row = editRef.current?.parentElement;
     flushSync(onCancel);

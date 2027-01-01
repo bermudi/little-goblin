@@ -1,4 +1,4 @@
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ChangeEvent, ReactNode } from "react";
 import { useCamera } from "./useCamera.tsx";
 
@@ -33,9 +33,10 @@ const isAbort = (error: unknown): boolean =>
 export function useAttachSources(
 	pickFile: (file: File) => void,
 	onError: (message: string) => void,
-): { inputs: ReactNode; refusal: ReactNode; sources: AttachSource[] } {
+): { inputs: ReactNode; refusal: ReactNode; sources: AttachSource[]; reading: boolean } {
 	const photosInput = useRef<HTMLInputElement>(null);
 	const fileInput = useRef<HTMLInputElement>(null);
+	const [reads, setReads] = useState(0);
 	const split =
 		typeof window !== "undefined" &&
 		typeof navigator !== "undefined" &&
@@ -65,15 +66,13 @@ export function useAttachSources(
 			return;
 		}
 		void pending.then(async (handles) => {
-			const failures: string[] = [];
-			for (const handle of handles) {
-				try {
-					pickFile(await handle.getFile());
-				} catch (error) {
-					failures.push(`Could not read a picked file: ${errorText(error)}`);
-				}
+			setReads((count) => count + 1);
+			const results = await Promise.allSettled(handles.map(async (handle) => handle.getFile()));
+			setReads((count) => count - 1);
+			for (const result of results) if (result.status === "fulfilled") pickFile(result.value);
+			for (const result of results) {
+				if (result.status === "rejected") onError(`Could not read a picked file: ${errorText(result.reason)}`);
 			}
-			for (const failure of failures) onError(failure);
 		}, failPicker);
 	};
 
@@ -90,7 +89,7 @@ export function useAttachSources(
 					id: "camera",
 					label: "Take a photo",
 					short: "Camera",
-					ariaLabel: "Take a photo",
+					ariaLabel: "Open the camera",
 					pick: camera.take,
 				},
 				{
@@ -143,5 +142,6 @@ export function useAttachSources(
 		),
 		refusal: camera.refusal,
 		sources,
+		reading: reads > 0,
 	};
 }

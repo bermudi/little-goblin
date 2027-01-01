@@ -484,7 +484,7 @@ export function Composer({
 		insertChips,
 		keepElsewhere: keepForLater,
 	});
-	const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources } = useAttachSources(
+	const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources, reading: readingFiles } = useAttachSources(
 		pickFile,
 		noteUploadError,
 	);
@@ -498,6 +498,7 @@ export function Composer({
 		onSend: sendWithModelSettings,
 		onSent: clearUploadErrors,
 		pendingSeed,
+		readingFiles,
 	});
 	const firstSendStarted = useRef(false);
 	const startFirstSend = useEffectEvent((parts: UIMessage["parts"]) => {
@@ -530,7 +531,7 @@ export function Composer({
 		boxRef.current?.focus("end");
 		onSharedApplied?.(shared.n);
 	}, [shared, pickFile, onSharedApplied, editedAfterSend]);
-	const currentUploadState = uploadState(draft);
+	const currentUploadState = readingFiles ? "uploading" : uploadState(draft);
 	useEffect(() => {
 		if (sendNote !== null && currentUploadState !== sendNote) clearSendNote();
 	}, [clearSendNote, currentUploadState, sendNote]);
@@ -968,7 +969,7 @@ export function Composer({
 						className="queue-btn"
 						aria-label="Queue as follow-up"
 						title="Queue as follow-up (Alt+Enter)"
-						disabled={awaitingSend || configSaving || recording || isEmptyDraft(draft) || uploadState(draft) !== "ready"}
+						disabled={awaitingSend || configSaving || recording || isEmptyDraft(draft) || currentUploadState !== "ready"}
 						onClick={() => send("followUp")}
 					>
 						Queue
@@ -985,7 +986,7 @@ export function Composer({
 						configSaving ||
 						recording ||
 						isEmptyDraft(draft) ||
-						uploadState(draft) !== "ready"
+						currentUploadState !== "ready"
 					}
 				>
 					<svg viewBox="0 0 16 16" fill="currentColor" width="14" height="14">

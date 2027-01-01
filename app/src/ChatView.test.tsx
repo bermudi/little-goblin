@@ -5495,7 +5495,8 @@ describe("ChatView edit and branch", () => {
       "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
     );
     const picked = new dom.win.File(["file"], "picked.pdf", { type: "application/pdf" });
-    stub(dom.win, "showOpenFilePicker", async () => [{ getFile: async () => picked }]);
+    const read = Promise.withResolvers<typeof picked>();
+    stub(dom.win, "showOpenFilePicker", async () => [{ getFile: () => read.promise }]);
     let uploads = 0;
     globalThis.fetch = Object.assign(
       async (input: RequestInfo | URL) => {
@@ -5537,7 +5538,7 @@ describe("ChatView edit and branch", () => {
       ]);
       expect([...dom.container.querySelectorAll(".msg-edit-tools button")].map((b) => b.getAttribute("aria-label"))).toEqual([
         "Attach photos",
-        "Take a photo",
+        "Open the camera",
         "Attach files",
         "Add a skill",
       ]);
@@ -5549,8 +5550,12 @@ describe("ChatView edit and branch", () => {
         filesButton?.dispatchEvent(new dom.win.MouseEvent("click", { bubbles: true, cancelable: true }) as unknown as Event);
         await new Promise((resolve) => setTimeout(resolve, 0));
       });
+      const save = dom.container.querySelector<HTMLButtonElement>(".msg-edit-actions .primary");
+      expect(save?.disabled).toBe(true);
+      await act(async () => read.resolve(picked));
       await settle(() => dom.container.querySelector(".msg-edit .goblin-chip-name") !== null);
       expect(dom.container.querySelector(".msg-edit .goblin-chip-name")?.textContent).toBe("picked.pdf");
+      await settle(() => save?.disabled === false);
       expect(uploads).toBe(1);
     } finally {
       for (const restoreOne of restore.splice(0)) restoreOne();

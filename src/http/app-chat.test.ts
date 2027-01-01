@@ -1560,6 +1560,119 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a waiting message removed before it runs never reaches the title model", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const pendingTitle = deferred<string | null>();
+		const model = sdkScript();
+		model.script({ kind: "hold", parts: [], gate: gate.promise, entered: () => entered.resolve() });
+		const titled: string[] = [];
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			titleFor: (text) => {
+				titled.push(text);
+				return pendingTitle.promise;
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "waiting-title" }),
+			});
+			const first = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/waiting-title",
+					message: { id: "first", role: "user", parts: [{ type: "text", text: "first text" }] },
+				}),
+			});
+			expect(first.status).toBe(202);
+			await first.text();
+			await entered.promise;
+			await waitUntil(() => titled.length === 1, "first title requested");
+			const waiting = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/waiting-title",
+					whenBusy: "followUp",
+					message: { id: "waiting", role: "user", parts: [{ type: "text", text: "waiting text" }] },
+				}),
+			});
+			expect(waiting.status).toBe(202);
+			const { pendingId } = (await waiting.json()) as { pendingId: string };
+			expect(runtime.listPending("app/waiting-title").map((item) => item.message.id)).toEqual(["waiting"]);
+			const removed = await call(`/api/app/conversations/waiting-title/pending/${pendingId}`, {
+				method: "DELETE",
+			});
+			expect(removed.status).toBe(200);
+			expect(await removed.json()).toMatchObject({ message: { id: "waiting" } });
+			expect(runtime.listPending("app/waiting-title")).toEqual([]);
+			expect(titled).toEqual(["first text"]);
+			expect(store.get("app/waiting-title")?.title).toBeNull();
+		} finally {
+			pendingTitle.resolve(null);
+			gate.resolve();
+			http.stop();
+		}
+	});
+
+	test("a failed first title lets the next turn ask for a title with its own text", async () => {
+		const model = sdkScript();
+		model.script(
+			{ kind: "reply", parts: [{ type: "text", text: "first reply" }] },
+			{ kind: "reply", parts: [{ type: "text", text: "second reply" }] },
+		);
+		const titled: string[] = [];
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			titleFor: async (text) => {
+				titled.push(text);
+				if (titled.length === 1) throw new Error("title model failed");
+				return "Second Title";
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "failed-title" }),
+			});
+			const first = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/failed-title",
+					message: { id: "first", role: "user", parts: [{ type: "text", text: "first text" }] },
+				}),
+			});
+			expect(first.status).toBe(202);
+			await first.text();
+			await waitUntil(() => titled.length === 1, "first title requested");
+			await waitUntil(() => !runtime.busy("app/failed-title"), "first turn finished");
+			expect(store.get("app/failed-title")?.title).toBeNull();
+			const second = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/failed-title",
+					message: { id: "second", role: "user", parts: [{ type: "text", text: "second text" }] },
+				}),
+			});
+			expect(second.status).toBe(202);
+			await second.text();
+			await waitUntil(() => store.get("app/failed-title")?.title === "Second Title", "second title lands");
+			expect(titled).toEqual(["first text", "second text"]);
+			expect(store.get("app/failed-title")?.titleImplicit).toBe(false);
+		} finally {
+			http.stop();
+		}
+	});
+
 	test("a finished turn logs the stream finish — the boundary the log file must reconstruct", async () => {
 		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
 		const logFile = join(home, "goblin.log");

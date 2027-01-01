@@ -1955,7 +1955,8 @@ no replacement leaves a parseable tag. When a `document.write` ends in what coul
 the start of a `link` or `template` tag, that end is held back. The next write
 from the same script gets it back in front. Otherwise the guard puts it into
 the page as plain text, where the write left off, once another script writes
-or the page has loaded. The guard
+or the page has loaded. It finds that place by writing an empty `wbr` element,
+which it removes at once. The guard
 watches the document and every shadow root it hands out, closed ones too, with
 a `MutationObserver` on each, and removes nested frames. It makes sure there
 is stack room before it makes a root, so a root cannot exist unwatched. It
@@ -1986,7 +1987,8 @@ in-place, never through `<base>` or the embedding URL); popups and forms are
 dead under the sandbox flags. **Remaining limits:** (a) Chromium or Android
 WebView before 152 has no `Connection-Allowlist`, so when a page's script
 navigates the frame there, the browser can look up the host and open a
-connection to it. No page request leaves, but a host name can carry data; (b) on a plain http address, when a page puts focus on a link, Firefox
+connection to it. No page request leaves, but host names can carry data, and a script can use
+many at once; (b) on a plain http address, when a page puts focus on a link, Firefox
 looks up the link's host — not on https, which is how `tailscale serve`
 serves the app.
 

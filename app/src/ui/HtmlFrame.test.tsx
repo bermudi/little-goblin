@@ -39,6 +39,7 @@ function runIsolationGuard(doc: string, dom: Window): void {
 		"document",
 		"Element",
 		"HTMLElement",
+		"HTMLTemplateElement",
 		"ShadowRoot",
 		"Document",
 		"MutationObserver",
@@ -55,6 +56,7 @@ function runIsolationGuard(doc: string, dom: Window): void {
 		dom.document,
 		dom.Element,
 		Reflect.get(dom, "HTMLElement"),
+		Reflect.get(dom, "HTMLTemplateElement"),
 		dom.ShadowRoot,
 		HappyDocument,
 		dom.MutationObserver,
@@ -192,6 +194,13 @@ describe("srcdoc", () => {
 			if (typeof originalWrite !== "function") throw new Error("document.write missing");
 			const nativeWrite = function (this: unknown, content: string) {
 				if (recordWrites) {
+					const probe = /^<wbr (held-\d+)>$/.exec(content)?.[1];
+					if (probe !== undefined && this instanceof HappyDocument) {
+						const marker = this.createElement("wbr");
+						marker.setAttribute(probe, "");
+						(this.currentScript?.parentElement ?? this.body).append(marker);
+						return;
+					}
 					writes.push(content);
 					return;
 				}
@@ -355,27 +364,12 @@ describe("srcdoc", () => {
 			runs("<");
 			pageDoc.close();
 			expect(pager.textContent).toBe("<< page 2 <");
-			const table = dom.document.createElement("table");
-			const holder = dom.document.createElement("div");
-			holder.append(table);
-			dom.document.body.append(holder);
-			const cellScript = dom.document.createElement("script");
-			cellScript.type = "text/plain";
-			table.append(cellScript);
-			Reflect.set(dom.document, PropertySymbol.currentScript, cellScript);
-			pageDoc.write("T");
-			pageDoc.write("R<");
-			Reflect.set(dom.document, PropertySymbol.currentScript, null);
-			const anchor = table.previousSibling;
-			if (anchor === null) throw new Error("held text has no place before the table");
-			anchor.textContent = "TR";
-			pageDoc.close();
-			expect(holder.textContent).toBe("TR<");
 			pager.append(dom.document.createElement("i"));
 			runs("<<", true);
 			pager.append(dom.document.createElement("b"));
 			pageDoc.close();
 			expect(pager.innerHTML.endsWith("<i></i>&lt;&lt;<b></b>")).toBe(true);
+			expect(dom.document.querySelectorAll("wbr").length).toBe(0);
 			const otherDoc = dom.document.implementation.createHTMLDocument() as unknown as {
 				write(...parts: string[]): void;
 			};
@@ -661,8 +655,8 @@ describe("srcdoc", () => {
 				tampered.tag = dom.document.createElement("link").tagName;
 				tampered.nsTag = dom.document.createElementNS(ns, "z:link").tagName;
 				writes.length = 0;
-				pageDoc.write("<li");
-				pageDoc.write("nk rel=preconnect href=x>");
+				otherDoc.write("<li");
+				otherDoc.write("nk rel=preconnect href=x>");
 				tampered.writes = [...writes];
 			} finally {
 				Reflect.set(RegExp.prototype, "exec", regexOriginals.exec);

@@ -44,6 +44,7 @@ export function useSubmit({
 	onSend,
 	onSent,
 	pendingSeed,
+	readingFiles,
 }: {
 	busy: boolean;
 	onStop?: (() => void) | undefined;
@@ -57,6 +58,7 @@ export function useSubmit({
 	) => void | boolean | Promise<boolean>;
 	onSent?: (() => void) | undefined;
 	pendingSeed: RefObject<Draft | null>;
+	readingFiles: boolean;
 }) {
 	const [awaitingSend, setAwaitingSend] = useState(() => inFlight.has(draftScope));
 	const reconcile = useEffectEvent((accepted: Draft | null) => {
@@ -86,7 +88,7 @@ export function useSubmit({
 		const box = boxRef.current;
 		if (box === null) return;
 		const draft = box.getDraft();
-		const uploads = uploadState(draft);
+		const uploads = readingFiles ? "uploading" : uploadState(draft);
 		if (uploads === "uploading") {
 			setSendNote("uploading");
 			return;

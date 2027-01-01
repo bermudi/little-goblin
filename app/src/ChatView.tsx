@@ -34,8 +34,8 @@ import { draftFromMessages, draftToParts, isEmptyDraft, sameDraft, uploadState }
 import type { Chip, Draft } from './chat/draft.ts';
 import { MessageBox } from './chat/MessageBox.tsx';
 import type { MessageBoxHandle } from './chat/MessageBox.tsx';
+import { useAttachSources } from "./chat/useAttachSources.tsx";
 import { useAttachments } from "./chat/useAttachments.ts";
-import { useCamera } from "./chat/useCamera.tsx";
 import { useSkillStaging } from "./chat/useSkillStaging.ts";
 import {
   ActionBar,
@@ -306,16 +306,19 @@ function EditMessageBox({
     const root = editRef.current;
     return root !== null && root.contains(nodeOf(target));
   }, []);
-  const { fileInput, pickFile, uploadErrors, noteUploadError } = useAttachments({
+  const { pickFile, uploadErrors, noteUploadError } = useAttachments({
     token,
     busy: false,
     onSend: () => false,
     insertChips,
     dropTarget,
   });
-  const camera = useCamera(pickFile);
+  const { inputs: attachInputs, refusal: cameraRefusal, sources: attachSources, reading } = useAttachSources(
+    pickFile,
+    noteUploadError,
+  );
   const { skillPickerOpen, setSkillPickerOpen, stageSkill } = useSkillStaging({ insertChips });
-  const currentUploadState = uploadState(editing.draft);
+  const currentUploadState = reading ? "uploading" : uploadState(editing.draft);
   const cancel = () => {
     const row = editRef.current?.parentElement;
     flushSync(onCancel);
@@ -333,18 +336,8 @@ function EditMessageBox({
         }
       }}
     >
-      <input
-        ref={fileInput}
-        type="file"
-        hidden
-        multiple
-        onChange={(event) => {
-          for (const file of Array.from(event.target.files ?? [])) void pickFile(file);
-          event.target.value = "";
-        }}
-      />
-      {camera.input}
-      {camera.refusal}
+      {attachInputs}
+      {cameraRefusal}
       <MessageBox
         ref={boxRef}
         initial={editing.draft}
@@ -357,14 +350,11 @@ function EditMessageBox({
         placeholder="Edit message"
       />
       <div className="msg-edit-tools">
-        <button type="button" aria-label="Attach a file" onClick={() => fileInput.current?.click()}>
-          File
-        </button>
-        {camera.available && (
-          <button type="button" aria-label="Take a photo" onClick={camera.take}>
-            Photo
+        {attachSources.map((source) => (
+          <button key={source.id} type="button" aria-label={source.ariaLabel} onClick={source.pick}>
+            {source.short}
           </button>
-        )}
+        ))}
         <button type="button" aria-label="Add a skill" onClick={() => setSkillPickerOpen(true)}>
           Skill
         </button>

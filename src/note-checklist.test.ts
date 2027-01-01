@@ -1006,6 +1006,33 @@ describe("note checklist prose display", () => {
 		expect(noteChecklist(body)?.items.map((item) => item.text)).toEqual(expected);
 	});
 
+	test("preserves unmatched fence-like backtick runs before task inline code", () => {
+		const cases: [string, string][] = [
+			["Type ``` `ts` to open a TypeScript block", "Type ``` ts to open a TypeScript block"],
+			["Type ``` ``a`b`` here", "Type ``` a`b here"],
+			["Type ``` `ts`!", "Type ``` ts!"],
+			["``` `ts` to open a TypeScript block", "``` ts to open a TypeScript block"],
+			["Type ```abc`x` here", "Type ```abcx here"],
+			["Type ``` now", "Type ``` now"],
+			["Type ``` \\`now", "Type ``` `now"],
+			["Type ``` `*x*` and `y`", "Type ``` *x* and y"],
+			["Use ````` `ok` here", "Use ````` ok here"],
+			["Type ````\t`ts` here", "Type ```` ts here"],
+			["Type ``` , `ts` here", "Type ``` , ts here"],
+			["Type **``` `ts`** here", "Type ``` ts here"],
+			["Type ``` \\`ts\\` here", "Type ``` `ts` here"],
+			["Type ``` ``a\\`b`` here", "Type ``` a\\`b here"],
+		];
+		expect(cases.map(([label]) => flatTaskLine(label))).toEqual(cases.map(([, expected]) => expected));
+		expect(cases.map(([label]) => noteChecklist(`- [ ] ${label}`)?.items[0]?.text)).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+		const body = cases.map(([label]) => `- [ ] ${label}`).join("\n");
+		expect(checklistDetail(body).steps.map((step) => flatTaskLine(step.text))).toEqual(
+			cases.map(([, expected]) => expected),
+		);
+	});
+
 	test("removes one escape layer from typed and doubled backslashes in labels", () => {
 		const typedSource = `Delete ${"\\".repeat(3)}*.tmp and C:${"\\".repeat(3)}_old`;
 		const typedDisplay = "Delete \\*.tmp and C:\\_old";

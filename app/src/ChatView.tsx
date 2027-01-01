@@ -17,6 +17,7 @@ import {
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
 import { forgetPendingEdits, isUiParts, keepPendingEdit, pendingEdits } from "./pendingEdits.ts";
+import { holdTab, liveTabs } from "./tabPresence.ts";
 import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
 import { DocViewerProvider } from "./docview.tsx";
@@ -882,9 +883,11 @@ function Chat({
   } | null>(null);
   const restoredMessageIds = useRef(new Set<string>());
   const takenPendingIds = useRef(new Set<string>());
+  const dequeuingPendingIds = useRef(new Set<string>());
   const alive = useRef(true);
   useEffect(() => {
     alive.current = true;
+    void holdTab();
     return () => {
       alive.current = false;
     };
@@ -1332,7 +1335,15 @@ function Chat({
       setPendingReadFailed("the chat could not be read");
       return;
     }
-    const gone = pendingEdits(conversationId).filter((edit) => isGone(edit.messageId));
+    const currentTab = await holdTab();
+    const live = await liveTabs();
+    if (!alive.current) return;
+    const gone = pendingEdits(conversationId).filter((edit) => {
+      if (!isGone(edit.messageId)) return false;
+      if (edit.owner === undefined || edit.owner === currentTab) return true;
+      return !live.has(edit.owner);
+    });
+    if (gone.length === 0) return;
     const sent = gone.filter((edit) => history.some((message) => message.id === edit.messageId));
     forgetPendingEdits(conversationId, sent.map((edit) => edit.messageId));
     for (const edit of gone) if (!sent.includes(edit)) mergeDraftRestore(edit.parts, [], edit.messageId);
@@ -1340,50 +1351,61 @@ function Chat({
   };
 
   const dequeuePending = async (item: AppPendingInput, edit: boolean) => {
-    const messageId = item.message.id;
-    restoredMessageIds.current.delete(messageId);
-    if (!edit) forgetPendingEdits(conversationId, [messageId]);
-    else if (!item.id.startsWith(OPTIMISTIC_PENDING)) {
-      try {
-        keepPendingEdit(conversationId, { messageId, parts: item.message.parts });
-      } catch (err) {
-        console.warn("Couldn't keep a pending edit", err);
-        setSendFailure("This device couldn't store the message, so it was not moved to the box.");
-        return;
-      }
-    }
-    takenPendingIds.current.add(item.id);
+    if (dequeuingPendingIds.current.has(item.id)) return;
+    dequeuingPendingIds.current.add(item.id);
     try {
-      const response = await fetch(
-        `/api/app/conversations/${appSegment(conversationId)}/pending/${encodeURIComponent(item.id)}`,
-        {
-          method: "DELETE",
-          headers: token === null ? {} : { authorization: `Bearer ${token}` },
-        },
-      );
-      if (response.status === 409) {
+      const messageId = item.message.id;
+      restoredMessageIds.current.delete(messageId);
+      if (!edit) forgetPendingEdits(conversationId, [messageId]);
+      else if (!item.id.startsWith(OPTIMISTIC_PENDING)) {
+        const owner = await holdTab();
+        try {
+          keepPendingEdit(conversationId, {
+            messageId,
+            parts: item.message.parts,
+            ...(owner === null ? {} : { owner }),
+          });
+        } catch (err) {
+          console.warn("Couldn't keep a pending edit", err);
+          setSendFailure("This device couldn't store the message, so it was not moved to the box.");
+          return;
+        }
+      }
+      takenPendingIds.current.add(item.id);
+      try {
+        const response = await fetch(
+          `/api/app/conversations/${appSegment(conversationId)}/pending/${encodeURIComponent(item.id)}`,
+          {
+            method: "DELETE",
+            headers: token === null ? {} : { authorization: `Bearer ${token}` },
+          },
+        );
+        if (response.status === 409) {
+          refreshPending();
+          refreshTranscript();
+          return;
+        }
+        if (!response.ok) {
+          if (response.status < 500) forgetPendingEdits(conversationId, [messageId]);
+          throw new Error(statusFailure("Couldn't update the queued message", response.status));
+        }
+        const raw: unknown = await response.json();
+        const parts = parseDequeueParts(raw);
+        removedPendingIds.current.add(item.id);
+        setPendingItems((current) => current.filter((row) => row.id !== item.id));
+        if (edit) mergeDraftRestore(parts, [], messageId);
         refreshPending();
-        refreshTranscript();
-        return;
+      } catch (err) {
+        takenPendingIds.current.delete(item.id);
+        if (edit) refreshPending();
+        if (edit && isConnectionDrop(err)) {
+          setSendFailure(EDIT_UNCONFIRMED);
+          return;
+        }
+        setSendFailure(err instanceof Error ? err.message : "Couldn't update the queued message. Try again.");
       }
-      if (!response.ok) {
-        if (response.status < 500) forgetPendingEdits(conversationId, [messageId]);
-        throw new Error(statusFailure("Couldn't update the queued message", response.status));
-      }
-      const raw: unknown = await response.json();
-      const parts = parseDequeueParts(raw);
-      removedPendingIds.current.add(item.id);
-      setPendingItems((current) => current.filter((row) => row.id !== item.id));
-      if (edit) mergeDraftRestore(parts, [], messageId);
-      refreshPending();
-    } catch (err) {
-      takenPendingIds.current.delete(item.id);
-      if (edit) refreshPending();
-      if (edit && isConnectionDrop(err)) {
-        setSendFailure(EDIT_UNCONFIRMED);
-        return;
-      }
-      setSendFailure(err instanceof Error ? err.message : "Couldn't update the queued message. Try again.");
+    } finally {
+      dequeuingPendingIds.current.delete(item.id);
     }
   };
 

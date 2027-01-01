@@ -10,7 +10,13 @@ export function isUiParts(value: unknown): value is UIMessage["parts"] {
 }
 
 const EDITS_SCHEMA = z.array(
-	z.object({ messageId: z.string().min(1), parts: z.custom<UIMessage["parts"]>(isUiParts) }).strict(),
+	z
+		.object({
+			messageId: z.string().min(1),
+			parts: z.custom<UIMessage["parts"]>(isUiParts),
+			owner: z.string().min(1).optional(),
+		})
+		.strict(),
 );
 export type PendingEdit = z.infer<typeof EDITS_SCHEMA>[number];
 

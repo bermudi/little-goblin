@@ -1,25 +1,26 @@
 import type { Api } from "grammy";
 import type { Conversation } from "../conversation-read.ts";
 import type { TurnDone } from "../turn/sink.ts";
-import { STATUS_TAIL_MARK } from "../agent/tts.ts";
 import { log } from "../log.ts";
 import { tailOf } from "../text-head.ts";
 import { TelegramTimeoutError, withTimeout } from "./deadline.ts";
-import { isNotModifiedError, isPremiumGateError } from "./delivery-errors.ts";
+import {
+	isAmbiguousDeliveryError,
+	isNotModifiedError,
+	isPremiumGateError,
+} from "./delivery-errors.ts";
 import { embedsRemoteMedia } from "./rich-text.ts";
 import {
 	disableMessageEffects,
 	isPrivateDmAddress,
 	messageEffectsUsable,
-	nextDraftId,
 	REASONING_BLOCK_OVERHEAD,
 	RICH_LIMIT,
 	SALUTE_EFFECT_ID,
 } from "./delivery-text.ts";
 
-// The rich-draft, rich-finalize, and rich-salute cluster of makeDeliverySink
-// (#458). delivery.ts retains ownership of the richMode latch; this module
-// reads and writes it through live ctx accessors.
+export type RichOutcome = "landed" | "empty" | "uncertain" | "fenced" | "plain";
+
 export interface RichDeliveryCtx {
 	api: Api;
 	conv: Conversation;
@@ -33,40 +34,35 @@ export interface RichDeliveryCtx {
 	notifyUncertain(): Promise<void>;
 	markUncertain(error: unknown, kind: string): void;
 	buildKeyboard(): Array<Array<{ text: string; callback_data: string }>> | null;
+	removePreviewMessage(messageId: number): Promise<void>;
+	removeRetainedPreviews(): void;
 	recordRichDelivery(messageId: number): void;
 }
 
+const REASONING_LIVE_CHARS = 3500;
+
 export function makeRichDelivery(
 	ctx: RichDeliveryCtx,
-	opts: { reasoning?: boolean; draftTtlMs: number },
+	opts: { reasoning?: boolean },
 ): {
-	pushDrafts(body: string): void;
-	refreshRichDrafts: () => void;
-	/** False when reasoning is ignored, so the sink must not flush. */
+	flushReasoning(): void;
+	closeReasoning(): void;
+	hasReasoning(): boolean;
 	onReasoningDelta(delta: string): boolean;
 	retractReasoning(length: number): void;
-	finalize(done: TurnDone): Promise<boolean>;
-	stampSuperseded(): Promise<boolean>;
+	finalize(done: TurnDone): Promise<RichOutcome>;
 } {
 	const { api, conv } = ctx;
 	const reasoningOn = opts.reasoning === true && conv.persona !== "guest";
-	const answerDraftId = nextDraftId();
-	const reasonDraftId = nextDraftId();
 	let reasoningText = "";
-	let reasoningPushed = 0;
-	let reasoningSentAt = 0;
-	let lastDraftBody = "";
-	let lastDraftSentAt = 0;
-	let draftLanded = false;
+	let reasoningId: number | null = null;
+	let reasoningShown = "";
+	let reasoningQueued: string | null = null;
+	let reasoningLost = false;
+	let reasoningClosed = false;
 
-	function richFailure(err: unknown, method: string): never {
-		log.warn("rich delivery failed — falling back to plain", err, {
-			conversation: conv.id,
-			chat: conv.chatId,
-			method,
-		});
-		ctx.setRichMode(false);
-		throw err;
+	function hasReasoning(): boolean {
+		return reasoningText !== "";
 	}
 
 	function onReasoningDelta(delta: string): boolean {
@@ -79,61 +75,109 @@ export function makeRichDelivery(
 		reasoningText = reasoningText.slice(0, Math.max(0, reasoningText.length - length));
 	}
 
-	function refreshRichDrafts(): void {
-		const body = ctx.rendered();
-		const stale =
-			body !== lastDraftBody ||
-			Date.now() - lastDraftSentAt > opts.draftTtlMs ||
-			reasoningText.length !== reasoningPushed ||
-			(reasoningText !== "" && Date.now() - reasoningSentAt > opts.draftTtlMs);
-		if (stale) pushDrafts(body);
+	function reasoningDisplay(): string {
+		if (reasoningText === "") return "";
+		const tail =
+			reasoningText.length > REASONING_LIVE_CHARS
+				? `…${tailOf(reasoningText, REASONING_LIVE_CHARS)}`
+				: reasoningText;
+		return `💭 ${tail}`;
 	}
 
-	function pushDrafts(body: string): void {
-		if (
-			reasoningOn &&
-			reasoningText !== "" &&
-			(reasoningText.length !== reasoningPushed || Date.now() - reasoningSentAt > 20_000)
-		) {
-			const snap = reasoningText;
-			reasoningPushed = snap.length;
-			reasoningSentAt = Date.now();
+	function flushReasoning(): void {
+		if (!reasoningOn || !ctx.richMode()) return;
+		if (reasoningClosed || reasoningLost) return;
+		const out = reasoningDisplay();
+		if (out === "") return;
+		if (reasoningId === null) {
+			reasoningId = -2;
+			reasoningQueued = out;
 			ctx.enqueue(async () => {
-				if (!ctx.mayDeliver() || !ctx.richMode()) return;
-				const tail = snap.length > 4000 ? `…${tailOf(snap, 4000)}` : snap;
+				if (reasoningClosed || reasoningLost || !ctx.mayDeliver()) {
+					reasoningId = null;
+					reasoningQueued = null;
+					return;
+				}
+				const raw = api.sendMessage(conv.chatId, out, {
+					...(conv.threadId !== null ? { message_thread_id: conv.threadId } : {}),
+					disable_notification: true,
+					link_preview_options: { is_disabled: true },
+				});
 				try {
-					await withTimeout(
-						api.sendRichMessageDraft(conv.chatId, reasonDraftId, {
-							blocks: [{ type: "thinking", text: tail }],
-						}),
-						"sendRichMessageDraft",
-					);
+					const sent = await withTimeout(raw, "sendMessage");
+					reasoningId = sent.message_id;
+					reasoningShown = out;
+					reasoningQueued = null;
+					log.debug("reasoning preview sent", {
+						conversation: conv.id,
+						message: sent.message_id,
+					});
 				} catch (err) {
-					if (isNotModifiedError(err)) return;
-					richFailure(err, "sendRichMessageDraft");
+					reasoningId = null;
+					reasoningQueued = null;
+					if (isAmbiguousDeliveryError(err)) {
+						reasoningLost = true;
+						log.warn("reasoning preview send ambiguous — previews stopped", err, {
+							conversation: conv.id,
+							chat: conv.chatId,
+						});
+						if (err instanceof TelegramTimeoutError) {
+							void raw.then(
+								(sent) => {
+									ctx.enqueue(() => ctx.removePreviewMessage(sent.message_id));
+								},
+								() => {},
+							);
+						}
+					} else {
+						log.warn("reasoning preview send failed", err, { conversation: conv.id });
+					}
 				}
 			});
+			return;
 		}
-		lastDraftBody = body;
-		lastDraftSentAt = Date.now();
-		if (embedsRemoteMedia(body)) return;
-		const method = body === "" ? "sendMessageDraft" : "sendRichMessageDraft";
+		if (reasoningId <= 0) return;
+		if (reasoningShown === out || reasoningQueued === out) return;
+		const mid = reasoningId;
+		reasoningQueued = out;
 		ctx.enqueue(async () => {
-			if (!ctx.mayDeliver() || !ctx.richMode()) return;
-			try {
-				if (body === "") {
-					await withTimeout(api.sendMessageDraft(conv.chatId, answerDraftId, ""), method);
-				} else {
-					await withTimeout(
-						api.sendRichMessageDraft(conv.chatId, answerDraftId, { markdown: body }),
-						method,
-					);
-					draftLanded = true;
-				}
-			} catch (err) {
-				if (isNotModifiedError(err)) return;
-				richFailure(err, method);
+			if (reasoningQueued !== out) return;
+			if (reasoningClosed || reasoningLost || !ctx.mayDeliver()) {
+				if (reasoningQueued === out) reasoningQueued = null;
+				return;
 			}
+			try {
+				await withTimeout(
+					api.editMessageText(conv.chatId, mid, out, {
+						link_preview_options: { is_disabled: true },
+					}),
+					"editMessageText",
+				);
+				reasoningShown = out;
+				if (reasoningQueued === out) reasoningQueued = null;
+			} catch (err) {
+				if (reasoningQueued === out) reasoningQueued = null;
+				if (isNotModifiedError(err)) {
+					reasoningShown = out;
+					return;
+				}
+				log.warn("reasoning preview edit failed — will retry", err, {
+					conversation: conv.id,
+					message: mid,
+				});
+			}
+		});
+	}
+
+	function closeReasoning(): void {
+		if (!reasoningOn) return;
+		reasoningClosed = true;
+		if (reasoningId === null) return;
+		ctx.enqueue(async () => {
+			const id = reasoningId;
+			reasoningId = null;
+			if (id === null || id <= 0) return;
+			await ctx.removePreviewMessage(id);
 		});
 	}
 
@@ -154,7 +198,7 @@ export function makeRichDelivery(
 		return `<details><summary>Thinking</summary>\n<pre>…${tail}</pre>\n</details>\n\n`;
 	}
 
-	async function finalize(done: TurnDone): Promise<boolean> {
+	async function finalize(done: TurnDone): Promise<RichOutcome> {
 		const body = ctx.rendered();
 		if (body === "") {
 			log.warn("completed turn rendered empty", {
@@ -162,13 +206,13 @@ export function makeRichDelivery(
 				chat: conv.chatId,
 				...(conv.threadId !== null ? { thread: conv.threadId } : {}),
 			});
-			return true;
+			return "empty";
 		}
 		const md = reasoningBlock(RICH_LIMIT - body.length) + body;
 		if (embedsRemoteMedia(md)) {
 			log.info("rich reply embeds remote media — sent as plain text", { conversation: conv.id });
 			ctx.setRichMode(false);
-			return false;
+			return "plain";
 		}
 		if (md.length > RICH_LIMIT) {
 			log.warn("rich reply over cap — plain chunks from here", {
@@ -176,7 +220,7 @@ export function makeRichDelivery(
 				chars: md.length,
 			});
 			ctx.setRichMode(false);
-			return false;
+			return "plain";
 		}
 		const replyTo = ctx.replyTo();
 		const base = {
@@ -191,17 +235,17 @@ export function makeRichDelivery(
 				: {};
 		const keyboard = done.kind === "completed" ? ctx.buildKeyboard() : null;
 		const markup = keyboard === null ? {} : { reply_markup: { inline_keyboard: keyboard } };
+		let rawAttempt: Promise<{ message_id: number }> | null = null;
 		try {
 			let sent;
 			try {
-				sent = await withTimeout(
-					api.sendRichMessage(
-						conv.chatId,
-						{ markdown: md },
-						{ ...base, ...effect, ...markup },
-					),
-					"sendRichMessage",
+				const raw = api.sendRichMessage(
+					conv.chatId,
+					{ markdown: md },
+					{ ...base, ...effect, ...markup },
 				);
+				rawAttempt = raw;
+				sent = await withTimeout(raw, "sendRichMessage");
 			} catch (err) {
 				if (effect.message_effect_id === undefined || !isPremiumGateError(err)) throw err;
 				disableMessageEffects();
@@ -209,11 +253,14 @@ export function makeRichDelivery(
 					conversation: conv.id,
 					chat: conv.chatId,
 				});
-				if (!ctx.mayDeliver()) return true;
-				sent = await withTimeout(
-					api.sendRichMessage(conv.chatId, { markdown: md }, { ...base, ...markup }),
-					"sendRichMessage",
+				if (!ctx.mayDeliver()) return "fenced";
+				const raw = api.sendRichMessage(
+					conv.chatId,
+					{ markdown: md },
+					{ ...base, ...markup },
 				);
+				rawAttempt = raw;
+				sent = await withTimeout(raw, "sendRichMessage");
 			}
 			log.info("delivered rich", {
 				conversation: conv.id,
@@ -235,40 +282,40 @@ export function makeRichDelivery(
 					});
 				}
 			}
-			return true;
+			return "landed";
 		} catch (err) {
 			if (err instanceof TelegramTimeoutError) {
 				ctx.markUncertain(err, "sendRichMessage");
+				const pending = rawAttempt as Promise<{ message_id: number }> | null;
+				if (pending !== null) {
+					void pending.then(
+						(late) => {
+							log.info("late rich reply landed", {
+								conversation: conv.id,
+								message: late.message_id,
+							});
+							ctx.removeRetainedPreviews();
+						},
+						() => {},
+					);
+				}
 				await ctx.notifyUncertain();
-				return true;
+				return "uncertain";
 			}
 			log.warn("rich finalize failed — falling back to plain", err, {
 				conversation: conv.id,
 			});
 			ctx.setRichMode(false);
-			return false;
+			return "plain";
 		}
 	}
 
-	async function stampSuperseded(): Promise<boolean> {
-		const body = ctx.rendered();
-		if (body === "" || !draftLanded || embedsRemoteMedia(body)) return false;
-		const marked = `${body}${STATUS_TAIL_MARK}⏹ superseded`;
-		ctx.enqueue(async () => {
-			try {
-				await withTimeout(
-					api.sendRichMessageDraft(conv.chatId, answerDraftId, { markdown: marked }),
-					"sendRichMessageDraft",
-				);
-				log.debug("delivery superseded marker on draft", { conversation: conv.id });
-			} catch (err) {
-				if (isNotModifiedError(err)) return;
-				richFailure(err, "sendRichMessageDraft");
-			}
-		});
-		await ctx.settled();
-		return true;
-	}
-
-	return { pushDrafts, refreshRichDrafts, onReasoningDelta, retractReasoning, finalize, stampSuperseded };
+	return {
+		flushReasoning,
+		closeReasoning,
+		hasReasoning,
+		onReasoningDelta,
+		retractReasoning,
+		finalize,
+	};
 }

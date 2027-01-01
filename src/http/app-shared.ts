@@ -34,6 +34,7 @@ import type { AppConfigPatchResponse, AppConfigView, AppNoteRewriteRequest } fro
 import type { AppLive } from "./live-version.ts";
 import type { OperatorDeps } from "./operator-deps.ts";
 import type { Desktops } from "../desktops.ts";
+import type { HandsServer } from "../hands.ts";
 import type { DevelopmentInput } from "../wake-store.ts";
 import type { DesktopStreams } from "./desktop-streams.ts";
 import { readBodyBytesCapped } from "./check.ts";
@@ -155,6 +156,7 @@ export interface AppChannelDeps {
 	};
 	push?: AppPush;
 	desktops?: AppDesktopsDeps;
+	hands?: HandsServer | undefined;
 }
 
 export const configPatchBody = z

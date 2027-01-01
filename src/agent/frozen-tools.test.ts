@@ -11,6 +11,8 @@ import {
 	ASK_CARD_SOURCE,
 	BASH_ONLY_SOURCE,
 	BOT_TOOL_SOURCE,
+	HAND_SCREEN_TOOL_SOURCE,
+	HAND_TOOL_SOURCE,
 	HANDOVER_TOOL_SOURCE,
 	SHAPE_TOOL_SOURCE,
 	NOTE_HISTORY_SOURCE,
@@ -137,6 +139,35 @@ describe("frozenTools", () => {
 		}
 		expect(stampFrozenTools(["public_lookup"])).toContain(PUBLIC_LOOKUP_TOOL_SOURCE);
 		expect(stampFrozenTools([])).not.toContain(PUBLIC_LOOKUP_TOOL_SOURCE);
+	});
+
+	test("hand is open with no snapshot, kept with its source, appendable on codex/claude, and withheld otherwise", () => {
+		for (const engine of ["zai", "openai-compatible", undefined] as const) {
+			expect(frozenTools({ saved: null, engine, lastTurn: () => null }).hand, String(engine)).toBe("open");
+			expect(frozenTools({ saved: [HAND_TOOL_SOURCE], engine, lastTurn: () => null }).hand, String(engine)).toBe("kept");
+			expect(frozenTools({ saved: ["SOUL.md"], engine, lastTurn: () => null }).hand, String(engine)).toBe("withheld");
+		}
+		for (const engine of ["codex", "claude-code"] as const) {
+			expect(frozenTools({ saved: ["SOUL.md"], engine, lastTurn: () => null }).hand, engine).toBe("open");
+			expect(frozenTools({ saved: [HAND_TOOL_SOURCE], engine, lastTurn: () => null }).hand, engine).toBe("kept");
+		}
+		expect(stampFrozenTools(["hand"])).toContain(HAND_TOOL_SOURCE);
+		expect(stampFrozenTools([])).not.toContain(HAND_TOOL_SOURCE);
+	});
+
+	test("hand_screen is open with no snapshot, kept with its source, appendable on codex/claude, and withheld otherwise", () => {
+		for (const engine of ["zai", "openai-compatible", undefined] as const) {
+			expect(frozenTools({ saved: null, engine, lastTurn: () => null }).handScreen, String(engine)).toBe("open");
+			expect(frozenTools({ saved: [HAND_SCREEN_TOOL_SOURCE], engine, lastTurn: () => null }).handScreen, String(engine)).toBe("kept");
+			expect(frozenTools({ saved: ["SOUL.md"], engine, lastTurn: () => null }).handScreen, String(engine)).toBe("withheld");
+		}
+		for (const engine of ["codex", "claude-code"] as const) {
+			expect(frozenTools({ saved: ["SOUL.md"], engine, lastTurn: () => null }).handScreen, engine).toBe("open");
+			expect(frozenTools({ saved: [HAND_SCREEN_TOOL_SOURCE], engine, lastTurn: () => null }).handScreen, engine).toBe("kept");
+		}
+		expect(stampFrozenTools(["hand_screen"])).toContain(HAND_SCREEN_TOOL_SOURCE);
+		expect(stampFrozenTools(["hand"])).not.toContain(HAND_SCREEN_TOOL_SOURCE);
+		expect(stampFrozenTools([])).not.toContain(HAND_SCREEN_TOOL_SOURCE);
 	});
 
 	test("file wording from the last turn suppresses legacy file tools", () => {

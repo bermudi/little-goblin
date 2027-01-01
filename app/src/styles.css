@@ -3149,6 +3149,10 @@ button.pathchip:hover svg {
 	background: var(--app-hover);
 	color: var(--app-fg);
 }
+.goblin-chip.uploading {
+	border-style: dashed;
+	color: var(--app-fg-muted);
+}
 .message-box .goblin-chip,
 .message-box .goblin-chip-icon {
 	display: inline;
@@ -3162,9 +3166,7 @@ button.pathchip:hover svg {
 	margin-inline-end: 0.25rem;
 }
 .message-box .goblin-chip::after {
-	content: "";
-	display: inline-block;
-	width: 1px;
+	content: "\2060";
 }
 @keyframes box-spin {
 	to {
@@ -3184,33 +3186,22 @@ button.pathchip:hover svg {
 .box-shelf-item {
 	position: relative;
 	display: flex;
-	align-items: center;
-	max-width: min(16rem, 100%);
+	flex: none;
+	width: 3.5rem;
 	height: 3.5rem;
 	border: 1px solid var(--app-control-border);
 	border-radius: 12px;
 	overflow: hidden;
 	background: var(--app-bg);
 }
-.box-shelf-item.image {
-	width: 3.5rem;
-	flex: none;
-}
 .box-shelf-open {
 	display: flex;
 	align-items: center;
-	gap: 0.45rem;
-	min-width: 0;
+	justify-content: center;
+	width: 100%;
 	height: 100%;
-	padding: 0 2.25rem 0 0.7rem;
-	font-size: 13px;
 	color: var(--app-fg);
 	cursor: pointer;
-}
-.box-shelf-item.image .box-shelf-open {
-	width: 100%;
-	justify-content: center;
-	padding: 0;
 }
 .box-shelf-open:focus-visible,
 .box-shelf-remove:focus-visible {
@@ -3236,24 +3227,15 @@ button.pathchip:hover svg {
 .box-shelf-item[data-state="uploading"]::before {
 	content: "";
 	position: absolute;
-	inset: 0 auto 0 0.7rem;
+	inset: 0;
+	margin: auto;
 	width: 1rem;
 	height: 1rem;
-	margin-block: auto;
 	border: 1.5px solid var(--app-fg-muted);
 	border-top-color: transparent;
 	border-radius: 999px;
 	pointer-events: none;
 	animation: box-spin 0.8s linear infinite;
-}
-.box-shelf-item.image[data-state="uploading"]::before {
-	inset: 0;
-	margin: auto;
-}
-.box-shelf-name {
-	overflow: hidden;
-	text-overflow: ellipsis;
-	white-space: nowrap;
 }
 .box-shelf-remove {
 	position: absolute;
@@ -4284,6 +4266,118 @@ button.pathchip:hover svg {
 	resize: vertical;
 	min-height: 2.8rem;
 	line-height: 1.35;
+}
+.hand-card {
+	display: flex;
+	flex-direction: column;
+}
+.hand-row {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: 0.75rem;
+	flex-wrap: wrap;
+	padding: 0.8rem 0.9rem;
+	border-top: 1px solid var(--app-border);
+	min-width: 0;
+}
+.hand-row:first-child {
+	border-top: 0;
+}
+.hand-row .rstack {
+	min-width: 0;
+	flex: 1 1 11rem;
+}
+.hand-row .rlabel,
+.hand-meta {
+	overflow-wrap: anywhere;
+}
+.hand-add {
+	padding: 0.8rem 0.9rem;
+	border-top: 1px solid var(--app-border);
+	min-width: 0;
+}
+.hand-panel {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+	min-width: 0;
+}
+.hand-command {
+	display: block;
+	max-width: 100%;
+	width: 100%;
+	box-sizing: border-box;
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+	word-break: break-word;
+	font-size: 12px;
+	line-height: 1.4;
+	background: var(--app-control-bg);
+	border: 1px solid var(--app-control-border);
+	border-radius: 8px;
+	padding: 0.5rem 0.6rem;
+	color: var(--app-fg);
+}
+.hand-actions {
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+}
+.hand-actions .ghost {
+	margin-top: 0;
+	align-self: center;
+}
+.hand-connected {
+	margin-bottom: 0.5rem;
+}
+.hand-screen-in-use {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.5rem;
+	margin-top: 0.35rem;
+}
+.hand-screen-in-use .ghost {
+	margin-top: 0;
+	align-self: center;
+}
+.hand-screen-card {
+	display: flex;
+	flex-direction: column;
+	gap: 0.55rem;
+}
+.hand-screen-card .ask-context {
+	margin-top: 0;
+}
+.hand-screen-status {
+	font-weight: 600;
+	color: var(--app-fg);
+}
+.hand-screen-note {
+	color: var(--app-fg-muted);
+	font-size: 13px;
+	padding: 0.15rem 0;
+}
+.hand-screen-detail {
+	color: var(--app-fg-muted);
+	font-size: 12.5px;
+	overflow-wrap: anywhere;
+}
+.hand-screen-card .ask-actions {
+	display: flex;
+	align-items: center;
+	flex-wrap: nowrap;
+	gap: 0.5rem;
+}
+.hand-screen-card .ask-actions .ui-choice,
+.hand-screen-card .ask-actions .ask-dismiss {
+	margin-top: 0;
+	align-self: center;
+	min-height: 2rem;
+}
+.hand-screen-card .ask-actions .ui-choice {
+	white-space: nowrap;
 }
 .del-harness {
 	border-top: 1px solid var(--app-border);

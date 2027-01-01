@@ -57,6 +57,8 @@ import { makeWatchObserver } from "./watch-observer.ts";
 import { startDelegationLifecycle } from "./delegation-watcher.ts";
 import { makeDesktops } from "./desktops.ts";
 import { openDesktops } from "./desktops-store.ts";
+import { startHandsServer } from "./hands.ts";
+import { openHandsStore } from "./hands-store.ts";
 import { handleAppApi, resolveAppAuth } from "./http/app-channel.ts";
 import type { AppChannelDeps } from "./http/app-channel.ts";
 import { openAppLive } from "./http/app-live.ts";
@@ -603,6 +605,22 @@ async function boot() {
 					...signinGuards.desktops,
 				})
 			: null;
+	const handsBoot = config.hands;
+	const hands =
+		handsBoot !== undefined
+			? startHandsServer({
+					store: openHandsStore(paths.hands()),
+					port: handsBoot.port,
+					publicUrl: handsBoot.publicUrl,
+					conversationArchived: (conversationId) => {
+						const conv = store.get(conversationId);
+						return conv === null || conv.archivedAt !== null;
+					},
+				})
+			: null;
+	if (hands !== null) {
+		runtime.onStop((convId) => hands.screenConversationStopped(convId));
+	}
 
 	// Native subagents (design/agents.md → agent): the child engine
 	// rides the shared runtime and settles through the dispatcher's
@@ -705,6 +723,7 @@ async function boot() {
 		visionDepsFor,
 		sandboxes,
 		desktops,
+		hands,
 		agents: agentChildren,
 		publicLookup: {
 			spawnPublic: (parent, brief) => agentChildren.spawnPublic(parent, brief),
@@ -759,6 +778,7 @@ async function boot() {
 		apiRoot: apiRootBoot,
 		delegation: delegationBoot,
 		desktops: desktopsBoot,
+		hands: handsBoot,
 		http: config.http,
 		reviewer: config.reviewer,
 		system1: config.system1,
@@ -831,6 +851,7 @@ async function boot() {
 		configRef,
 		gate: () => system1Gate ?? undefined,
 		onConfigWritten,
+		...(hands === null ? {} : { hands }),
 		// Same seams the mini-app door reads — app-channel mounts
 		// them under /api/app/* with the bearer/trust gate.
 		operator: operatorSeams,
@@ -979,6 +1000,7 @@ async function boot() {
 		stopTelegramProgramApproval: attach.stopProgramApproval,
 		memoryWorker,
 		desktops,
+		hands,
 	};
 }
 
@@ -1011,6 +1033,7 @@ const {
 	stopTelegramProgramApproval,
 	memoryWorker,
 	desktops,
+	hands,
 } = booted;
 
 let shuttingDown = false;
@@ -1084,6 +1107,7 @@ async function shutdown(signal: string): Promise<void> {
 		}
 	}
 	http.stop();
+	hands?.stop();
 	store.close();
 	programs.close();
 	outbox.close();

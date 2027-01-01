@@ -252,7 +252,11 @@ describe("history saved by an earlier release", () => {
 		const { store, conv } = openSaved("unmounted");
 		try {
 			const whole = store.forkToApp(conv.id, "whole", "/w", "copy");
-			expect(store.rawToolResults(whole.id)).toEqual(new Map(RESULT_TOOLS.map((name) => [name, 2])));
+			expect(store.rawToolResults(whole.id)).toEqual(
+				new Map(
+					RESULT_TOOLS.filter((name) => name !== "hand_screen").map((name) => [name, 2]),
+				),
+			);
 			const cut = store.forkToApp(conv.id, "cut", "/w", "copy", undefined, { throughSeq: 1 });
 			const newest = store.historyEntries(cut.id).at(-1)!.seq;
 			for (const throughSeq of store.rawToolResults(cut.id).values()) {

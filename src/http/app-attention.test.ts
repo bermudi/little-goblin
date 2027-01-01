@@ -122,6 +122,40 @@ describe("app attention", () => {
 		store.close();
 	});
 
+	test("projects an asking hand screen as an attention item and carries the screen list", () => {
+		const asking = {
+			sessionId: "s1",
+			handId: "h1",
+			handName: "office-pc",
+			toolCallId: "call-1",
+			conversationId: "app/chat",
+			state: "asking" as const,
+			reason: "Check the invoice",
+			cause: null,
+			createdAt: "2026-12-29T10:00:00.000Z",
+		};
+		const active = {
+			...asking,
+			sessionId: "s2",
+			state: "active" as const,
+		};
+		const body = attentionBody({
+			hands: { screenAttention: () => [asking, active] } as never,
+		});
+		expect(body.items).toContainEqual({
+			id: "hand-screen:s1",
+			kind: "hand-screen",
+			title: "Goblin wants to use the screen of office-pc",
+			detail: "Check the invoice",
+			createdAt: asking.createdAt,
+			conversationId: "app/chat",
+			target: { kind: "conversation", conversationId: "app/chat" },
+		});
+		expect(body.items.some((item) => item.id === "hand-screen:s2")).toBe(false);
+		expect(body.screens).toEqual([asking, active]);
+		expect(attentionBody({}).screens).toBeUndefined();
+	});
+
 	test("projects a pending action request to its owning chat", () => {
 		const store = openStore(join(mkdtempSync(join(tmpdir(), "goblin-action-attention-")), "state.sqlite"));
 		store.resolve(appAddress("action-chat"), "/tmp");

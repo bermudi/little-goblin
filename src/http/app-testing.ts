@@ -59,6 +59,7 @@ export function setup(
 		programOps?: AppChannelDeps["programOps"];
 		push?: AppChannelDeps["push"];
 		agents?: AppChannelDeps["agents"];
+		hands?: AppChannelDeps["hands"];
 		liveTickMs?: number;
 		liveSweepMs?: number;
 		model?: LanguageModel;
@@ -204,6 +205,7 @@ export function setup(
 		...(opts.programOps !== undefined ? { programOps: opts.programOps } : {}),
 		...(opts.push !== undefined ? { push: opts.push } : {}),
 		...(opts.agents !== undefined ? { agents: opts.agents } : {}),
+		...(opts.hands !== undefined ? { hands: opts.hands } : {}),
 		...(opts.reminders === false ? {} : { reminders: { watches, repeating: reminders } }),
 	};
 	// oxlint-disable-next-line typescript/no-unsafe-type-assertion -- live, the one missing member, is set on the next line

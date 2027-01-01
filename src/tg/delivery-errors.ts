@@ -1,7 +1,15 @@
+import { GrammyError, HttpError } from "grammy";
 import { isObject } from "../narrow.ts";
+import { TelegramTimeoutError } from "./deadline.ts";
 // Telegram API error classifiers, pure and stateless. Telegram exposes no
 // typed codes for these cases, so each matches strings across the shapes a
 // grammy error (or its wrapped payload) may carry, gated on error_code 400.
+
+export function isAmbiguousDeliveryError(err: unknown): boolean {
+	if (err instanceof TelegramTimeoutError) return true;
+	if (err instanceof GrammyError) return false;
+	return err instanceof HttpError && isObject(err.error) && typeof err.error.code === "string";
+}
 
 export function isPremiumGateError(err: unknown): boolean {
 	const haystacks: unknown[] = [err];

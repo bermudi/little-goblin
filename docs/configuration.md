@@ -424,6 +424,33 @@ desktops: {
 The desktop image must already be built on this machine; goblin never
 pulls it (docs/operations.md → Desktop image).
 
+### Hands
+
+Off when unset. A `hands` block lets Goblin work on other computers through
+a [hand](../GLOSSARY.md), a small program installed there. The block is
+boot-pinned, so a change applies after an approved restart. Hand-edited only.
+
+```json5
+hands: { port: 8790, publicUrl: "https://hands.example.com" },
+```
+
+- `port` is a listener on this machine only (127.0.0.1). It is separate from
+  the app's port.
+- `publicUrl` is the address the other computers dial. A tunnel or proxy must
+  send it to `port`, with WebSocket support. **Never point it at the app's
+  port.**
+
+To add a Windows computer:
+
+1. In the app, open Settings → Computers and choose Add a computer.
+2. On that computer, open PowerShell (not as administrator) and paste the
+   line. It works once, for ten minutes.
+3. The page says when the computer is connected.
+
+The program lives in `%LOCALAPPDATA%\GoblinHand` and starts when you sign in.
+Its log is `hand.log` in that folder. To uninstall, run `uninstall.ps1` from
+the same folder, then choose Remove in Settings → Computers.
+
 ### Retired: `subagents`
 
 The `subagents` config block is gone — native `agent` children replaced
@@ -468,16 +495,17 @@ http: { port: 8787 },
   app registration on the server side. The Telegram client reads this at
   startup: a change saved from Settings is written at once but applies on
   the next restart (the status card lists it under "Restart applies").
-- `telegram.richReplies` — default `true`. Bot API 10.3 rich replies in
-  your DM: the answer streams as a live draft bubble and lands as one
-  formatted markdown message. `false` restores plain-text delivery
-  (chunked messages edited in place). Groups, topics and guests always
-  use the plain path. Editable in Settings → Telegram; applies to new
-  turns.
+- `telegram.richReplies` — default `true`. Rich replies in your DM: a
+  normal message is edited in place as the answer streams, then one
+  formatted markdown message lands and the live message is deleted.
+  `false` restores plain-text delivery (chunked messages edited in
+  place). Groups, topics and guests always use the plain path. Editable
+  in Settings → Telegram; applies to new turns.
 - `telegram.showReasoning` — default `false`. With rich replies on, the
-  model's thinking streams into its own draft bubble and lands as a
-  collapsed "Thinking" block above the answer. DMs only; guests never
-  see it regardless of the flag. Same edit path as `richReplies`.
+  model's thinking streams into its own live `💭` message (the last
+  3500 characters) and lands as a collapsed "Thinking" block above the
+  answer. DMs only; guests never see it regardless of the flag. Same
+  edit path as `richReplies`.
 - `publicUrl` — the external HTTPS address of the web surfaces (the mini
   app and the app channel both hang off it — e.g. via `tailscale serve`,
   `tailscale funnel`, or any reverse proxy pointing at

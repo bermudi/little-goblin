@@ -224,7 +224,7 @@ The APK uses a separate file; see
 
 ## Deploying
 
-Prod is g7: `goblin.service` runs from `~/goblin-releases/live`, a symlink to
+Prod is bermudi-desktop: `goblin.service` runs from `~/goblin-releases/live`, a symlink to
 one complete release directory named by commit, plus the local memory stack
 (Podman). With bermudi's OK, one command:
 

@@ -81,6 +81,10 @@ export function makeConversationFork<TConversation>(
 			const id = formatAddress(appAddress(appId));
 			const through = opts?.throughSeq;
 			qInsertConv.run(id, 0, null, defaultCwd, new Date().toISOString());
+			db.run(
+				"UPDATE conversations SET copied_from = (SELECT COALESCE(copied_from, id) FROM conversations WHERE id = ?) WHERE id = ?",
+				[fromId, id],
+			);
 			// The memory opt-out is copied state — an excluded DM's text
 			// stays unsearchable and unretained in the fork too. A
 			// gate-written exclusion keeps its marker so the fork lifts

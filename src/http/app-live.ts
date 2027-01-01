@@ -76,7 +76,7 @@ export function openAppLive(
 	let lastStamp = "";
 
 	const stamp = (): string =>
-		`${qDataVersion.get()?.data_version ?? 0}:${qTotalChanges.get()?.n ?? 0}:${deps.runtime.busyConversations().join()}`;
+		`${qDataVersion.get()?.data_version ?? 0}:${qTotalChanges.get()?.n ?? 0}:${deps.runtime.busyConversations().join()}:${deps.hands?.screenVersion() ?? ""}`;
 
 	const readTopic = (topic: AppLiveTopic): string => {
 		try {

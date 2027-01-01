@@ -85,6 +85,7 @@ const MARKS_CHAT = {
 	"delegation-input": true,
 	"task-secret": true,
 	"browser-signin": true,
+	"hand-screen": true,
 	ask: true,
 } as const satisfies Record<AppAttentionItem["kind"], boolean>;
 

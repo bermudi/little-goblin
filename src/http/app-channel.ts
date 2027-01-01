@@ -16,6 +16,7 @@ import { handleReminderRoutes } from "./app-reminders.ts";
 import { handleShapeRoutes } from "./app-shapes.ts";
 import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
+import { handleHandsRoute } from "./app-hands.ts";
 import { handleSearchRoute } from "./app-search.ts";
 import { handleStartupRoute } from "./app-startup.ts";
 import { handleTaskSecretRoute } from "./app-task-secret.ts";
@@ -115,6 +116,7 @@ export async function handleAppApi(
 		(await handleActivityRoute(req, url, deps)) ??
 		(await handleAppPushRoute(req, url, deps)) ??
 		(await handleDesktopsRoute(req, url, deps.desktops)) ??
+		(await handleHandsRoute(req, url, deps.hands)) ??
 		(await handleBotsRoute(req, url, deps)) ??
 		(await handleConversationsRoute(req, url, deps)) ??
 		(await handleTurnsRoute(req, url, deps)) ??

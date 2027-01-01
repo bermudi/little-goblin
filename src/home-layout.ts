@@ -55,6 +55,7 @@ export const paths = {
 	attachments: () => join(goblinHome(), "workspace", "attachments"),
 	attachmentBlobs: () => join(goblinHome(), "state", "attachment-blobs"),
 	state: () => join(goblinHome(), "state"),
+	hands: () => join(goblinHome(), "state", "hands.json"),
 	db: () => join(goblinHome(), "state", "goblin.sqlite"),
 	logFile: () => join(goblinHome(), "state", "goblin.log"),
 	delegations: () => join(goblinHome(), "state", "delegations"),

@@ -95,6 +95,35 @@ describe("sweepScreenshotFrames", () => {
 		store.close();
 	});
 
+	test("hand_screen frames on a normal conversation keep the text already sent", () => {
+		const { store, parent } = fixture();
+		const screenMsg = (toolCallId: string, obs: string) =>
+			({
+				id: `a-${toolCallId}`,
+				role: "assistant",
+				parts: [
+					{
+						type: "tool-hand_screen",
+						toolCallId,
+						state: "output-available",
+						input: { action: "look", hand: "desk" },
+						output: JSON.stringify({
+							v: 1,
+							observation_id: obs,
+							path: `/shots/${obs}.png`,
+							bytes: 1234,
+							tool: "hand_screen",
+						}),
+					},
+				],
+			}) as unknown as Message;
+		store.append(parent.id, [screenMsg("s1", "obs-1"), screenMsg("s2", "obs-2")]);
+		const sent = JSON.stringify(store.modelEntries(parent.id));
+		expect(sweepScreenshotFrames(store, parent.id)).toBe(0);
+		expect(JSON.stringify(store.modelEntries(parent.id))).toBe(sent);
+		store.close();
+	});
+
 	test("a single frame is never stubbed", () => {
 		const { store, child } = fixture();
 		store.append(child.id, [shotMsg("s1", descriptor("obs-1"))]);

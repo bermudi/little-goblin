@@ -30,12 +30,14 @@ import { bashDeclarationWorkdir, conversationWorkdir } from "../conversation-wor
 import type { ProgramsStore } from "../programs.ts";
 import type { Sandboxes } from "../sandboxes.ts";
 import type { Desktops } from "../desktops.ts";
+import type { Hands, HandScreens } from "../hands.ts";
 import type { MailApproval } from "../mail-approval.ts";
 import type { MailboxToolDeps } from "./tools/mailbox.ts";
 import type { ProgramApproval } from "../program-approval.ts";
 import { targetOf } from "../targets.ts";
 import { joinSpeech, synthesizeSpeech } from "./tts.ts";
 import type { HindsightClient } from "../memory/hindsight.ts";
+import { frameNames } from "./tools/hand-screen.ts";
 import { makeTools } from "./tools/mod.ts";
 import type { DelegateToolDeps, TranscribeToolDeps, VisionToolDeps } from "./tools/mod.ts";
 import { withAgent } from "./tools/agent.ts";
@@ -102,6 +104,7 @@ export interface TurnToolsDeps {
 	visionDepsFor: (conv: Conversation) => VisionToolDeps | undefined;
 	sandboxes: Sandboxes;
 	desktops: Desktops | null;
+	hands?: (Hands & Partial<HandScreens>) | null;
 	t3: T3;
 	watches: Watches;
 	reminders: Reminders;
@@ -157,6 +160,7 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		sandboxes,
 		filterGuests,
 	} = deps;
+	const hands = deps.hands ?? null;
 	return (conv, deliverVoice, recording, deliverFile, context) => {
 		const access = sources.accessOf(conv.id);
 		if (access.kind === "public") {
@@ -212,6 +216,12 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 		};
 		const mailbox = deps.mailbox;
 		const madeWatches = new Set<number>();
+		const namedFrames = (ids: readonly string[]) =>
+			frameNames([
+				...ids.flatMap((id) => store.modelEntries(id).map(({ message }) => JSON.stringify(message.parts))),
+				...(context?.unfinishedReply ? [JSON.stringify(context.unfinishedReply.parts)] : []),
+			]);
+		let heldFrames: Set<string> | undefined;
 		const tools = makeTools({
 			watch: {
 				made: madeWatches,
@@ -417,6 +427,42 @@ export function makeTurnTools(deps: TurnToolsDeps): TurnToolMaker {
 			desktop:
 				desktops !== null
 					? { conversation: conv.id, workspace: workdir, desktops, browserSignins: deps.browserSignins }
+					: undefined,
+			hand:
+				hands !== null &&
+				(frozen.hand === "kept" || frozen.hand === "open") &&
+				conv.persona !== "guest" &&
+				channel !== "guest" &&
+				conv.agentType === null &&
+				conv.parentId == null
+					? { workspace: workdir, hands }
+					: undefined,
+			handScreen:
+				hands !== null &&
+				typeof hands.screenStart === "function" &&
+				typeof hands.screenLook === "function" &&
+				typeof hands.screenAct === "function" &&
+				typeof hands.screenEnd === "function" &&
+				screenshotCapable(conv, configRef.current) &&
+				(frozen.handScreen === "kept" || frozen.handScreen === "open") &&
+				conv.persona !== "guest" &&
+				channel !== "guest" &&
+				conv.agentType === null &&
+				conv.parentId == null
+					? {
+							workspace: workdir,
+							conversation: conv.id,
+							sentFrames: () => {
+								heldFrames ??= namedFrames([conv.id, ...store.copiesMentioning(conv.id, ".png")]);
+								return new Set([...heldFrames, ...namedFrames([conv.id])]);
+							},
+							hands: {
+								screenStart: hands.screenStart,
+								screenLook: hands.screenLook,
+								screenAct: hands.screenAct,
+								screenEnd: hands.screenEnd,
+							},
+						}
 					: undefined,
 			// Agent-type children only (design/agents.md → Computer use):
 			// the desktop tools and ask_operator mount into the pool a

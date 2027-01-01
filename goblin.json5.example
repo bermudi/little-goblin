@@ -289,6 +289,15 @@
   //   // recallTimeoutMs: 5000,
   // },
 
+  // --- Hands (other computers) ---
+  // Unset = no hand listener and no hand tool. With it, Goblin serves
+  // /hand/pair and /hand/connect on a separate loopback listener; publicUrl
+  // is the address hands dial (HTTPS, or HTTP on loopback only).
+  // hands: {
+  //   port: 8790,
+  //   publicUrl: "https://goblin.example",
+  // },
+
   // --- Telegram ---
   // enabled:false runs the PWA/runtime without a bot token, polling, or
   // the Telegram mini app; Telegram-targeted work reports the channel as

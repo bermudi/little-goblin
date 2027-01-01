@@ -10,6 +10,8 @@ import type { ConversationStore } from "../conversation.ts";
 import type { UnlandedTurnMetadata } from "../http/app-wire.ts";
 import { log } from "../log.ts";
 import { isMachineryMessage, isScheduleFire } from "../tags.ts";
+import { parseFrameDescriptor } from "../tool-results.ts";
+import type { FrameDescriptor } from "../tool-results.ts";
 import type { BootRing, PendingRing, TurnJournal, TurnRun, TurnToolCall } from "../turn-journal.ts";
 import { completedRing } from "./reply-ring.ts";
 import { withdrawnInputSeqs } from "./withdrawn-input.ts";
@@ -56,6 +58,18 @@ const partialText = (partial: unknown): string => partialSteps(partial).join("\n
 
 const clip = (text: string, chars: number): string => text.slice(0, chars).toWellFormed();
 
+function storedFrame(result: string): FrameDescriptor | null {
+	try {
+		const output: unknown = JSON.parse(result);
+		return typeof output === "string" ? parseFrameDescriptor(output) : null;
+	} catch {
+		return null;
+	}
+}
+
+const resultPreview = (result: string): string =>
+	storedFrame(result) === null ? clip(result, PREVIEW_CHARS) : result;
+
 function argsPreview(call: TurnToolCall): string {
 	return clip(JSON.stringify(call.args) ?? "", ARGS_PREVIEW_CHARS);
 }
@@ -71,7 +85,7 @@ function renderCall(call: TurnToolCall): RenderedCall | null {
 		case "completed":
 		case "resolved-done":
 			return {
-				line: `completed: ${clip(call.result ?? "", PREVIEW_CHARS)}`,
+				line: `completed: ${resultPreview(call.result ?? "")}`,
 				unknown: false,
 			};
 		case "failed":
@@ -82,7 +96,7 @@ function renderCall(call: TurnToolCall): RenderedCall | null {
 			if (!call.retryFromKnown) return { line: UNKNOWN_LINE, unknown: true };
 			return call.error != null
 				? { line: `failed: ${clip(call.error, PREVIEW_CHARS)}`, unknown: false }
-				: { line: `completed: ${clip(call.result ?? "", PREVIEW_CHARS)}`, unknown: false };
+				: { line: `completed: ${resultPreview(call.result ?? "")}`, unknown: false };
 		case "planned":
 		case "resolved-skip":
 			return null;

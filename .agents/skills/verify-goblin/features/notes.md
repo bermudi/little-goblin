@@ -100,6 +100,9 @@ conversation with the draft intact and the reference appended.
 Repeat with a note linked to Little Goblin's main conversation and more
 than 50 newer conversations. Open chat should show the original with
 Back to latest. Reply should return to the newest one.
+Hold the note request after choosing Open chat. Switch to a side chat
+and type a draft. Release the request. The side chat and draft should
+stay in view. Check that choosing Open chat again still works.
 
 Hold the messages request when replying to a linked side chat. Go Back
 before the composer appears, then release the request. Reply to another
@@ -110,6 +113,9 @@ Hold the note save after ticking a step in Activity. Open the list title
 and release the save. Undo in detail must restore the original text.
 Repeat in reverse by ticking a step in detail and going Back before the
 save completes. Change bots and check the other panel has no such Undo.
+To force a conflict, tick a step and edit that note elsewhere before
+choosing Undo. Check the warning in the list and the affected detail.
+Open a different checklist and check that it has no warning.
 
 Save these steps as Markdown. The first two should show literal backticks
 and the full bracketed link syntax in Activity, detail and the draft.

@@ -4366,6 +4366,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
       stored: [] as UIMessage[],
       online: true,
       reads: 0,
+      pending: async (): Promise<Response> => jsonResponse({ items: server.rows }),
       remove: async (): Promise<Response> => {
         if (server.rows.length === 0) return jsonResponse({ error: "already taken" }, 409);
         server.rows = [];
@@ -4389,7 +4390,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
             { headers: { "content-type": "text/event-stream" } },
           );
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
-        if (url.endsWith("/pending")) return jsonResponse({ items: server.rows });
+        if (url.endsWith("/pending")) return server.pending();
         if (url.includes("/pending/") && init?.method === "DELETE") return server.remove();
         return configResponse();
       },
@@ -4449,6 +4450,8 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const fake = installFakeLocks(["goblin.tab:other-tab"]);
     try {
       const { server, row, settle } = editFixture();
+      const pending = deferredResponse();
+      server.pending = () => pending.promise;
       server.rows = [];
       keepPendingEdit("app/chat-01", {
         messageId: row.message.id,
@@ -4456,9 +4459,16 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
         owner: "other-tab",
       });
       await mountChat();
-      await waitFor(() => server.reads > 0 || fake.queries > 0);
+      await waitFor(() => dom.container.querySelector(".message-box-wrap") !== null);
+      await waitFor(() => server.reads > 0);
+      const mountReads = server.reads;
+      await act(async () => {
+        pending.resolve(jsonResponse({ items: server.rows }));
+      });
+      await waitFor(() => fake.queries > 0 || server.reads > mountReads);
       await settle();
       expect(boxText()).toBe("");
+      expect(server.reads).toBe(mountReads);
       expect(pendingEdits("app/chat-01")).toEqual([
         { messageId: row.message.id, parts: row.message.parts, owner: "other-tab" },
       ]);

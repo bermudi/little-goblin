@@ -1328,21 +1328,29 @@ function Chat({
 
   const returnLostEdits = async (waiting: AppPendingInput[]) => {
     const isGone = (messageId: string) => !waiting.some((item) => item.message.id === messageId);
-    if (!pendingEdits(conversationId).some((edit) => isGone(edit.messageId))) return;
+    const mineToRestore = async () => {
+      const stored = pendingEdits(conversationId).filter((edit) => isGone(edit.messageId));
+      if (stored.length === 0) return [];
+      const currentTab = await holdTab();
+      if (!alive.current) return [];
+      const live = await liveTabs();
+      if (!alive.current) return [];
+      return stored.filter((edit) => {
+        if (edit.owner === undefined || edit.owner === currentTab) return true;
+        return !live.has(edit.owner);
+      });
+    };
+    const candidates = await mineToRestore();
+    if (!alive.current) return;
+    if (candidates.length === 0) return;
     const history = await reloadTranscript("merge");
     if (!alive.current) return;
     if (history === null) {
       setPendingReadFailed("the chat could not be read");
       return;
     }
-    const currentTab = await holdTab();
-    const live = await liveTabs();
+    const gone = await mineToRestore();
     if (!alive.current) return;
-    const gone = pendingEdits(conversationId).filter((edit) => {
-      if (!isGone(edit.messageId)) return false;
-      if (edit.owner === undefined || edit.owner === currentTab) return true;
-      return !live.has(edit.owner);
-    });
     if (gone.length === 0) return;
     const sent = gone.filter((edit) => history.some((message) => message.id === edit.messageId));
     forgetPendingEdits(conversationId, sent.map((edit) => edit.messageId));

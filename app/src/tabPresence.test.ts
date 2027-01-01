@@ -46,6 +46,36 @@ describe("tabPresence", () => {
 		}
 	});
 
+	test("missing crypto.randomUUID resolves to null without throwing", async () => {
+		_resetTabPresenceForTest();
+		const held = new Map<string, { name: string; mode: string; clientId: string }>();
+		const restore = installLocks({
+			request: (name: string, _options: unknown, callback: () => unknown) => {
+				held.set(name, { name, mode: "exclusive", clientId: "self" });
+				return Promise.resolve(callback());
+			},
+			query: async () => ({ held: [...held.values()], pending: [] }),
+		});
+		const previous = Object.getOwnPropertyDescriptor(globalThis.crypto, "randomUUID");
+		Object.defineProperty(globalThis.crypto, "randomUUID", {
+			value: undefined,
+			configurable: true,
+			writable: true,
+		});
+		const warn = spyOn(console, "warn").mockImplementation(() => {});
+		try {
+			expect(await holdTab()).toBeNull();
+			expect(held.size).toBe(0);
+		} finally {
+			if (previous === undefined) Reflect.deleteProperty(globalThis.crypto, "randomUUID");
+			else Object.defineProperty(globalThis.crypto, "randomUUID", previous);
+			warn.mockRestore();
+			restore();
+			_resetTabPresenceForTest();
+		}
+		expect(typeof globalThis.crypto.randomUUID).toBe("function");
+	});
+
 	test("missing locks give null and an empty live set", async () => {
 		_resetTabPresenceForTest();
 		const restore = installLocks(undefined);

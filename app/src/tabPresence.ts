@@ -1,6 +1,5 @@
 const LOCK_PREFIX = "goblin.tab:";
 
-let tabId = crypto.randomUUID();
 let heldTab: Promise<string | null> | null = null;
 
 function lockManager(): LockManager | null {
@@ -11,7 +10,6 @@ function lockManager(): LockManager | null {
 }
 
 export function _resetTabPresenceForTest(): void {
-	tabId = crypto.randomUUID();
 	heldTab = null;
 }
 
@@ -22,7 +20,6 @@ export function holdTab(): Promise<string | null> {
 		heldTab = Promise.resolve(null);
 		return heldTab;
 	}
-	const id = tabId;
 	heldTab = new Promise<string | null>((resolve) => {
 		let granted = false;
 		const fail = (err: unknown) => {
@@ -31,6 +28,7 @@ export function holdTab(): Promise<string | null> {
 			resolve(null);
 		};
 		try {
+			const id = crypto.randomUUID();
 			const request = locks.request(`${LOCK_PREFIX}${id}`, { mode: "exclusive" }, () => {
 				granted = true;
 				resolve(id);

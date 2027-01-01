@@ -1,4 +1,5 @@
-import { useRef, type ChangeEvent, type ReactNode } from "react";
+import { useRef } from "react";
+import type { ChangeEvent, ReactNode } from "react";
 import { useCamera } from "./useCamera.tsx";
 
 declare global {

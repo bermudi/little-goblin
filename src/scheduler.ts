@@ -575,7 +575,7 @@ export function formatMailEvent(hits: readonly MailHit[]): string {
 }
 
 const FRESH_RUN_NOTE =
-	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report. When you have something to tell them, always pass that message: it is the text they read, so write it as a chat message, in the language they use. With no news, pass none.";
+	"This run has its own chat. The operator sees it only if you report blocked or needs_operator, the run fails, or you pass a message with your report. When you have something to tell them, always pass that message: it is the text they read, so write it as a chat message, in the language they use. With no news, pass none. Urgent news goes in that message with outcome done: it still rings their devices.";
 
 const WITHHELD_MARKED = "(reason withheld: that run read outside content)";
 const WITHHELD_UNKNOWN = "(reason withheld: that run's chat can't be checked)";
@@ -690,7 +690,7 @@ function fireProgram(
 			? missedCount(program.cron, new Date(program.nextRun), scheduledFor)
 			: 0;
 	const report = runId === undefined ? "" :
-		`\nBefore finishing, call program with action "report", runId ${runId}, outcome done, no_change, blocked or needs_operator, and a brief reason. Report done only after checking the result.`;
+		`\nBefore finishing, call program with action "report", runId ${runId}, outcome done, no_change, blocked or needs_operator, and a brief reason. Report done only after checking the result. Report needs_operator only when the operator must decide or do something, and say exactly what. News is not needs_operator, however urgent: when the instructions say to escalate or alert and there is nothing for the operator to decide or do, report done.`;
 	const freshText = fresh ? `\n${previousRunLine(previous, deps)}\n${FRESH_RUN_NOTE}` : "";
 	const text = `${programFireTag(program.name, trigger, { occurrence: scheduledFor, missed })}\n${program.charter}${eventText(trigger, event)}${report}${freshText}`;
 	// wake() builds the delivery sink itself; a decorator rides in on a

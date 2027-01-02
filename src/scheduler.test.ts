@@ -2130,6 +2130,8 @@ describe("fresh program runs", () => {
 		expect(text).toContain("Check the fantasy league.");
 		expect(text).toContain("Previous run: none");
 		expect(text).toContain("This run has its own chat.");
+		expect(text).toContain("Report needs_operator only when the operator must decide or do something, and say exactly what.");
+		expect(text).toContain("Urgent news goes in that message with outcome done");
 		expect(h.store.history(pinned.id)).toEqual([]);
 		expect(h.store.listAppConversations().map((c) => c.id)).not.toContain(runConv);
 		const run = h.deps.programs.runs.latest(program.id)!;

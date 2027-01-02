@@ -3553,6 +3553,68 @@ button.pathchip:hover svg {
 	border-top: 1px solid var(--app-divider);
 	margin: 0.15rem 0;
 }
+.model-knob .knob-btn.has-fallback {
+	display: inline-flex;
+	align-items: center;
+	min-width: 0;
+}
+.knob-btn.has-fallback .knob-from {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.knob-btn.has-fallback .knob-arrow,
+.knob-btn.has-fallback .knob-to {
+	flex-shrink: 0;
+}
+.knob-btn.has-fallback .knob-arrow {
+	white-space: pre;
+}
+.knob-btn.has-fallback .knob-to {
+	max-width: calc(100% - 1.2em);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.model-fallback {
+	margin: 0;
+	font-size: 11px;
+	line-height: 1.35;
+	color: var(--app-fg-muted);
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+@media (max-width: 720px) {
+	.composer-bar .knob select {
+		field-sizing: content;
+	}
+	.composer-bar .knob-btn.has-fallback {
+		padding-left: 0.1rem;
+		padding-right: 0.1rem;
+	}
+	.composer-bar .knob-btn.has-fallback .knob-arrow {
+		word-spacing: -0.12em;
+	}
+}
+@media (max-width: 720px) {
+	.composer-bar:has(.has-fallback) {
+		flex-wrap: wrap;
+	}
+	.composer-bar:has(.has-fallback) > .model-knob {
+		flex-shrink: 0;
+		max-width: 100%;
+	}
+}
+@media (max-width: 389px) {
+	.composer-bar:has(.has-fallback) > .model-knob {
+		margin-inline: 0.15rem;
+	}
+	.composer-bar:has(.has-fallback) :is(.ctx-btn, .knob select) {
+		padding-left: 0.15rem;
+		padding-right: 0.15rem;
+	}
+}
 
 /* Context gauge — the composer's window-utilization readout. Reads as
    a knob until clicked; the popover floats above the bar like the

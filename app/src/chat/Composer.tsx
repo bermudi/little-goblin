@@ -26,6 +26,7 @@ import type { NotesTarget } from './ComposerNotes.tsx';
 import type { QuoteSpeaker } from "./QuoteFab.tsx";
 import { MessageBox } from './MessageBox.tsx';
 import type { MessageBoxHandle } from './MessageBox.tsx';
+import { fallbackLabel, fallbackSentence, lastFallback } from "./modelFallback.ts";
 import { useAttachSources } from "./useAttachSources.tsx";
 import { useAttachments } from "./useAttachments.ts";
 import { useSkillStaging } from "./useSkillStaging.ts";
@@ -92,10 +93,12 @@ export function Composer({
 	newBotId,
 	seed,
 	onSeeded,
+	messages,
 }: {
 	token: string | null;
 	conversationId?: string;
 	draftScope: string;
+	messages?: UIMessage[] | undefined;
 	place?: ComposerPlace | undefined;
 	newBotId?: string | undefined;
 	busy: boolean;
@@ -356,6 +359,17 @@ export function Composer({
 		return names;
 	}, [cfg?.catalog]);
 	const friendly = (ref: string) => modelNames.get(ref) ?? ref.split("/").pop() ?? ref;
+	const fallback = useMemo(
+		() => (messages === undefined || cfg === null ? null : lastFallback(messages, cfg.model)),
+		[messages, cfg],
+	);
+	const servedFallback =
+		fallback === null || cfg === null
+			? null
+			: {
+					label: fallbackLabel(cfg.model, fallback.servedBy, friendly, phoneWidth),
+					sentence: fallbackSentence(fallback, friendly),
+				};
 
 	// The star writes immediately — one POST, the response's list is
 	// truth. A failure surfaces like every other knob error.
@@ -822,20 +836,35 @@ export function Composer({
 							<button
 								ref={modelBtnRef}
 								type="button"
-								className="knob-btn"
+								className={servedFallback === null ? "knob-btn" : "knob-btn has-fallback"}
 								aria-label={
 									conversationId === undefined ? "Model for this chat" : "Conversation model"
 								}
-								title={cfg.model}
+								title={
+									servedFallback === null
+										? cfg.model
+										: `${cfg.model} — ${servedFallback.sentence}`
+								}
 								aria-haspopup="menu"
 								aria-expanded={modelMenuOpen}
 								disabled={busy}
 								onClick={() => setModelMenuOpen((v) => !v)}
 							>
-								{friendly(cfg.model)}
+								{servedFallback === null ? (
+									friendly(cfg.model)
+								) : (
+									<>
+										<span className="knob-from">{servedFallback.label.from}</span>
+										<span className="knob-arrow">{" → "}</span>
+										<span className="knob-to">{servedFallback.label.to}</span>
+									</>
+								)}
 							</button>
 							{modelMenuOpen && (
 								<div className="note-pick composer-pick model-pop" role="menu">
+									{servedFallback !== null && (
+										<p className="model-fallback">{servedFallback.sentence}</p>
+									)}
 									{/* The model quick menu is a plain ul, not the command
 										primitive — but it shares the note picker's list
 										rules (no bullets, capped scroll, row buttons),

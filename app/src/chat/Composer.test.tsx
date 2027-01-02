@@ -251,6 +251,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		onSharedApplied,
 		notes,
 		onOpenNote,
+		messages,
 	}: {
 		seed?: UIMessage["parts"];
 		onSend: (
@@ -268,12 +269,14 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		onSharedApplied?: (n: number) => void;
 		notes?: NotesTarget;
 		onOpenNote?: (id: string) => void;
+		messages?: UIMessage[];
 	}) {
 		return (
 			<Composer
 				token={null}
 				draftScope={draftScope}
 				seed={seed}
+				{...(messages === undefined ? {} : { messages })}
 				{...(notes === undefined ? {} : { notes })}
 				{...(onOpenNote === undefined ? {} : { onOpenNote })}
 				busy={busy}
@@ -290,7 +293,7 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 
 	const mount = async (
 		draftRestore: { messages: UIMessage["parts"][] } | null = null,
-		extra: { notes?: NotesTarget; onOpenNote?: (id: string) => void } = {},
+		extra: { notes?: NotesTarget; onOpenNote?: (id: string) => void; messages?: UIMessage[] } = {},
 	) => {
 		root = createRoot(container);
 		await act(async () => {
@@ -354,6 +357,69 @@ describe("Composer staged uploads (same filename, issue #78)", () => {
 		expect(sent).toHaveLength(1);
 		expect(sentModelSettings).toEqual({ model: "prov/chat-only", thinking: "high" });
 		expect(configCalls.some((call) => call.url === "/api/app/config" && call.method !== "GET")).toBe(false);
+	});
+
+	test("a fallback reply shows selected → serving until the selected model answers", async () => {
+		const selected = "anthropic/claude-opus-5.6";
+		const servedBy = "deepseek/deepseek-v4.1-flash";
+		const config = {
+			model: selected,
+			thinking: "off",
+			favorites: [],
+			catalog: [
+				{
+					provider: "anthropic",
+					models: [{ id: "claude-opus-5.6", name: "Claude Opus 5.6", releaseDate: "2026-01-01" }],
+				},
+				{
+					provider: "deepseek",
+					models: [{ id: "deepseek-v4.1-flash", name: "DeepSeek V4.1 Flash 1214", releaseDate: "2026-01-01" }],
+				},
+			],
+			thinkingLevels: ["off"],
+		};
+		globalThis.fetch = (() => Promise.resolve(jsonResponse(config))) as unknown as typeof fetch;
+		const sentence = "Claude Opus 5.6: quota exhausted. DeepSeek V4.1 Flash 1214 answered last.";
+		const messages: UIMessage[] = [
+			{ id: "u1", role: "user", parts: [{ type: "text", text: "hello" }] },
+			{
+				id: "a1",
+				role: "assistant",
+				parts: [{ type: "text", text: "hi" }],
+				metadata: {
+					model: servedBy,
+					durationMs: 1000,
+					fallback: { from: [{ ref: selected, reason: "quota exhausted" }] },
+				},
+			},
+		];
+		await mount(null, { messages });
+		const button = () =>
+			container.querySelector<HTMLButtonElement>('button[aria-label="Model for this chat"]')!;
+		expect(button().textContent).toBe("Opus 5.6 → DeepSeek");
+		expect(button().title).toBe(`${selected} — ${sentence}`);
+		expect(button().getAttribute("aria-label")).toBe("Model for this chat");
+		await act(async () => button().click());
+		expect(container.querySelector(".model-fallback")?.textContent).toBe(sentence);
+		await act(async () => {
+			root?.render(
+				<ComposerHarness
+					onSend={() => true}
+					messages={[
+						...messages,
+						{
+							id: "a2",
+							role: "assistant",
+							parts: [{ type: "text", text: "normal" }],
+							metadata: { model: selected, durationMs: 1000 },
+						},
+					]}
+				/>,
+			);
+		});
+		expect(button().textContent).toBe("Claude Opus 5.6");
+		expect(button().title).toBe(selected);
+		expect(container.querySelector(".model-fallback")).toBeNull();
 	});
 
 	test("an open chat's model follows a change made elsewhere, but not over a choice being saved", async () => {

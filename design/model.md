@@ -316,7 +316,10 @@
     pattern). If every candidate fails, one error lists each ref and its
     reason. The scheduler sees `transient: true` only if every
     candidate's failure was transient, so a quota-walled program still
-    fails and notifies.
+    fails and notifies. The composer button names the selected model and
+    the one serving while the newest reply came from a fallback; the
+    opened menu gives the reason; the selection itself is never changed
+    (#1429, operator, 2027-01-01).
   - **Out of scope:** subagents (pinned), reviewer/title/vision models
     (independent by the selection-scope ruling), per-conversation lists,
     round-robin, health checks.

@@ -13,6 +13,7 @@ import { modelSettingsSchema } from '../conversation-settings.ts';
 import type { ModelSettings } from '../conversation-settings.ts';
 import type { NoteStore } from "../notes.ts";
 import type { Posts } from "../posts.ts";
+import type { Shapes } from "../shapes.ts";
 import type { AgentChildren } from "../agent-children.ts";
 import type { Asks } from "../asks.ts";
 import type { TaskSecrets } from "../task-secrets.ts";
@@ -117,6 +118,7 @@ export interface AppChannelDeps {
 	runtime: Runtime;
 	notes: NoteStore;
 	posts: Pick<Posts, "recent">;
+	shapes?: Pick<Shapes, "list" | "get" | "images" | "save" | "remove">;
 	asks?: Pick<Asks, "openForAttention" | "close">;
 	taskSecrets?: Pick<TaskSecrets, "keys" | "attention" | "status" | "dismiss" | "submit">;
 	browserSignins?: Pick<BrowserSignins, "attention" | "updates" | "getForChild" | "status" | "decide">;

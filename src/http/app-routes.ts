@@ -26,7 +26,7 @@ export type AppPageKey = (typeof APP_PAGES)[number];
 const ID = "[A-Za-z0-9][A-Za-z0-9_-]{0,63}";
 
 const PAGE_RE = new RegExp(`^/(app|t)/(${APP_PAGES.join("|")})/?$`);
-const ID_ROUTE_RE = new RegExp(`^/app/(c|n|b)/(${ID})(/window|/memory|/new)?/?$`);
+const ID_ROUTE_RE = new RegExp(`^/app/(c|n|b|s)/(${ID})(/window|/memory|/new)?/?$`);
 
 export type AppPath =
 	| { kind: "page"; page: AppPageKey }
@@ -34,7 +34,8 @@ export type AppPath =
 	| { kind: "window"; id: string }
 	| { kind: "bot"; id: string; tab: "settings" | "memory" }
 	| { kind: "bot-compose"; id: string }
-	| { kind: "note"; id: string };
+	| { kind: "note"; id: string }
+	| { kind: "shape"; id: string };
 
 function isAppPageKey(v: string): v is AppPageKey {
 	return APP_PAGES.some((p) => p === v);
@@ -63,5 +64,5 @@ export function parseAppPath(pathname: string, door: "app" | "t" = "app"): AppPa
 		if (suffix === "/window") return null;
 		return { kind: "bot", id, tab: suffix === "/memory" ? "memory" : "settings" };
 	}
-	return suffix === undefined ? { kind: "note", id } : null;
+	return suffix === undefined ? { kind: m[1] === "s" ? "shape" : "note", id } : null;
 }

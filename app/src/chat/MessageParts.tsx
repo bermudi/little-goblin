@@ -40,6 +40,8 @@ import { ChipDetails } from "./MessageBox.tsx";
 import { parseChip } from './draft.ts';
 import type { Chip, QuoteChip } from './draft.ts';
 import { artifactOf, presentationsOf } from '../../../src/agent/tools/artifact-schema.ts';
+import { shapeOf } from '../../../src/agent/tools/shape-schema.ts';
+import { ShapeCard } from '../ShapeLink.tsx';
 import type { Artifact } from '../../../src/agent/tools/artifact-schema.ts';
 
 type ActivityPart = ToolUIPart | DynamicToolUIPart | ReasoningUIPart;
@@ -766,6 +768,7 @@ function MessagePartsView({
   }
   const out: ReactNode[] = [];
   let liveDrawn = false;
+  const shapesShown = new Set<string>();
   for (let i = 0; i < parts.length; i++) {
     // oxlint-disable-next-line typescript/no-non-null-assertion -- i < parts.length bounds the index
     const p = parts[i]!;
@@ -887,6 +890,11 @@ function MessagePartsView({
             : name === "script"
               ? presentationsOf(q.output).map((p2) => p2.artifact)
               : [];
+        const shape = name === "shape" ? shapeOf(q.output) : null;
+        if (shape !== null && !shapesShown.has(shape.id)) {
+          shapesShown.add(shape.id);
+          out.push(<ShapeCard key={`s:${shape.id}`} shape={shape} />);
+        }
         for (const a of artifacts) {
           out.push(<ArtifactCard key={`a:${a.path}`} artifact={a} />);
         }

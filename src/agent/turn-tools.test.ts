@@ -175,6 +175,7 @@ describe("hosted web_search remains unmounted", () => {
 			reminders: {} as unknown as Reminders,
 			...options?.scheduled,
 			posts: { add: () => { throw new Error("unused"); } },
+			shapes: {} as never,
 			asks: { open: () => ({ error: "unused" }), listOpen: () => [], close: () => "missing" },
 			github: {} as unknown as GitHub,
 			mail: ({}) as never,
@@ -1412,13 +1413,13 @@ describe("hosted web_search remains unmounted", () => {
 					mailbox: { reader: () => null, addWatch: async () => { throw new Error("unused"); } },
 				})(chat, async () => {}, undefined, undefined, { contextFill: () => null } as never),
 			);
-		const appOnly = ["ask", "handover", "request_secret", "bot", "ui", "artifact"];
+		const appOnly = ["ask", "handover", "shape", "request_secret", "bot", "ui", "artifact"];
 		for (const name of [...appOnly, "mail", "speak"]) expect(names(app), name).toContain(name);
 		expect(names(app)).not.toContain("mailbox");
 		for (const name of appOnly) expect(names(telegram), name).not.toContain(name);
 		expect(names(telegram)).toContain("mail");
 		expect(names(guest)).not.toContain("mail");
-		for (const name of ["ask", "handover", "request_secret", "bot"]) {
+		for (const name of ["ask", "handover", "shape", "request_secret", "bot"]) {
 			expect(names(child), name).not.toContain(name);
 			expect(names(guest), name).not.toContain(name);
 		}
@@ -1445,12 +1446,12 @@ describe("hosted web_search remains unmounted", () => {
 					mailbox: { reader: () => reader, addWatch: async () => { throw new Error("unused"); } },
 				})(chat, undefined, undefined, undefined, { contextFill: () => null } as never),
 			);
-		const own = ["handover", "request_secret", "mailbox"];
+		const own = ["handover", "shape", "request_secret", "mailbox"];
 		for (const name of [...own, "bot"]) expect(names(app), name).toContain(name);
 		const parented = { ...app, parentId: "app/parent" } as Conversation;
 		const visitor = { ...app, persona: "guest" } as unknown as Conversation;
 		const other = { ...app, persona: "operator" } as unknown as Conversation;
-		for (const name of ["handover", "request_secret"]) expect(names(parented), name).not.toContain(name);
+		for (const name of ["handover", "shape", "request_secret"]) expect(names(parented), name).not.toContain(name);
 		for (const name of own) expect(names(other), name).not.toContain(name);
 		expect(names(visitor)).not.toContain("bot");
 	});

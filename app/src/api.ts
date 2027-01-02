@@ -65,6 +65,10 @@ import type {
 	AppProgramMutationResponse,
 	AppProgramProposal,
 	AppReminderCancelResponse,
+	AppShapeRemovedResponse,
+	AppShapeResponse,
+	AppShapeSaveRequest,
+	AppShapeSavedResponse,
 	AppReplyRating,
 	AppReplyRatingResponse,
 	AppPushPublicKeyResponse,
@@ -1379,6 +1383,36 @@ export function toggleProgram(
 
 export function cancelReminder(token: string | null, id: number): Promise<AppReminderCancelResponse> {
 	return request(token, `/api/app/reminders/${id}`, { method: "DELETE" });
+}
+
+export function getShape(token: string | null, id: string): Promise<AppShapeResponse> {
+	return request(token, `/api/app/shapes/${encodeURIComponent(id)}`);
+}
+
+export function saveToShape(
+	token: string | null,
+	id: string,
+	body: AppShapeSaveRequest,
+	opts: { keepalive?: boolean } = {},
+): Promise<AppShapeSavedResponse> {
+	return request(token, `/api/app/shapes/${encodeURIComponent(id)}/saved`, {
+		method: "PATCH",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify(body),
+		...(opts.keepalive === true ? { keepalive: true } : {}),
+	});
+}
+
+export function deleteShape(
+	token: string | null,
+	id: string,
+	createdAt: string,
+): Promise<AppShapeRemovedResponse> {
+	return request(
+		token,
+		`/api/app/shapes/${encodeURIComponent(id)}?createdAt=${encodeURIComponent(createdAt)}`,
+		{ method: "DELETE" },
+	);
 }
 
 export function deleteProgram(

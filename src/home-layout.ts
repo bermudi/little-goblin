@@ -11,6 +11,7 @@ import {
 	openSync,
 	readFileSync,
 	readlinkSync,
+	realpathSync,
 	statSync,
 	symlinkSync,
 	unlinkSync,
@@ -21,6 +22,7 @@ import { durableWriteFile } from "./durable.ts";
 import { goblinHome } from "./goblin-home.ts";
 import { log } from "./log.ts";
 import { isErrno } from "./errno.ts";
+import type { SourceStore } from "./sources.ts";
 
 export const paths = {
 	config: () => join(goblinHome(), "goblin.json5"),
@@ -156,13 +158,18 @@ export function ensureHomeLayout(): void {
 		].join("\n"),
 	);
 	// Repo-shipped skills: a rebuilt box regains the capability without prompting.
-	for (const skill of ["browser", "pass-cli", "mcp", "gws", "bots"]) {
+	for (const [skill, file] of [
+		["browser", "SKILL.md"],
+		["pass-cli", "SKILL.md"],
+		["mcp", "SKILL.md"],
+		["gws", "SKILL.md"],
+		["bots", "SKILL.md"],
+		["feed", "SKILL.md"],
+		["feed", "feed.html"],
+	] as const) {
 		mkdirSync(join(paths.skills(), skill), { recursive: true });
-		const template = readFileSync(
-			join(import.meta.dir, "..", "deploy", "skills", skill, "SKILL.md"),
-			"utf8",
-		);
-		seedFile(join(paths.skills(), skill, "SKILL.md"), template);
+		const template = readFileSync(join(import.meta.dir, "..", "deploy", "skills", skill, file), "utf8");
+		seedFile(join(paths.skills(), skill, file), template);
 	}
 	// The seed's `"imports": []` is load-bearing: without it mcporter
 	// merges the operator's editor servers.
@@ -203,6 +210,18 @@ export function ensureHomeLayout(): void {
 			"",
 		].join("\n"),
 	);
+}
+
+export function recordShippedFeedPage(sources: Pick<SourceStore, "recordShipped">): void {
+	let key: string;
+	try {
+		key = realpathSync(join(paths.skills(), "feed", "feed.html"));
+	} catch (err) {
+		if (isErrno(err) && (err.code === "ENOENT" || err.code === "ENOTDIR")) return;
+		throw err;
+	}
+	const bytes = readFileSync(join(import.meta.dir, "..", "deploy", "skills", "feed", "feed.html"));
+	sources.recordShipped("file", key, bytes);
 }
 
 // First-boot scaffolding: create iff absent — operator and agent edits

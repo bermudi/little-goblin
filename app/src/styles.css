@@ -5523,10 +5523,45 @@ button.pathchip:hover svg {
 	font-size: 13px;
 	line-height: 1.5;
 }
+.confirm-detail {
+	flex: 0 1 auto;
+	min-height: 0;
+	max-height: 40vh;
+	overflow-y: auto;
+	overflow-wrap: anywhere;
+	word-break: break-all;
+	white-space: pre-wrap;
+	padding: 0.5rem 0.6rem;
+	border: 1px solid var(--app-divider);
+	border-radius: 8px;
+	font-size: 12.5px;
+	line-height: 1.45;
+}
+.confirm-detail:focus-visible {
+	outline: 2px solid var(--app-accent);
+	outline-offset: -2px;
+}
 .confirm-actions {
 	display: flex;
 	justify-content: flex-end;
 	gap: 0.5rem;
+}
+.confirm-ask .confirm-body {
+	min-height: 0;
+	overflow-y: auto;
+	padding-bottom: 0;
+}
+.confirm-ask .confirm-msg {
+	overflow-wrap: anywhere;
+}
+.confirm-ask .confirm-detail {
+	flex: none;
+}
+.confirm-ask .confirm-actions {
+	position: sticky;
+	bottom: 0;
+	padding-bottom: 0.95rem;
+	background: var(--app-bg);
 }
 .confirm-ok:not(.danger) {
 	background: var(--app-control-bg);
@@ -11694,4 +11729,81 @@ button.task-step-label:focus-visible {
 	.msg.assistant:focus-within .msg-foot .msg-meta {
 		opacity: 1;
 	}
+}
+a.shape-card,
+a.shape-card:hover {
+	color: inherit;
+	text-decoration: none;
+}
+.shell:has(> .shape-view) > :is(nav, main, aside) {
+	visibility: hidden;
+}
+.shape-view {
+	position: fixed;
+	inset: 0;
+	z-index: 70;
+	display: flex;
+	flex-direction: column;
+	background: var(--app-bg);
+	padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+.shape-bar {
+	flex: none;
+	display: grid;
+	grid-template-columns: 1fr minmax(0, auto) 1fr;
+	align-items: center;
+	gap: 0.5rem;
+	min-height: 48px;
+	padding: 0 0.6rem;
+	border-bottom: 1px solid var(--app-divider);
+}
+.shape-back {
+	justify-self: start;
+	display: flex;
+	align-items: center;
+	gap: 0.45rem;
+	min-height: 40px;
+	padding: 0 0.6rem 0 0.4rem;
+	border-radius: 10px;
+	white-space: nowrap;
+}
+.shape-back:hover {
+	background: var(--app-hover);
+}
+.shape-name {
+	margin: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: 13.5px;
+	font-weight: 600;
+}
+.shape-bar .header-action {
+	justify-self: end;
+}
+.shape-note {
+	flex: none;
+	margin: 0;
+	padding: 0.5rem 1rem;
+	border-bottom: 1px solid var(--app-divider);
+	font-size: 13px;
+}
+.shape-note button {
+	color: var(--app-accent);
+}
+.shape-frame {
+	flex: 1;
+	min-height: 0;
+	width: 100%;
+	border: 0;
+}
+.shape-blank {
+	flex: 1;
+	display: grid;
+	place-content: center;
+	justify-items: center;
+	gap: 0.8rem;
+	padding: 1rem;
+	color: var(--app-fg-muted);
+	text-align: center;
 }

@@ -13,6 +13,7 @@ import { handleLiveRoute } from "./app-live.ts";
 import { handleNotesRoute } from "./app-notes.ts";
 import { handleProgramRoutes } from "./app-programs.ts";
 import { handleReminderRoutes } from "./app-reminders.ts";
+import { handleShapeRoutes } from "./app-shapes.ts";
 import { handleAppPushRoute } from "./app-push.ts";
 import { handleDesktopsRoute } from "./app-desktops.ts";
 import { handleHandsRoute } from "./app-hands.ts";
@@ -110,6 +111,7 @@ export async function handleAppApi(
 		(await handlePromptReviewRoute(req, url, deps)) ??
 		(await handleProgramRoutes(req, url, deps)) ??
 		(await handleReminderRoutes(req, url, deps)) ??
+		(await handleShapeRoutes(req, url, deps)) ??
 		(await handleAttentionRoute(req, url, deps)) ??
 		(await handleActivityRoute(req, url, deps)) ??
 		(await handleAppPushRoute(req, url, deps)) ??

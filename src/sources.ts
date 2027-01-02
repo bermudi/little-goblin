@@ -174,6 +174,7 @@ export interface SourceStore {
 		conversationId: string,
 	): void;
 	recordReviewed(kind: SourceKind, key: string, bytes: Uint8Array | string): void;
+	recordShipped(kind: SourceKind, key: string, bytes: Uint8Array | string): void;
 	lookup(kind: SourceKind, key: string, bytes: Uint8Array | string): SourceLookup;
 	lookupKey(kind: SourceKind, key: string): SourceLookup;
 	historyTrusted(conversationId: string, seq: number): boolean;
@@ -245,6 +246,18 @@ export function openSources(db: Database): SourceStore {
 		 WHERE conversation_id = ? AND brief_seq = ? AND released_at IS NOT NULL
 		 AND admitted_at IS NULL AND revoked_at IS NULL`,
 	);
+	const recordTrusted = (
+		kind: SourceKind,
+		key: string,
+		bytes: Uint8Array | string,
+		origin: string,
+		event: string,
+	) => {
+		const parsedKind = sourceKindSchema.parse(kind);
+		const digest = sha256(bytes);
+		insertReviewed.run(parsedKind, key, digest, JSON.stringify([origin]));
+		log.info(event, { kind: parsedKind, key, sha256: digest, origin });
+	};
 
 	return {
 		isMarked(conversationId) {
@@ -372,20 +385,10 @@ export function openSources(db: Database): SourceStore {
 			log.info("source record written", { kind: parsedKind, key, sha256: digest, trust, origins });
 		},
 		recordReviewed(kind, key, bytes) {
-			const parsedKind = sourceKindSchema.parse(kind);
-			const digest = sha256(bytes);
-			insertReviewed.run(
-				parsedKind,
-				key,
-				digest,
-				JSON.stringify(["operator-review"]),
-			);
-			log.info("source record reviewed", {
-				kind: parsedKind,
-				key,
-				sha256: digest,
-				origin: "operator-review",
-			});
+			recordTrusted(kind, key, bytes, "operator-review", "source record reviewed");
+		},
+		recordShipped(kind, key, bytes) {
+			recordTrusted(kind, key, bytes, "shipped", "source record shipped");
 		},
 		lookup(kind, key, bytes) {
 			const parsedKind = sourceKindSchema.parse(kind);

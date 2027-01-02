@@ -94,7 +94,7 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 
 	async function serveApp(req: Request, rel: string): Promise<Response> {
 		const res = await serveClient(req, rel);
-		res.headers.set("content-security-policy", "frame-ancestors 'self'");
+		res.headers.set("content-security-policy", "frame-ancestors 'self'; frame-src 'none'");
 		return res;
 	}
 
@@ -208,7 +208,7 @@ export function startHttp<T = undefined>(deps: HttpDeps<T>): { port: number; sto
 		if (parseAppPath(url.pathname) !== null) {
 			return serveApp(req, "");
 		}
-		if (/^\/app\/[cpn]\//.test(url.pathname)) {
+		if (/^\/app\/[cpns]\//.test(url.pathname)) {
 			// An id route with a malformed id is a 404, never an asset lookup.
 			return Response.json({ error: "not found" }, { status: 404 });
 		}

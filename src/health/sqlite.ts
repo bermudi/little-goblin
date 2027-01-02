@@ -83,6 +83,8 @@ export function expectedTables(config: Config | undefined): string[] {
 		"repeating_reminders",
 		"self_wakes",
 		"reply_ratings",
+		"shape_images",
+		"shapes",
 		"smtp_outbox",
 		"source_records",
 		"task_secret_requests",

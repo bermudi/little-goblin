@@ -99,6 +99,7 @@ describe("app live feed", () => {
 		["/api/app/activity", "activity", { busy: [], otherBusy: 0, posts: [] }],
 		["/api/app/programs", "programs", { programs: [], serverTimeZone: "UTC" }],
 		["/api/app/reminders", "reminders", { reminders: [], serverTimeZone: "UTC" }],
+		["/api/app/shapes", "shapes", { shapes: [] }],
 		["/api/app/delegations", "delegations", { delegations: [] }],
 		["/api/app/skills", "skills", { skills: [], proposed: [], usage: [] }],
 	];

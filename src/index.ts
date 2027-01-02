@@ -35,7 +35,7 @@ import { loadConfig, missingAuthNames, warnOnExampleOperator } from "./config.ts
 import type { ConfigRef } from "./config.ts";
 import type { Config } from "./config-schema.ts";
 import { goblinHome } from "./goblin-home.ts";
-import { ensureDir, ensureHomeLayout, paths } from "./home-layout.ts";
+import { ensureDir, ensureHomeLayout, paths, recordShippedFeedPage } from "./home-layout.ts";
 import { acquireHomeLock } from "./home-lock.ts";
 import { sandboxConfigured, wireConfigWrite } from "./config-pins.ts";
 import type { BootPins } from "./config-pins.ts";
@@ -47,6 +47,7 @@ import { reminderChat, reminderDelivery, watchNoticeChat } from "./reminder-chat
 import { makeReminders } from "./reminders.ts";
 import { makeWatches } from "./watches.ts";
 import { makePosts } from "./posts.ts";
+import { makeShapes } from "./shapes.ts";
 import { makeAsks } from "./asks.ts";
 import { makeTaskPass } from "./task-pass.ts";
 import { makeTaskSecrets } from "./task-secrets.ts";
@@ -193,10 +194,12 @@ async function boot() {
 	actionRequests.recover();
 	deliverActionRequestRecoveryNotices(actionRequests, store);
 	const sources = openSources(store.db);
+	recordShippedFeedPage(sources);
 	requireRetiredProjects(store.db);
 	const watches = makeWatches(store.db, wallClock);
 	const reminders = makeReminders(store.db, watches, wallClock);
 	const posts = makePosts(store.db, wallClock);
+	const shapes = makeShapes(store.db, wallClock);
 	const asks = makeAsks(store.db, wallClock);
 	// Browser push is an app-owned device registry. Its VAPID pair is an
 	// auth record generated on first enable, not operator config.
@@ -702,6 +705,7 @@ async function boot() {
 		watches,
 		reminders,
 		posts,
+		shapes,
 		asks,
 		taskSecrets,
 		...(browserSignins === undefined ? {} : { browserSignins }),
@@ -839,6 +843,7 @@ async function boot() {
 		runtime,
 		notes,
 		posts,
+		shapes,
 		asks,
 		taskSecrets,
 		...(browserSignins === undefined ? {} : { browserSignins }),

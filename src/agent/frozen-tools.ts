@@ -14,6 +14,7 @@ export const MAILBOX_TOOL_SOURCE = "mailbox-tool";
 export const NOTE_HISTORY_SOURCE = "note-edit-history";
 export const NOTE_PROJECT_RETIREMENT_SOURCE = "note-project-retirement";
 export const HANDOVER_TOOL_SOURCE = "handover-tool";
+export const SHAPE_TOOL_SOURCE = "shape-tool";
 export const BASH_ONLY_SOURCE = "bash-only-file-tools";
 export const PUBLIC_LOOKUP_TOOL_SOURCE = "public-lookup-tool";
 export const HAND_TOOL_SOURCE = "hand-tool";
@@ -30,6 +31,7 @@ export interface FrozenTools {
 	readonly hand: ToolPromise;
 	readonly handScreen: ToolPromise;
 	readonly handover: boolean;
+	readonly shape: boolean;
 	readonly noteHistory: boolean;
 	readonly noteLegacy: boolean;
 	readonly askLegacy: boolean;
@@ -57,6 +59,7 @@ export function frozenTools(input: FrozenToolsInput): FrozenTools {
 		hand: appendablePromise(HAND_TOOL_SOURCE),
 		handScreen: appendablePromise(HAND_SCREEN_TOOL_SOURCE),
 		handover: saved === null || has(HANDOVER_TOOL_SOURCE) || appendsTools,
+		shape: saved === null || has(SHAPE_TOOL_SOURCE) || appendsTools,
 		noteHistory: saved === null || has(NOTE_HISTORY_SOURCE) || appendsTools,
 		noteLegacy: saved !== null && !has(NOTE_PROJECT_RETIREMENT_SOURCE) && !appendsTools,
 		askLegacy: saved !== null && !has(ASK_CARD_SOURCE) && !appendsTools,
@@ -109,6 +112,7 @@ export function stampFrozenTools(declared: readonly string[]): string[] {
 		NOTE_HISTORY_SOURCE,
 		NOTE_PROJECT_RETIREMENT_SOURCE,
 		HANDOVER_TOOL_SOURCE,
+		SHAPE_TOOL_SOURCE,
 		BASH_ONLY_SOURCE,
 		ASK_CARD_SOURCE,
 	];

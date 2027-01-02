@@ -9,6 +9,7 @@ import type { ConversationStore } from "../conversation.ts";
 import { channelOf } from "../conversation-address.ts";
 import { openNotes } from "../notes.ts";
 import { makePosts } from "../posts.ts";
+import { makeShapes } from "../shapes.ts";
 import { makeAsks } from "../asks.ts";
 import { askTool } from "../agent/tools/ask.ts";
 import { handoverTool } from "../agent/tools/handover.ts";
@@ -76,6 +77,7 @@ export function setup(
 	const store = openStore(join(home, "goblin.sqlite"));
 	const notes = openNotes(store);
 	const posts = makePosts(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
+	const shapes = makeShapes(store.db, () => new Date("2026-11-22T08:00:00.000Z"));
 	const asks = makeAsks(
 		store.db,
 		opts.ask?.now ?? (() => new Date("2026-11-22T08:00:00.000Z")),
@@ -184,6 +186,7 @@ export function setup(
 		runtime,
 		notes,
 		posts,
+		shapes,
 		asks,
 		...(taskSecrets === undefined ? {} : { taskSecrets }),
 		auth,
@@ -233,6 +236,7 @@ export function setup(
 		runtime,
 		notes,
 		posts,
+		shapes,
 		asks,
 		watches,
 		reminders,

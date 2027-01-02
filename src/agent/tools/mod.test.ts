@@ -31,6 +31,7 @@ import {
 import type { WatchToolDeps } from "./watch.ts";
 import type { PostToolDeps } from "./post.ts";
 import { handoverTool } from "./handover.ts";
+import { shapeTool } from "./shape.ts";
 import { requestSecretTool } from "./request-secret.ts";
 
 const programs = {} as unknown as ProgramsStore;
@@ -289,6 +290,7 @@ describe("toolNames ↔ makeTools", () => {
 			list: () => [],
 			send: () => ({ status: "sent" }),
 		}, conversation, context);
+		tools.shape = shapeTool({} as never);
 		tools.request_secret = requestSecretTool({
 			open: () => { throw new Error("schema test must not open a key request"); },
 		}, conversation, context);

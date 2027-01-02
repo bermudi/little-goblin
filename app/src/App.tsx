@@ -99,6 +99,7 @@ import { ProgramsView } from "./ProgramsView.tsx";
 import { PAGES, browserNavigation, historyPosition, newHistorySegment, openingRoute, pathOfRoute, routeFromPath, sameRoute } from './routing.ts';
 import type { Page, Route } from './routing.ts';
 import { SettingsView } from "./SettingsView.tsx";
+import { ShapeView } from "./ShapeView.tsx";
 import { SkillsView } from "./SkillsView.tsx";
 import { FilesView } from "./StateViews.tsx";
 import { StatusView } from "./StatusView.tsx";
@@ -312,6 +313,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const replyPendingRef = useRef(false);
 	const conversationsLive = useLive("conversations");
 	const notesLive = useLive("notes");
+	const shapesLive = useLive("shapes");
 	const conversations = conversationsLive.data?.conversations ?? null;
 	const bots = conversationsLive.data?.bots ?? [];
 	const rollingChain = conversationsLive.data?.rolling.chain ?? EMPTY_CHAIN;
@@ -583,6 +585,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	}, [route]);
 	useEffect(() => setHeaderRenaming(false), [current]);
 	const noteId = route.kind === "note" ? route.id : null;
+	const shapeId = route.kind === "shape" ? route.id : null;
 	const settingsBot = route.kind === "bot" ? bots.find((bot) => bot.id === route.id) : undefined;
 	const stagedBotId = route.kind === "home" ? route.botId : undefined;
 	const stagedBot = bots.find((bot) => bot.id === stagedBotId);
@@ -1480,6 +1483,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 			currentConversationId={railCurrent}
 			expandedBotId={expandedBotId}
 			rollingCurrent={page === "rolling"}
+			shapes={shapesLive.data?.shapes}
 			sideChatsOpen={sideChatsOpen}
 			onToggleSideChats={() => setSideChatsOpen(!sideChatsOpen)}
 			onNewSideChat={newConversation}
@@ -2449,6 +2453,20 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						void openAttentionTarget({ kind: "page", page: "skills", skill: name }).catch((err: unknown) =>
 							console.error("open skill draft failed", err));
 					}}
+				/>
+			)}
+			{shapeId !== null && (
+				<ShapeView
+					key={shapeId}
+					token={token}
+					id={shapeId}
+					onBack={() => openPage("rolling")}
+					onSay={(text) => {
+						void applyShare({ kind: "rolling" }, { text, subject: null, files: [] }).catch((err: unknown) =>
+							console.error("open chat from shape failed", err));
+					}}
+					ask={confirm.ask}
+					asking={confirm.asking}
 				/>
 			)}
 			{undoToast.view}

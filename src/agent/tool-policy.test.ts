@@ -45,6 +45,7 @@ test("descriptors pin the tool policy lists", () => {
 			"program",
 			"request_secret",
 			"send_file",
+			"shape",
 			"speak",
 		].sort(),
 	);
@@ -248,6 +249,7 @@ test("every action value in each multi-action policy has a bounded classificatio
 		{ tool: "note", actions: ["list", "read", "create", "append", "replace", "replace_range", "history", "diff"] },
 		{ tool: "program", actions: ["list", "create", "update", "delete", "toggle", "hook", "review", "report"] },
 		{ tool: "sandbox", actions: ["exec", "import", "export", "network", "reset"] },
+		{ tool: "shape", actions: ["list", "read", "create", "update"] },
 		{ tool: "watch", actions: ["add", "list", "cancel"] },
 	];
 
@@ -275,7 +277,7 @@ const acting = { read: "none", acts: true } as const;
 const reading = { read: "untrusted", acts: false } as const;
 
 test("an action named like a built-in property is treated as unknown", () => {
-	for (const tool of ["note", "mail", "mailbox", "sandbox", "delegate", "desktop", "hand", "ask", "handover", "history_search", "agent", "bot"]) {
+	for (const tool of ["note", "mail", "mailbox", "sandbox", "delegate", "desktop", "hand", "ask", "handover", "history_search", "agent", "bot", "shape"]) {
 		for (const action of ["toString", "constructor", "__proto__", "hasOwnProperty"]) {
 			expect(policyOf(tool).rule({ action }), `${tool}.${action}`).toEqual({ read: "untrusted", acts: true });
 		}
@@ -295,6 +297,7 @@ test("every call that changes something counts as acting", () => {
 		note: ["create", "append", "replace", "replace_range", "archive", "restore"],
 		watch: ["cancel"],
 		handover: ["send"],
+		shape: ["create", "update"],
 		sandbox: ["import", "export", "network", "reset"],
 		desktop: ["new", "claim", "release", "handoff", "reserve", "network", "import", "export", "destroy"],
 		hand: ["put"],
@@ -317,7 +320,7 @@ test("these calls can not be filed for approval once the chat is marked", () => 
 		...Object.keys(EXTRA_POLICY).filter((n) => policyOf(n).approvable === false),
 	].sort();
 	expect(unfiled).toEqual(
-		["act", "agent", "ask", "bash", "bot", "generate_image", "hand", "hand_screen", "handover", "launch", "mail", "program", "request_secret", "send_file", "speak", "ui"],
+		["act", "agent", "ask", "bash", "bot", "generate_image", "hand", "hand_screen", "handover", "launch", "mail", "program", "request_secret", "send_file", "shape", "speak", "ui"],
 	);
 });
 

@@ -811,7 +811,7 @@ export interface AppShapeItem {
 }
 
 export interface AppShapeSaveRequest {
-	saved: Record<string, unknown>;
+	saves: Record<string, unknown>[];
 	createdAt: string;
 	screen: string;
 	seq: number;
@@ -831,6 +831,7 @@ export interface AppShapeResponse extends AppShapeItem {
 
 export interface AppShapeSavedResponse {
 	savedVersion: number;
+	tooBig: string | null;
 }
 
 export interface AppShapeRemovedResponse {

@@ -17,7 +17,7 @@ type ShapeDeps = Pick<AppChannelDeps, "shapes">;
 
 const ROUTE = new RegExp(`^/api/app/shapes(?:/(${SHAPE_ID})(/saved)?)?$`);
 const savedBody = z.object({
-	saved: z.record(z.string().min(1).max(200), z.unknown()),
+	saves: z.array(z.record(z.string().min(1).max(200), z.unknown())).min(1),
 	createdAt: z.string().min(1),
 	screen: z.string().min(1).max(100),
 	seq: z.number().int().positive(),
@@ -53,9 +53,9 @@ export async function handleShapeRoutes(req: Request, url: URL, deps: ShapeDeps)
 		if (req.method !== "PATCH") return fail("use PATCH to save to a shape", 405);
 		const body = await parsedJson(req, savedBody);
 		if (body instanceof Response) return body;
-		const result = shapes.save(id, body.saved, body.createdAt, { screen: body.screen, seq: body.seq });
-		if ("error" in result) return result.code === "missing" ? gone() : fail(result.error, 413);
-		const answer: AppShapeSavedResponse = { savedVersion: result.shape.savedVersion };
+		const result = shapes.save(id, body.saves, body.createdAt, { screen: body.screen, seq: body.seq });
+		if ("error" in result) return gone();
+		const answer: AppShapeSavedResponse = { savedVersion: result.shape.savedVersion, tooBig: result.tooBig };
 		return Response.json(answer, { headers: NO_STORE });
 	}
 	if (req.method === "DELETE") {

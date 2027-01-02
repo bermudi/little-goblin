@@ -22,7 +22,7 @@ function start() {
 		method: "PATCH", headers: { "content-type": "application/json" }, body: JSON.stringify(body),
 	});
 	const save = (id: string, saved: Record<string, unknown>, extra: Record<string, unknown> = {}) =>
-		patch(id, { saved, createdAt: CREATED_AT, screen: "screen-a", seq: 1, ...extra });
+		patch(id, { saves: [saved], createdAt: CREATED_AT, screen: "screen-a", seq: 1, ...extra });
 	const del = (id: string, createdAt: string = CREATED_AT) =>
 		call(`/api/app/shapes/${id}?createdAt=${encodeURIComponent(createdAt)}`, { method: "DELETE" });
 	return { call, shapes, patch, save, del };
@@ -44,11 +44,13 @@ test("the app lists shapes without their pages, and opens one with its pictures"
 
 test("a tap on the screen is kept, and changes nothing Goblin wrote", async () => {
 	const { shapes, patch, save } = start();
-	expect(await (await save("feed", { "less:1": true })).json()).toEqual({ savedVersion: 1 });
+	expect(await (await save("feed", { "less:1": true })).json()).toEqual({ savedVersion: 1, tooBig: null });
 	expect(shapes.get("feed")).toMatchObject({ saved: { "less:1": true }, data: { posts: [1] }, version: 1 });
-	expect((await patch("feed", { saved: { a: 1 }, page: "<p>mine</p>" })).status).toBe(422);
-	expect((await patch("feed", { saved: { a: 1 } })).status).toBe(422);
-	expect((await save("feed", { big: "x".repeat(200_000) })).status).toBe(413);
+	expect((await patch("feed", { saves: [{ a: 1 }], page: "<p>mine</p>" })).status).toBe(422);
+	expect((await patch("feed", { saves: [{ a: 1 }] })).status).toBe(422);
+	expect(await (await save("feed", { big: "x".repeat(200_000) })).json()).toEqual({
+		savedVersion: 1, tooBig: "what this shape saved is 195 KiB; the limit is 128 KiB",
+	});
 	expect((await save("gone", {})).status).toBe(404);
 	expect(shapes.get("feed")).toMatchObject({ page: "<p>hi</p>", saved: { "less:1": true } });
 });

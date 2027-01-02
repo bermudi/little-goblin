@@ -16,7 +16,7 @@ test("a shape survives a restart with its data, pictures and saved taps", () => 
 	const { db, now, shapes } = rig();
 	shapes.create({ ...base, data: { title: "Today" }, images: { sky: picture(3) }, origins: ["tool:fetch"] });
 	const createdAt = shapes.get("feed")!.createdAt;
-	shapes.save("feed", { "did:report": "tomorrow" }, createdAt, order);
+	shapes.save("feed", [{ "did:report": "tomorrow" }], createdAt, order);
 	const again = makeShapes(db, now);
 	expect(again.get("feed")).toMatchObject({
 		name: "Feed", page: "<p>one</p>", data: { title: "Today" }, saved: { "did:report": "tomorrow" },
@@ -29,7 +29,7 @@ test("an update changes only the keys it names and never the saved taps", () => 
 	const { shapes } = rig();
 	shapes.create({ ...base, data: { title: "Today", posts: [1] }, images: { sky: picture(1), sea: picture(2) } });
 	const createdAt = shapes.get("feed")!.createdAt;
-	shapes.save("feed", { a: 1, b: 2 }, createdAt, order);
+	shapes.save("feed", [{ a: 1, b: 2 }], createdAt, order);
 	shapes.update("feed", { data: { posts: [2], title: null }, images: { sky: null }, forget: ["a", "never-there"], origins: ["tool:search"] });
 	expect(shapes.get("feed")).toMatchObject({ data: { posts: [2] }, saved: { b: 2 }, version: 2, pageVersion: 1, savedVersion: 2, origins: ["tool:search"] });
 	expect(shapes.get("feed")?.data).not.toHaveProperty("title");
@@ -42,9 +42,9 @@ test("two screens that save different keys both keep their tap", () => {
 	const { shapes } = rig();
 	shapes.create(base);
 	const createdAt = shapes.get("feed")!.createdAt;
-	shapes.save("feed", { "less:1": true }, createdAt, order);
-	shapes.save("feed", { "less:2": true }, createdAt, order);
-	expect(shapes.save("feed", { "less:1": null }, createdAt, order)).toMatchObject({ shape: { savedVersion: 3, version: 1 } });
+	shapes.save("feed", [{ "less:1": true }], createdAt, order);
+	shapes.save("feed", [{ "less:2": true }], createdAt, order);
+	expect(shapes.save("feed", [{ "less:1": null }], createdAt, order)).toMatchObject({ shape: { savedVersion: 3, version: 1 } });
 	expect(shapes.get("feed")?.saved).toEqual({ "less:2": true });
 });
 
@@ -52,7 +52,7 @@ test("a key named like a built-in property is stored as an ordinary key", () => 
 	const { shapes } = rig();
 	shapes.create(base);
 	const createdAt = shapes.get("feed")!.createdAt;
-	shapes.save("feed", JSON.parse('{"__proto__":{"x":1},"constructor":2}'), createdAt, order);
+	shapes.save("feed", [JSON.parse('{"__proto__":{"x":1},"constructor":2}')], createdAt, order);
 	expect(JSON.stringify(shapes.get("feed")?.saved)).toContain('"constructor":2');
 	expect(({} as { x?: number }).x).toBeUndefined();
 });
@@ -71,14 +71,14 @@ test("a refused write leaves the shape as it was", () => {
 				Array.from({ length: SHAPE_IMAGES_MAX_BYTES / SHAPE_IMAGE_MAX_BYTES }, (_, i) => [`p${i}`, picture(SHAPE_IMAGE_MAX_BYTES)]),
 			),
 		}),
-		shapes.save("feed", { big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }, createdAt, order),
 	];
-	expect(refused.map((r) => "code" in r && r.code)).toEqual(Array(5).fill("refused"));
+	expect(refused.map((r) => "code" in r && r.code)).toEqual(Array(4).fill("refused"));
+	expect(shapes.save("feed", [{ big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }], createdAt, order)).toMatchObject({ tooBig: expect.stringContaining("the limit is") });
 	expect(shapes.get("feed")).toEqual(before);
 	expect(Object.keys(shapes.images("feed"))).toEqual(["sky"]);
 	expect(shapes.create(base)).toMatchObject({ code: "exists" });
 	expect(shapes.update("nope", {})).toMatchObject({ code: "missing" });
-	expect(shapes.save("nope", {}, createdAt, order)).toMatchObject({ code: "missing" });
+	expect(shapes.save("nope", [{}], createdAt, order)).toMatchObject({ code: "missing" });
 });
 
 test("a removed shape takes its pictures with it, and frees its place", () => {
@@ -97,7 +97,7 @@ test("a shape identity is its id and createdAt", () => {
 	const { shapes } = rig();
 	shapes.create(base);
 	const createdAt = shapes.get("feed")!.createdAt;
-	expect(shapes.save("feed", { a: 1 }, "2026-01-01T00:00:00.000Z", order)).toMatchObject({ code: "missing" });
+	expect(shapes.save("feed", [{ a: 1 }], "2026-01-01T00:00:00.000Z", order)).toMatchObject({ code: "missing" });
 	expect(shapes.remove("feed", "2026-01-01T00:00:00.000Z")).toBe(false);
 	expect(shapes.get("feed")?.saved).toEqual({});
 	expect(shapes.get("feed")?.createdAt).toBe(createdAt);
@@ -107,15 +107,15 @@ test("an older seq is skipped per key, other keys are kept, and a refused write 
 	const { shapes } = rig();
 	shapes.create(base);
 	const createdAt = shapes.get("feed")!.createdAt;
-	expect(shapes.save("feed", { a: 1, b: 1 }, createdAt, { screen: "one", seq: 2 })).toHaveProperty("shape");
-	expect(shapes.save("feed", { a: "old", b: "old", c: "kept" }, createdAt, { screen: "one", seq: 1 })).toMatchObject({
+	expect(shapes.save("feed", [{ a: 1, b: 1 }], createdAt, { screen: "one", seq: 2 })).toHaveProperty("shape");
+	expect(shapes.save("feed", [{ a: "old", b: "old", c: "kept" }], createdAt, { screen: "one", seq: 1 })).toMatchObject({
 		shape: { savedVersion: 2 },
 	});
 	expect(shapes.get("feed")?.saved).toEqual({ a: 1, b: 1, c: "kept" });
-	expect(shapes.save("feed", { big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }, createdAt, { screen: "one", seq: 5 })).toMatchObject({ code: "refused" });
-	expect(shapes.save("feed", { a: 3 }, createdAt, { screen: "one", seq: 3 })).toHaveProperty("shape");
+	expect(shapes.save("feed", [{ big: "x".repeat(SHAPE_SAVED_MAX_BYTES) }], createdAt, { screen: "one", seq: 5 })).toMatchObject({ shape: { savedVersion: 2 }, tooBig: expect.any(String) });
+	expect(shapes.save("feed", [{ a: 3 }], createdAt, { screen: "one", seq: 3 })).toHaveProperty("shape");
 	expect(shapes.get("feed")?.saved.a).toBe(3);
-	expect(shapes.save("feed", { a: "stale" }, createdAt, { screen: "one", seq: 2 })).toMatchObject({ shape: { savedVersion: 3 } });
+	expect(shapes.save("feed", [{ a: "stale" }], createdAt, { screen: "one", seq: 2 })).toMatchObject({ shape: { savedVersion: 3 } });
 	expect(shapes.get("feed")?.saved.a).toBe(3);
 });
 
@@ -123,8 +123,8 @@ test("an undo that arrives before its own tap still wins", () => {
 	const { shapes } = rig();
 	shapes.create(base);
 	const createdAt = shapes.get("feed")!.createdAt;
-	shapes.save("feed", { k1: null }, createdAt, { screen: "one", seq: 2 });
-	shapes.save("feed", { k1: 1, k2: 1 }, createdAt, { screen: "one", seq: 1 });
+	shapes.save("feed", [{ k1: null }], createdAt, { screen: "one", seq: 2 });
+	shapes.save("feed", [{ k1: 1, k2: 1 }], createdAt, { screen: "one", seq: 1 });
 	expect(shapes.get("feed")?.saved).toEqual({ k2: 1 });
 });
 
@@ -133,7 +133,30 @@ test("a screen that deletes endless made-up keys only keeps the order of the new
 	shapes.create(base);
 	const createdAt = shapes.get("feed")!.createdAt;
 	const gone = Object.fromEntries(Array.from({ length: 2001 }, (_, i) => [`k${i}`, null]));
-	shapes.save("feed", gone, createdAt, { screen: "one", seq: 5 });
-	shapes.save("feed", { k0: 1, k2000: 1 }, createdAt, { screen: "one", seq: 1 });
+	shapes.save("feed", [gone], createdAt, { screen: "one", seq: 5 });
+	shapes.save("feed", [{ k0: 1, k2000: 1 }], createdAt, { screen: "one", seq: 1 });
 	expect(shapes.get("feed")?.saved).toEqual({ k0: 1 });
+});
+
+test("saves that fit together are applied together, whatever their order", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", [{ log: "L".repeat(100_000) }], createdAt, { screen: "one", seq: 1 });
+	expect(shapes.save("feed", [{ archive: "A".repeat(40_000) }, { log: "L".repeat(70_000) }], createdAt, { screen: "one", seq: 2 })).toMatchObject({ tooBig: null });
+	expect(Object.values(shapes.get("feed")!.saved).map((v) => String(v).length).sort()).toEqual([40_000, 70_000]);
+});
+
+test("when saves are too big together, each one is kept whole or dropped whole", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", [{ inbox: "i", archive: "item" }], createdAt, { screen: "one", seq: 1 });
+	const result = shapes.save("feed", [
+		{ tick: 1 }, { inbox: "x".repeat(SHAPE_SAVED_MAX_BYTES), archive: null }, { tock: 2 },
+	], createdAt, { screen: "one", seq: 2 });
+	expect(result).toMatchObject({ shape: { savedVersion: 2 }, tooBig: expect.any(String) });
+	expect(shapes.get("feed")?.saved).toEqual({ inbox: "i", archive: "item", tick: 1, tock: 2 });
+	shapes.save("feed", [{ inbox: "j" }], createdAt, { screen: "one", seq: 1 });
+	expect(shapes.get("feed")?.saved.inbox).toBe("j");
 });

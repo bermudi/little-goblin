@@ -32,18 +32,22 @@ operator taps a card in the chat, or a row under "Shapes" in the chat list.
   that carries another `createdAt` is refused as missing. A screen that sees a
   new `createdAt` in the live list reads it again, drops its unsaved taps, and
   shows the new shape in a new frame.
-- **Saves.** Each mounted screen sends a random `screen` id and a rising `seq`
-  with every save. Quick taps go together; the app sends one normal save at a
-  time and sends the rest at once on `pagehide` and on unmount. A save uses
-  `keepalive` when its body is small enough. Browsers let a closing page finish
-  only about 64 KB of saves. So on leaving, when a save is too big for that,
-  the small taps in it also go first in a copy that fits. One `save()` call is
-  never split for this. Accepted risk: on a slow upload, a reload can lose what
-  does not fit. The server keeps the highest `seq` per shape, screen and key,
-  skips a lower `seq` for that key, and records a `seq` only when the write was
-  accepted. A save refused for size is never requeued as is: a batch is split
-  by tap, then a refused tap key by key, and a key still too big is dropped
-  with a note while the screen reads the shape again.
+- **Saves.** One `goblin.save()` call is one unit: it is kept whole or dropped
+  whole. So a page puts keys that must change together in one call. Each
+  mounted screen sends a random `screen` id and a rising `seq` with every
+  request. Quick calls go together as a list; the app sends one normal request
+  at a time and sends the rest at once on `pagehide` and on unmount. The server
+  applies the list as one change. When the total would pass the size limit, it
+  applies the calls one by one, drops the ones that do not fit, and says so;
+  the screen then shows a note and reads the shape again. The server decides
+  this, not the screen, because the screen can be gone by then. The server
+  keeps the highest `seq` per shape, screen and key, skips a lower `seq` for
+  that key, and records a `seq` only when the write was accepted.
+- **Leaving on a slow upload.** Browsers let a closing page finish only about
+  64 KB (`keepalive`). When a request is bigger than that, its small calls also
+  go in a copy that fits, with a lower `seq`. Accepted risk: what does not fit
+  can be lost. A large call already on its way keeps its place, so a second
+  large call made just before a reload can be the one that is lost.
 - **Taps.** The app judges `say` and `open` from the browser's user activation
   on the app and, when the browser exposes it, on the frame. A tap in the app
   alone never arms a page; only a tap in the frame does. While an app dialog is

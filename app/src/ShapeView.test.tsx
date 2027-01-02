@@ -83,14 +83,15 @@ beforeEach(() => {
 				if (shape === null || shape.id !== id || body.createdAt !== shape.createdAt) {
 					return Response.json({ error: "That screen no longer exists." }, { status: 404 });
 				}
-				patches.push(body.saved);
+				const patch = Object.assign({}, ...body.saves) as Record<string, unknown>;
+				patches.push(patch);
 				const saved = { ...shape.saved };
-				for (const [key, value] of Object.entries(body.saved)) {
+				for (const [key, value] of Object.entries(patch)) {
 					if (value === null) delete saved[key];
 					else saved[key] = value;
 				}
 				shape = { ...shape, saved, savedVersion: shape.savedVersion + 1 };
-				return Response.json({ savedVersion: shape.savedVersion });
+				return Response.json({ savedVersion: shape.savedVersion, tooBig: null });
 			}
 			if (method === "DELETE") {
 				const at = new URL(url, "http://localhost").searchParams.get("createdAt") ?? "";
@@ -227,7 +228,7 @@ test("quick taps are saved together, and a failed save can be tried again", asyn
 	expect(patches).toEqual([{ a: null, b: 2 }]);
 	expect(bodies[0]?.createdAt).toBe("2026-12-29T08:00:00.000Z");
 	expect(bodies[0]?.screen).toBeTruthy();
-	expect(bodies[0]?.seq).toBe(1);
+	expect(bodies[0]?.seq).toBe(2);
 	saveFailStatus = 500;
 	await tell({ type: "save", patch: { c: 3 } });
 	await settle(300);
@@ -245,7 +246,7 @@ test("a tap made just before leaving is still saved", async () => {
 	await act(async () => root.render(null));
 	await settle(30);
 	expect(patches).toEqual([{ a: 1 }]);
-	expect(bodies[0]?.seq).toBe(1);
+	expect(bodies[0]?.seq).toBe(2);
 });
 
 test("a page with an error keeps the bar and offers to ask Goblin", async () => {

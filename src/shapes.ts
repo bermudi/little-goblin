@@ -116,13 +116,17 @@ export interface ShapeSaveOrder {
 	seq: number;
 }
 
+export type ShapeSaveResult =
+	| { shape: ShapeSummary; tooBig: string | null }
+	| { error: string; code: "missing" };
+
 export interface Shapes {
 	list(): ShapeSummary[];
 	get(id: string): Shape | null;
 	images(id: string): Record<string, ShapeImage>;
 	create(input: { id: string; owner: BotId; name: string; page: string } & Pick<ShapeChange, "data" | "images" | "origins">): ShapeResult;
 	update(id: string, change: ShapeChange): ShapeResult;
-	save(id: string, patch: ShapeValues, createdAt: string, order: ShapeSaveOrder): ShapeResult;
+	save(id: string, saves: ShapeValues[], createdAt: string, order: ShapeSaveOrder): ShapeSaveResult;
 	remove(id: string, createdAt: string): boolean;
 }
 
@@ -211,7 +215,7 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		createdAt: shape.createdAt,
 		updatedAt: shape.updatedAt,
 	});
-	const missing = (id: string): ShapeResult => ({ error: `there is no shape "${id}"`, code: "missing" });
+	const missing = (id: string): { error: string; code: "missing" } => ({ error: `there is no shape "${id}"`, code: "missing" });
 
 	const imageRefusal = (id: string, images: ShapeChange["images"]): string | null => {
 		const changes = Object.entries(images ?? {});
@@ -282,25 +286,37 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		return { shape: summaryOf(mustGet(id)) };
 	});
 
-	const save = db.transaction((id: string, patch: ShapeValues, createdAt: string, order: ShapeSaveOrder): ShapeResult => {
+	const save = db.transaction((id: string, saves: ShapeValues[], createdAt: string, order: ShapeSaveOrder): ShapeSaveResult => {
 		const before = get(id);
 		if (before === null || before.createdAt !== createdAt) return missing(id);
 		const known = screenOrders.get(screenKey(id, order.screen));
-		let applied = patch;
-		if (known !== undefined) {
-			const kept = Object.entries(patch).filter(([key]) => {
-				const highest = known.get(key);
-				return highest === undefined || order.seq >= highest;
-			});
-			if (Object.keys(patch).length > 0 && kept.length === 0) return { shape: summaryOf(before) };
-			applied = Object.fromEntries(kept);
+		const current = saves
+			.map((patch) => Object.fromEntries(Object.entries(patch).filter(([key]) => order.seq >= (known?.get(key) ?? 0))))
+			.filter((patch) => Object.keys(patch).length > 0);
+		if (current.length === 0) return { shape: summaryOf(before), tooBig: null };
+		const refusalOf = (saved: ShapeValues) =>
+			tooBig("what this shape saved", JSON.stringify(saved), SHAPE_SAVED_MAX_BYTES);
+		let saved = current.reduce(merged, before.saved);
+		let applied = current;
+		let refusal = refusalOf(saved);
+		if (refusal !== null) {
+			saved = before.saved;
+			applied = [];
+			for (const patch of current) {
+				const next = merged(saved, patch);
+				const refused = refusalOf(next);
+				if (refused !== null) {
+					refusal = refused;
+					continue;
+				}
+				saved = next;
+				applied.push(patch);
+			}
 		}
-		const saved = JSON.stringify(merged(before.saved, applied));
-		const refusal = tooBig("what this shape saved", saved, SHAPE_SAVED_MAX_BYTES);
-		if (refusal !== null) return { error: refusal, code: "refused" };
-		qSave.run(saved, id);
-		rememberOrder(id, order.screen, Object.keys(applied), order.seq);
-		return { shape: summaryOf(mustGet(id)) };
+		if (applied.length === 0) return { shape: summaryOf(before), tooBig: refusal };
+		qSave.run(JSON.stringify(saved), id);
+		rememberOrder(id, order.screen, applied.flatMap((patch) => Object.keys(patch)), order.seq);
+		return { shape: summaryOf(mustGet(id)), tooBig: refusal };
 	});
 
 	const remove = db.transaction((id: string, createdAt: string): boolean => {
@@ -334,7 +350,12 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		images: readImages,
 		create: (input) => logged("created", input.id, create.immediate(input)),
 		update: (id, change) => logged("updated", id, update.immediate(id, change)),
-		save: (id, patch, createdAt, order) => logged("saved", id, save.immediate(id, patch, createdAt, order)),
+		save(id, saves, createdAt, order) {
+			const result = save.immediate(id, saves, createdAt, order);
+			logged("saved", id, result);
+			if ("tooBig" in result && result.tooBig !== null) log.warn("shape save too big", { shape: id, reason: result.tooBig });
+			return result;
+		},
 		remove(id, createdAt) {
 			const removed = remove.immediate(id, createdAt);
 			if (removed) log.info("shape removed", { shape: id });

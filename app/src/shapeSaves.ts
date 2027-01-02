@@ -7,7 +7,7 @@ export const KEEPALIVE_BODY_MAX = 60_000;
 export const KEEPALIVE_TOTAL_MAX = 64_000;
 
 export interface ShapeSaveBody {
-	saved: ShapeValues;
+	saves: ShapeValues[];
 	createdAt: string;
 	screen: string;
 	seq: number;
@@ -21,7 +21,7 @@ export interface ShapeSaveNotes {
 export type ShapeSaveSend = (
 	body: ShapeSaveBody,
 	options: { keepalive: boolean },
-) => Promise<{ savedVersion: number }>;
+) => Promise<{ savedVersion: number; tooBig: string | null }>;
 
 export interface ShapeSavesOptions {
 	shapeId: string;
@@ -35,27 +35,11 @@ export interface ShapeSavesOptions {
 
 interface ActiveSave {
 	taps: ShapeValues[];
-	keepalive: boolean;
-}
-
-function merged(taps: ShapeValues[]): ShapeValues {
-	const out: ShapeValues = {};
-	for (const tap of taps) Object.assign(out, tap);
-	return out;
+	seq: number;
+	cutOffOnLeave: boolean;
 }
 
 function withoutReplaced(taps: ShapeValues[]): ShapeValues[] {
-	const later = new Set<string>();
-	const out: ShapeValues[] = [];
-	for (const tap of taps.toReversed()) {
-		const kept = Object.entries(tap).filter(([key]) => !later.has(key));
-		for (const [key] of kept) later.add(key);
-		if (kept.length > 0) out.push(Object.fromEntries(kept));
-	}
-	return out.reverse();
-}
-
-function withoutStale(taps: ShapeValues[]): ShapeValues[] {
 	const later = new Set<string>();
 	return taps
 		.toReversed()
@@ -77,16 +61,10 @@ function statusOf(err: unknown): number | null {
 export class ShapeSaves {
 	readonly createdAt: string;
 
-	private readonly shapeId: string;
+	private readonly options: ShapeSavesOptions;
 	private readonly screen = newHistorySegment();
-	private readonly send: ShapeSaveSend;
-	private readonly onRead: (() => void) | undefined;
-	private readonly onMissing: (() => void) | undefined;
-	private readonly onNotes: ((notes: ShapeSaveNotes) => void) | undefined;
-	private readonly onSaved: ((savedVersion: number) => void) | undefined;
 	private readonly encoder = new TextEncoder();
 	private pending: ShapeValues[] = [];
-	private split: ShapeValues[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private seq = 0;
 	private normalBusy = false;
@@ -98,13 +76,8 @@ export class ShapeSaves {
 	private big: string | null = null;
 
 	constructor(options: ShapeSavesOptions) {
-		this.shapeId = options.shapeId;
+		this.options = options;
 		this.createdAt = options.createdAt;
-		this.send = options.send;
-		this.onRead = options.onRead;
-		this.onMissing = options.onMissing;
-		this.onNotes = options.onNotes;
-		this.onSaved = options.onSaved;
 	}
 
 	saveError(): string | null {
@@ -116,7 +89,8 @@ export class ShapeSaves {
 	}
 
 	overlay(): ShapeValues {
-		return merged([...this.active.flatMap((save) => save.taps), ...this.split, ...this.pending]);
+		const taps = [...this.active.flatMap((save) => save.taps), ...this.pending];
+		return Object.fromEntries(taps.flatMap((tap) => Object.entries(tap)));
 	}
 
 	dismissTooBig(): void {
@@ -127,7 +101,7 @@ export class ShapeSaves {
 
 	tap(patch: ShapeValues): void {
 		if (this.disposed) return;
-		this.pending = withoutStale([...this.pending, patch]);
+		this.pending = withoutReplaced([...this.pending, patch]);
 		if (this.timer === undefined) {
 			this.timer = setTimeout(() => {
 				this.timer = undefined;
@@ -138,35 +112,25 @@ export class ShapeSaves {
 
 	retry(): void {
 		if (this.disposed) return;
-		if (this.timer !== undefined) {
-			clearTimeout(this.timer);
-			this.timer = undefined;
-		}
+		this.stopTimer();
 		this.pump();
 	}
 
 	leave(): void {
-		if (this.timer !== undefined) {
-			clearTimeout(this.timer);
-			this.timer = undefined;
+		this.stopTimer();
+		for (const save of this.active) {
+			if (!save.cutOffOnLeave) continue;
+			save.cutOffOnLeave = false;
+			this.sendSmallCopy(save.taps, save.seq);
 		}
-		const jobs = this.split.map((tap) => [tap]);
-		if (this.pending.length > 0) {
-			if (jobs.length > 0) jobs.push(...this.pending.map((tap) => [tap]));
-			else jobs.push(this.pending);
-		}
-		const cutOff = this.active.filter((save) => !save.keepalive).flatMap((save) => save.taps);
-		this.split = [];
+		if (this.pending.length === 0) return;
+		const taps = this.pending;
 		this.pending = [];
-		this.sendSmall(cutOff, jobs);
-		for (const job of jobs) this.startSend(job, true);
+		this.startSend(taps, true);
 	}
 
 	drop(): void {
 		this.clearQueue();
-		this.generation += 1;
-		this.error = null;
-		this.big = null;
 		this.notify();
 	}
 
@@ -175,20 +139,24 @@ export class ShapeSaves {
 		this.disposed = true;
 	}
 
+	private stopTimer(): void {
+		clearTimeout(this.timer);
+		this.timer = undefined;
+	}
+
 	private clearQueue(): void {
+		this.stopTimer();
 		this.pending = [];
-		this.split = [];
-		if (this.timer !== undefined) {
-			clearTimeout(this.timer);
-			this.timer = undefined;
-		}
 		this.active = [];
 		this.normalBusy = false;
+		this.generation += 1;
+		this.error = null;
+		this.big = null;
 	}
 
 	private notify(): void {
 		if (this.disposed) return;
-		this.onNotes?.({ saveError: this.error, tooBig: this.big });
+		this.options.onNotes?.({ saveError: this.error, tooBig: this.big });
 	}
 
 	private setError(message: string | null): void {
@@ -197,140 +165,94 @@ export class ShapeSaves {
 		this.notify();
 	}
 
-	private setBig(reason: string): void {
-		this.big = reason;
-		this.notify();
-	}
-
 	private room(): number {
 		return Math.min(KEEPALIVE_BODY_MAX, KEEPALIVE_TOTAL_MAX - this.keepaliveBytes);
+	}
+
+	private bodyOf(taps: ShapeValues[], seq: number): ShapeSaveBody {
+		return { saves: taps, createdAt: this.createdAt, screen: this.screen, seq };
 	}
 
 	private bytesOf(value: unknown): number {
 		return this.encoder.encode(JSON.stringify(value)).byteLength;
 	}
 
-	private bodyFor(patch: ShapeValues, seq: number): ShapeSaveBody {
-		return { saved: patch, createdAt: this.createdAt, screen: this.screen, seq };
+	private async post(body: ShapeSaveBody, keepalive: boolean) {
+		const reserved = keepalive ? this.bytesOf(body) : 0;
+		this.keepaliveBytes += reserved;
+		try {
+			return await this.options.send(body, { keepalive });
+		} catch (err) {
+			console.error("shape save failed", { shape: this.options.shapeId, seq: body.seq, status: statusOf(err) }, err);
+			throw err;
+		} finally {
+			this.keepaliveBytes -= reserved;
+		}
 	}
 
-	private sendSmall(cutOff: ShapeValues[], jobs: ShapeValues[][]): void {
-		const total = jobs.reduce((sum, job) => sum + this.bytesOf(this.bodyFor(merged(job), this.seq)), 0);
+	private sendSmallCopy(taps: ShapeValues[], seq: number): void {
 		const room = this.room();
-		const taps = total <= room ? cutOff : [...cutOff, ...jobs.flat()];
-		const fits: ShapeValues[] = [];
-		let used = this.bytesOf(this.bodyFor({}, this.seq)) + 20;
-		const sized = withoutReplaced(taps)
-			.map((tap) => ({ tap, bytes: this.bytesOf(tap) }))
-			.sort((a, b) => a.bytes - b.bytes);
+		let used = this.bytesOf(this.bodyOf([], seq));
+		const fits = new Set<ShapeValues>();
+		const sized = taps.map((tap) => ({ tap, bytes: this.bytesOf(tap) + 1 })).sort((a, b) => a.bytes - b.bytes);
 		for (const { tap, bytes } of sized) {
 			used += bytes;
 			if (used > room) break;
-			fits.push(tap);
+			fits.add(tap);
 		}
-		if (fits.length === 0) return;
-		const seq = ++this.seq;
-		const body = this.bodyFor(merged(fits), seq);
-		const bytes = this.bytesOf(body);
-		this.keepaliveBytes += bytes;
-		void (async () => this.send(body, { keepalive: true }))()
-			.catch((err: unknown) => {
-				console.error("shape save failed", { shape: this.shapeId, seq, status: statusOf(err) }, err);
-			})
-			.finally(() => {
-				this.keepaliveBytes -= bytes;
-			});
+		if (fits.size === 0) return;
+		const body = this.bodyOf(taps.filter((tap) => fits.has(tap)), seq - 1);
+		void this.post(body, true).catch(() => undefined);
 	}
 
-	private startSend(taps: ShapeValues[], forced: boolean): void {
-		const seq = ++this.seq;
-		const body = this.bodyFor(merged(taps), seq);
-		const bytes = this.bytesOf(body);
-		const keepalive = bytes <= this.room();
-		const reserved = keepalive ? bytes : 0;
-		this.keepaliveBytes += reserved;
-		if (!forced) this.normalBusy = true;
-		const save: ActiveSave = { taps, keepalive };
+	private startSend(taps: ShapeValues[], leaving: boolean): void {
+		this.seq += 2;
+		const body = this.bodyOf(taps, this.seq);
+		const keepalive = this.bytesOf(body) <= this.room();
+		if (leaving && !keepalive) this.sendSmallCopy(taps, body.seq);
+		if (!leaving) this.normalBusy = true;
+		const save: ActiveSave = { taps, seq: body.seq, cutOffOnLeave: !keepalive && !leaving };
 		this.active.push(save);
 		const generation = this.generation;
-		void (async () => this.send(body, { keepalive }))().then(
+		const settled = (): boolean => {
+			this.active = this.active.filter((other) => other !== save);
+			if (generation !== this.generation || this.disposed) return false;
+			if (!leaving) this.normalBusy = false;
+			return true;
+		};
+		void this.post(body, keepalive).then(
 			(result) => {
-				this.keepaliveBytes -= reserved;
-				const index = this.active.indexOf(save);
-				if (index >= 0) this.active.splice(index, 1);
-				if (generation !== this.generation || this.disposed) return;
-				if (!forced) this.normalBusy = false;
+				if (!settled()) return;
 				this.setError(null);
-				this.onSaved?.(result.savedVersion);
+				this.options.onSaved?.(result.savedVersion);
+				if (result.tooBig !== null) {
+					this.big = result.tooBig;
+					this.notify();
+					this.options.onRead?.();
+				}
 				this.pump();
 			},
 			(err: unknown) => {
-				this.keepaliveBytes -= reserved;
-				const index = this.active.indexOf(save);
-				if (index >= 0) this.active.splice(index, 1);
-				const status = statusOf(err);
-				console.error("shape save failed", { shape: this.shapeId, seq, status }, err);
-				if (generation !== this.generation || this.disposed) return;
-				if (!forced) this.normalBusy = false;
-				this.failed(taps, err);
+				if (settled()) this.failed(taps, err);
 			},
 		);
 	}
 
 	private pump(): void {
-		if (this.disposed || this.normalBusy) return;
-		const next = this.split.shift();
-		if (next !== undefined) {
-			this.startSend([next], false);
-			return;
-		}
-		if (this.timer !== undefined) return;
-		if (this.pending.length === 0) return;
+		if (this.disposed || this.normalBusy || this.timer !== undefined || this.pending.length === 0) return;
 		const taps = this.pending;
 		this.pending = [];
 		this.startSend(taps, false);
 	}
 
 	private failed(taps: ShapeValues[], err: unknown): void {
-		const status = statusOf(err);
-		if (status === 404) {
+		if (statusOf(err) === 404) {
 			this.clearQueue();
-			this.generation += 1;
-			this.error = null;
-			this.big = null;
 			this.notify();
-			this.onMissing?.();
+			this.options.onMissing?.();
 			return;
 		}
-		const message = describe(err);
-		if (status === 413) {
-			if (taps.length > 1) {
-				this.split.push(...taps);
-				this.setError(null);
-				this.pump();
-				return;
-			}
-			const entries = Object.entries(merged(taps));
-			if (entries.length > 1) {
-				const ordered = [
-					...entries.filter(([, value]) => value === null),
-					...entries.filter(([, value]) => value !== null),
-				];
-				this.split.unshift(...ordered.map(([key, value]) => ({ [key]: value })));
-				this.setError(null);
-				this.pump();
-				return;
-			}
-			if (entries.length === 1) {
-				this.setBig(message);
-				this.setError(null);
-				this.onRead?.();
-				this.pump();
-				return;
-			}
-		}
-		this.pending = withoutStale([...taps, ...this.split, ...this.pending]);
-		this.split = [];
-		this.setError(message);
+		this.pending = withoutReplaced([...taps, ...this.pending]);
+		this.setError(describe(err));
 	}
 }

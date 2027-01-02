@@ -2003,7 +2003,9 @@ the script does not run and the rest of the page is missing; with a text box, th
 the page ends up inside the box. In unusual pages (scripts that add scripts
 inside an open tag, text box or table, or after a script from another site) the `<` can
 land a little off or go missing, and very rarely the guard's own marker (`held-` and a
-number) stays.
+number) stays. (d) In Chromium, when a script rewrites the whole page after loading
+without a doctype, a table written inside an open paragraph comes after that paragraph,
+as in any page with a doctype.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old

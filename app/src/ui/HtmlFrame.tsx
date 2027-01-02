@@ -169,6 +169,10 @@ function place(h,t){
 		return;
 	}
 	if(raw&&t.raw==="script")return;
+	if(t.mode==="data"&&bodyOf(document)===null){
+		if(findDoc(document,"template")===null)return;
+		var p=landing();if(p!==undefined&&(p===null||kindOf(p)===9||isRaw(p,"html")||isRaw(p,"head")))return;
+	}
 	var mark=raw||t.mode==="cdata"?key:"<wbr "+key+"/>",e;
 	write(document,mark);e=seek(document,findDoc,allDoc,key);
 	if(e!==null)moor(h,e);else if(!cutOut(h,key))h.key=key
@@ -189,12 +193,14 @@ function queue(h){
 function unmark(h,tail){h.tail=tail;if(late!==null&&h.key===""||!putBack(h,false))queue(h)}
 function sweep(last,ended){var l=late,n;late=null;if(l!==null)quiet(tidy);for(;l!==null;l=n){n=l.next;if(!putBack(l,last)&&!ended)queue(l)}}
 var host=/^(?:foreignobject|desc|title|mi|mo|mn|ms|mtext)$/,coded=/^(?:text\\/html|application\\/xhtml\\+xml)$/i;
-function inForeign(child){
+function landing(){
 	var key=probe+"-"+marks+++"-",e=null;write(document,"<! "+key+">");
 	each(document,allDoc,function(root){for(var w=walk(document,root,128),n;(n=step(w))!==null;)if(read(n)===" "+key){e=n;return true}return false});
-	if(e===null){unmark({key:key,own:true},"");return false}
-	var p=parentOf(e);pull(e);
-	if(p===null||kindOf(p)!==1||spaceOf(p)==="http://www.w3.org/1999/xhtml")return false;
+	if(e===null){unmark({key:key,own:true},"");return}
+	var p=parentOf(e);pull(e);return p;
+}
+function inForeign(child){
+	var p=landing();if(!p||kindOf(p)!==1||spaceOf(p)==="http://www.w3.org/1999/xhtml")return false;
 	var n=lower(nameOf(p));return !child||exec(host,n)===null&&(n!=="annotation-xml"||exec(coded,valueOf(p,"encoding")||"")===null);
 }
 function alien(){return (!loaded||stage(document)==="loading")&&mixed()&&inForeign(true)}
@@ -225,6 +231,7 @@ function settle(){
 	if(body)insert(body,newText(document,h.tail),firstOf(body));else write(h.doc,escaped(h.tail));
 }
 var depth=0,loaded=false,ending=false,gecko="mozInnerScreenX" in window;
+function standard(){if(!gecko&&firstOf(document)===null)write(document,"<!doctype html>")}
 function idle(){return depth===0&&(loaded||running(document)===null)}
 function writer(k,end){put(P,k,function(){depth++;try{
 	var s="",i,mine=this===document,by=running(document);for(i=0;i<arguments.length;i++)s+=arguments[i];
@@ -232,7 +239,7 @@ function writer(k,end){put(P,k,function(){depth++;try{
 	s=clean(s+end);var p=risky(s),q=p;
 	if(by===null&&mine&&p<s.length){q=s.length-1;while(s[q]!=="<")q--}
 	var tail=cut(s,q),t=null;s=cut(s,0,p)+escaped(cut(s,p,q));
-	if(mine){if(loaded&&stage(document)!=="loading")drawn=false;t=resumes(scan,by)?scan:fresh(by);t.by=by;var run=track(t,s);t=run.state;s=run.rest;if(tail!==""&&t.mode!=="data"&&t.mode!=="raw"&&t.mode!=="cdata"){s+=escaped(tail);tail=""}}
+	if(mine){if(stage(document)!=="loading"){drawn=false;write(document,"");standard()}t=resumes(scan,by)?scan:fresh(by);t.by=by;var run=track(t,s);t=run.state;s=run.rest;if(tail!==""&&t.mode!=="data"&&t.mode!=="raw"&&t.mode!=="cdata"){s+=escaped(tail);tail=""}}
 	write(this,s);
 	if(mine)scan=t;
 	if(tail!==""){settle();var h={doc:this,by:by,tail:tail,spot:null,at:0,key:""};if(mine)place(h,t);held=h}
@@ -243,7 +250,7 @@ document.addEventListener("DOMContentLoaded",function(){loaded=true;settle();swe
 var reopen=U(P.open);put(P,"open",function open(a,b,c){
 	if(arguments.length>2)return reopen(this,a,b,c);
 	if(this===document&&idle()){held=null;scan=null;late=null;drawn=false;quiet(tidy)}
-	return reopen(this);
+	var d=reopen(this);if(this===document)standard();return d;
 });
 writer("write","");writer("writeln","\\n");
 })()</script>`;

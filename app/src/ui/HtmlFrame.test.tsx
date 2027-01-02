@@ -336,6 +336,8 @@ describe("srcdoc", () => {
 				writeln(...parts: string[]): void;
 				close(): void;
 			};
+			const settled: unknown = Reflect.get(dom.document, PropertySymbol.readyState);
+			Reflect.set(dom.document, PropertySymbol.readyState, "loading");
 			writes.length = 0;
 			pageDoc.write("<p>hello</p>");
 			expect(writes).toEqual(["<p>hello</p>"]);
@@ -430,8 +432,6 @@ describe("srcdoc", () => {
 					for (const node of record.addedNodes) probes.push(node.nodeName.toLowerCase());
 			});
 			watcher.observe(dom.document.body, { childList: true });
-			const stage: unknown = Reflect.get(dom.document, PropertySymbol.readyState);
-			Reflect.set(dom.document, PropertySymbol.readyState, "loading");
 			for (const [parts, written] of [
 				[["\n<textarea>note"], ["\n", "<textarea>note"]],
 				[
@@ -447,8 +447,19 @@ describe("srcdoc", () => {
 			await wait();
 			watcher.disconnect();
 			expect(probes.filter((name) => name !== "#text")).toEqual(["#comment", "#comment"]);
-			Reflect.set(dom.document, PropertySymbol.readyState, stage);
+			Reflect.set(dom.document, PropertySymbol.readyState, settled);
 			icon.remove();
+			const kept = [...dom.document.childNodes];
+			for (const node of kept) dom.document.removeChild(node);
+			writes.length = 0;
+			pageDoc.write("<temp");
+			pageDoc.write("late id=x>");
+			expect(writes.slice(0, 2)).toEqual(["", "<!doctype html>"]);
+			expect(writes.at(-1)).toContain("<template");
+			writes.length = 0;
+			dom.document.open();
+			expect(writes).toEqual(["<open>", "<!doctype html>"]);
+			for (const node of kept) dom.document.appendChild(node);
 
 			const innerEl = dom.document.createElement("div");
 			innerEl.innerHTML = '<link rel=preconnect href="https://a.test"><b>inner</b>';

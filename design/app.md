@@ -1998,7 +1998,9 @@ or a new line next to it can move or go missing, in any page. In a page that a s
 leaves open after loading, the `<` can stay away until the next write or close. A script
 that reads the page before the `<` is back does not see it. A written script whose code
 is split right after a `<`, with the rest coming from the page itself, runs without that
-`<`: it can give a wrong result or an error. In unusual pages (scripts that add scripts
+`<`: it can give a wrong result or an error. If that `<` began the script's own end tag,
+the script does not run and the rest of the page is missing; with a text box, the rest of
+the page ends up inside the box. In unusual pages (scripts that add scripts
 inside an open tag, text box or table, or after a script from another site) the `<` can
 land a little off or go missing, and very rarely the guard's own marker (`held-` and a
 number) stays.

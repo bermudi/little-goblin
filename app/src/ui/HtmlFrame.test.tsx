@@ -202,6 +202,11 @@ describe("srcdoc", () => {
 						(this.currentScript?.parentElement ?? this.body).append(marker);
 						return;
 					}
+					const note = /^<!( held-[\d-]+)>$/.exec(content)?.[1];
+					if (note !== undefined && this instanceof HappyDocument) {
+						(this.currentScript?.parentElement ?? this.body).append(this.createComment(note));
+						return;
+					}
 					writes.push(content);
 					if (content.includes("closer()")) this.close();
 					return;
@@ -417,6 +422,33 @@ describe("srcdoc", () => {
 			pageDoc.write("<textarea>note");
 			expect(writes).toEqual(["<textarea>note"]);
 			pageDoc.close();
+			const icon = dom.document.createElementNS("http://www.w3.org/2000/svg", "svg");
+			dom.document.body.prepend(icon);
+			const probes: string[] = [];
+			const watcher = new dom.MutationObserver((records) => {
+				for (const record of records)
+					for (const node of record.addedNodes) probes.push(node.nodeName.toLowerCase());
+			});
+			watcher.observe(dom.document.body, { childList: true });
+			const stage: unknown = Reflect.get(dom.document, PropertySymbol.readyState);
+			Reflect.set(dom.document, PropertySymbol.readyState, "loading");
+			for (const [parts, written] of [
+				[["\n<textarea>note"], ["\n", "<textarea>note"]],
+				[
+					["<b>total", "<texta", "rea>note"],
+					["<b>total", "<texta", "rea>note"],
+				],
+			] as const) {
+				writes.length = 0;
+				for (const part of parts) pageDoc.write(part);
+				expect(writes).toEqual([...written]);
+				pageDoc.close();
+			}
+			await wait();
+			watcher.disconnect();
+			expect(probes.filter((name) => name !== "#text")).toEqual(["#comment", "#comment"]);
+			Reflect.set(dom.document, PropertySymbol.readyState, stage);
+			icon.remove();
 
 			const innerEl = dom.document.createElement("div");
 			innerEl.innerHTML = '<link rel=preconnect href="https://a.test"><b>inner</b>';

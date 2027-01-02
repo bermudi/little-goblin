@@ -59,10 +59,12 @@ var allDoc=U(P.querySelectorAll),allIn=U(DocumentFragment.prototype.querySelecto
 var probe="held-"+cut(""+Math.random(),2),letter=/[a-z]/i,raws=/^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)$/,held=null,scan=null,marks=0;
 function risky(s){var p=s.length;for(;;){var k=p-1;while(k>=0&&p-k<=9&&s[k]!=="<")k--;if(k<0||s[k]!=="<")return p;var w=lower(cut(s,k+1,p)),n=w.length;if(w!==cut("link",0,n)&&w!==cut("template",0,n))return p;p=k}}
 function escaped(t){var o="";for(var i=0;i<t.length;i++)o+=t[i]==="<"?"&lt;":t[i];return o}
-function fresh(by){return {by:by,mode:"data",name:"",closing:false,quote:"",raw:"",end:"",text:"",nested:0,cr:false,foreign:false,known:allDoc(document,"script")}}
+function fresh(by){return {by:by,mode:"data",name:"",closing:false,quote:"",raw:"",end:"",text:"",nested:0,cr:false,foreign:false,alien:false,known:allDoc(document,"script")}}
 function resumes(t,by){if(t===null)return false;if(t.by===by)return true;if(by===null||t.mode==="data")return false;for(var i=0;i<t.known.length;i++)if(t.known[i]===by)return true;return false}
 function gap(c){return c===" "||c==="\\t"||c==="\\n"||c==="\\f"||c==="\\r"}
-var drawn=false;
+var drawn=false,inTag=/^(?:name|gap|attr|after|equals|value|quoted)$/;
+var rawNames="script,style,textarea,title,xmp,iframe,noembed,noframes,noscript,plaintext,";
+function maybeRaw(t){return t.mode==="name"?find(","+rawNames,","+lower(t.name))>=0:exec(raws,lower(t.name))!==null}
 function mixed(){return drawn||findDoc(document,"svg,math,template")!==null}
 function tagEnd(t){var n=lower(t.name);t.mode="data";if(n==="svg"||n==="math")drawn=true;if(!t.closing&&exec(raws,n)!==null){t.mode="raw";t.raw=n;t.end="";t.text="";t.nested=0;t.cr=false}}
 function feedRaw(t,c){
@@ -127,6 +129,7 @@ function each(root,all,visit){
 }
 function spanOf(v,key){
 	var i=find(v,key),j=i+key.length;if(i<0)return null;
+	if(i>2&&cut(v,i-3,i)==="<! "&&v[j]===">")return {from:i-3,to:j+1};
 	if(i>4&&cut(v,i-5,i)==="<wbr "){i-=5;if(v[j]==="/")j++;if(v[j]===">")j++}
 	return {from:i,to:j};
 }
@@ -144,7 +147,7 @@ function moor(h,e){
 }
 function inValue(key,tail){var found=false;each(document,allDoc,function(root,all){
 	for(var l=all(root,"*"),i=0;i<l.length;i++)for(var ns=namesOf(l[i]),k=0;k<ns.length;k++){
-		if(find(ns[k],key)>=0){unset(l[i],ns[k]);if(k>0&&ns[k-1]==="<wbr")unset(l[i],"<wbr");found=true;continue}
+		if(find(ns[k],key)>=0){unset(l[i],ns[k]);if(k>0&&(ns[k-1]==="<wbr"||ns[k-1]==="<!"))unset(l[i],ns[k-1]);found=true;continue}
 		var v=valueOf(l[i],ns[k]),p=v===null?null:spanOf(v,key);
 		if(p!==null){assign(l[i],ns[k],cut(v,0,p.from)+tail+cut(v,p.to));found=true}
 	}
@@ -175,7 +178,8 @@ function putBack(h,last){
 	if(h.key===""){var n=read(h.spot).length;if(n<h.at&&!last)return false;fill(h.spot,h.at<n?h.at:n,h.tail);return true}
 	var e=seek(document,findDoc,allDoc,h.key);
 	if(e!==null)moor(h,e);else if(!cutOut(h,h.key))return inValue(h.key,h.tail);
-	fill(h.spot,h.at,h.tail);return true;
+	if(h.own&&kindOf(h.spot)===8&&read(h.spot)===" ")pull(h.spot);else fill(h.spot,h.at,h.tail);
+	return true;
 }
 function queue(h){
 	h.next=null;
@@ -184,10 +188,16 @@ function queue(h){
 }
 function unmark(h,tail){h.tail=tail;if(late!==null&&h.key===""||!putBack(h,false))queue(h)}
 function sweep(last,ended){var l=late,n;late=null;if(l!==null)quiet(tidy);for(;l!==null;l=n){n=l.next;if(!putBack(l,last)&&!ended)queue(l)}}
+var host=/^(?:foreignobject|desc|title|mi|mo|mn|ms|mtext)$/,coded=/^(?:text\\/html|application\\/xhtml\\+xml)$/i;
 function inForeign(child){
-	var key=probe+"-"+marks+++"-",e;write(document,"<wbr "+key+"/>");e=seek(document,findDoc,allDoc,key);if(e===null){unmark({key:key},"");return false}
-	var p=child?e:parentOf(e);drop(e);return p!==null&&kindOf(p)===1&&spaceOf(p)!=="http://www.w3.org/1999/xhtml";
+	var key=probe+"-"+marks+++"-",e=null;write(document,"<! "+key+">");
+	each(document,allDoc,function(root){for(var w=walk(document,root,128),n;(n=step(w))!==null;)if(read(n)===" "+key){e=n;return true}return false});
+	if(e===null){unmark({key:key,own:true},"");return false}
+	var p=parentOf(e);pull(e);
+	if(p===null||kindOf(p)!==1||spaceOf(p)==="http://www.w3.org/1999/xhtml")return false;
+	var n=lower(nameOf(p));return !child||exec(host,n)===null&&(n!=="annotation-xml"||exec(coded,valueOf(p,"encoding")||"")===null);
 }
+function alien(){return (!loaded||stage(document)==="loading")&&mixed()&&inForeign(true)}
 function pass(t,s){
 	if(s==="")return t;
 	scan=t;write(document,s);if(scan===t)return t;
@@ -198,15 +208,14 @@ function pass(t,s){
 function track(t,s){
 	for(var at=0,from=-1,i=0;i<s.length;i++){
 		if(t.mode==="data"&&s[i]==="<"&&s[i+1]==="!"&&(i+2===s.length||s[i+2]==="[")){t=pass(t,cut(s,at,i));at=i;if(t.mode==="data")t.foreign=inForeign(false)}
-		var was=t.mode;if(was==="data"&&s[i]==="<")from=i;feed(t,s[i]);
-		if(t.mode==="raw"&&was!=="raw"&&mixed()){
-			if(from>=0){t=pass(t,cut(s,at,from));at=from}
-			if(loaded&&stage(document)!=="loading")continue;
-			if(from>=0&&bodyOf(document)!==null){if(inForeign(true))t.mode="data"}
-			else{t=pass(t,cut(s,at,i+1));at=i+1;var box=openRaw(t.raw);if(box!==null&&nameOf(box)===t.raw)t.mode="data"}
+		var was=t.mode;if(was==="data"&&s[i]==="<"){from=i;t.alien=false}feed(t,s[i]);
+		if(t.mode==="raw"&&was!=="raw"){
+			if(from>=0&&mixed()){t=pass(t,cut(s,at,from));at=from;t.alien=alien()}
+			if(t.alien)t.mode="data";
 		}
 		if(t.mode==="data"&&t.closing&&lower(t.name)==="script"){t.name="";t=pass(t,cut(s,at,i+1));at=i+1}
 	}
+	if(from>=0&&!t.closing&&exec(inTag,t.mode)!==null&&maybeRaw(t)&&mixed()){t=pass(t,cut(s,at,from));at=from;t.alien=alien()}
 	return {state:t,rest:cut(s,at)};
 }
 function settle(){
@@ -223,7 +232,7 @@ function writer(k,end){put(P,k,function(){depth++;try{
 	s=clean(s+end);var p=risky(s),q=p;
 	if(by===null&&mine&&p<s.length){q=s.length-1;while(s[q]!=="<")q--}
 	var tail=cut(s,q),t=null;s=cut(s,0,p)+escaped(cut(s,p,q));
-	if(mine){t=resumes(scan,by)?scan:fresh(by);t.by=by;var run=track(t,s);t=run.state;s=run.rest;if(tail!==""&&t.mode!=="data"&&t.mode!=="raw"&&t.mode!=="cdata"){s+=escaped(tail);tail=""}}
+	if(mine){if(loaded&&stage(document)!=="loading")drawn=false;t=resumes(scan,by)?scan:fresh(by);t.by=by;var run=track(t,s);t=run.state;s=run.rest;if(tail!==""&&t.mode!=="data"&&t.mode!=="raw"&&t.mode!=="cdata"){s+=escaped(tail);tail=""}}
 	write(this,s);
 	if(mine)scan=t;
 	if(tail!==""){settle();var h={doc:this,by:by,tail:tail,spot:null,at:0,key:""};if(mine)place(h,t);held=h}
@@ -233,7 +242,7 @@ put(P,"close",function close(){if(this===document&&depth>0&&loaded&&!gecko)endin
 document.addEventListener("DOMContentLoaded",function(){loaded=true;settle();sweep(true,true)});
 var reopen=U(P.open);put(P,"open",function open(a,b,c){
 	if(arguments.length>2)return reopen(this,a,b,c);
-	if(this===document&&idle()){held=null;scan=null;late=null;quiet(tidy)}
+	if(this===document&&idle()){held=null;scan=null;late=null;drawn=false;quiet(tidy)}
 	return reopen(this);
 });
 writer("write","");writer("writeln","\\n");

@@ -1238,6 +1238,12 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 	const openConversation = (id: string) => {
 		void select(id).catch((err: unknown) => console.error("open conversation failed", err));
 	};
+	const openBranch = (id: string) => {
+		const inBot = currentMainBot !== undefined || (current !== null && currentBot?.sideConversationIds.includes(current) === true);
+		setStartedChat({ id, botId: inBot ? currentBotId : undefined });
+		void acted("conversations");
+		openConversation(id);
+	};
 	const openFound = (hit: AppSearchHit) => {
 		void select(hit.conversationId)
 			.then(() => {
@@ -2135,12 +2141,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								)}
 								onOpenNote={openNote}
 								notePins={notesChat === current}
-								onBranched={(id) => {
-									const inBot = currentMainBot !== undefined || currentBot?.sideConversationIds.includes(current) === true;
-									setStartedChat({ id, botId: inBot ? currentBotId : undefined });
-									void acted("conversations");
-									openConversation(id);
-								}}
+								onBranched={openBranch}
 							/>
 					))}
 				{page === "rolling" &&
@@ -2244,6 +2245,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							rollDisabled={rollingCurrent?.busy === true}
 							onSeeded={() => {}}
 							firstSendUnconfirmed={rollingUnconfirmed && rollingId === rollingCurrent?.id}
+							onBranched={openBranch}
 							onSendAccepted={() => {
 								setRollingUnconfirmed(false);
 								void acted("conversations");

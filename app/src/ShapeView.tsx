@@ -9,7 +9,7 @@ import { shapeDocument, shapeMessage, webLink, withPatch } from "./shapeFrame.ts
 import type { ShapeMessage, ShapeState, ShapeValues } from "./shapeFrame.ts";
 import { ShapeSaves } from "./shapeSaves.ts";
 import type { ShapeSaveNotes } from "./shapeSaves.ts";
-import { ShapeTap } from "./shapeTap.ts";
+import { HOLD_SLACK_MS, ShapeTap } from "./shapeTap.ts";
 import { useLive } from "./useLive.tsx";
 
 const OPENING_PREFIX = "goblin-shape-opening:";
@@ -278,7 +278,7 @@ export function ShapeView(props: ShapeViewProps) {
 				}
 				refusalLogged.current = false;
 				perform(pendingAction);
-			}, decision.holdMs);
+			}, Math.ceil(decision.holdMs) + HOLD_SLACK_MS);
 			return;
 		}
 		refusalLogged.current = false;

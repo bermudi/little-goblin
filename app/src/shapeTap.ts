@@ -1,4 +1,6 @@
-export const TAP_WINDOW_MS = 5250;
+export const ACTIVATION_MS = 5000;
+export const TAP_WINDOW_MS = ACTIVATION_MS + 20;
+export const HOLD_SLACK_MS = 5;
 
 export type TapDecision = "act" | "refuse" | { holdMs: number };
 

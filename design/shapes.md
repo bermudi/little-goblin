@@ -45,7 +45,9 @@ operator taps a card in the chat, or a row under "Shapes" in the chat list.
   alone never arms a page; only a tap in the frame does. While an app dialog is
   open, the page's asks are ignored, and a closed dialog counts as a dismissal
   that holds the next ask. In Firefox a tap in the first 5 s after a tap in the
-  app acts only when those 5 s are over. Refusals are logged once per burst.
+  app acts only when those 5 s are over; a tap within about 30 ms of the app tap
+  is dropped, because by then the two cannot be told apart. Refusals are logged
+  once per burst.
 - **Shipped files.** The seeded feed page `skills/feed/feed.html` is recorded
   trusted as `shipped` under the seeded file's real path with the release's own
   bytes. A clean chat can create from, read and update it. A copy that changed

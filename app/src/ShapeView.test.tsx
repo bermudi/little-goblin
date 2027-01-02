@@ -8,6 +8,7 @@ import type { AppShapeItem, AppShapeResponse, AppShapeSaveRequest } from "../../
 import { LiveStore } from "./live.ts";
 import { ShapeView } from "./ShapeView.tsx";
 import { SHAPE_COLORS, shapeDocument, shapeMessage, webLink } from "./shapeFrame.ts";
+import { TAP_WINDOW_MS } from "./shapeTap.ts";
 import { withLive } from "./testkit.ts";
 import type { ConfirmRequest } from "./confirm.tsx";
 
@@ -314,7 +315,7 @@ test("a looping page cannot take over Delete, and Delete deletes", async () => {
 test("a held tap in the frame acts after the window", async () => {
 	let now = 0;
 	await show("feed", () => now);
-	now = 5100;
+	now = TAP_WINDOW_MS - 150;
 	await tell({ type: "say", text: "legit" }, { frameActive: null });
 	now = 10000;
 	await settle(220);
@@ -324,7 +325,7 @@ test("a held tap in the frame acts after the window", async () => {
 test("a held request is dropped on unmount", async () => {
 	let now = 0;
 	await show("feed", () => now);
-	now = 5100;
+	now = TAP_WINDOW_MS - 150;
 	await tell({ type: "say", text: "late" }, { frameActive: null });
 	await act(async () => root.render(null));
 	now = 10000;

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { ShapeTap, TAP_WINDOW_MS } from "./shapeTap.ts";
+import { ACTIVATION_MS, HOLD_SLACK_MS, ShapeTap, TAP_WINDOW_MS } from "./shapeTap.ts";
 
 function clock() {
 	let t = 1000;
@@ -75,4 +75,19 @@ test("a frame tap long after the app click acts without waiting", () => {
 	expect(tap.decide({ parentActive: true, frameActive: null })).toBe("act");
 	tap.appInput();
 	expect(tap.decide({ parentActive: true, frameActive: true })).toBe("act");
+});
+
+test("without a frame signal, a quick tap in the frame still counts when its hold ends", () => {
+	const c = clock();
+	const tap = new ShapeTap(c.now);
+	const appInputAt = c.now();
+	c.advance(100);
+	const frameTapAt = c.now();
+	const held = tap.decide({ parentActive: true, frameActive: null });
+	if (typeof held === "string") throw new Error(`expected a hold, got ${held}`);
+	c.advance(held.holdMs + HOLD_SLACK_MS);
+	expect(c.now() - appInputAt).toBeGreaterThan(ACTIVATION_MS);
+	const stillActive = c.now() - frameTapAt < ACTIVATION_MS;
+	expect(stillActive).toBe(true);
+	expect(tap.decide({ parentActive: stillActive, frameActive: null })).toBe("act");
 });

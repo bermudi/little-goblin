@@ -303,7 +303,7 @@ Stop if more than one vault matches.
     pass-cli vault list --output json |
     jq -er --arg vault Goblin '
       [.vaults[] | select(.name == $vault) | .share_id]
-      | if length == 1 and (.[0] | test("^[A-Za-z0-9_-]{16,256}$"))
+      | if length == 1 and (.[0] | length <= 256 and test("^[A-Za-z0-9_-]{16,256}={0,2}$"))
         then .[0] else error("Expected one matching Goblin vault with a valid Share ID") end'
 )
 ```

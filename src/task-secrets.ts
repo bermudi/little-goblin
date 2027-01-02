@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { channelOf } from "./conversation-address.ts";
 import type { Conversation } from "./conversation-read.ts";
@@ -106,7 +106,7 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 		return !signal.aborted && latest !== null && available(latest) && latest.epoch === epoch &&
 			shareId() === vault && update.run("saving", id, conversationId, "open").changes === 1;
 	});
-	const finish = db.transaction(({ id, conversationId }: RequestScope, ref: string, epoch: number) => {
+	const finish = db.transaction(({ id, conversationId }: RequestScope, ref: string, epoch: number, operation: "saved" | "selected") => {
 		if (update.run("saved", id, conversationId, "saving").changes !== 1) return false;
 		const current = store.get(conversationId);
 		if (current === null || !available(current) || current.epoch !== epoch) return false;
@@ -114,7 +114,7 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 			sourceKey: `task-secret:${id}`,
 			conversationId,
 			kind: "task-secret",
-			text: `The operator saved the API key for request ${id} in Proton Pass. Use only this reference with masked pass-cli run: ${ref}`,
+			text: `The operator ${operation} the API key for request ${id} in Proton Pass. Use only this reference with masked pass-cli run: ${ref}`,
 			facts: null,
 			origin: "task-secret",
 		}, { separate: true });
@@ -127,6 +127,17 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 		});
 		return true;
 	});
+	function resume(scope: RequestScope, ref: string, epoch: number, operation: "saved" | "selected") {
+		const resumed = finish.immediate(scope, ref, epoch, operation);
+		log.info(`task secret ${operation}`, { request: scope.id, continuationQueued: resumed });
+		if (resumed) {
+			try {
+				pump();
+			} catch {
+				log.warn("task secret continuation waiting for dispatcher", { request: scope.id });
+			}
+		}
+	}
 	let busy = false;
 	return {
 		open(conv: Conversation, inputSeq: number | null, callKey: string, name: string) {
@@ -138,6 +149,44 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 		status,
 		dismiss(scope: RequestScope): TaskSecretStatus {
 			return dismiss.immediate(scope);
+		},
+		async keys(scope: RequestScope, signal: AbortSignal, candidateId?: string) {
+			const state = status(scope);
+			if (state !== "open") return state;
+			const current = store.get(scope.conversationId);
+			const vault = shareId();
+			if (current === null || vault === undefined) return "unavailable" as const;
+			if (busy) return "busy" as const;
+			busy = true;
+			try {
+				const keys = await pass.listKeys(vault);
+				if (keys === null) return "unavailable" as const;
+				if (signal.aborted || shareId() !== vault || store.get(scope.conversationId)?.epoch !== current.epoch ||
+					status(scope) !== "open") return status(scope);
+				const byTitle = new Map<string, (typeof keys)[number] | null>();
+				for (const key of keys) {
+					const title = key.title.replace(/\p{White_Space}+/gu, " ")
+						.replace(/[\p{Default_Ignorable_Code_Point}\p{Cc}\p{Cf}]/gu, "")
+						.normalize("NFKC").trim().replace(/\s+/g, " ");
+					const previous = byTitle.get(title);
+					if (title === "") byTitle.set(title, null);
+					else if (previous === undefined) byTitle.set(title, key);
+					else if (previous?.ref !== key.ref) byTitle.set(title, null);
+				}
+				const candidates = [...byTitle].map(([title, key]) => key === null ? { id: null, ref: null, title } : {
+					id: createHash("sha256").update(JSON.stringify([scope.id, current.epoch, key.ref, key.title])).digest("hex"),
+					ref: key.ref,
+					title: key.title,
+				});
+				if (candidateId === undefined) return candidates.map(({ id, title }) => ({ id, title }));
+				const selected = candidates.find(({ id }) => id === candidateId);
+				if (selected === undefined || selected.ref === null) return "stale" as const;
+				if (!start.immediate(scope, current.epoch, vault, signal)) return status(scope);
+				resume(scope, selected.ref, current.epoch, "selected");
+				return "saved" as const;
+			} finally {
+				busy = false;
+			}
 		},
 		async submit(scope: RequestScope, value: string, signal: AbortSignal): Promise<TaskSecretStatus | "unavailable" | "busy"> {
 			const { id, conversationId } = scope;
@@ -165,15 +214,7 @@ export function makeTaskSecrets({ store, pass, now, shareId, wakes, pump }: Task
 				log.info("task secret Pass write started", { request: id });
 				const ref = await writer.create(`${request.name} (Goblin ${id})`, value);
 				if (ref !== null) {
-					const resumed = finish.immediate(scope, ref, current.epoch);
-					log.info("task secret saved", { request: id, continuationQueued: resumed });
-					if (resumed) {
-						try {
-							pump();
-						} catch {
-							log.warn("task secret continuation waiting for dispatcher", { request: id });
-						}
-					}
+					resume(scope, ref, current.epoch, "saved");
 					return "saved";
 				}
 			} catch {

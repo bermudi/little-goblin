@@ -289,6 +289,7 @@ function rig(
 	const itemRef = "pass://share-1017/item-1017";
 	const calls: string[] = [];
 	const pass: TaskPass = {
+		async listKeys() { return []; },
 		async prepare() { return null; },
 		async listLogins() {
 			if (options.listLogins !== undefined) return await options.listLogins();

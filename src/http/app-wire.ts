@@ -640,7 +640,12 @@ export interface AppApprovalsResponse {
 }
 
 export type AppAttentionPage = "programs" | "memory" | "skills" | "delegations";
-export type AppTaskSecretResponse = { state: TaskSecretState };
+export type AppTaskSecretDecision =
+	| { action: "submit"; value: string }
+	| { action: "dismiss" }
+	| { action: "list" }
+	| { action: "choose"; candidateId: string };
+export type AppTaskSecretResponse = { state: TaskSecretState; candidates?: { id: string | null; title: string }[] };
 export type AppTaskSecretWrongChat = { code: "other-chat"; error: string };
 export type AppBrowserSigninCandidate = { id: string; title: string; username: string; hasTotp: boolean };
 export type AppBrowserSigninResponse = {

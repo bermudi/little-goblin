@@ -10,11 +10,24 @@ Open the URL it prints. Send `[request-secret Weather service]` in the
 chat. The card should appear outside Worked and ask for an API key. Use
 only throwaway text in the **API key** field. The field is masked. Press
 Enter in the field or click **Save to Proton Pass**. The card says
-**Saved to Proton Pass** and a new turn starts with the `pass://`
-reference only. After reload, the card still says **Saved to Proton
+**Key ready in Proton Pass** and a new turn starts with the `pass://`
+reference only. After reload, the card still says **Key ready in Proton
 Pass**. Save a second throwaway key and check that its `pass://` reference
 differs from the first. Open a third request and select **Dismiss request**.
 It closes without a write or a continuation.
+
+Send another `[request-secret Weather service]`. Click **Choose from Proton Pass**,
+check the standing-access notice, and choose the first saved item. The same
+reference resumes the chat. The CLI log shows two lists and no additional create.
+
+Give two fake items the same title in the isolated vault. Open the picker
+in a new request. It should tell you to rename the items and show no **Use**
+button for that title. Items with unique titles remain available. Rename
+one of the fake items, click **Refresh list**, and check that you can now
+choose either item by its title. Repeat with a composed and decomposed
+accent and with invisible controls such as a word joiner, DEL, or an
+interlinear annotation mark. Tabs and line breaks compare as spaces. A
+title with only invisible characters should show the blank-title notice.
 
 To check chat ownership, branch from a reply with an open key request.
 In the branch the card says **This request belongs to another chat.**
@@ -49,10 +62,8 @@ This uses only the fake CLI, not live Proton Pass writes, grants or resolution.
 
 ## The pass-cli skill's session guard
 
-The guard in `deploy/skills/pass-cli/SKILL.md` runs plain `pass-cli info` and looks
-for `Personal Access Token` and `[Agent]` in its text. The fake answers plain `info`
-with `Personal Access Token: [Agent] goblin-dev` (the real output format is not
-checked), and `info --output json` as before. Both fakes find the session folder
+The guard in `deploy/skills/pass-cli/SKILL.md` checks `pass-cli info --output json`
+for the exact token name `[Agent] goblin-dev`. Both fakes find the session folder
 from `GOBLIN_HOME` (`$GOBLIN_HOME/state/pass-cli-task`), not from the current
 directory, so the guard works from any directory the Bash tool starts in. A
 renewal (`pass-keys login goblin-task`) recreates that same folder. The modes

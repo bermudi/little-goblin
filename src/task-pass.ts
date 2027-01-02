@@ -5,9 +5,9 @@ import { join } from "node:path";
 import { z } from "zod";
 import { goblinHome } from "./goblin-home.ts";
 import { log } from "./log.ts";
+import { passId } from "./pass-id.ts";
 import { deadline } from "./timing.ts";
 
-const passId = z.string().regex(/^[A-Za-z0-9_-]{16,256}$/);
 export const taskVaultShareId = passId;
 
 const agentInfo = z.object({ personal_access_token_name: z.literal("[Agent] goblin-dev") });
@@ -16,7 +16,7 @@ type Failure =
 	| "invalid-share-id" | "session-stat-failed" | "session-create-failed" | "session-not-directory" | "session-owner-mismatch" | "session-not-private"
 	| "spawn-failed" | "timed-out" | "nonzero-exit" | "read-or-wait-failed"
 	| "invalid-json" | "wrong-agent" | "invalid-item-id"
-	| "invalid-login-list" | "invalid-login-ref" | "field-read-failed" | "login-create-failed" | "totp-failed"
+	| "invalid-key-list" | "invalid-login-list" | "invalid-login-ref" | "field-read-failed" | "login-create-failed" | "totp-failed"
 	| "login-spawn-failed" | "login-timed-out" | "login-failed";
 
 function errnoCode(error: unknown): string | undefined {
@@ -37,6 +37,7 @@ export interface TaskPass {
 	prepare(shareId: string): Promise<{
 		create(title: string, value: string): Promise<string | null>;
 	} | null>;
+	listKeys(shareId: string): Promise<{ ref: string; title: string }[] | null>;
 	listLogins(): Promise<TaskPassLogin[]>;
 	readLogin(ref: string): Promise<{ username: string; password: string } | null>;
 	totp(ref: string): Promise<string | null>;
@@ -56,6 +57,10 @@ export interface TaskPassLogin {
 	urls: string[];
 	hasTotp: boolean;
 }
+
+const keyItemList = z.object({
+	items: z.array(z.object({ id: passId, share_id: passId, title: z.string(), item_type: z.string() })),
+});
 
 const loginItemList = z.union([
 	z.array(z.record(z.string(), z.unknown())),
@@ -112,10 +117,9 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		stdin?: string,
 	): Promise<{ output: string } | { failure: Failure }> {
 		const env = childEnv({ PROTON_PASS_SESSION_DIR: sessionDir });
-	if (stdin !== undefined) env.PROTON_PASS_AGENT_REASON = "Save an API key submitted by the operator in the Goblin app";
-	if (operation === "create-login" && stdin !== undefined) {
-		env.PROTON_PASS_AGENT_REASON = "Save a login submitted by the operator in the Goblin app";
-	}
+		if (operation === "create") env.PROTON_PASS_AGENT_REASON = "Save an API key submitted by the operator in the Goblin app";
+		if (operation === "create-login") env.PROTON_PASS_AGENT_REASON = "Save a login submitted by the operator in the Goblin app";
+		if (operation === "list") env.PROTON_PASS_AGENT_REASON = "List saved items for a private Goblin app request";
 		const fail = (reason: Failure, detail?: { code?: string | undefined; exitCode?: number }): { failure: Failure } => {
 			failed(operation, reason, detail);
 			return { failure: reason };
@@ -238,10 +242,10 @@ export function makeTaskPass(stateDir: string): TaskPass {
 		return true;
 	}
 	function itemRef(ref: string): { share: string; item: string } | null {
-		const parsed = /^pass:\/\/([A-Za-z0-9_-]{16,256})\/([A-Za-z0-9_-]{16,256})(?:\/[A-Za-z0-9_-]{1,64})?$/.exec(ref);
-		const share = parsed?.[1];
-		const item = parsed?.[2];
-		return share === undefined || item === undefined ? null : { share, item };
+		const [, share, item] = /^pass:\/\/([^/]+)\/([^/]+)(?:\/[A-Za-z0-9_-]{1,64})?$/.exec(ref) ?? [];
+		const parsedShare = passId.safeParse(share);
+		const parsedItem = passId.safeParse(item);
+		return parsedShare.success && parsedItem.success ? { share: parsedShare.data, item: parsedItem.data } : null;
 	}
 	async function readField(ref: string, field: string): Promise<string | null> {
 		const item = itemRef(ref);
@@ -329,6 +333,24 @@ export function makeTaskPass(stateDir: string): TaskPass {
 			if ("failure" in result) return null;
 			const id = passId.safeParse(result.output.trim());
 			return id.success ? `pass://${input.shareId}/${id.data}` : null;
+		},
+		async listKeys(shareId) {
+			if (!(await ensureSession(shareId, "list"))) return null;
+			const result = await run("list", [
+				"item", "list", "--share-id", shareId, "--filter-type", "custom", "--filter-state", "active", "--output", "json",
+			]);
+			if ("failure" in result) return null;
+			let raw: unknown;
+			try {
+				raw = JSON.parse(result.output);
+			} catch {
+				return failed("list", "invalid-json");
+			}
+			const parsed = keyItemList.safeParse(raw);
+			if (!parsed.success) return failed("list", "invalid-key-list");
+			return parsed.data.items
+				.filter((item) => item.share_id === shareId && item.item_type === "custom" && item.title.trim() !== "")
+				.map((item) => ({ ref: `pass://${shareId}/${item.id}/api_key`, title: item.title }));
 		},
 		async prepare(shareId) {
 			if (!(await ensureSession(shareId))) return null;

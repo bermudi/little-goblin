@@ -79,12 +79,28 @@ and never falls back to another session.
 
 The key form and the pass-cli skill in Goblin's shell share one task
 session in `state/pass-cli-task`, and `src/task-pass.ts` is the only
-Goblin code that calls `pass-cli`. Both users are the same `goblin-dev`
+in-process adapter for that session. Both users are the same `goblin-dev`
 agent with the same grants, and `pass-cli` locks its session file across
 processes, so a second session added no protection. When the session has
 ended, Goblin renews it itself with `pass-keys login goblin-task` before
 the next Pass call. Rejected: keeping a separate key-form session with
 shared code: one more login for the operator and no extra protection.
+
+### Reusing keys and limiting operations
+
+The private key form can also select an active custom item in the configured
+Goblin vault. Selection rechecks the listing and the chat before continuing
+with its `api_key` reference. This relies on standing access. The shell
+already has that agent session, so a use counter inside the app could not
+limit access to those items.
+
+The optional [operation broker](../docs/pass-broker.md) has a different
+principal and no app-side grant endpoint. The operator controls a fixed
+consumer and Pass field from a separate terminal. A grant applies to every
+caller with socket access, across chats. A one-time grant is spent before
+launch, even if the result is lost. Replacing a grant invalidates pending
+requests. Revocation prevents future launches and cannot undo a running
+command or invalidate downstream sessions.
 
 ### ChatGPT device-code ownership
 

@@ -54,7 +54,7 @@ put(P,"createElementNS",function createElementNS(s,n,o){return o===undefined?mak
 var I=DOMImplementation.prototype,makeDoc=U(I.createDocument);put(I,"createDocument",function createDocument(s,n,t){return makeDoc(this,s,n===null?n:name(n),t===undefined?null:t)});
 if(window.CustomElementRegistry){var R=CustomElementRegistry.prototype,define=U(R.define);put(R,"define",function(n,c,o){var x=o==null?undefined:o.extends;if(x!==undefined)x=name(x);return x===undefined?define(this,n,c):define(this,n,c,{__proto__:null,extends:x})})}
 var N=Node.prototype;function getter(o,k){return U(G(o,k).get)}
-var write=U(P.write),shut=U(P.close),running=getter(P,"currentScript"),bodyOf=getter(P,"body"),parentOf=getter(N,"parentNode"),lastOf=getter(N,"lastChild"),firstOf=getter(N,"firstChild"),beforeOf=getter(N,"previousSibling"),kindOf=getter(N,"nodeType"),insert=U(N.insertBefore),newText=U(P.createTextNode),read=getter(CharacterData.prototype,"data"),fill=U(CharacterData.prototype.insertData),pull=U(CharacterData.prototype.remove);
+var write=U(P.write),shut=U(P.close),running=getter(P,"currentScript"),stage=getter(P,"readyState"),bodyOf=getter(P,"body"),parentOf=getter(N,"parentNode"),lastOf=getter(N,"lastChild"),firstOf=getter(N,"firstChild"),beforeOf=getter(N,"previousSibling"),kindOf=getter(N,"nodeType"),insert=U(N.insertBefore),newText=U(P.createTextNode),read=getter(CharacterData.prototype,"data"),fill=U(CharacterData.prototype.insertData),pull=U(CharacterData.prototype.remove);
 var allDoc=U(P.querySelectorAll),allIn=U(DocumentFragment.prototype.querySelectorAll),contentOf=getter(HTMLTemplateElement.prototype,"content"),nameOf=getter(E,"tagName"),spaceOf=getter(E,"namespaceURI"),walk=U(P.createTreeWalker),step=U(Object.getPrototypeOf(walk(document,document)).nextNode),trim=U(CharacterData.prototype.deleteData),find=U(String.prototype.indexOf),namesOf=U(E.getAttributeNames),valueOf=U(E.getAttribute),assign=U(E.setAttribute),unset=U(E.removeAttribute),quiet=U(M.prototype.disconnect);
 var probe="held-"+cut(""+Math.random(),2),letter=/[a-z]/i,raws=/^(?:script|style|textarea|title|xmp|iframe|noembed|noframes|noscript|plaintext)$/,held=null,scan=null,marks=0;
 function risky(s){var p=s.length;for(;;){var k=p-1;while(k>=0&&p-k<=9&&s[k]!=="<")k--;if(k<0||s[k]!=="<")return p;var w=lower(cut(s,k+1,p)),n=w.length;if(w!==cut("link",0,n)&&w!==cut("template",0,n))return p;p=k}}
@@ -62,7 +62,9 @@ function escaped(t){var o="";for(var i=0;i<t.length;i++)o+=t[i]==="<"?"&lt;":t[i
 function fresh(by){return {by:by,mode:"data",name:"",closing:false,quote:"",raw:"",end:"",text:"",nested:0,cr:false,foreign:false,known:allDoc(document,"script")}}
 function resumes(t,by){if(t===null)return false;if(t.by===by)return true;if(by===null||t.mode==="data")return false;for(var i=0;i<t.known.length;i++)if(t.known[i]===by)return true;return false}
 function gap(c){return c===" "||c==="\\t"||c==="\\n"||c==="\\f"||c==="\\r"}
-function tagEnd(t){var n=lower(t.name);t.mode="data";if(!t.closing&&exec(raws,n)!==null){t.mode="raw";t.raw=n;t.end="";t.text="";t.nested=0;t.cr=false}}
+var drawn=false;
+function mixed(){return drawn||findDoc(document,"svg,math,template")!==null}
+function tagEnd(t){var n=lower(t.name);t.mode="data";if(n==="svg"||n==="math")drawn=true;if(!t.closing&&exec(raws,n)!==null){t.mode="raw";t.raw=n;t.end="";t.text="";t.nested=0;t.cr=false}}
 function feedRaw(t,c){
 	var e=lower(t.end),stop=gap(c)||c==="/"||c===">",shutting=stop&&cut(e,-t.raw.length-2)==="</"+t.raw;
 	if(c!=="\\n"||!t.cr)t.text+=c==="\\r"?"\\n":c;
@@ -182,9 +184,9 @@ function queue(h){
 }
 function unmark(h,tail){h.tail=tail;if(late!==null&&h.key===""||!putBack(h,false))queue(h)}
 function sweep(last,ended){var l=late,n;late=null;if(l!==null)quiet(tidy);for(;l!==null;l=n){n=l.next;if(!putBack(l,last)&&!ended)queue(l)}}
-function inForeign(){
+function inForeign(child){
 	var key=probe+"-"+marks+++"-",e;write(document,"<wbr "+key+"/>");e=seek(document,findDoc,allDoc,key);if(e===null){unmark({key:key},"");return false}
-	var p=parentOf(e);drop(e);return p!==null&&kindOf(p)===1&&spaceOf(p)!=="http://www.w3.org/1999/xhtml";
+	var p=child?e:parentOf(e);drop(e);return p!==null&&kindOf(p)===1&&spaceOf(p)!=="http://www.w3.org/1999/xhtml";
 }
 function pass(t,s){
 	if(s==="")return t;
@@ -194,10 +196,15 @@ function pass(t,s){
 	n.by=t.by;return n;
 }
 function track(t,s){
-	for(var at=0,i=0;i<s.length;i++){
-		if(t.mode==="data"&&s[i]==="<"&&s[i+1]==="!"&&(i+2===s.length||s[i+2]==="[")){t=pass(t,cut(s,at,i));at=i;if(t.mode==="data")t.foreign=inForeign()}
-		var was=t.mode;feed(t,s[i]);
-		if(t.mode==="raw"&&was!=="raw"){t=pass(t,cut(s,at,i+1));at=i+1;var box=openRaw(t.raw);if(box!==null&&nameOf(box)===t.raw)t.mode="data"}
+	for(var at=0,from=-1,i=0;i<s.length;i++){
+		if(t.mode==="data"&&s[i]==="<"&&s[i+1]==="!"&&(i+2===s.length||s[i+2]==="[")){t=pass(t,cut(s,at,i));at=i;if(t.mode==="data")t.foreign=inForeign(false)}
+		var was=t.mode;if(was==="data"&&s[i]==="<")from=i;feed(t,s[i]);
+		if(t.mode==="raw"&&was!=="raw"&&mixed()){
+			if(from>=0){t=pass(t,cut(s,at,from));at=from}
+			if(loaded&&stage(document)!=="loading")continue;
+			if(from>=0&&bodyOf(document)!==null){if(inForeign(true))t.mode="data"}
+			else{t=pass(t,cut(s,at,i+1));at=i+1;var box=openRaw(t.raw);if(box!==null&&nameOf(box)===t.raw)t.mode="data"}
+		}
 		if(t.mode==="data"&&t.closing&&lower(t.name)==="script"){t.name="";t=pass(t,cut(s,at,i+1));at=i+1}
 	}
 	return {state:t,rest:cut(s,at)};

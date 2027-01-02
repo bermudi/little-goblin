@@ -413,6 +413,10 @@ describe("srcdoc", () => {
 			pageDoc.write("a<");
 			expect(writes).toEqual(["a"]);
 			pageDoc.close();
+			writes.length = 0;
+			pageDoc.write("<textarea>note");
+			expect(writes).toEqual(["<textarea>note"]);
+			pageDoc.close();
 
 			const innerEl = dom.document.createElement("div");
 			innerEl.innerHTML = '<link rel=preconnect href="https://a.test"><b>inner</b>';

@@ -1995,7 +1995,8 @@ script's `document.write` ends in `<`, the guard holds that `<` back and puts it
 its place later. In unusual pages (scripts that add scripts inside an open tag, or
 after a script from another site) it can land a little off. Until then, a script that
 reads the page does not see it, and a written script whose code is split right after
-a `<`, with the rest coming from the page itself, does not run.
+a `<`, with the rest coming from the page itself, runs without that `<`: it can give a
+wrong result or an error.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old

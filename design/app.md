@@ -1993,13 +1993,15 @@ looks up the link's host — not on https, which is how `tailscale serve`
 serves the app; (c) text only: when a
 script's `document.write` ends in `<`, the guard holds that `<` back and puts it in
 its place later: when the script writes more, the page closes or loading ends. Writing
-it at once could let a real link through. In unusual pages (scripts that add scripts
-inside an open tag, or after a script from another site) it can land a little off or go
-missing, and so can white space next to it. In a page that a script leaves open after
-loading, it can stay away until the next write or close. Until it is back, a script that
-reads the page does not see it, and a written script whose code is split right after
-a `<`, with the rest coming from the page itself, runs without that `<`: it can give a
-wrong result or an error.
+it at once could let a real link through. The cost, only around that `<`: white space
+or a new line next to it can move or go missing, in any page. In a page that a script
+leaves open after loading, the `<` can stay away until the next write or close. A script
+that reads the page before the `<` is back does not see it. A written script whose code
+is split right after a `<`, with the rest coming from the page itself, runs without that
+`<`: it can give a wrong result or an error. In unusual pages (scripts that add scripts
+inside an open tag, text box or table, or after a script from another site) the `<` can
+land a little off or go missing, and very rarely the guard's own marker (`held-` and a
+number) stays.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old

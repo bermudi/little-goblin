@@ -33,9 +33,39 @@ export interface ShapeSavesOptions {
 	onSaved?: (savedVersion: number) => void;
 }
 
-interface SplitKey {
-	key: string;
-	value: unknown;
+interface ActiveSave {
+	taps: ShapeValues[];
+	keepalive: boolean;
+}
+
+function merged(taps: ShapeValues[]): ShapeValues {
+	const out: ShapeValues = {};
+	for (const tap of taps) Object.assign(out, tap);
+	return out;
+}
+
+function withoutReplaced(taps: ShapeValues[]): ShapeValues[] {
+	const later = new Set<string>();
+	const out: ShapeValues[] = [];
+	for (const tap of taps.toReversed()) {
+		const kept = Object.entries(tap).filter(([key]) => !later.has(key));
+		for (const [key] of kept) later.add(key);
+		if (kept.length > 0) out.push(Object.fromEntries(kept));
+	}
+	return out.reverse();
+}
+
+function withoutStale(taps: ShapeValues[]): ShapeValues[] {
+	const later = new Set<string>();
+	return taps
+		.toReversed()
+		.filter((tap) => {
+			const keys = Object.keys(tap);
+			const latest = keys.some((key) => !later.has(key));
+			for (const key of keys) later.add(key);
+			return latest;
+		})
+		.reverse();
 }
 
 function statusOf(err: unknown): number | null {
@@ -55,13 +85,13 @@ export class ShapeSaves {
 	private readonly onNotes: ((notes: ShapeSaveNotes) => void) | undefined;
 	private readonly onSaved: ((savedVersion: number) => void) | undefined;
 	private readonly encoder = new TextEncoder();
-	private pending: ShapeValues = {};
-	private splitKeys: SplitKey[] = [];
+	private pending: ShapeValues[] = [];
+	private split: ShapeValues[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private seq = 0;
 	private normalBusy = false;
 	private keepaliveBytes = 0;
-	private active: ShapeValues[] = [];
+	private active: ActiveSave[] = [];
 	private generation = 0;
 	private disposed = false;
 	private error: string | null = null;
@@ -86,10 +116,7 @@ export class ShapeSaves {
 	}
 
 	overlay(): ShapeValues {
-		let out: ShapeValues = {};
-		for (const entry of this.splitKeys) out = { ...out, [entry.key]: entry.value };
-		for (const patch of this.active) out = { ...out, ...patch };
-		return { ...out, ...this.pending };
+		return merged([...this.active.flatMap((save) => save.taps), ...this.split, ...this.pending]);
 	}
 
 	dismissTooBig(): void {
@@ -100,7 +127,7 @@ export class ShapeSaves {
 
 	tap(patch: ShapeValues): void {
 		if (this.disposed) return;
-		this.pending = { ...this.pending, ...patch };
+		this.pending = withoutStale([...this.pending, patch]);
 		if (this.timer === undefined) {
 			this.timer = setTimeout(() => {
 				this.timer = undefined;
@@ -123,16 +150,16 @@ export class ShapeSaves {
 			clearTimeout(this.timer);
 			this.timer = undefined;
 		}
-		if (this.splitKeys.length > 0) {
-			const split: ShapeValues = {};
-			for (const entry of this.splitKeys) split[entry.key] = entry.value;
-			this.splitKeys = [];
-			const entries = this.smallestFirst({ ...split, ...this.pending });
-			this.pending = {};
-			for (const { key, value } of entries) this.startSend({ [key]: value }, true);
-			return;
+		const jobs = this.split.map((tap) => [tap]);
+		if (this.pending.length > 0) {
+			if (jobs.length > 0) jobs.push(...this.pending.map((tap) => [tap]));
+			else jobs.push(this.pending);
 		}
-		while (Object.keys(this.pending).length > 0) this.startSend(this.takeBatch(), true);
+		const cutOff = this.active.filter((save) => !save.keepalive).flatMap((save) => save.taps);
+		this.split = [];
+		this.pending = [];
+		this.sendSmall(cutOff, jobs);
+		for (const job of jobs) this.startSend(job, true);
 	}
 
 	drop(): void {
@@ -149,8 +176,8 @@ export class ShapeSaves {
 	}
 
 	private clearQueue(): void {
-		this.pending = {};
-		this.splitKeys = [];
+		this.pending = [];
+		this.split = [];
 		if (this.timer !== undefined) {
 			clearTimeout(this.timer);
 			this.timer = undefined;
@@ -187,45 +214,49 @@ export class ShapeSaves {
 		return { saved: patch, createdAt: this.createdAt, screen: this.screen, seq };
 	}
 
-	private smallestFirst(patch: ShapeValues): (SplitKey & { bytes: number })[] {
-		return Object.entries(patch)
-			.map(([key, value]) => ({ key, value, bytes: this.bytesOf({ [key]: value }) }))
-			.sort((a, b) => a.bytes - b.bytes);
-	}
-
-	private takeBatch(): ShapeValues {
+	private sendSmall(cutOff: ShapeValues[], jobs: ShapeValues[][]): void {
+		const total = jobs.reduce((sum, job) => sum + this.bytesOf(this.bodyFor(merged(job), this.seq)), 0);
 		const room = this.room();
-		if (this.bytesOf(this.bodyFor(this.pending, this.seq + 1)) <= room) {
-			const all = this.pending;
-			this.pending = {};
-			return all;
-		}
-		const batch: ShapeValues = {};
-		const rest: ShapeValues = {};
-		let used = this.bytesOf(this.bodyFor({}, this.seq + 1));
-		for (const { key, value, bytes } of this.smallestFirst(this.pending)) {
+		const taps = total <= room ? cutOff : [...cutOff, ...jobs.flat()];
+		const fits: ShapeValues[] = [];
+		let used = this.bytesOf(this.bodyFor({}, this.seq)) + 20;
+		const sized = withoutReplaced(taps)
+			.map((tap) => ({ tap, bytes: this.bytesOf(tap) }))
+			.sort((a, b) => a.bytes - b.bytes);
+		for (const { tap, bytes } of sized) {
 			used += bytes;
-			if (used <= room || Object.keys(batch).length === 0) batch[key] = value;
-			else rest[key] = value;
+			if (used > room) break;
+			fits.push(tap);
 		}
-		this.pending = rest;
-		return batch;
+		if (fits.length === 0) return;
+		const seq = ++this.seq;
+		const body = this.bodyFor(merged(fits), seq);
+		const bytes = this.bytesOf(body);
+		this.keepaliveBytes += bytes;
+		void (async () => this.send(body, { keepalive: true }))()
+			.catch((err: unknown) => {
+				console.error("shape save failed", { shape: this.shapeId, seq, status: statusOf(err) }, err);
+			})
+			.finally(() => {
+				this.keepaliveBytes -= bytes;
+			});
 	}
 
-	private startSend(patch: ShapeValues, forced: boolean): void {
+	private startSend(taps: ShapeValues[], forced: boolean): void {
 		const seq = ++this.seq;
-		const body = this.bodyFor(patch, seq);
+		const body = this.bodyFor(merged(taps), seq);
 		const bytes = this.bytesOf(body);
 		const keepalive = bytes <= this.room();
 		const reserved = keepalive ? bytes : 0;
 		this.keepaliveBytes += reserved;
 		if (!forced) this.normalBusy = true;
-		this.active.push(patch);
+		const save: ActiveSave = { taps, keepalive };
+		this.active.push(save);
 		const generation = this.generation;
 		void (async () => this.send(body, { keepalive }))().then(
 			(result) => {
 				this.keepaliveBytes -= reserved;
-				const index = this.active.indexOf(patch);
+				const index = this.active.indexOf(save);
 				if (index >= 0) this.active.splice(index, 1);
 				if (generation !== this.generation || this.disposed) return;
 				if (!forced) this.normalBusy = false;
@@ -235,30 +266,32 @@ export class ShapeSaves {
 			},
 			(err: unknown) => {
 				this.keepaliveBytes -= reserved;
-				const index = this.active.indexOf(patch);
+				const index = this.active.indexOf(save);
 				if (index >= 0) this.active.splice(index, 1);
 				const status = statusOf(err);
 				console.error("shape save failed", { shape: this.shapeId, seq, status }, err);
 				if (generation !== this.generation || this.disposed) return;
 				if (!forced) this.normalBusy = false;
-				this.failed(patch, err);
+				this.failed(taps, err);
 			},
 		);
 	}
 
 	private pump(): void {
 		if (this.disposed || this.normalBusy) return;
-		if (this.splitKeys.length > 0) {
-			const entry = this.splitKeys.shift();
-			if (entry !== undefined) this.startSend({ [entry.key]: entry.value }, false);
+		const next = this.split.shift();
+		if (next !== undefined) {
+			this.startSend([next], false);
 			return;
 		}
 		if (this.timer !== undefined) return;
-		if (Object.keys(this.pending).length === 0) return;
-		this.startSend(this.takeBatch(), false);
+		if (this.pending.length === 0) return;
+		const taps = this.pending;
+		this.pending = [];
+		this.startSend(taps, false);
 	}
 
-	private failed(patch: ShapeValues, err: unknown): void {
+	private failed(taps: ShapeValues[], err: unknown): void {
 		const status = statusOf(err);
 		if (status === 404) {
 			this.clearQueue();
@@ -271,19 +304,24 @@ export class ShapeSaves {
 		}
 		const message = describe(err);
 		if (status === 413) {
-			const keys = Object.keys(patch);
-			if (keys.length > 1) {
-				const entries = Object.entries(patch);
-				const ordered = [
-					...entries.filter(([, value]) => value === null),
-					...entries.filter(([, value]) => value !== null),
-				];
-				this.splitKeys.push(...ordered.map(([key, value]) => ({ key, value })));
+			if (taps.length > 1) {
+				this.split.push(...taps);
 				this.setError(null);
 				this.pump();
 				return;
 			}
-			if (keys.length === 1) {
+			const entries = Object.entries(merged(taps));
+			if (entries.length > 1) {
+				const ordered = [
+					...entries.filter(([, value]) => value === null),
+					...entries.filter(([, value]) => value !== null),
+				];
+				this.split.unshift(...ordered.map(([key, value]) => ({ [key]: value })));
+				this.setError(null);
+				this.pump();
+				return;
+			}
+			if (entries.length === 1) {
 				this.setBig(message);
 				this.setError(null);
 				this.onRead?.();
@@ -291,14 +329,8 @@ export class ShapeSaves {
 				return;
 			}
 		}
-		if (this.splitKeys.length > 0) {
-			const rest: ShapeValues = {};
-			for (const entry of this.splitKeys) rest[entry.key] = entry.value;
-			this.splitKeys = [];
-			this.pending = { ...patch, ...rest, ...this.pending };
-		} else {
-			this.pending = { ...patch, ...this.pending };
-		}
+		this.pending = withoutStale([...taps, ...this.split, ...this.pending]);
+		this.split = [];
 		this.setError(message);
 	}
 }

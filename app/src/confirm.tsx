@@ -56,7 +56,7 @@ export function useConfirm(): {
 				}}
 			>
 				<AlertDialogBackdrop className="veil" />
-				<AlertDialogContent className="msheet confirm-sheet">
+				<AlertDialogContent className="msheet confirm-sheet confirm-ask">
 					<div className="confirm-body">
 						<AlertDialogTitle className="confirm-msg">{shown.req.message}</AlertDialogTitle>
 						{shown.req.detail !== undefined && (

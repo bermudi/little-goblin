@@ -173,11 +173,13 @@ test("keepalive is used only up to the body limit", async () => {
 	expect(big.keepalive).toBe(false);
 });
 
+const shape = (sent: { body: ShapeSaveBody; keepalive: boolean }[]) =>
+	sent.map((s) => [Object.keys(s.body.saved), s.keepalive]);
+
 test("a big save that breaks on leaving does not take a later small tap with it", async () => {
 	const gates: ((err: Error) => void)[] = [];
 	const { saves, sent } = rig(() => new Promise((_resolve, reject) => gates.push(reject)));
-	const big = "y".repeat(90_000);
-	saves.tap({ big });
+	saves.tap({ big: "y".repeat(90_000) });
 	await wait();
 	saves.tap({ tick: true });
 	await wait();
@@ -185,20 +187,62 @@ test("a big save that breaks on leaving does not take a later small tap with it"
 	gates[0]!(new TypeError("Failed to fetch"));
 	await wait(10);
 	saves.leave();
-	expect(sent.slice(1).map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
+	expect(shape(sent.slice(1))).toEqual([
 		[["tick"], true],
-		[["big"], false],
+		[["big", "tick"], false],
 	]);
+	expect(sent.map((s) => s.body.seq)).toEqual([1, 2, 3]);
 });
 
-test("a big save and a small tap made together go in separate saves, the small one first", async () => {
+test("with the page open, one save call over the limit stays whole", async () => {
 	const { saves, sent } = rig();
-	saves.tap({ big: "y".repeat(90_000), tick: true });
+	saves.tap({ log: "L".repeat(70_000), archive: "A".repeat(40_000) });
 	await wait();
-	expect(sent.map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
-		[["tick"], true],
-		[["big"], false],
-	]);
+	expect(shape(sent)).toEqual([[["log", "archive"], false]]);
+	expect(saves.overlay()).toEqual({});
+});
+
+test("leaving never sends part of one save call", async () => {
+	const { saves, sent } = rig();
+	saves.tap({ log: "L".repeat(70_000), archive: "A".repeat(40_000) });
+	saves.leave();
+	expect(shape(sent)).toEqual([[["log", "archive"], false]]);
+});
+
+test("leaving sends the small taps again when they are in a big save on its way", async () => {
+	const { saves, sent } = rig(() => new Promise(() => {}));
+	saves.tap({ tick: 1, mode: "a" });
+	saves.tap({ big: "y".repeat(90_000), mode: "b" });
+	await wait();
+	expect(shape(sent)).toEqual([[["tick", "mode", "big"], false]]);
+	saves.leave();
+	expect(sent.slice(1).map((s) => [s.body.saved, s.keepalive])).toEqual([[{ tick: 1 }, true]]);
+});
+
+test("a refused batch is split by tap first, so one save call is not torn", async () => {
+	const { saves, sent } = rig(async (body) => {
+		if ("huge" in body.saved) throw failure(413, "too big");
+		return { savedVersion: 1 };
+	});
+	saves.tap({ archive: 2, log: 1 });
+	saves.tap({ huge: 3 });
+	await wait();
+	expect(sent.map((s) => s.body.saved)).toEqual([{ archive: 2, log: 1, huge: 3 }, { archive: 2, log: 1 }, { huge: 3 }]);
+	expect(saves.tooBig()).toBe("too big");
+});
+
+test("a refused extra copy on leaving is not reported as too big", async () => {
+	const { saves, sent } = rig(async (body) => {
+		if (!("big" in body.saved)) throw failure(413, "too big");
+		return { savedVersion: 1 };
+	});
+	saves.tap({ tick: 1 });
+	saves.tap({ big: "y".repeat(90_000) });
+	saves.leave();
+	await wait(10);
+	expect(shape(sent)).toEqual([[["tick"], true], [["tick", "big"], false]]);
+	expect(saves.tooBig()).toBeNull();
+	expect(saves.saveError()).toBeNull();
 	expect(saves.overlay()).toEqual({});
 });
 
@@ -206,13 +250,10 @@ test("saves sent on leaving share one keepalive budget", async () => {
 	const { saves, sent } = rig(() => new Promise(() => {}));
 	saves.tap({ a: "y".repeat(40_000) });
 	await wait();
-	saves.tap({ b: "y".repeat(30_000), c: 1 });
+	saves.tap({ b: "y".repeat(30_000) });
+	saves.tap({ c: 1 });
 	saves.leave();
-	expect(sent.map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
-		[["a"], true],
-		[["c"], true],
-		[["b"], false],
-	]);
+	expect(shape(sent)).toEqual([[["a"], true], [["c"], true], [["b", "c"], false]]);
 });
 
 test("an in-flight save just under the limit leaves room for a small tap", async () => {
@@ -225,4 +266,24 @@ test("an in-flight save just under the limit leaves room for a small tap", async
 		[["a"], true],
 		[["tick"], true],
 	]);
+});
+
+test("taps that a later tap replaced are not kept or sent", async () => {
+	const { saves, sent } = rig(async (body) => {
+		if (Object.keys(body.saved).length > 1) throw failure(413, "too big");
+		return { savedVersion: 1 };
+	});
+	for (let n = 0; n < 50; n += 1) saves.tap({ n });
+	saves.tap({ other: 1 });
+	await wait();
+	expect(sent.map((s) => s.body.saved)).toEqual([{ n: 49, other: 1 }, { n: 49 }, { other: 1 }]);
+});
+
+test("a small tap that leaves by itself is sent once", async () => {
+	const { saves, sent } = rig(() => new Promise(() => {}));
+	saves.tap({ big: "y".repeat(90_000) });
+	await wait();
+	saves.tap({ tick: 1 });
+	saves.leave();
+	expect(shape(sent)).toEqual([[["big"], false], [["tick"], true]]);
 });

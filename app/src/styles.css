@@ -5371,22 +5371,20 @@ button.pathchip:hover svg {
 	max-width: 26rem;
 }
 .confirm-body {
-	min-height: 0;
-	overflow-y: auto;
-	padding: 0.95rem 1rem 0;
+	padding: 0.95rem 1rem;
 	display: flex;
 	flex-direction: column;
 	gap: 0.9rem;
 }
 .confirm-msg {
 	margin: 0;
-	overflow-wrap: anywhere;
 	font-weight: inherit;
 	font-size: 13px;
 	line-height: 1.5;
 }
 .confirm-detail {
-	flex: none;
+	flex: 0 1 auto;
+	min-height: 0;
 	max-height: 40vh;
 	overflow-y: auto;
 	overflow-wrap: anywhere;
@@ -5403,13 +5401,26 @@ button.pathchip:hover svg {
 	outline-offset: -2px;
 }
 .confirm-actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: 0.5rem;
+}
+.confirm-ask .confirm-body {
+	min-height: 0;
+	overflow-y: auto;
+	padding-bottom: 0;
+}
+.confirm-ask .confirm-msg {
+	overflow-wrap: anywhere;
+}
+.confirm-ask .confirm-detail {
+	flex: none;
+}
+.confirm-ask .confirm-actions {
 	position: sticky;
 	bottom: 0;
 	padding-bottom: 0.95rem;
 	background: var(--app-bg);
-	display: flex;
-	justify-content: flex-end;
-	gap: 0.5rem;
 }
 .confirm-ok:not(.danger) {
 	background: var(--app-control-bg);

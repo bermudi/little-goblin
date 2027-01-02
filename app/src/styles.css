@@ -3564,9 +3564,22 @@ button.pathchip:hover svg {
 		word-spacing: -0.12em;
 	}
 }
-@media (max-width: 380px) {
-	.composer-bar .knob-btn.has-fallback .knob-arrow {
-		word-spacing: -0.4em;
+@media (max-width: 720px) {
+	.composer-bar:has(.has-fallback) {
+		flex-wrap: wrap;
+	}
+	.composer-bar:has(.has-fallback) > .model-knob {
+		flex-shrink: 0;
+		max-width: 100%;
+	}
+}
+@media (max-width: 389px) {
+	.composer-bar:has(.has-fallback) > .model-knob {
+		margin-inline: 0.15rem;
+	}
+	.composer-bar:has(.has-fallback) :is(.ctx-btn, .knob select) {
+		padding-left: 0.15rem;
+		padding-right: 0.15rem;
 	}
 }
 

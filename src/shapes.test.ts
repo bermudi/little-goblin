@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
-import { SHAPE_DATA_MAX_BYTES, SHAPE_IMAGE_MAX_BYTES, SHAPE_IMAGES_MAX_BYTES, SHAPE_PAGE_MAX_BYTES, SHAPE_SAVED_MAX_BYTES, SHAPES_MAX, makeShapes } from "./shapes.ts";
+import { SHAPE_DATA_MAX_BYTES, SHAPE_IMAGE_MAX_BYTES, SHAPE_IMAGES_MAX_BYTES, SHAPE_PAGE_MAX_BYTES, SHAPES_MAX, makeShapes } from "./shapes.ts";
+import { SHAPE_SAVED_MAX_BYTES } from "./shape-limits.ts";
 
 function rig() {
 	const db = new Database(":memory:");
@@ -159,4 +160,18 @@ test("when saves are too big together, each one is kept whole or dropped whole",
 	expect(shapes.get("feed")?.saved).toEqual({ inbox: "i", archive: "item", tick: 1, tock: 2 });
 	shapes.save("feed", [{ inbox: "j" }], createdAt, { screen: "one", seq: 1 });
 	expect(shapes.get("feed")?.saved.inbox).toBe("j");
+});
+
+test("a late save that does not fit is dropped whole, even when a newer one replaced its big key", () => {
+	const { shapes } = rig();
+	shapes.create(base);
+	const createdAt = shapes.get("feed")!.createdAt;
+	shapes.save("feed", [{ archive: "item", log: "L".repeat(100_000) }], createdAt, { screen: "old", seq: 1 });
+	shapes.save("feed", [{ inbox: "" }], createdAt, { screen: "one", seq: 4 });
+	expect(shapes.save("feed", [{ inbox: "x".repeat(40_000), archive: "" }], createdAt, { screen: "one", seq: 2 })).toMatchObject({
+		shape: { savedVersion: 2 }, tooBig: expect.any(String),
+	});
+	expect(shapes.get("feed")?.saved).toMatchObject({ archive: "item", inbox: "" });
+	expect(shapes.save("feed", [{ inbox: "small", archive: "" }], createdAt, { screen: "one", seq: 2 })).toMatchObject({ tooBig: null });
+	expect(shapes.get("feed")?.saved).toMatchObject({ archive: "", inbox: "" });
 });

@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 import { ApiError } from "./api.ts";
 import { KEEPALIVE_BODY_MAX, ShapeSaves } from "./shapeSaves.ts";
-import type { ShapeSaveBody, ShapeSaveNotes } from "./shapeSaves.ts";
+import type { KeepaliveBudget, ShapeSaveBody, ShapeSaveNotes } from "./shapeSaves.ts";
 
 type Answer = { savedVersion: number; tooBig: string | null };
 
@@ -11,7 +11,7 @@ function failure(status: number, message: string): Error {
 	return new ApiError(status, message);
 }
 
-function rig(sendImpl?: (body: ShapeSaveBody) => Promise<Answer>) {
+function rig(sendImpl?: (body: ShapeSaveBody) => Promise<Answer>, budget: KeepaliveBudget = { used: 0 }) {
 	const sent: { body: ShapeSaveBody; keepalive: boolean }[] = [];
 	const notes: ShapeSaveNotes[] = [];
 	let reads = 0;
@@ -27,6 +27,7 @@ function rig(sendImpl?: (body: ShapeSaveBody) => Promise<Answer>) {
 		},
 		onNotes: (next) => notes.push(next),
 		onRead: () => { reads += 1; },
+		budget,
 	});
 	return { saves, sent, notes, reads: () => reads };
 }
@@ -136,7 +137,7 @@ const text = (bytes: number) => "y".repeat(bytes);
 test("a save the server dropped for size shows a note and reads the shape again", async () => {
 	let answer: Answer = { savedVersion: 1, tooBig: "what this shape saved is 200 KiB; the limit is 128 KiB" };
 	const { saves, sent, notes, reads } = rig(async () => answer);
-	saves.tap({ big: text(200_000) });
+	saves.tap({ big: text(100_000) });
 	saves.tap({ small: 1 });
 	await wait();
 	expect(shape(sent)).toEqual([[["big", "small"], false]]);
@@ -213,4 +214,36 @@ test("taps that a later tap replaced in full are not sent", async () => {
 	saves.tap({ other: 1 });
 	await wait();
 	expect(sent.map((s) => s.body.saves)).toEqual([[{ n: 49 }, { other: 1 }]]);
+});
+
+test("a call that can never fit is dropped with a note at once, and the others are sent", async () => {
+	const { saves, sent, reads } = rig();
+	saves.tap({ note: "fits" });
+	saves.tap({ note: text(200_000) });
+	saves.tap({ tick: 1 });
+	expect(saves.tooBig()).toBe("what this shape saved is 195 KiB; the limit is 128 KiB");
+	expect(reads()).toBe(1);
+	await wait();
+	expect(sent.map((s) => s.body.saves)).toEqual([[{ note: "fits" }, { tick: 1 }]]);
+});
+
+test("many large calls go in requests the server can read", async () => {
+	const { saves, sent } = rig();
+	for (let n = 0; n < 30; n += 1) saves.tap({ [`k${n}`]: text(100_000) });
+	await wait();
+	expect(sent.length).toBe(3);
+	expect(sent.flatMap((s) => s.body.saves.flatMap((tap) => Object.keys(tap)))).toEqual(Array.from({ length: 30 }, (_, n) => `k${n}`));
+	expect(Math.max(...sent.map((s) => JSON.stringify(s.body).length))).toBeLessThan(1_100_000);
+});
+
+test("a screen opened again counts what the last one still sends", async () => {
+	const budget = { used: 0 };
+	const first = rig(() => new Promise(() => {}), budget);
+	first.saves.tap({ a: text(50_000) });
+	first.saves.dispose();
+	const second = rig(undefined, budget);
+	second.saves.tap({ b: text(20_000) });
+	await wait();
+	expect([first.sent[0]?.keepalive, second.sent[0]?.keepalive]).toEqual([true, false]);
+	expect(second.saves.saveError()).toBeNull();
 });

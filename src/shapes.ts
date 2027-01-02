@@ -2,12 +2,12 @@ import type { Database } from "bun:sqlite";
 import { z } from "zod";
 import type { BotId } from "./bots.ts";
 import { log } from "./log.ts";
+import { savedTooBig, tooBig } from "./shape-limits.ts";
 
 export const SHAPE_ID = "[a-z0-9][a-z0-9-]{0,39}";
 export const SHAPE_NAME_MAX_CHARS = 60;
 export const SHAPE_PAGE_MAX_BYTES = 512 * 1024;
 export const SHAPE_DATA_MAX_BYTES = 256 * 1024;
-export const SHAPE_SAVED_MAX_BYTES = 128 * 1024;
 export const SHAPE_IMAGE_MAX_BYTES = 1024 * 1024;
 export const SHAPE_IMAGES_MAX_BYTES = 6 * 1024 * 1024;
 export const SHAPES_MAX = 50;
@@ -105,11 +105,6 @@ function merged(before: ShapeValues, patch: ShapeValues): ShapeValues {
 }
 
 const kib = (bytes: number) => `${Math.round(bytes / 1024)} KiB`;
-
-function tooBig(what: string, text: string, max: number): string | null {
-	const size = Buffer.byteLength(text);
-	return size > max ? `${what} is ${kib(size)}; the limit is ${kib(max)}` : null;
-}
 
 export interface ShapeSaveOrder {
 	screen: string;
@@ -291,31 +286,32 @@ export function makeShapes(db: Database, now: () => Date): Shapes {
 		if (before === null || before.createdAt !== createdAt) return missing(id);
 		const known = screenOrders.get(screenKey(id, order.screen));
 		const current = saves
-			.map((patch) => Object.fromEntries(Object.entries(patch).filter(([key]) => order.seq >= (known?.get(key) ?? 0))))
-			.filter((patch) => Object.keys(patch).length > 0);
+			.map((whole) => ({
+				whole,
+				patch: Object.fromEntries(Object.entries(whole).filter(([key]) => order.seq >= (known?.get(key) ?? 0))),
+			}))
+			.filter(({ patch }) => Object.keys(patch).length > 0);
 		if (current.length === 0) return { shape: summaryOf(before), tooBig: null };
-		const refusalOf = (saved: ShapeValues) =>
-			tooBig("what this shape saved", JSON.stringify(saved), SHAPE_SAVED_MAX_BYTES);
-		let saved = current.reduce(merged, before.saved);
+		let saved = current.reduce((held, { patch }) => merged(held, patch), before.saved);
 		let applied = current;
-		let refusal = refusalOf(saved);
+		let refusal = savedTooBig(current.reduce((held, { whole }) => merged(held, whole), before.saved));
+		refusal ??= savedTooBig(saved);
 		if (refusal !== null) {
 			saved = before.saved;
 			applied = [];
-			for (const patch of current) {
-				const next = merged(saved, patch);
-				const refused = refusalOf(next);
+			for (const call of current) {
+				const refused = savedTooBig(merged(saved, call.whole)) ?? savedTooBig(merged(saved, call.patch));
 				if (refused !== null) {
 					refusal = refused;
 					continue;
 				}
-				saved = next;
-				applied.push(patch);
+				saved = merged(saved, call.patch);
+				applied.push(call);
 			}
 		}
 		if (applied.length === 0) return { shape: summaryOf(before), tooBig: refusal };
 		qSave.run(JSON.stringify(saved), id);
-		rememberOrder(id, order.screen, applied.flatMap((patch) => Object.keys(patch)), order.seq);
+		rememberOrder(id, order.screen, applied.flatMap(({ patch }) => Object.keys(patch)), order.seq);
 		return { shape: summaryOf(mustGet(id)), tooBig: refusal };
 	});
 

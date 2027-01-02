@@ -1,3 +1,4 @@
+import { savedTooBig } from "../../src/shape-limits.ts";
 import { describe } from "./describe.ts";
 import { newHistorySegment } from "./routing.ts";
 import type { ShapeValues } from "./shapeFrame.ts";
@@ -5,6 +6,13 @@ import type { ShapeValues } from "./shapeFrame.ts";
 export const SAVE_PAUSE_MS = 250;
 export const KEEPALIVE_BODY_MAX = 60_000;
 export const KEEPALIVE_TOTAL_MAX = 64_000;
+export const REQUEST_BYTES_MAX = 1024 * 1024;
+
+export interface KeepaliveBudget {
+	used: number;
+}
+
+const pageBudget: KeepaliveBudget = { used: 0 };
 
 export interface ShapeSaveBody {
 	saves: ShapeValues[];
@@ -31,6 +39,7 @@ export interface ShapeSavesOptions {
 	onMissing?: () => void;
 	onNotes?: (notes: ShapeSaveNotes) => void;
 	onSaved?: (savedVersion: number) => void;
+	budget?: KeepaliveBudget;
 }
 
 interface ActiveSave {
@@ -64,11 +73,11 @@ export class ShapeSaves {
 	private readonly options: ShapeSavesOptions;
 	private readonly screen = newHistorySegment();
 	private readonly encoder = new TextEncoder();
+	private readonly budget: KeepaliveBudget;
 	private pending: ShapeValues[] = [];
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private seq = 0;
 	private normalBusy = false;
-	private keepaliveBytes = 0;
 	private active: ActiveSave[] = [];
 	private generation = 0;
 	private disposed = false;
@@ -78,6 +87,7 @@ export class ShapeSaves {
 	constructor(options: ShapeSavesOptions) {
 		this.options = options;
 		this.createdAt = options.createdAt;
+		this.budget = options.budget ?? pageBudget;
 	}
 
 	saveError(): string | null {
@@ -101,6 +111,11 @@ export class ShapeSaves {
 
 	tap(patch: ShapeValues): void {
 		if (this.disposed) return;
+		const refusal = savedTooBig(Object.fromEntries(Object.entries(patch).filter(([, value]) => value !== null)));
+		if (refusal !== null) {
+			this.dropped(refusal);
+			return;
+		}
 		this.pending = withoutReplaced([...this.pending, patch]);
 		if (this.timer === undefined) {
 			this.timer = setTimeout(() => {
@@ -123,10 +138,7 @@ export class ShapeSaves {
 			save.cutOffOnLeave = false;
 			this.sendSmallCopy(save.taps, save.seq);
 		}
-		if (this.pending.length === 0) return;
-		const taps = this.pending;
-		this.pending = [];
-		this.startSend(taps, true);
+		while (this.pending.length > 0) this.startSend(this.takePending(), true);
 	}
 
 	drop(): void {
@@ -165,8 +177,24 @@ export class ShapeSaves {
 		this.notify();
 	}
 
+	private dropped(reason: string): void {
+		console.warn("shape save too big", { shape: this.options.shapeId, reason });
+		this.big = reason;
+		this.notify();
+		this.options.onRead?.();
+	}
+
+	private takePending(): ShapeValues[] {
+		let bytes = 0;
+		const end = this.pending.findIndex((tap, index) => {
+			bytes += this.bytesOf(tap);
+			return index > 0 && bytes > REQUEST_BYTES_MAX;
+		});
+		return this.pending.splice(0, end === -1 ? this.pending.length : end);
+	}
+
 	private room(): number {
-		return Math.min(KEEPALIVE_BODY_MAX, KEEPALIVE_TOTAL_MAX - this.keepaliveBytes);
+		return Math.min(KEEPALIVE_BODY_MAX, KEEPALIVE_TOTAL_MAX - this.budget.used);
 	}
 
 	private bodyOf(taps: ShapeValues[], seq: number): ShapeSaveBody {
@@ -179,14 +207,14 @@ export class ShapeSaves {
 
 	private async post(body: ShapeSaveBody, keepalive: boolean) {
 		const reserved = keepalive ? this.bytesOf(body) : 0;
-		this.keepaliveBytes += reserved;
+		this.budget.used += reserved;
 		try {
 			return await this.options.send(body, { keepalive });
 		} catch (err) {
 			console.error("shape save failed", { shape: this.options.shapeId, seq: body.seq, status: statusOf(err) }, err);
 			throw err;
 		} finally {
-			this.keepaliveBytes -= reserved;
+			this.budget.used -= reserved;
 		}
 	}
 
@@ -225,11 +253,7 @@ export class ShapeSaves {
 				if (!settled()) return;
 				this.setError(null);
 				this.options.onSaved?.(result.savedVersion);
-				if (result.tooBig !== null) {
-					this.big = result.tooBig;
-					this.notify();
-					this.options.onRead?.();
-				}
+				if (result.tooBig !== null) this.dropped(result.tooBig);
 				this.pump();
 			},
 			(err: unknown) => {
@@ -240,9 +264,7 @@ export class ShapeSaves {
 
 	private pump(): void {
 		if (this.disposed || this.normalBusy || this.timer !== undefined || this.pending.length === 0) return;
-		const taps = this.pending;
-		this.pending = [];
-		this.startSend(taps, false);
+		this.startSend(this.takePending(), false);
 	}
 
 	private failed(taps: ShapeValues[], err: unknown): void {

@@ -18,6 +18,8 @@ import { Composer } from "./chat/Composer.tsx";
 import { boxView } from "./chat/MessageBox.tsx";
 import { textDraft } from "./chat/draft.ts";
 import { loadComposerDraft } from "./composerDraft.ts";
+import { keepPendingEdit, pendingEdits } from "./pendingEdits.ts";
+import { _resetTabPresenceForTest } from "./tabPresence.ts";
 import {
   ChatView,
   isConnectionDrop,
@@ -4363,6 +4365,8 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
       rows: [row],
       stored: [] as UIMessage[],
       online: true,
+      reads: 0,
+      pending: async (): Promise<Response> => jsonResponse({ items: server.rows }),
       remove: async (): Promise<Response> => {
         if (server.rows.length === 0) return jsonResponse({ error: "already taken" }, 409);
         server.rows = [];
@@ -4373,8 +4377,10 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
       async (input: RequestInfo | URL, init?: RequestInit) => {
         const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
         if (!server.online) throw new TypeError("network");
-        if (url.endsWith("/messages"))
+        if (url.endsWith("/messages")) {
+          server.reads++;
           return jsonResponse({ messages: server.stored, ratings: [], rateableMessageIds: [] });
+        }
         if (url.endsWith("/events"))
           return new Response(
             new ReadableStream<Uint8Array>({
@@ -4384,7 +4390,7 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
             { headers: { "content-type": "text/event-stream" } },
           );
         if (url.endsWith("/stream")) return new Response(null, { status: 204 });
-        if (url.endsWith("/pending")) return jsonResponse({ items: server.rows });
+        if (url.endsWith("/pending")) return server.pending();
         if (url.includes("/pending/") && init?.method === "DELETE") return server.remove();
         return configResponse();
       },
@@ -4402,6 +4408,164 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
     const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve, 60)));
     return { server, row, editButton, tapEdit, reload, settle };
   };
+
+  const installFakeLocks = (heldNames: string[] = []) => {
+    const held = new Map<string, { name: string; mode: "exclusive"; clientId: string }>();
+    for (const name of heldNames)
+      held.set(name, { name, mode: "exclusive", clientId: `other:${name}` });
+    const requests: string[] = [];
+    let queries = 0;
+    let clients = 0;
+    const locks = {
+      request: (name: string, _options: unknown, callback: () => unknown) => {
+        requests.push(name);
+        if (!held.has(name))
+          held.set(name, { name, mode: "exclusive", clientId: `tab:${++clients}` });
+        return Promise.resolve(callback()).finally(() => {
+          held.delete(name);
+        });
+      },
+      query: async () => {
+        queries++;
+        return { held: [...held.values()], pending: [] };
+      },
+    };
+    const nav = globalThis.navigator;
+    const previous = Object.getOwnPropertyDescriptor(nav, "locks");
+    Object.defineProperty(nav, "locks", { value: locks, configurable: true, writable: true });
+    const restore = () => {
+      if (previous === undefined) Reflect.deleteProperty(nav, "locks");
+      else Object.defineProperty(nav, "locks", previous);
+    };
+    return {
+      held,
+      requests,
+      get queries() {
+        return queries;
+      },
+      restore,
+    };
+  };
+
+  test("a saved edit owned by another live tab stays out of this tab's box", async () => {
+    _resetTabPresenceForTest();
+    const fake = installFakeLocks(["goblin.tab:other-tab"]);
+    try {
+      const { server, row, settle } = editFixture();
+      const pending = deferredResponse();
+      server.pending = () => pending.promise;
+      server.rows = [];
+      keepPendingEdit("app/chat-01", {
+        messageId: row.message.id,
+        parts: row.message.parts,
+        owner: "other-tab",
+      });
+      await mountChat();
+      await waitFor(() => dom.container.querySelector(".message-box-wrap") !== null);
+      await waitFor(() => server.reads > 0);
+      const mountReads = server.reads;
+      await act(async () => {
+        pending.resolve(jsonResponse({ items: server.rows }));
+      });
+      await waitFor(() => fake.queries > 0 || server.reads > mountReads);
+      await settle();
+      expect(boxText()).toBe("");
+      expect(server.reads).toBe(mountReads);
+      expect(pendingEdits("app/chat-01")).toEqual([
+        { messageId: row.message.id, parts: row.message.parts, owner: "other-tab" },
+      ]);
+    } finally {
+      fake.restore();
+      _resetTabPresenceForTest();
+    }
+  });
+
+  test("a saved edit owned by a tab with no live lock comes back", async () => {
+    _resetTabPresenceForTest();
+    const fake = installFakeLocks();
+    try {
+      const { server, row } = editFixture();
+      server.rows = [];
+      keepPendingEdit("app/chat-01", {
+        messageId: row.message.id,
+        parts: row.message.parts,
+        owner: "other-tab",
+      });
+      await mountChat();
+      await waitFor(() => boxText() === "edit me");
+    } finally {
+      fake.restore();
+      _resetTabPresenceForTest();
+    }
+  });
+
+  test("a saved edit with no owner comes back", async () => {
+    _resetTabPresenceForTest();
+    try {
+      const { server, row } = editFixture();
+      server.rows = [];
+      keepPendingEdit("app/chat-01", {
+        messageId: row.message.id,
+        parts: row.message.parts,
+      });
+      await mountChat();
+      await waitFor(() => boxText() === "edit me");
+    } finally {
+      _resetTabPresenceForTest();
+    }
+  });
+
+  test("an edit in this tab lands in the box once and its record is forgotten", async () => {
+    _resetTabPresenceForTest();
+    const fake = installFakeLocks();
+    try {
+      const { server, row, tapEdit, settle } = editFixture();
+      const answer = deferredResponse();
+      server.remove = () => {
+        server.rows = [];
+        return answer.promise;
+      };
+      await mountChat();
+      await tapEdit();
+      await waitFor(() => pendingEdits("app/chat-01").length === 1);
+      const heldNames = [...fake.held.keys()];
+      expect(heldNames).toHaveLength(1);
+      const tabId = heldNames[0]!.slice("goblin.tab:".length);
+      expect(pendingEdits("app/chat-01")[0]?.owner).toBe(tabId);
+      await act(async () => {
+        answer.resolve(jsonResponse({ message: row.message }));
+      });
+      await waitFor(() => boxText() === "edit me");
+      await settle();
+      expect(boxText()).toBe("edit me");
+      expect(pendingEdits("app/chat-01")).toEqual([]);
+    } finally {
+      fake.restore();
+      _resetTabPresenceForTest();
+    }
+  });
+
+  test("an orphaned edit claimed in this tab lands in the box once and is forgotten", async () => {
+    _resetTabPresenceForTest();
+    const fake = installFakeLocks();
+    try {
+      const { server, row, settle } = editFixture();
+      server.rows = [];
+      keepPendingEdit("app/chat-01", {
+        messageId: row.message.id,
+        parts: row.message.parts,
+        owner: "gone-tab",
+      });
+      await mountChat();
+      await waitFor(() => boxText() === "edit me");
+      await settle();
+      expect(boxText()).toBe("edit me");
+      expect(pendingEdits("app/chat-01")).toEqual([]);
+    } finally {
+      fake.restore();
+      _resetTabPresenceForTest();
+    }
+  });
 
   test("an edit whose answer is lost still puts the text in the box, once", async () => {
     const { server, tapEdit, reload, settle } = editFixture();

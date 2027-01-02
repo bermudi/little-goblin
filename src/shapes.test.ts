@@ -175,3 +175,17 @@ test("a late save that does not fit is dropped whole, even when a newer one repl
 	expect(shapes.save("feed", [{ inbox: "small", archive: "" }], createdAt, { screen: "one", seq: 2 })).toMatchObject({ tooBig: null });
 	expect(shapes.get("feed")?.saved).toMatchObject({ archive: "", inbox: "" });
 });
+
+test("calls that fit together end as if each was applied in turn, with or without other saved text", () => {
+	const ends = ["", "L".repeat(100_000)].map((log) => {
+		const { shapes } = rig();
+		shapes.create(base);
+		const createdAt = shapes.get("feed")!.createdAt;
+		shapes.save("feed", [{ archive: "item", log }], createdAt, { screen: "one", seq: 1 });
+		const result = shapes.save("feed", [{ inbox: `item${"x".repeat(40_000)}`, archive: "" }, { inbox: "" }], createdAt, { screen: "one", seq: 2 });
+		expect(result).toMatchObject({ tooBig: null });
+		const { archive, inbox } = shapes.get("feed")!.saved;
+		return { archive, inbox };
+	});
+	expect(ends).toEqual([{ archive: "", inbox: "" }, { archive: "", inbox: "" }]);
+});

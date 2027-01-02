@@ -37,15 +37,18 @@ operator taps a card in the chat, or a row under "Shapes" in the chat list.
   mounted screen sends a random `screen` id and a rising `seq` with every
   request. Quick calls go together as a list; the app sends one normal request
   at a time and sends the rest at once on `pagehide` and on unmount. The server
-  applies the list as one change. When the total would pass the size limit, it
-  applies the calls one by one, drops the ones that do not fit, and says so;
-  the screen then shows a note and reads the shape again. The server decides
-  this, not the screen, because the screen can be gone by then. A late call is
-  judged with all its keys, also those a newer call replaced. The screen itself
-  drops, with the same note, a call that is bigger than the limit alone. While
-  calls wait, a later call for the same keys replaces an earlier one. The
-  server keeps the highest `seq` per shape, screen and key, skips a lower `seq`
-  for that key, and records a `seq` only when the write was accepted.
+  applies the list as one change, and only its end result must fit: a move into
+  a big text that the next call in the list empties is kept, both calls in
+  full. When the end result would pass the size limit, it applies the calls one
+  by one, drops the ones that do not fit, and says so; the screen then shows a
+  note and reads the shape again. The server decides this, not the screen,
+  because the screen can be gone by then. A call that arrives after a newer
+  request is judged with all its keys, also those a newer call replaced. The
+  screen itself drops, with the same note, a call that is bigger than the limit
+  alone. While calls wait, a later call for the same keys replaces an earlier
+  one. The server keeps the highest `seq` per shape, screen and key, skips a
+  lower `seq` for that key, and records a `seq` only when the write was
+  accepted.
 - **Leaving on a slow upload.** Browsers let a closing page finish only about
   64 KB (`keepalive`). When a request is bigger than that, its small calls also
   go in a copy that fits, with a lower `seq`. Accepted risk: what does not fit

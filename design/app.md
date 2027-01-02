@@ -208,7 +208,15 @@ build as `goblin-shell-<hash>` (`app/sw-precache.ts`, injected at
 `vite build`). Navigations are network-first with a 3s timeout: any
 network response wins, errors included; only a rejection or a stall
 serves the cached `/app/index.html`. Data is never cached — `/api/` sits
-outside the worker's `/app/` scope. Accepted residual: on a bad link a
+outside the worker's `/app/` scope. Where the browser supports static
+routes, the worker registers them at install so a worker that hangs on
+start cannot hold the app on its splash (#1440, 2027-01-01). Page
+requests race the network against the worker, so the network still wins
+when it answers, and a rejected or stalled request still gets the saved
+copy from the worker. Saved files come straight from the cache, and all
+other requests go to the network. Accepted residuals: with both a hung
+worker and an unreachable server the app still waits, and a reply that
+stalls after its first bytes is not rescued. Accepted residual: on a bad link a
 cached older shell can open against a newer backend until the next
 successful navigation updates the worker. A page already controlled by a
 worker reloads when a replacement worker takes control after a deploy;

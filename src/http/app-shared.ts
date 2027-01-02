@@ -118,7 +118,7 @@ export interface AppChannelDeps {
 	notes: NoteStore;
 	posts: Pick<Posts, "recent">;
 	asks?: Pick<Asks, "openForAttention" | "close">;
-	taskSecrets?: Pick<TaskSecrets, "attention" | "status" | "dismiss" | "submit">;
+	taskSecrets?: Pick<TaskSecrets, "keys" | "attention" | "status" | "dismiss" | "submit">;
 	browserSignins?: Pick<BrowserSignins, "attention" | "updates" | "getForChild" | "status" | "decide">;
 	agents?: Pick<AgentChildren, "stop">;
 	auth: Pick<AuthStore, "resolve">;

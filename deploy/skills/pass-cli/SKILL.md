@@ -1,9 +1,9 @@
 ---
 name: pass-cli
 description: >
-  Retrieve Proton Pass secrets or inject them into a command or config
-  file with pass-cli — always through goblin's own scoped, audited agent
-  session, never the operator's owner session.
+  Check which Proton Pass items Goblin can access, renew an expired task
+  session, or use a secret in a command or config file through Goblin's
+  scoped, audited agent. Never use the operator's owner session.
 license: Apache-2.0
 metadata:
   topic: secrets
@@ -22,7 +22,7 @@ shares, agents, or grants — those are owner actions.
 | A program needs a secret, you don't | `pass-cli run` with `pass://` refs — output masked, value reaches the child only |
 | A requested config artifact needs a secret | `pass-cli inject` to an explicit path (default 0600) |
 | An interactive login needs a one-time code | `pass-cli item totp` — the only value allowed into context; it dies in seconds |
-| Find what's accessible | `pass-cli vault list`, `item list --output json` — metadata only |
+| Find what's accessible | Search visible item titles by share ID as shown below |
 
 Never `item view` (it prints values — once a secret enters context it
 has leaked), never `--no-masking`, never item/vault/agent/share writes.
@@ -30,7 +30,39 @@ If a task seems to need a value in context, restructure so the consuming
 process reads it (`run`/`inject`); if impossible, ask the operator to
 retrieve it himself.
 
-## The session guard — mandatory before every call
+## Limited access through the broker
+
+The broker runs a fixed command and checks approval. When
+`GOBLIN_PASS_SOCKET` is configured, use the exact operation name given by
+the operator. Names start with a lowercase letter and contain only
+lowercase letters, digits and hyphens. Never supply extra arguments or
+credentials.
+
+If the operator needs to see the available names, list them and show the
+result. The chat's security policy can block subsequent Bash calls after
+a Bash result. If Bash blocks a call, tell the operator and stop.
+
+```bash
+curl --unix-socket "$GOBLIN_PASS_SOCKET" -fsS http://localhost/operations
+```
+
+For the requested operation, replace NAME with its exact name and pass
+these arguments to the Bash tool. The timeout gives the broker time to
+return its result.
+
+```json
+{
+  "command": "curl --unix-socket \"$GOBLIN_PASS_SOCKET\" -sS -w '\\nHTTP %{http_code}\\n' -X POST http://localhost/run/NAME",
+  "timeout_ms": 160000
+}
+```
+
+On HTTP 403 ask the operator to grant access in the separate broker
+console. Never retry automatically. A lost response can mean the
+operation ran. Never look up or use a broker credential directly,
+including after a denial, failure or expired grant.
+
+## The session guard — mandatory before every native Pass call
 
 Unguarded, `pass-cli` resolves to the operator's owner session
 (`~/.local/share/proton-pass-cli`): full account, no audit trail.
@@ -86,6 +118,46 @@ file or display the token. A locked/unavailable wallet also needs
 operator repair, not a plaintext-file fallback. NEVER fall back to the
 owner session. OS-store encryption is not same-user isolation.
 
+## Check access
+
+For a question about a provider's configuration, use local status only.
+A missing snapshot entry says nothing about the contents of Proton Pass.
+Never run `pass-keys get`, sync, or search online as a fallback on a miss.
+
+When the operator asks to find an item in Pass, run the guard above with
+a task-specific reason. Let it renew and recheck before reporting an
+expired session. Use `pass-cli vault list --output json` to identify the
+relevant visible shares if needed. Search each requested share explicitly.
+An unqualified item list can cover only the default vault.
+
+Append this example to the guard in the same shell, replacing the share ID
+and search text. Keep unrelated items and raw list output out of chat.
+
+```bash
+set -o pipefail
+pass-cli item list --share-id SHARE_ID --filter-state active --output json |
+  bun -e '
+    const data = await Bun.stdin.json().catch(() => null);
+    const items = Array.isArray(data) ? data : data?.items;
+    const query = process.argv[1]?.trim().toLowerCase();
+    if (!query || !Array.isArray(items) ||
+        !items.every(item => typeof item?.title === "string" && typeof item.id === "string")) {
+      process.exit(1);
+    }
+    const matches = items.filter(item => item.title.toLowerCase().includes(query));
+    process.stdout.write(JSON.stringify(matches.map(({title, id}) => ({title, id}))));
+  ' 'SEARCH_TEXT'
+```
+
+- A failed command means the search is incomplete. Report the failed
+  step without forwarding raw output or guessing which grant is missing.
+- No match means no matching active title visible in the shares checked.
+  Ask for the saved title or a viewer grant for that single item if needed.
+  You cannot tell whether an unshared item exists.
+- Confirm ambiguous matches with the operator. Use the share and item IDs
+  in references because names can collide. Discovering an item does not
+  authorize its use or configure a provider.
+
 ## Usage
 
 ```bash
@@ -98,13 +170,10 @@ pass-cli inject --in-file tpl.yaml --out-file .runtime/cfg.yaml
 # inject only to an explicit path the task asked for, and --force only
 # with the operator's explicit OK for that file. Treat output as secret.
 
-pass-cli vault list --output json
-pass-cli item list --vault-name "Vault" --output json   # metadata only
 pass-cli item totp --share-id ID --item-id ID            # needs the reason
 ```
 
 `--show-secrets` is refused in agent sessions — don't work around it.
-Item-not-found or permission errors mean missing access: tell the
-operator exactly which item to grant to the `goblin-dev` agent (viewer).
+Report an explicit permission denial separately from an item lookup miss.
 The audit trail is `pass-cli agent monitor goblin-dev` — owner-side only;
 you never run it.

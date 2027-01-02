@@ -8221,6 +8221,49 @@ describe("AttachmentChip reader routing", () => {
 describe("MessageParts private key request", () => {
   const dom = mountDom();
 
+  test("a repeated key title has no Use button and can be refreshed after a rename", async () => {
+    const id = "76d21304-dcc0-41a5-a3ff-36dae1147a2c";
+    const parts: UIMessage["parts"] = [{
+      type: "tool-request_secret",
+      toolCallId: "key-call",
+      state: "output-available",
+      input: { name: "Weather service" },
+      output: { id },
+    }];
+    let renamed = false;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = new URL(String(input), "http://127.0.0.1");
+      if (url.pathname === "/api/app/attention") return Response.json({ items: [], unavailable: [] });
+      expect(url.pathname).toBe(`/api/app/task-secrets/${id}`);
+      if (init?.method !== "POST") return Response.json({ state: "open" });
+      expect(init.body).toBe('{"action":"list"}');
+      return Response.json({ state: "open", candidates: [
+        { id: renamed ? "weather" : null, title: "Weather API" },
+        { id: "maps", title: "Maps API" },
+        ...(renamed ? [] : [{ id: null, title: "" }]),
+      ] });
+    }) as typeof fetch;
+    dom.root = createRoot(dom.container);
+    await act(async () => {
+      dom.root?.render(withLive(<MessageParts parts={parts} conversationId="app/weather" />));
+    });
+    const button = (label: string) => [...dom.container.querySelectorAll("button")].find((item) => item.textContent === label);
+    const click = async (label: string) => {
+      const target = button(label);
+      expect(target).toBeDefined();
+      await act(async () => target?.click());
+    };
+    await click("Choose from Proton Pass");
+    expect(button("Use Weather API")).toBeUndefined();
+    expect(button("Use Maps API")).toBeDefined();
+    expect(dom.container.textContent).toContain("Give the items named “Weather API” different names in Proton Pass.");
+    expect(dom.container.textContent).toContain("Give items with blank titles names in Proton Pass.");
+    renamed = true;
+    await click("Refresh list");
+    expect(button("Use Weather API")).toBeDefined();
+    expect(button("Refresh list")).toBeUndefined();
+  });
+
   test("a copied request has no form in a branch, including while its scope is checked", async () => {
     const id = "76d21304-dcc0-41a5-a3ff-36dae1147a2c";
     const parts: UIMessage["parts"] = [{

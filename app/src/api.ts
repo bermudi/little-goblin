@@ -81,6 +81,7 @@ import type {
 	AppSearchResponse,
 	AppStartupTiming,
 	AppStopResponse,
+	AppTaskSecretDecision,
 	AppTaskSecretResponse,
 	AppBrowserSigninResponse,
 	AppTtsResponse,
@@ -637,7 +638,7 @@ export function decideTaskSecret(
 	token: string | null,
 	conversationId: string,
 	id: string,
-	body: { action: "submit"; value: string } | { action: "dismiss" },
+	body: AppTaskSecretDecision,
 ): Promise<AppTaskSecretResponse> {
 	return request(token, taskSecretPath(conversationId, id), {
 		method: "POST",

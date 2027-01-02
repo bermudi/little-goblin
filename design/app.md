@@ -1259,9 +1259,10 @@ Muse):
   failed (red). A post shows the short title Goblin wrote
   ([posts](posts.md)) and opens in place to its full text. A program row
   opens Programs, but a run that needs the operator opens its message in
-  the chat where Goblin posted it (operator, 2027-01-02, #1442). A run
-  still working shows "submitted", and says "needs you" only once it has
-  ended.
+  the chat where Goblin posted it (operator, 2027-01-02, #1442); a message
+  in the main chat opens in the main chat, so a reply goes to its current
+  roll. A run still working shows "submitted", and says "needs you" only
+  once it has ended.
 - The avatar opens [Goblin's profile](../GLOSSARY.md): the
   Status, Memory, Skills and Log pages under one header that links them.
 - No Computer tab: a desktop shows from its Browser card instead (#863).

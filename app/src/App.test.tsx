@@ -19,7 +19,7 @@ import type {
 	AppNoteVersionMeta,
 	AppSearchHit,
 } from "../../src/http/app-wire.ts";
-import type { ConfigPostBody } from "../../src/http/operator-wire.ts";
+import type { ConfigPostBody, OperatorProgramsResponse } from "../../src/http/operator-wire.ts";
 import { App } from "./App.tsx";
 import { noteChecklist } from "../../src/note-checklist.ts";
 import { keepNote } from "./chat/keptNotes.ts";
@@ -3010,6 +3010,7 @@ describe("app notes and chat navigation", () => {
 	let notesTruncated: boolean;
 	let additionalChecklists: AppNoteSummary[];
 	let attentionItems: AppAttentionItem[];
+	let programRows: OperatorProgramsResponse["programs"];
 	let stored: UIMessage[];
 	let conflictPatch: boolean;
 	// Conversation creation control: POST /api/app/conversations 500s.
@@ -3132,6 +3133,7 @@ describe("app notes and chat navigation", () => {
 		notesTruncated = false;
 		additionalChecklists = [];
 		attentionItems = [];
+		programRows = [];
 		stored = [];
 		conflictPatch = false;
 		failCreate = false;
@@ -3213,6 +3215,8 @@ describe("app notes and chat navigation", () => {
 		Reflect.set(globalThis, "IS_REACT_ACT_ENVIRONMENT", true);
 		globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) => {
 			const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+			if (url === "/api/app/programs")
+				return Promise.resolve(jsonResponse({ programs: programRows, serverTimeZone: "UTC" }));
 			const feed = goblinFeedResponse(url);
 			if (feed !== null) return Promise.resolve(feed);
 			const method = init?.method ?? (input instanceof Request ? input.method : "GET");
@@ -8051,6 +8055,49 @@ describe("app notes and chat navigation", () => {
 		text,
 		createdAt: "2026-10-10T00:00:00.000Z",
 	});
+	const programNeedsYou = (
+		conversationId: string,
+		messageId: string,
+	): OperatorProgramsResponse["programs"][number] => ({
+		id: 1,
+		name: "nightly",
+		charter: "Run the nightly check.",
+		cron: "0 3 * * *",
+		maxLatenessMinutes: null,
+		hasHook: false,
+		mailFilter: null,
+		runMode: "fresh",
+		enabled: true,
+		target: "app/chat",
+		chatId: 0,
+		threadId: null,
+		createdAt: "2026-10-10T00:00:00.000Z",
+		lastRun: "2026-10-10T00:00:05.000Z",
+		nextRun: "2026-10-11T03:00:00.000Z",
+		lastSkippedAt: null,
+		lastSkipReason: null,
+		recentRuns: [{
+			id: 41,
+			scheduledFor: "2026-10-10T00:00:00.000Z",
+			startedAt: "2026-10-10T00:00:05.000Z",
+			updatedAt: "2026-10-10T00:01:00.000Z",
+			status: "turn_completed",
+			outcome: "needs_operator",
+			reason: "needs a decision",
+			conversationId,
+			notice: { conversationId, messageId },
+		}],
+	});
+	const clickProgramRow = async () => {
+		await waitFor(
+			() => [...container.querySelectorAll(".goblin-column .activity-row")]
+				.some((row) => row.querySelector("strong")?.textContent === "nightly"),
+			"program activity row",
+		);
+		const row = [...container.querySelectorAll(".goblin-column .activity-row")]
+			.find((el) => el.querySelector("strong")?.textContent === "nightly");
+		await click(row);
+	};
 
 	const startRolledView = async (timing: "complete" | "late" | "live") => {
 		rollingRows = [convRow("roll one", { id: "app/roll-1" })];
@@ -8103,7 +8150,7 @@ describe("app notes and chat navigation", () => {
 		await publishRollingEvent({ type: "state", live: true, elapsedMs: 0 });
 	};
 
-	const textMessage = (id: string, role: "user" | "assistant", text: string) =>
+	const textMessage = (id: string, role: "user" | "assistant" | "system", text: string) =>
 		({ id, role, parts: [{ type: "text", text }] }) as UIMessage;
 	const resume = async () => {
 		await act(async () => {
@@ -8572,6 +8619,25 @@ describe("app notes and chat navigation", () => {
 		});
 	}
 
+	test("a rail search hit in a rolling chat opens the rolling page and flashes the message", async () => {
+		rollingRows = [convRow("Roll one", { id: "app/roll-1" })];
+		stored = [textMessage("u1", "user", "find me in a roll")];
+		searchScript = new Map([[
+			"needle",
+			{ hits: [{ ...searchHit("find me in a roll"), conversationId: "app/roll-1", title: "Little Goblin" }] },
+		]]);
+		await mount();
+		await typeInto(railSearch(), "needle", win.HTMLInputElement.prototype);
+		await settleSlow();
+		await waitFor(() => container.querySelector(".search-results .hit") !== null, "search hit");
+		await click(container.querySelector(".search-results .hit"));
+		await waitFor(
+			() => container.querySelector(".quote-source-flash[data-message-id='u1']") !== null,
+			"search hit flash",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
+	});
+
 	test("a refused start says why instead of blaming the tailnet", async () => {
 		failCreate = true;
 		await mount();
@@ -8759,6 +8825,73 @@ describe("app notes and chat navigation", () => {
 		expect(notePatches[0]!.id).toBe("n-beta");
 		expect(notePatches[0]!.ifMatch).toBe('"4"');
 		expect((notePatches[0]!.body as { body?: string }).body).toContain("beta bodyx");
+	});
+
+	test("a needs-operator notice in an earlier roll opens the rolling page, flashes it, and replies to the current roll", async () => {
+		rollingRows = [
+			convRow("Latest roll", { id: "app/roll-latest" }),
+			convRow("Older roll", { id: "app/roll-old" }),
+		];
+		stored = [textMessage("old-notice", "system", "Please pick a time for the plumber.")];
+		programRows = [programNeedsYou("app/roll-old", "old-notice")];
+		await mount();
+		await clickProgramRow();
+		await waitFor(
+			() => container.querySelector(".quote-source-flash[data-message-id='old-notice']") !== null,
+			"old roll notice flash",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
+		expect(container.querySelector(".rolling-history-bar")?.textContent).toContain("Back to latest");
+		expect(container.querySelector(".transcript")?.textContent).toContain("Please pick a time for the plumber.");
+		await sendComposer("Five o'clock works");
+		const chatPost = posts.filter((post) => post.url === "/api/app/chat").at(-1);
+		expect(chatPost).toBeDefined();
+		const chatBody = chatPost?.body as { rolling?: boolean; conversationId?: string } | undefined;
+		expect(chatBody?.rolling).toBe(true);
+		expect(chatBody?.conversationId).toBeUndefined();
+	});
+
+	test("a needs-operator notice in the latest roll opens the rolling page and flashes it", async () => {
+		rollingRows = [
+			convRow("Latest roll", { id: "app/roll-latest" }),
+			convRow("Older roll", { id: "app/roll-old" }),
+		];
+		stored = [textMessage("latest-notice", "system", "Please approve the budget.")];
+		programRows = [programNeedsYou("app/roll-latest", "latest-notice")];
+		await mount();
+		await clickProgramRow();
+		await waitFor(
+			() => container.querySelector(".quote-source-flash[data-message-id='latest-notice']") !== null,
+			"latest roll notice flash",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
+	});
+
+	test("a notice in the latest roll flashes when the rolling page is already open", async () => {
+		rollingRows = [convRow("Latest roll", { id: "app/roll-latest" })];
+		stored = [textMessage("latest-notice", "system", "Please approve the budget.")];
+		programRows = [programNeedsYou("app/roll-latest", "latest-notice")];
+		win.history.replaceState(null, "", "/app/rolling");
+		await mount();
+		await clickProgramRow();
+		await waitFor(
+			() => container.querySelector(".quote-source-flash[data-message-id='latest-notice']") !== null,
+			"latest roll notice flash",
+		);
+		expect(win.location.pathname).toBe("/app/rolling");
+	});
+
+	test("a needs-operator notice in a side chat still opens that chat and flashes the message", async () => {
+		convs = [convRow("Side chat", { id: "app/side" })];
+		stored = [textMessage("side-notice", "system", "Please check the invoice.")];
+		programRows = [programNeedsYou("app/side", "side-notice")];
+		await mount();
+		await clickProgramRow();
+		await waitFor(
+			() => container.querySelector(".quote-source-flash[data-message-id='side-notice']") !== null,
+			"side notice flash",
+		);
+		expect(win.location.pathname).toBe("/app/c/side");
 	});
 
 	test("the Attention page and the panel read one copy; an announcement moves both", async () => {

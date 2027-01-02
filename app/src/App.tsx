@@ -1245,10 +1245,13 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		openConversation(id);
 	};
 	const openFound = (hit: Pick<AppSearchHit, "conversationId" | "messageId">) => {
-		void select(hit.conversationId)
+		void openLinkedRoute({ kind: "conversation", id: hit.conversationId })
 			.then(() => {
 				const route = routeRef.current;
-				if (route.kind !== "conversation" || route.id !== hit.conversationId) return;
+				const conversation = route.kind === "conversation" && route.id === hit.conversationId;
+				const rolling = route.kind === "page" && route.page === "rolling" &&
+					rollingChain.some((chat) => chat.id === hit.conversationId);
+				if (!conversation && !rolling) return;
 				setJump({ conversationId: hit.conversationId, messageId: hit.messageId, n: ++jumps.current });
 			})
 			.catch((err: unknown) => console.error("open found message failed", err));
@@ -2242,6 +2245,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							onSharedApplied={sharedApplied}
 							title="Little Goblin"
 							seed={null}
+							jumpTo={jump?.conversationId === rollingId ? jump : undefined}
+							onJumped={() => setJump(null)}
 							rolling
 							notePins={notesChat === rollingId}
 							onRoll={rollChat}

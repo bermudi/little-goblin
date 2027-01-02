@@ -14,6 +14,43 @@ self.addEventListener("install", (event) => {
 		event.waitUntil(self.skipWaiting());
 		return;
 	}
+	if (typeof event.addRoutes === "function" && typeof URLPattern === "function") {
+		let registering;
+		try {
+			const baseURL = self.location.origin;
+			registering = Promise.resolve(
+				event.addRoutes([
+					{
+						condition: {
+							requestMode: "navigate",
+							urlPattern: new URLPattern({ pathname: "/app/*", baseURL }),
+						},
+						source: "race-network-and-fetch-handler",
+					},
+					{
+						condition: {
+							or: SHELL.files.map((pathname) => ({
+								urlPattern: new URLPattern({ pathname, baseURL }),
+							})),
+						},
+						source: { cacheName: CACHE_NAME },
+					},
+					{
+						condition: { urlPattern: new URLPattern({}) },
+						source: "network",
+					},
+				]),
+			);
+		} catch (err) {
+			console.error("static route registration failed", err);
+			registering = Promise.resolve();
+		}
+		event.waitUntil(
+			registering.catch((err) => {
+				console.error("static route registration failed", err);
+			}),
+		);
+	}
 	// A failed precache fails the install — no half-cached shell.
 	event.waitUntil(
 		caches

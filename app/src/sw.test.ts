@@ -3,6 +3,15 @@ import { readFileSync } from "node:fs";
 
 type Listener = (event: FakeEvent) => void;
 
+interface FakeRoute {
+	condition: {
+		requestMode?: string;
+		urlPattern?: { pathname?: string };
+		or?: { urlPattern?: { pathname?: string } }[];
+	};
+	source: string | { cacheName: string };
+}
+
 interface FakeEvent {
 	data?: { json(): unknown } | null;
 	notification?: { data?: { url?: unknown }; close(): void };
@@ -10,6 +19,7 @@ interface FakeEvent {
 	respondedWith?: Promise<unknown>;
 	waitUntil(promise: Promise<unknown>): void;
 	respondWith?(promise: Promise<unknown>): void;
+	addRoutes?(routes: FakeRoute[]): Promise<void> | void;
 }
 
 interface FakeRequest {
@@ -103,7 +113,7 @@ function makeCaches(initial: Record<string, Record<string, unknown>> = {}): Fake
 	return api;
 }
 
-function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (req: FakeRequest) => Promise<unknown>; refusesNavigate?: boolean; answers?: boolean } = {}) {
+function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (req: FakeRequest) => Promise<unknown>; refusesNavigate?: boolean; answers?: boolean; urlPattern?: typeof URLPattern | null } = {}) {
 	const listeners = new Map<string, Listener>();
 	const shown: { title: string; url: string | undefined }[] = [];
 	const opened: string[] = [];
@@ -163,13 +173,14 @@ function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (re
 	// resolved fetch (microtask) still wins the race, a hung one yields to
 	// the fallback, and the timeout test stays instant.
 	const timeout = (cb: () => void, ms: number) => setTimeout(cb, ms >= 1000 ? 20 : 0);
-	(new Function("self", "caches", "fetch", "setTimeout", "clearTimeout", "Request", source) as (
+	(new Function("self", "caches", "fetch", "setTimeout", "clearTimeout", "Request", "URLPattern", source) as (
 		self: FakeSelf,
 		caches: FakeCaches,
 		fetch: (req: FakeRequest) => Promise<unknown>,
 		setTimeout: (cb: () => void, ms: number) => unknown,
 		clearTimeout: (id: never) => void,
 		Request: new (url: string, init?: unknown) => { url: string },
+		URLPatternCtor: typeof URLPattern | undefined,
 	) => void)(
 		self,
 		caches,
@@ -179,6 +190,7 @@ function loadWorker(options: { built?: boolean; caches?: FakeCaches; fetch?: (re
 		class {
 			constructor(readonly url: string) {}
 		},
+		options.urlPattern === null ? undefined : (options.urlPattern ?? URLPattern),
 	);
 	return { listeners, shown, opened, navigated, focused, posted, caches, fetchCalls };
 }
@@ -275,6 +287,99 @@ describe("app service worker offline shell", () => {
 		const worker = loadWorker({ built: true });
 		const waits: Promise<unknown>[] = [];
 		worker.listeners.get("install")?.({ waitUntil: (p) => waits.push(p) });
+		await Promise.all(waits);
+		const cache = worker.caches.caches.get(`goblin-shell-${BUILT_SHELL.build}`);
+		expect(cache?.addedAll).toEqual(BUILT_SHELL.files);
+	});
+
+	test("built install with addRoutes: registers the three static rules in order", async () => {
+		const worker = loadWorker({ built: true });
+		const added: FakeRoute[][] = [];
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("install")?.({
+			waitUntil: (p) => waits.push(p),
+			addRoutes(routes) {
+				added.push(routes);
+				return Promise.resolve();
+			},
+		});
+		await Promise.all(waits);
+		expect(added).toHaveLength(1);
+		const routes = added[0] ?? [];
+		expect(routes).toHaveLength(3);
+		expect(routes[0]?.condition.requestMode).toBe("navigate");
+		expect(routes[0]?.condition.urlPattern?.pathname).toBe("/app/*");
+		expect(routes[0]?.source).toBe("race-network-and-fetch-handler");
+		expect(routes[1]?.condition.or?.map((condition) => condition.urlPattern?.pathname)).toEqual(
+			BUILT_SHELL.files,
+		);
+		expect(routes[1]?.source).toEqual({ cacheName: `goblin-shell-${BUILT_SHELL.build}` });
+		expect(routes[2]?.condition.urlPattern?.pathname).toBe("*");
+		expect(routes[2]?.source).toBe("network");
+	});
+
+	test("unbuilt install: addRoutes is not called", async () => {
+		const worker = loadWorker();
+		const added: FakeRoute[][] = [];
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("install")?.({
+			waitUntil: (p) => waits.push(p),
+			addRoutes(routes) {
+				added.push(routes);
+				return Promise.resolve();
+			},
+		});
+		await Promise.all(waits);
+		expect(added).toEqual([]);
+	});
+
+	test("built install without addRoutes: precache still happens and install resolves", async () => {
+		const worker = loadWorker({ built: true });
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("install")?.({ waitUntil: (p) => waits.push(p) });
+		await Promise.all(waits);
+		const cache = worker.caches.caches.get(`goblin-shell-${BUILT_SHELL.build}`);
+		expect(cache?.addedAll).toEqual(BUILT_SHELL.files);
+	});
+
+	test("built install without URLPattern: addRoutes is not called and precache happens", async () => {
+		const worker = loadWorker({ built: true, urlPattern: null });
+		const added: FakeRoute[][] = [];
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("install")?.({
+			waitUntil: (p) => waits.push(p),
+			addRoutes(routes) {
+				added.push(routes);
+				return Promise.resolve();
+			},
+		});
+		await Promise.all(waits);
+		expect(added).toEqual([]);
+		const cache = worker.caches.caches.get(`goblin-shell-${BUILT_SHELL.build}`);
+		expect(cache?.addedAll).toEqual(BUILT_SHELL.files);
+	});
+
+	test("built install when addRoutes rejects: install resolves and precaches", async () => {
+		const worker = loadWorker({ built: true });
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("install")?.({
+			waitUntil: (p) => waits.push(p),
+			addRoutes: () => Promise.reject(new Error("routes refused")),
+		});
+		await Promise.all(waits);
+		const cache = worker.caches.caches.get(`goblin-shell-${BUILT_SHELL.build}`);
+		expect(cache?.addedAll).toEqual(BUILT_SHELL.files);
+	});
+
+	test("built install when addRoutes throws: install resolves and precaches", async () => {
+		const worker = loadWorker({ built: true });
+		const waits: Promise<unknown>[] = [];
+		worker.listeners.get("install")?.({
+			waitUntil: (p) => waits.push(p),
+			addRoutes: () => {
+				throw new Error("routes refused");
+			},
+		});
 		await Promise.all(waits);
 		const cache = worker.caches.caches.get(`goblin-shell-${BUILT_SHELL.build}`);
 		expect(cache?.addedAll).toEqual(BUILT_SHELL.files);

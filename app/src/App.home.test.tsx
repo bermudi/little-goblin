@@ -695,6 +695,39 @@ describe("home screen", () => {
 		});
 	}
 
+	test("Branch from Little Goblin's main chat refreshes the list and opens the copy", async () => {
+		chain = [conv("roll", { title: "Main roll" })];
+		intercept = (method, url) => {
+			if (url === "/api/app/conversations/roll/messages")
+				return Response.json({
+					messages: [{ id: "m1", role: "assistant", parts: [{ type: "text", text: "hi there" }] }],
+					start: 0, olderCursor: null, ratings: [], rateableMessageIds: [], compactions: [],
+				});
+			if (method === "POST" && url === "/api/app/conversations/roll/branch") {
+				conversations = [conv("fresh", { title: "Fresh copy" })];
+				return Response.json({ id: "app/fresh", title: "Fresh copy", createdAt: "2026-12-31T00:00:00Z" }, { status: 201 });
+			}
+			return null;
+		};
+		await open("/app/rolling");
+		await waitFor(() => container.querySelector('button[aria-label="Branch conversation"]') !== null, "the branch button");
+		const listGetsBefore = listGets;
+		await click('button[aria-label="Branch conversation"]');
+		await waitFor(() => win.location.pathname === "/app/c/fresh", "the branch");
+		await waitFor(() => listGets > listGetsBefore, "the conversation list refresh");
+		expect(posts.filter((path) => path === "/api/app/conversations/roll/branch")).toEqual([
+			"/api/app/conversations/roll/branch",
+		]);
+		if (container.querySelector('[aria-label="Side chats"]')?.getAttribute("aria-expanded") === "false")
+			await click('[aria-label="Side chats"]');
+		await waitFor(
+			() => container.querySelector('.rail-body [href="/app/c/fresh"]') !== null,
+			"the branch row in the list",
+		);
+		expect(container.querySelector('.rail-body [href="/app/c/fresh"]')?.textContent).toContain("Fresh copy");
+		expect(label()).toBe("Side chat");
+	});
+
 	test("a side chat's label stays when the box has a draft", async () => {
 		conversations = [conv("plain", { title: "Tomato plan" })];
 		saveComposerDraft("app/plain", textDraft("Two bags of soil"));

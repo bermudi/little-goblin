@@ -21,7 +21,7 @@ The accessible names are `Copy`, `Read aloud`, `Rate reply helpful`,
   that reply, or, after `[fail]` or `[hold]` then **Stop**, on the Failed or
   Stopped record, where it shows without hover. The older answer above the
   record has none.
-- **Branch conversation** opens a chat titled with ` (branch)`.
+- **Branch conversation** opens a chat titled with ` (branch)`. It also works in Little Goblin's main chat, where the copy opens as a side chat.
 - **Edit message**, then **Save and resend**. See [chat.md](chat.md).
 - **Compact now** in a short chat answers "nothing to compact".
 

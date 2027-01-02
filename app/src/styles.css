@@ -3088,6 +3088,35 @@ button.pathchip:hover svg {
 		margin-block: 0;
 	}
 }
+/* Every chat but a main chat says so on the box itself (#1424). The
+   words sit on the edge, so typing never hides them, and the dashes
+   carry the cue without colour. */
+.composer-placed,
+.composer-placed:focus-within {
+	border-style: dashed;
+	border-color: var(--app-control-border-hover);
+}
+.composer-place {
+	position: absolute;
+	top: 0;
+	left: 1.1rem;
+	max-width: calc(100% - 2.2rem);
+	transform: translateY(-58%);
+	padding: 0 0.45rem;
+	border-radius: 999px;
+	background: var(--app-bg);
+	font-size: 11px;
+	font-weight: 500;
+	line-height: 1.5;
+	color: var(--app-fg-muted);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	pointer-events: none;
+}
+.chat > :is(.chat-behind, .error) + .composer-placed {
+	margin-top: 0.75rem;
+}
 .composer textarea {
 	display: block;
 	width: 100%;
@@ -3141,6 +3170,10 @@ button.pathchip:hover svg {
 	position: absolute;
 	top: 0.6rem;
 	left: 0.6rem;
+	right: 0.6rem;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	font-size: 15px;
 	line-height: 1.5;
 	color: var(--app-fg-muted);

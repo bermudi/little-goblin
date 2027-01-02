@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { UIMessage } from "ai";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "@ui-sdk/react/menu";
 import { Camera } from "lucide-react";
@@ -20,6 +20,7 @@ import type { Chip, Draft } from './draft.ts';
 import { ModelPicker } from "../ModelPicker.tsx";
 import { SkillPickerSheet } from "../SkillPickerSheet.tsx";
 import { ContextGauge } from "./ContextGauge.tsx";
+import type { ComposerPlace } from "./composerPlace.ts";
 import { NotesPanel, NotesPopover, NotesSheet, useNotePins } from './ComposerNotes.tsx';
 import type { NotesTarget } from './ComposerNotes.tsx';
 import type { QuoteSpeaker } from "./QuoteFab.tsx";
@@ -87,7 +88,7 @@ export function Composer({
 	stealFocus,
 	draftRestore,
 	onDraftRestored,
-	placeholder,
+	place,
 	newBotId,
 	seed,
 	onSeeded,
@@ -95,7 +96,7 @@ export function Composer({
 	token: string | null;
 	conversationId?: string;
 	draftScope: string;
-	placeholder?: string;
+	place?: ComposerPlace | undefined;
 	newBotId?: string | undefined;
 	busy: boolean;
 	// The in-flight turn's window occupancy, streamed over the chat
@@ -134,6 +135,7 @@ export function Composer({
 	seed?: UIMessage["parts"] | null | undefined;
 	onSeeded?: (() => void) | undefined;
 }) {
+	const placeId = useId();
 	const [firstSend] = useState(() => (seed != null && seed.length > 0 ? seed : null));
 	const [firstDraft] = useState(() => (firstSend === null ? null : draftFromMessages([firstSend])));
 	const pendingSeed = useRef(firstDraft);
@@ -600,12 +602,18 @@ export function Composer({
 	return (
 		<form
 			ref={formRef}
-			className={recording ? "composer recording" : "composer"}
+			className={`composer${recording ? " recording" : ""}${place?.label === undefined ? "" : " composer-placed"}`}
+			aria-labelledby={place?.label === undefined ? undefined : placeId}
 			onSubmit={(e) => {
 				e.preventDefault();
 				send();
 			}}
 		>
+			{place?.label !== undefined && (
+				<span id={placeId} className="composer-place">
+					{place.label}
+				</span>
+			)}
 			{configError !== null && (
 				<div className="error" role="alert">
 					Model settings failed: {configError}
@@ -690,7 +698,7 @@ export function Composer({
 				onUploadFailed={noteUploadError}
 				token={token}
 				ariaLabel="Message draft"
-				placeholder={placeholder ?? "Message goblin"}
+				placeholder={place?.placeholder}
 			/>
 			<div className="composer-bar">
 				<Menu

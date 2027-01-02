@@ -569,6 +569,21 @@ supported floor stays 360px. Under it the knob has no room left and
 Send sits past the composer box — 2.6px at a measured 320px; that
 spill is accepted, not fixed.
 
+**The message box says when it is not a main chat (operator ask,
+2026-12-31, #1424).** The operator kept typing in side chats as if they were
+the main chat; the title and the list row are not where the eyes are. Every
+chat but a main chat has a small label on the box's top edge and a dashed
+edge. The label says "Side chat", "Side chat with <bot>", "New side chat",
+"Archived chat" or "Subagent chat"; the empty box also names the chat. A main
+chat has no label, so its box does not change. While the app does
+not know the chat yet, as when a link opens, there is no label: no label is
+better than a wrong one. A side chat you just started keeps its label while
+the list reloads. The words stay after
+text is typed, and the label and dashes do not need colour. The label takes no
+height, so the transcript does not move. Not chosen: a strip inside the box
+with the label and the chat's name. It says more, but takes a line of the
+transcript and repeats the header.
+
 **Box-drawing runs (ruling 2026-10-24, operator paste rendered as
 proportional-font noise).** A pasted ╔═╗ table, a file tree, a
 diagram — alignment-dependent art that collapses in proportional

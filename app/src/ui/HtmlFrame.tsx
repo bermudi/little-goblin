@@ -208,7 +208,7 @@ function settle(){
 	var body=h.doc===document?bodyOf(document):null;
 	if(body)insert(body,newText(document,h.tail),firstOf(body));else write(h.doc,escaped(h.tail));
 }
-var depth=0,loaded=false;
+var depth=0,loaded=false,ending=false,gecko="mozInnerScreenX" in window;
 function idle(){return depth===0&&(loaded||running(document)===null)}
 function writer(k,end){put(P,k,function(){depth++;try{
 	var s="",i,mine=this===document,by=running(document);for(i=0;i<arguments.length;i++)s+=arguments[i];
@@ -220,8 +220,9 @@ function writer(k,end){put(P,k,function(){depth++;try{
 	write(this,s);
 	if(mine)scan=t;
 	if(tail!==""){settle();var h={doc:this,by:by,tail:tail,spot:null,at:0,key:""};if(mine)place(h,t);held=h}
-}finally{depth--}})}
-put(P,"close",function close(){var end=idle(),after=held!==null&&held.doc===this&&held.spot;if(!after)settle();if(this===document&&end)scan=null;shut(this);if(after)settle();sweep(end)});
+}finally{depth--;if(depth===0&&ending){ending=false;finish(document)}}})}
+function finish(doc){var end=idle(),after=held!==null&&held.doc===doc&&held.spot;if(!after)settle();if(doc===document&&end)scan=null;shut(doc);if(after)settle();sweep(end)}
+put(P,"close",function close(){if(this===document&&depth>0&&loaded&&!gecko)ending=true;else finish(this)});
 document.addEventListener("DOMContentLoaded",function(){loaded=true;settle();sweep(true,true)});
 var reopen=U(P.open);put(P,"open",function open(a,b,c){
 	if(arguments.length>2)return reopen(this,a,b,c);

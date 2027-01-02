@@ -187,12 +187,13 @@ describe("srcdoc", () => {
 		const dom = new Window({ url: "https://app.test/frame" });
 		const wait = () => new Promise((r) => setTimeout(r, 0));
 		const originalOpen = Reflect.get(HappyDocument.prototype, "open");
+		const originalClose = Reflect.get(HappyDocument.prototype, "close");
 		let recordWrites = true;
 		try {
 			const writes: string[] = [];
 			const originalWrite = Reflect.get(HappyDocument.prototype, "write") as unknown;
 			if (typeof originalWrite !== "function") throw new Error("document.write missing");
-			const nativeWrite = function (this: unknown, content: string) {
+			const nativeWrite = function (this: HappyDocument, content: string) {
 				if (recordWrites) {
 					const probe = /^<wbr (held-[\d-]+)\/>$/.exec(content)?.[1];
 					if (probe !== undefined && this instanceof HappyDocument) {
@@ -202,6 +203,7 @@ describe("srcdoc", () => {
 						return;
 					}
 					writes.push(content);
+					if (content.includes("closer()")) this.close();
 					return;
 				}
 				Reflect.apply(originalWrite, this, [content]);
@@ -249,6 +251,9 @@ describe("srcdoc", () => {
 				return dom.document;
 			};
 			Reflect.set(HappyDocument.prototype, "open", openStub);
+			Reflect.set(HappyDocument.prototype, "close", function () {
+				writes.push("<close>");
+			});
 			for (const key of [
 				"RTCPeerConnection",
 				"webkitRTCPeerConnection",
@@ -400,6 +405,14 @@ describe("srcdoc", () => {
 			pageDoc.write("<div clas");
 			pageDoc.write('s="x">hi</div>');
 			expect(writes.join("")).toBe('<div class="x">hi</div>');
+			dom.document.dispatchEvent(new dom.Event("DOMContentLoaded"));
+			writes.length = 0;
+			pageDoc.write("<script>closer()</script><div ");
+			expect(writes.slice(-2)).toEqual(["<div ", "<close>"]);
+			writes.length = 0;
+			pageDoc.write("a<");
+			expect(writes).toEqual(["a"]);
+			pageDoc.close();
 
 			const innerEl = dom.document.createElement("div");
 			innerEl.innerHTML = '<link rel=preconnect href="https://a.test"><b>inner</b>';
@@ -680,6 +693,7 @@ describe("srcdoc", () => {
 		} finally {
 			recordWrites = false;
 			Reflect.set(HappyDocument.prototype, "open", originalOpen);
+			Reflect.set(HappyDocument.prototype, "close", originalClose);
 			await dom.happyDOM.close();
 		}
 	});

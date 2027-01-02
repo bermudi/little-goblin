@@ -60,13 +60,14 @@ test("a refused batch is split key by key, deletions first, and the small keys a
 		}
 		return { savedVersion: 1 };
 	});
-	saves.tap({ small: 1, big: "x".repeat(200_000), gone: null });
+	const big = "x".repeat(50_000);
+	saves.tap({ small: 1, big, gone: null });
 	await wait(700);
 	expect(sent.map((s) => s.body.saved)).toEqual([
-		{ small: 1, big: "x".repeat(200_000), gone: null },
+		{ small: 1, big, gone: null },
 		{ gone: null },
 		{ small: 1 },
-		{ big: "x".repeat(200_000) },
+		{ big },
 	]);
 	expect(saves.tooBig()).toBe("what this shape saved is 200 KiB; the limit is 128 KiB");
 	expect(saves.saveError()).toBeNull();
@@ -170,4 +171,58 @@ test("keepalive is used only up to the body limit", async () => {
 	const big = sent[1]!;
 	expect(new TextEncoder().encode(JSON.stringify(big.body)).byteLength).toBeGreaterThan(KEEPALIVE_BODY_MAX);
 	expect(big.keepalive).toBe(false);
+});
+
+test("a big save that breaks on leaving does not take a later small tap with it", async () => {
+	const gates: ((err: Error) => void)[] = [];
+	const { saves, sent } = rig(() => new Promise((_resolve, reject) => gates.push(reject)));
+	const big = "y".repeat(90_000);
+	saves.tap({ big });
+	await wait();
+	saves.tap({ tick: true });
+	await wait();
+	expect(sent.length).toBe(1);
+	gates[0]!(new TypeError("Failed to fetch"));
+	await wait(10);
+	saves.leave();
+	expect(sent.slice(1).map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
+		[["tick"], true],
+		[["big"], false],
+	]);
+});
+
+test("a big save and a small tap made together go in separate saves, the small one first", async () => {
+	const { saves, sent } = rig();
+	saves.tap({ big: "y".repeat(90_000), tick: true });
+	await wait();
+	expect(sent.map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
+		[["tick"], true],
+		[["big"], false],
+	]);
+	expect(saves.overlay()).toEqual({});
+});
+
+test("saves sent on leaving share one keepalive budget", async () => {
+	const { saves, sent } = rig(() => new Promise(() => {}));
+	saves.tap({ a: "y".repeat(40_000) });
+	await wait();
+	saves.tap({ b: "y".repeat(30_000), c: 1 });
+	saves.leave();
+	expect(sent.map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
+		[["a"], true],
+		[["c"], true],
+		[["b"], false],
+	]);
+});
+
+test("an in-flight save just under the limit leaves room for a small tap", async () => {
+	const { saves, sent } = rig(() => new Promise(() => {}));
+	saves.tap({ a: "y".repeat(KEEPALIVE_BODY_MAX - 200) });
+	await wait();
+	saves.tap({ tick: true });
+	saves.leave();
+	expect(sent.map((s) => [Object.keys(s.body.saved), s.keepalive])).toEqual([
+		[["a"], true],
+		[["tick"], true],
+	]);
 });

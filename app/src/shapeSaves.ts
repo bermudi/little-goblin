@@ -4,6 +4,7 @@ import type { ShapeValues } from "./shapeFrame.ts";
 
 export const SAVE_PAUSE_MS = 250;
 export const KEEPALIVE_BODY_MAX = 60_000;
+export const KEEPALIVE_TOTAL_MAX = 64_000;
 
 export interface ShapeSaveBody {
 	saved: ShapeValues;
@@ -59,6 +60,7 @@ export class ShapeSaves {
 	private timer: ReturnType<typeof setTimeout> | undefined;
 	private seq = 0;
 	private normalBusy = false;
+	private keepaliveBytes = 0;
 	private active: ShapeValues[] = [];
 	private generation = 0;
 	private disposed = false;
@@ -121,12 +123,16 @@ export class ShapeSaves {
 			clearTimeout(this.timer);
 			this.timer = undefined;
 		}
-		const jobs: ShapeValues[] = [];
-		for (const entry of this.splitKeys) jobs.push({ [entry.key]: entry.value });
-		this.splitKeys = [];
-		if (Object.keys(this.pending).length > 0) jobs.push(this.pending);
-		this.pending = {};
-		for (const job of jobs) this.startSend(job, true);
+		if (this.splitKeys.length > 0) {
+			const split: ShapeValues = {};
+			for (const entry of this.splitKeys) split[entry.key] = entry.value;
+			this.splitKeys = [];
+			const entries = this.smallestFirst({ ...split, ...this.pending });
+			this.pending = {};
+			for (const { key, value } of entries) this.startSend({ [key]: value }, true);
+			return;
+		}
+		while (Object.keys(this.pending).length > 0) this.startSend(this.takeBatch(), true);
 	}
 
 	drop(): void {
@@ -169,21 +175,56 @@ export class ShapeSaves {
 		this.notify();
 	}
 
+	private room(): number {
+		return Math.min(KEEPALIVE_BODY_MAX, KEEPALIVE_TOTAL_MAX - this.keepaliveBytes);
+	}
+
+	private bytesOf(value: unknown): number {
+		return this.encoder.encode(JSON.stringify(value)).byteLength;
+	}
+
+	private bodyFor(patch: ShapeValues, seq: number): ShapeSaveBody {
+		return { saved: patch, createdAt: this.createdAt, screen: this.screen, seq };
+	}
+
+	private smallestFirst(patch: ShapeValues): (SplitKey & { bytes: number })[] {
+		return Object.entries(patch)
+			.map(([key, value]) => ({ key, value, bytes: this.bytesOf({ [key]: value }) }))
+			.sort((a, b) => a.bytes - b.bytes);
+	}
+
+	private takeBatch(): ShapeValues {
+		const room = this.room();
+		if (this.bytesOf(this.bodyFor(this.pending, this.seq + 1)) <= room) {
+			const all = this.pending;
+			this.pending = {};
+			return all;
+		}
+		const batch: ShapeValues = {};
+		const rest: ShapeValues = {};
+		let used = this.bytesOf(this.bodyFor({}, this.seq + 1));
+		for (const { key, value, bytes } of this.smallestFirst(this.pending)) {
+			used += bytes;
+			if (used <= room || Object.keys(batch).length === 0) batch[key] = value;
+			else rest[key] = value;
+		}
+		this.pending = rest;
+		return batch;
+	}
+
 	private startSend(patch: ShapeValues, forced: boolean): void {
 		const seq = ++this.seq;
-		const body: ShapeSaveBody = {
-			saved: patch,
-			createdAt: this.createdAt,
-			screen: this.screen,
-			seq,
-		};
-		const keepalive =
-			this.encoder.encode(JSON.stringify(body)).byteLength <= KEEPALIVE_BODY_MAX;
+		const body = this.bodyFor(patch, seq);
+		const bytes = this.bytesOf(body);
+		const keepalive = bytes <= this.room();
+		const reserved = keepalive ? bytes : 0;
+		this.keepaliveBytes += reserved;
 		if (!forced) this.normalBusy = true;
 		this.active.push(patch);
 		const generation = this.generation;
 		void (async () => this.send(body, { keepalive }))().then(
 			(result) => {
+				this.keepaliveBytes -= reserved;
 				const index = this.active.indexOf(patch);
 				if (index >= 0) this.active.splice(index, 1);
 				if (generation !== this.generation || this.disposed) return;
@@ -193,6 +234,7 @@ export class ShapeSaves {
 				this.pump();
 			},
 			(err: unknown) => {
+				this.keepaliveBytes -= reserved;
 				const index = this.active.indexOf(patch);
 				if (index >= 0) this.active.splice(index, 1);
 				const status = statusOf(err);
@@ -213,9 +255,7 @@ export class ShapeSaves {
 		}
 		if (this.timer !== undefined) return;
 		if (Object.keys(this.pending).length === 0) return;
-		const patch = this.pending;
-		this.pending = {};
-		this.startSend(patch, false);
+		this.startSend(this.takeBatch(), false);
 	}
 
 	private failed(patch: ShapeValues, err: unknown): void {

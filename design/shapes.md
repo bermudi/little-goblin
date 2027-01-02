@@ -35,7 +35,11 @@ operator taps a card in the chat, or a row under "Shapes" in the chat list.
 - **Saves.** Each mounted screen sends a random `screen` id and a rising `seq`
   with every save. Quick taps go together; the app sends one normal save at a
   time and sends the rest at once on `pagehide` and on unmount. A save uses
-  `keepalive` when its body is small enough. The server keeps the highest `seq`
+  `keepalive` when its body is small enough. Browsers let a page finish only
+  about 64 KB of saves after it closes, so a batch stays below 60,000 bytes,
+  the smallest values go first, and a larger value goes alone. Accepted risk: on
+  a slow upload, a reload can lose what does not fit in that budget, but never
+  the small taps beside it. The server keeps the highest `seq`
   per shape, screen and key, skips a lower `seq` for that key, and records a
   `seq` only when the write was accepted. A save refused for size is never
   requeued as is: a batch is split key by key, and a key still too big is

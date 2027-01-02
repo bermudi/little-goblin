@@ -1971,6 +1971,7 @@ function Chat({
                   const speaks = m.parts.some((part) => part.type === "text" && part.text.trim() !== "");
                   el = (
                     <div
+                      data-message-id={m.id}
                       className={
                         isBotReport(m)
                           ? "msg system report"

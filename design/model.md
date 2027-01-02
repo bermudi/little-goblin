@@ -319,7 +319,7 @@
     fails and notifies. The composer button names the selected model and
     the one serving while the newest reply came from a fallback; the
     opened menu gives the reason; the selection itself is never changed
-    (#1429, agent's pick, not yet confirmed by the operator).
+    (#1429, operator, 2027-01-01).
   - **Out of scope:** subagents (pinned), reviewer/title/vision models
     (independent by the selection-scope ruling), per-conversation lists,
     round-robin, health checks.

@@ -27,6 +27,7 @@ import { useTranscriptFollow } from "./chat/useTranscriptFollow.ts";
 import { QuoteFab } from './chat/QuoteFab.tsx';
 import type { QuoteSpeaker } from './chat/QuoteFab.tsx';
 import { Composer } from "./chat/Composer.tsx";
+import type { ComposerPlace } from "./chat/composerPlace.ts";
 import { draftFromMessages, draftToParts, isEmptyDraft, sameDraft, uploadState } from './chat/draft.ts';
 import type { Draft } from './chat/draft.ts';
 import { UserRow } from "./chat/UserRow.tsx";
@@ -345,7 +346,7 @@ export function ChatView({
   onRollingAccepted,
   onFollowStarted,
   header,
-  placeholder,
+  place,
   jumpTo,
   onJumped,
   onHistoryShown,
@@ -378,7 +379,7 @@ export function ChatView({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
-  placeholder?: string | undefined;
+  place?: ComposerPlace | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
   onHistoryShown?: ((conversationId: string, throughSeq: number, noticeSeq: number | null) => void) | undefined;
@@ -478,7 +479,7 @@ export function ChatView({
         onRollingAccepted={onRollingAccepted}
         onFollowStarted={onFollowStarted}
         header={header}
-        placeholder={placeholder}
+        place={place}
         jumpTo={jumpTo}
         onJumped={onJumped}
         onHistoryShown={onHistoryShown}
@@ -518,7 +519,7 @@ function Chat({
   onRollingAccepted,
   onFollowStarted,
   header,
-  placeholder,
+  place,
   jumpTo,
   onJumped,
   onHistoryShown,
@@ -557,7 +558,7 @@ function Chat({
   onRollingAccepted?: ((id: string, rolled: boolean, messageId: string) => void) | undefined;
   onFollowStarted?: (() => void) | undefined;
   header?: ReactNode;
-  placeholder?: string | undefined;
+  place?: ComposerPlace | undefined;
   jumpTo?: JumpTarget | undefined;
   onJumped?: ((n: number) => void) | undefined;
   onHistoryShown?: ((conversationId: string, throughSeq: number, noticeSeq: number | null) => void) | undefined;
@@ -2284,7 +2285,7 @@ function Chat({
           </div>
         )}
         <Composer
-          {...(placeholder === undefined ? {} : { placeholder })}
+          place={place}
           token={token}
           conversationId={conversationId}
           shared={shared}

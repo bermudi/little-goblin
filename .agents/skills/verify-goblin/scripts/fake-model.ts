@@ -71,6 +71,14 @@ function nestedToolEnd(text: string, from: number): number | null {
 	return null;
 }
 
+function quotaResponse(): Response {
+	const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
+	return Response.json(
+		{ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt } },
+		{ status: 429 },
+	);
+}
+
 function findHandover(text: string, tool: RegExpExecArray | null) {
 	for (const start of text.matchAll(/\[handover ([^|\]]+)\|/g)) {
 		if (tool !== null && start.index >= tool.index && start.index < tool.index + tool[0].length) continue;
@@ -528,6 +536,12 @@ const server = Bun.serve({
 				);
 			}
 		}
+		const quotaModel = lastUserText.startsWith("<bot_handover>")
+			? null
+			: /\[quota ([^\]\s]+)\]/.exec(markerText);
+		if (parsed.data.stream === true && quotaModel !== null && parsed.data.model === quotaModel[1]) {
+			return quotaResponse();
+		}
 		let reply = `verify-reply: ${lastUserText}`;
 		// "[agent <task>]" (issue #604's verification): the FIRST call of
 		// a turn — no tool results yet — answers with one `agent` tool
@@ -762,14 +776,7 @@ const server = Bun.serve({
 		}
 		const headers = { "content-type": "text/event-stream" };
 		const controls = toolAfterLastUser && toolMarker !== null ? markerText : reply;
-		const quotaModel = /\[quota ([^\]\s]+)\]/.exec(controls);
-		if (controls.includes("[quota]") || (quotaModel !== null && parsed.data.model === quotaModel[1])) {
-			const resetsAt = Math.floor(Date.now() / 1000) + 3 * 3600;
-			return Response.json(
-				{ error: { type: "usage_limit_reached", message: "The usage limit has been reached", resets_at: resetsAt } },
-				{ status: 429 },
-			);
-		}
+		if (controls.includes("[quota]")) return quotaResponse();
 		const slow = controls.includes("[slow]");
 		const fail = controls.includes("[fail]");
 		const hold = controls.includes("[hold]");

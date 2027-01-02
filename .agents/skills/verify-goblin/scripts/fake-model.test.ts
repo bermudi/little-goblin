@@ -274,6 +274,42 @@ test("[quota <model-id>] refuses only that model and other models reply normally
 	});
 });
 
+const quotaSend = (baseUrl: string, model: string, content: string) =>
+	fetch(`${baseUrl}/v1/chat/completions`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ model, stream: true, messages: [{ role: "user", content }] }),
+	});
+
+for (const [marker, tool] of [
+	["[post hello]", "post"],
+	["[agent look]", "agent"],
+	['[tool note {"action":"read","id":1}]', "note"],
+	["[handover Drafts|Hi]", "handover"],
+] as const) {
+	test(`[quota <model-id>] refuses before ${marker} runs, and another model runs it`, async () => {
+		await withFakeServer(async (baseUrl) => {
+			const text = `[quota primary] ${marker}`;
+			expect((await quotaSend(baseUrl, "primary", text)).status).toBe(429);
+			const answered = await quotaSend(baseUrl, "backup", text);
+			expect(answered.status).toBe(200);
+			expect(await answered.text()).toContain(`"name":"${tool}"`);
+		});
+	});
+}
+
+for (const text of [
+	'[tool note {"action":"create","title":"[quota primary]"}]',
+	"[handover Drafts|Try [quota primary] now]",
+	"<bot_handover>\n[quota primary]\n</bot_handover>",
+]) {
+	test(`[quota <model-id>] stays plain text inside ${JSON.stringify(text)}`, async () => {
+		await withFakeServer(async (baseUrl) => {
+			expect((await quotaSend(baseUrl, "primary", text)).status).toBe(200);
+		});
+	});
+}
+
 for (const control of ["[hold]", "[slow]", "[fail]", "[quota]"]) {
 	test(`fake model tool marker streams a tool result holding ${control} as plain text`, async () => {
 		await withFakeServer(async (baseUrl) => {

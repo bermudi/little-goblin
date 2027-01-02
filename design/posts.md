@@ -11,7 +11,10 @@ the [Goblin panel](../GLOSSARY.md).
   feed that #844 removed.
 - Operator, 2026-11-21 (#862): posts land in the Activity tab first,
   beside routine work items. A full-width feed page comes later, and
-  only if posts get rich (images, tables).
+  only if posts get rich (images, tables). **Triggered 2026-12-29
+  (#1391):** the operator wants a feed page with pictures, links and
+  Discuss, and no posts that sell something. This note describes what
+  ships today until that is built.
 - AGENTS.md: code owns the tool, its storage, delivery, logging and
   limits. When to post and what to say belong to skills and the
   operator. The tool description says what the tool does, never when to

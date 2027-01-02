@@ -4,12 +4,20 @@ A personal AI agent for one operator, with one app and an optional Telegram chan
 
 ## What Goblin is for
 
-Goblin is the operator's personal assistant, in one place
-([decision](design/decisions/one-assistant.md), operator, 2026-11-24).
+Little Goblin is the operator's shapeshifting assistant. It knows their life
+and becomes whatever they need to deal with it right now
+([decision](design/decisions/shapeshifting-assistant.md), operator, 2026-12-29).
+It is for one person, not a product for others.
 
+- **Ready means three things:** it knows the operator, it has a
+  [heartbeat](GLOSSARY.md), and it can take any [shape](GLOSSARY.md). Other
+  features and general polish wait for these. Bugs still get fixed.
+- **Any shape, over a fixed base.** One control always returns to the
+  normal chat, and a broken shape must not break the assistant.
 - **One chat.** The operator brings everything to the
   [Rolling chat](GLOSSARY.md): book this, track that, make the
-  appointment. Results and questions come back there.
+  appointment. Results and questions come back there
+  ([decision](design/decisions/one-assistant.md), operator, 2026-11-24).
 - **Errands and lasting work.** Goblin does errands itself. Work that lasts
   gets its own [bot](GLOSSARY.md).
 - **Goblin reads every bot.** Bots may hand work to each other, but only

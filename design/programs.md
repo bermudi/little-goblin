@@ -331,10 +331,15 @@ reminder, one-time and repeating, and cancels each. That includes one-time
 reminders set on Telegram: like programs, they are one operator's standing
 work, not a chat to read.
 
-Still out (machinery): proactive monitoring/heartbeat (programs are
+**Heartbeat** (operator, 2026-12-29, #1390; reverses 2026-09-26). A
+[heartbeat](../GLOSSARY.md) is allowed as an ordinary program that the
+operator approves: a schedule, a charter and [fresh runs](../GLOSSARY.md),
+so a run with no news stays silent. OpenClaw also retired its separate
+heartbeat for an ordinary scheduled job.
+
+Still out (machinery): a separate heartbeat scheduler (programs are
 authority the operator granted, woken by a clock or an event — not an
-agent that wakes itself to decide whether to check things; ruled out
-again 2026-09-26), cross-host schedulers, built-in file watchers (a
+agent that wakes itself outside them), cross-host schedulers, built-in file watchers (a
 script that curls the program's hook covers them), general audit
 tables beyond scheduled execution history and the log. Mail is the one watcher that
 returned (operator ask, 2026-09-26) — as a program trigger, see `Email`:

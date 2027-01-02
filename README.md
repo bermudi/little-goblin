@@ -2,7 +2,12 @@
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/bermudi/little-goblin)
 
 
-A personal AI assistant with an installable app and an optional Telegram
+A shapeshifting personal assistant: it knows its operator's life and becomes
+whatever they need to deal with it right now. That is the
+[goal](design/decisions/shapeshifting-assistant.md); parts of it are not built
+yet.
+
+Today it is an AI assistant with an installable app and an optional Telegram
 channel. One operator, one process, running on your own machine. Talk to it in
 the app or a Telegram chat; it answers, runs shell commands, reads and writes
 files, handles photos and voice notes, and can speak replies back as voice notes.

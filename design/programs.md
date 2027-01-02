@@ -236,7 +236,9 @@ archived, the program is deleted, the target is Telegram, or the program
 belongs to a custom bot (operator, 2026-12-22, #1230). The terminal
 transition queues the alert. The scheduler delivers it on a subsequent
 scan and acknowledges it in the same database transaction as the chat
-entry. The same transaction stores the push, so a restart cannot lose it
+entry. Delivery stores the chat and message of the notice on the run row
+in that same transaction, and deleting that chat clears them. The same
+transaction stores the push, so a restart cannot lose it
 (2026-12-27, #1369). Once that transaction commits, the alert rings
 the operator's devices with generic text (2026-12-21, #1191), so a quiet
 run's news arrives with the app closed. A chat run rings only when it never

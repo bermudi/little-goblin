@@ -47,6 +47,7 @@ function runItem(run: ProgramRun): OperatorProgramRun {
 		outcome: run.outcome,
 		reason: run.reason,
 		conversationId: run.conversationId,
+		notice: run.notice,
 	};
 }
 

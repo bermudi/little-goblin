@@ -331,6 +331,7 @@ export interface OperatorProgramRun {
 	outcome: OperatorProgramRunOutcome | null;
 	reason: string | null;
 	conversationId: string | null;
+	notice: { conversationId: string; messageId: string } | null;
 }
 
 export interface OperatorProgramItem {

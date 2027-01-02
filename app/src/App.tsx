@@ -1244,7 +1244,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		void acted("conversations");
 		openConversation(id);
 	};
-	const openFound = (hit: AppSearchHit) => {
+	const openFound = (hit: Pick<AppSearchHit, "conversationId" | "messageId">) => {
 		void select(hit.conversationId)
 			.then(() => {
 				const route = routeRef.current;
@@ -1252,6 +1252,9 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 				setJump({ conversationId: hit.conversationId, messageId: hit.messageId, n: ++jumps.current });
 			})
 			.catch((err: unknown) => console.error("open found message failed", err));
+	};
+	const openMessage = (conversationId: string, messageId: string) => {
+		openFound({ conversationId, messageId });
 	};
 	const openAttentionTarget = async (target: AppAttentionTarget) => {
 		if (target.kind === "page") {
@@ -1905,6 +1908,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						conversations={[...all, ...rollingChain]}
 						rollingConversationIds={rollingChain.map((conversation) => conversation.id)}
 						onOpenConversation={openConversation}
+						onOpenMessage={openMessage}
 						onOpenPage={(p) => void openPage(p)}
 					/>
 				)}
@@ -2332,6 +2336,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								console.error("open attention target failed", err));
 						}}
 						onOpenConversation={openConversation}
+						onOpenMessage={openMessage}
 						onOpenPage={openPage}
 						onOpenNote={openNote}
 						onOpenConversationLink={(id, historicalRolling) => {
@@ -2380,6 +2385,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							onOpenConversation={(id) => {
 								setGoblinSheetOpen(false);
 								openConversation(id);
+							}}
+							onOpenMessage={(conversationId, messageId) => {
+								setGoblinSheetOpen(false);
+								openMessage(conversationId, messageId);
 							}}
 							onOpenPage={(target) => {
 								setGoblinSheetOpen(false);

@@ -49,6 +49,21 @@ function legacyAnchors(db: Database, id: string): { responsibilityId: string; st
 		.map((r) => ({ responsibilityId: r.responsibility_id, status: r.status }));
 }
 
+function clearRunNotices(db: Database, conversationId: string): void {
+	const table = db
+		.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'program_runs'")
+		.get();
+	if (table === null) return;
+	const columns = new Set(
+		db.query<{ name: string }, []>("PRAGMA table_info(program_runs)").all().map((column) => column.name),
+	);
+	if (!columns.has("notice_chat_id") || !columns.has("notice_message_id")) return;
+	db.run(
+		"UPDATE program_runs SET notice_chat_id = NULL, notice_message_id = NULL WHERE notice_chat_id = ?",
+		[conversationId],
+	);
+}
+
 function rejectChatProposals(db: Database, id: string): number {
 	const has = db.query<{ name: string }, [string]>("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?");
 	let rejected = 0;
@@ -200,6 +215,7 @@ export function makeConversationDelete(
 			// Same for the native session records (#418).
 			qDeleteWindows.run(id);
 			qDeleteClaudeSessions.run(id);
+			clearRunNotices(db, id);
 			qDeleteConv.run(id);
 			return { ...counts, watches, asks, mailDrafts, proposals, actionRequests, runningActionRequests, carried, movedPrograms };
 		})();

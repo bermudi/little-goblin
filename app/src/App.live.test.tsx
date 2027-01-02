@@ -816,6 +816,7 @@ describe("app live feed", () => {
 							outcome: "done",
 							reason: "checked",
 							conversationId: "app/run-chat",
+							notice: null,
 						},
 					],
 				},

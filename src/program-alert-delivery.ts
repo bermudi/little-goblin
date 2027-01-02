@@ -3,7 +3,7 @@ import type { AppPush } from "./app-push.ts";
 import type { Config } from "./config-schema.ts";
 import type { ConversationStore } from "./conversation.ts";
 import { log } from "./log.ts";
-import { flushProgramAlerts, programNoticeRoute } from "./program-alerts.ts";
+import { flushProgramAlerts, programNoticeRoute, recordRunNotice } from "./program-alerts.ts";
 import type { SourceStore } from "./sources.ts";
 
 export interface AlertDelivery {
@@ -40,9 +40,11 @@ export function deliverProgramAlerts(deps: AlertDelivery): void {
 	const config = deps.config();
 	flushProgramAlerts(
 		deps.store.db,
-		(text, outside, report, home) => {
+		(text, outside, report, home, runId) => {
 			const conversation = home ?? mainChatId(deps.store, config);
-			deps.store.append(conversation, [noticeMessage(text, report ? { botReport: true } : undefined)]);
+			const message = noticeMessage(text, report ? { botReport: true } : undefined);
+			deps.store.append(conversation, [message]);
+			recordRunNotice(deps.store.db, runId, conversation, message.id);
 			if (outside !== null) deps.sources.markConversation(conversation, outside);
 			changed.add(conversation);
 			last = conversation;

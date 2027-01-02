@@ -1,7 +1,9 @@
+import { Database } from "bun:sqlite";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { recordRunNotice } from "../program-alerts.ts";
 import { openPrograms, type ProgramsStore } from "../programs.ts";
 import { startProgramOps } from "../program-ops.ts";
 import { hookTokenHash } from "../program-hook.ts";
@@ -17,7 +19,8 @@ afterEach(() => {
 function wired(opts: { publicUrl?: string; postFails?: boolean } = {}) {
 	const dir = mkdtempSync(join(tmpdir(), "goblin-app-programs-"));
 	dirs.push(dir);
-	const programs = openPrograms(join(dir, "programs.sqlite"));
+	const dbPath = join(dir, "programs.sqlite");
+	const programs = openPrograms(dbPath);
 	const posted: number[] = [];
 	const ops = startProgramOps({
 		programs,
@@ -28,7 +31,7 @@ function wired(opts: { publicUrl?: string; postFails?: boolean } = {}) {
 		},
 	});
 	const { http, call } = setup({ programOps: ops, operator: { programs } });
-	return { http, call, programs, posted };
+	return { http, call, programs, posted, dbPath };
 }
 
 const patch = (call: ReturnType<typeof setup>["call"], id: number, body: unknown) =>
@@ -229,7 +232,7 @@ describe("app program operations", () => {
 	});
 
 	test("the app programs list carries the newest five executions with reported outcomes", async () => {
-		const { http, call, programs } = wired();
+		const { http, call, programs, dbPath } = wired();
 		try {
 			const program = seed(programs);
 			const base = Date.parse("2026-12-20T09:00:00.000Z");
@@ -244,7 +247,7 @@ describe("app program operations", () => {
 					programs.runs.report(id, "done", "sent the report", reportedAt);
 					programs.runs.finish(id, "turn_completed", finishedAt);
 				} else if (i === 3) {
-					programs.runs.report(id, "needs_operator", "needs a login", reportedAt);
+					programs.runs.report(id, "needs_operator", "needs a login", reportedAt, "private run detail");
 					programs.runs.finish(id, "turn_completed", finishedAt);
 				} else if (i === 4) {
 					programs.runs.finish(id, "turn_completed", finishedAt);
@@ -253,6 +256,12 @@ describe("app program operations", () => {
 				} else if (i === 6) {
 					programs.runs.finish(id, "turn_failed", finishedAt);
 				}
+			}
+			const db = new Database(dbPath);
+			try {
+				recordRunNotice(db, ids[3]!, "app/notice-chat", "notice-message");
+			} finally {
+				db.close();
 			}
 			const res = await call("/api/app/programs");
 			expect(res.status).toBe(200);
@@ -268,6 +277,7 @@ describe("app program operations", () => {
 						outcome: string | null;
 						reason: string | null;
 						conversationId: string | null;
+						notice: { conversationId: string; messageId: string } | null;
 					}>;
 				}>;
 			};
@@ -282,6 +292,7 @@ describe("app program operations", () => {
 				outcome: null,
 				reason: null,
 				conversationId: null,
+				notice: null,
 			});
 			expect(runs[2]).toMatchObject({
 				status: "turn_completed",
@@ -292,7 +303,10 @@ describe("app program operations", () => {
 				status: "turn_completed",
 				outcome: "needs_operator",
 				reason: "needs a login",
+				notice: { conversationId: "app/notice-chat", messageId: "notice-message" },
 			});
+			expect(runs[3]).not.toHaveProperty("message");
+			for (const run of runs) expect(run).not.toHaveProperty("message");
 			expect(runs[4]).toMatchObject({
 				status: "turn_completed",
 				outcome: "done",

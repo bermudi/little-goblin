@@ -16,7 +16,7 @@ import {
   UNREADABLE_AFTER_CHANGE,
 } from "./api.ts";
 import { useConfirm } from "./confirm.tsx";
-import { forgetPendingEdits, isUiParts, keepPendingEdit, pendingEdits } from "./pendingEdits.ts";
+import { claimLostEdits, forgetPendingEdits, isUiParts, keepPendingEdit, pendingEdits } from "./pendingEdits.ts";
 import { holdTab, liveTabs } from "./tabPresence.ts";
 import { Outline } from "./Outline.tsx";
 import { usePhoneWidth } from "./usePhoneWidth.ts";
@@ -1349,7 +1349,9 @@ function Chat({
       setPendingReadFailed("the chat could not be read");
       return;
     }
-    const gone = await mineToRestore();
+    const currentTab = await holdTab();
+    if (!alive.current) return;
+    const gone = await claimLostEdits(conversationId, isGone, currentTab);
     if (!alive.current) return;
     if (gone.length === 0) return;
     const sent = gone.filter((edit) => history.some((message) => message.id === edit.messageId));

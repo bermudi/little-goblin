@@ -4421,7 +4421,9 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
         requests.push(name);
         if (!held.has(name))
           held.set(name, { name, mode: "exclusive", clientId: `tab:${++clients}` });
-        return Promise.resolve(callback());
+        return Promise.resolve(callback()).finally(() => {
+          held.delete(name);
+        });
       },
       query: async () => {
         queries++;
@@ -4533,6 +4535,28 @@ describe("ChatView stop returns waiting input (issue #941)", () => {
       await act(async () => {
         answer.resolve(jsonResponse({ message: row.message }));
       });
+      await waitFor(() => boxText() === "edit me");
+      await settle();
+      expect(boxText()).toBe("edit me");
+      expect(pendingEdits("app/chat-01")).toEqual([]);
+    } finally {
+      fake.restore();
+      _resetTabPresenceForTest();
+    }
+  });
+
+  test("an orphaned edit claimed in this tab lands in the box once and is forgotten", async () => {
+    _resetTabPresenceForTest();
+    const fake = installFakeLocks();
+    try {
+      const { server, row, settle } = editFixture();
+      server.rows = [];
+      keepPendingEdit("app/chat-01", {
+        messageId: row.message.id,
+        parts: row.message.parts,
+        owner: "gone-tab",
+      });
+      await mountChat();
       await waitFor(() => boxText() === "edit me");
       await settle();
       expect(boxText()).toBe("edit me");

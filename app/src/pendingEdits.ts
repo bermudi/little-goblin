@@ -1,6 +1,7 @@
 import type { UIMessage } from "ai";
 import { z } from "zod";
 import { isObject } from "../../src/narrow.ts";
+import { liveTabs, lockManager } from "./tabPresence.ts";
 
 export function isUiParts(value: unknown): value is UIMessage["parts"] {
 	return (
@@ -52,5 +53,54 @@ export function forgetPendingEdits(scope: string, messageIds: string[]): void {
 		save(scope, left);
 	} catch (err) {
 		console.warn("Couldn't drop a stored pending edit", err);
+	}
+}
+
+function pickLostEdits(
+	edits: PendingEdit[],
+	isGone: (messageId: string) => boolean,
+	tabId: string | null,
+	live: Set<string>,
+): PendingEdit[] {
+	return edits.filter((edit) => {
+		if (!isGone(edit.messageId)) return false;
+		if (edit.owner === undefined || edit.owner === tabId) return true;
+		return !live.has(edit.owner);
+	});
+}
+
+export async function claimLostEdits(
+	scope: string,
+	isGone: (messageId: string) => boolean,
+	tabId: string | null,
+): Promise<PendingEdit[]> {
+	const locks = lockManager();
+	if (tabId === null || locks === null) {
+		const live = await liveTabs();
+		return pickLostEdits(pendingEdits(scope), isGone, tabId, live);
+	}
+	const claim = async (): Promise<PendingEdit[]> => {
+		const live = await liveTabs();
+		const stored = pendingEdits(scope);
+		const claimed = pickLostEdits(stored, isGone, tabId, live);
+		if (claimed.length === 0) return [];
+		const claimedIds = new Set(claimed.map((edit) => edit.messageId));
+		const owned = claimed.map((edit) => ({ ...edit, owner: tabId }));
+		try {
+			save(
+				scope,
+				stored.map((edit) => (claimedIds.has(edit.messageId) ? { ...edit, owner: tabId } : edit)),
+			);
+		} catch (err) {
+			console.warn("Couldn't claim a stored pending edit", err instanceof Error ? err.name : "unknown");
+		}
+		return owned;
+	};
+	try {
+		return await locks.request(`goblin.pending-edits:${encodeURIComponent(scope)}`, { mode: "exclusive" }, claim);
+	} catch (err) {
+		console.warn("pending edit claim lock failed", err instanceof Error ? err.name : "unknown");
+		const live = await liveTabs();
+		return pickLostEdits(pendingEdits(scope), isGone, tabId, live);
 	}
 }

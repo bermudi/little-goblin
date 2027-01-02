@@ -829,8 +829,9 @@ a finished-looking chat whose next send steered a ghost turn (#43).
   box holds it, so a lost answer or a reload brings it back; a message a
   turn already took does not come back. The saved text belongs to the tab
   where Edit was pressed. Another tab takes it only once that tab is gone
-  (Web Locks); a browser without Web Locks keeps the old behaviour. When no
-  box can take it, the row waits under the chat on every device until the
+  (Web Locks); when several tabs are open, one of them claims the text
+  first. A browser without Web Locks keeps the old behaviour. When no box
+  can take it, the row waits under the chat on every device until the
   operator taps it back or removes it.
   A steer the running turn already claimed stays in history; the model may
   have read it. A Not sent row stays with the roll it was typed in.

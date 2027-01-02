@@ -2,7 +2,7 @@ const LOCK_PREFIX = "goblin.tab:";
 
 let heldTab: Promise<string | null> | null = null;
 
-function lockManager(): LockManager | null {
+export function lockManager(): LockManager | null {
 	if (typeof navigator === "undefined") return null;
 	const locks = navigator.locks;
 	if (!locks || typeof locks.request !== "function" || typeof locks.query !== "function") return null;

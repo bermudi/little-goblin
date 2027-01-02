@@ -177,6 +177,7 @@ export function appConversationSink(
 	convId: string,
 	media?: AppMediaDeps,
 	onDone?: (done: TurnDone) => Promise<void>,
+	onTurnStart?: () => void,
 ): TurnSink {
 	const stream: TurnSink = {
 		delivery: "stream",
@@ -184,6 +185,7 @@ export function appConversationSink(
 		onReasoningDelta() {},
 		onToolCall() {},
 		onStreamChunk() {},
+		...(onTurnStart === undefined ? {} : { onTurnStart }),
 		async onDone(done) {
 			log.info("app conversation turn finish", { conversation: convId, outcome: done.kind });
 			await onDone?.(done);

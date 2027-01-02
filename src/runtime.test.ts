@@ -2609,6 +2609,54 @@ describe("turn authority", () => {
 		}
 	});
 
+	test("a throwing onTurnStart does not stop a turn and fires once for coalesced messages", async () => {
+		const script = sdkScript();
+		const held = heldText(script, "first");
+		script.script({ kind: "reply", parts: [{ type: "text", text: "answer" }] });
+		const r = rig({ script });
+		try {
+			const first = submit(r, "one");
+			await held.entered;
+			let starts = 0;
+			let secondStarts = 0;
+			const ended = deferred<TurnDone>();
+			const head: TurnSink = {
+				delivery: "headless",
+				onTextDelta() {},
+				onReasoningDelta() {},
+				onToolCall() {},
+				onTurnStart() {
+					starts += 1;
+					throw new Error("turn start failed");
+				},
+				onDone() {},
+			};
+			const second: TurnSink = {
+				delivery: "headless",
+				onTextDelta() {},
+				onReasoningDelta() {},
+				onToolCall() {},
+				onTurnStart() {
+					secondStarts += 1;
+				},
+				onDone(done) {
+					ended.resolve(done);
+				},
+			};
+			submit(r, "two", head);
+			submit(r, "three", second);
+			held.release();
+			expect(await first.done).toEqual({ kind: "completed" });
+			expect(await ended.promise).toEqual({ kind: "completed" });
+			expect(starts).toBe(1);
+			expect(secondStarts).toBe(0);
+		} finally {
+			held.release();
+			await r.runtime.shutdown();
+			r.store.close();
+		}
+	});
+
 	test("a history system event reaches the model as a bracketed user-role note", async () => {
 		const event =
 			"proposed skill: talk-first — parked in skills-proposed/talk-first/, not installed; " +

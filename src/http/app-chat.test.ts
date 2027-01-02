@@ -1673,6 +1673,269 @@ describe("app chat", () => {
 		}
 	});
 
+	test("a follow-up that starts its own turn titles an untitled chat then", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{ kind: "hold", parts: [{ type: "text", text: "first reply" }], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "follow-up reply" }] },
+		);
+		const titled: string[] = [];
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			titleFor: async (text) => {
+				titled.push(text);
+				if (titled.length === 1) throw new Error("title model failed");
+				return "Follow-up Title";
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "followup-title" }),
+			});
+			const first = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/followup-title",
+					message: { id: "first", role: "user", parts: [{ type: "text", text: "first text" }] },
+				}),
+			});
+			expect(first.status).toBe(202);
+			await first.text();
+			await entered.promise;
+			await waitUntil(() => titled.length === 1, "first title requested");
+			const waiting = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/followup-title",
+					whenBusy: "followUp",
+					message: { id: "follow-up", role: "user", parts: [{ type: "text", text: "follow-up text" }] },
+				}),
+			});
+			expect(waiting.status).toBe(202);
+			await waiting.text();
+			expect(titled).toEqual(["first text"]);
+			gate.resolve();
+			await waitUntil(
+				() => store.history("app/followup-title").filter((message) => message.role === "assistant").length === 2,
+				"follow-up turn finishes",
+			);
+			expect(titled).toEqual(["first text", "follow-up text"]);
+			await waitUntil(
+				() => store.get("app/followup-title")?.title === "Follow-up Title",
+				"follow-up title lands",
+			);
+			expect(store.get("app/followup-title")?.titleImplicit).toBe(false);
+			expect(runtime.listPending("app/followup-title")).toEqual([]);
+		} finally {
+			gate.resolve();
+			http.stop();
+		}
+	});
+
+	test("a steer the running turn never reads titles the chat when its own turn starts", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{ kind: "hold", parts: [{ type: "text", text: "first reply" }], gate: gate.promise, entered: () => entered.resolve() },
+			{ kind: "reply", parts: [{ type: "text", text: "steer reply" }] },
+		);
+		const titled: string[] = [];
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			titleFor: async (text) => {
+				titled.push(text);
+				if (titled.length === 1) throw new Error("title model failed");
+				return "Steer Title";
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "steer-title" }),
+			});
+			const first = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/steer-title",
+					message: { id: "first", role: "user", parts: [{ type: "text", text: "first text" }] },
+				}),
+			});
+			expect(first.status).toBe(202);
+			await first.text();
+			await entered.promise;
+			await waitUntil(() => titled.length === 1, "first title requested");
+			const waiting = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/steer-title",
+					whenBusy: "steer",
+					message: { id: "steer", role: "user", parts: [{ type: "text", text: "steer text" }] },
+				}),
+			});
+			expect(waiting.status).toBe(202);
+			await waiting.text();
+			expect(titled).toEqual(["first text"]);
+			gate.resolve();
+			await waitUntil(
+				() => store.history("app/steer-title").filter((message) => message.role === "assistant").length === 2,
+				"steer turn finishes",
+			);
+			expect(model.requests()).toHaveLength(2);
+			expect(model.requests()[1]).toContain("steer text");
+			expect(model.requests()[0]).not.toContain("steer text");
+			expect(titled).toEqual(["first text", "steer text"]);
+			await waitUntil(() => store.get("app/steer-title")?.title === "Steer Title", "steer title lands");
+			expect(store.get("app/steer-title")?.titleImplicit).toBe(false);
+			expect(runtime.listPending("app/steer-title")).toEqual([]);
+		} finally {
+			gate.resolve();
+			http.stop();
+		}
+	});
+
+	test("a steer folded into the running turn never reaches the title model", async () => {
+		const work = tmpDir("goblin-app-folded-title-");
+		writeFileSync(join(work, "note.txt"), "folded");
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script(
+			{
+				kind: "hold",
+				parts: [{ type: "tool-call", toolName: "send_file", input: { path: "note.txt", caption: "folded" } }],
+				gate: gate.promise,
+				entered: () => entered.resolve(),
+			},
+			{ kind: "reply", parts: [{ type: "text", text: "folded reply" }] },
+		);
+		const titled: string[] = [];
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			makeTools: (_conv, _deliverVoice, _recording, deliverFile) => ({
+				send_file: sendFileTool(work, deliverFile!),
+			}),
+			titleFor: async (text) => {
+				titled.push(text);
+				throw new Error("title model failed");
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "folded-title" }),
+			});
+			const first = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/folded-title",
+					message: { id: "first", role: "user", parts: [{ type: "text", text: "first text" }] },
+				}),
+			});
+			expect(first.status).toBe(202);
+			await first.text();
+			await entered.promise;
+			await waitUntil(() => titled.length === 1, "first title requested");
+			const waiting = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/folded-title",
+					whenBusy: "steer",
+					message: { id: "steer", role: "user", parts: [{ type: "text", text: "steer text" }] },
+				}),
+			});
+			expect(waiting.status).toBe(202);
+			await waiting.text();
+			gate.resolve();
+			await waitUntil(() => !runtime.busy("app/folded-title"), "folded turn finishes");
+			expect(model.requests()).toHaveLength(2);
+			expect(model.requests()[1]).toContain("steer text");
+			expect(runtime.listPending("app/folded-title")).toEqual([]);
+			expect(titled).toEqual(["first text"]);
+			expect(store.get("app/folded-title")?.title).toBeNull();
+		} finally {
+			gate.resolve();
+			http.stop();
+		}
+	});
+
+	test("a waiting message handed back by Stop never reaches the title model", async () => {
+		const entered = deferred<void>();
+		const gate = deferred<void>();
+		const model = sdkScript();
+		model.script({ kind: "hold", parts: [{ type: "text", text: "first reply" }], gate: gate.promise, entered: () => entered.resolve() });
+		const titled: string[] = [];
+		const { http, call, store, runtime } = setup({
+			token: APP_TOKEN_NAME,
+			scriptedModel: model,
+			titleFor: async (text) => {
+				titled.push(text);
+				throw new Error("title model failed");
+			},
+		});
+		try {
+			await call("/api/app/conversations", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ id: "stop-title" }),
+			});
+			const first = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/stop-title",
+					message: { id: "first", role: "user", parts: [{ type: "text", text: "first text" }] },
+				}),
+			});
+			expect(first.status).toBe(202);
+			await first.text();
+			await entered.promise;
+			await waitUntil(() => titled.length === 1, "first title requested");
+			const waiting = await call("/api/app/chat", {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({
+					conversationId: "app/stop-title",
+					whenBusy: "followUp",
+					message: { id: "waiting", role: "user", parts: [{ type: "text", text: "waiting text" }] },
+				}),
+			});
+			expect(waiting.status).toBe(202);
+			await waiting.text();
+			const stopping = call("/api/app/conversations/stop-title/stop", { method: "POST" });
+			await waitUntil(
+				() => runtime.listPending("app/stop-title").every((row) => row.status === "notSent"),
+				"stop returns waiting input",
+			);
+			gate.resolve();
+			const stopped = await stopping;
+			expect(stopped.status).toBe(200);
+			expect(await stopped.json()).toMatchObject({
+				notSent: [{ message: { id: "waiting" } }],
+			});
+			expect(titled).toEqual(["first text"]);
+			expect(store.get("app/stop-title")?.title).toBeNull();
+		} finally {
+			gate.resolve();
+			http.stop();
+		}
+	});
+
 	test("a finished turn logs the stream finish — the boundary the log file must reconstruct", async () => {
 		const { http, call, home } = setup({ token: APP_TOKEN_NAME });
 		const logFile = join(home, "goblin.log");

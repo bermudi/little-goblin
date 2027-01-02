@@ -764,8 +764,9 @@ export async function handleChatRoute(
 		const acceptedMeanwhile = acceptedResponse(conv);
 		if (acceptedMeanwhile !== null) return acceptedMeanwhile;
 
-		const startTitle = (target: Conversation) => {
-			if (deps.titleFor !== undefined && target.title === null) {
+		const startTitle = () => {
+			const current = store.get(convId);
+			if (deps.titleFor !== undefined && current !== null && current.title === null) {
 				const parts = message.parts;
 				const firstText = hasInlineParts(parts)
 					? proseOf(parts)
@@ -799,7 +800,7 @@ export async function handleChatRoute(
 		};
 
 		log.info("app intake", { conversation: convId, message: message.id });
-		const sink = appConversationSink(convId, media, notifyUnwatched);
+		const sink = appConversationSink(convId, media, notifyUnwatched, startTitle);
 		try {
 			if (runtime.busy(convId)) {
 				const pendingId = runtime.submitPending(
@@ -826,7 +827,6 @@ export async function handleChatRoute(
 				{ status: 500, headers: NO_STORE },
 			);
 		}
-		startTitle(conv);
 		bumpSkillUsage(convId, message.parts);
 		log.info("app submitted", { conversation: convId, message: message.id });
 		return Response.json(

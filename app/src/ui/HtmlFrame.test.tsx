@@ -283,7 +283,7 @@ describe("srcdoc", () => {
 				expect(desc?.configurable).toBe(false);
 			}
 
-			expect(Reflect.get(HappyDocument.prototype, "open")).toBe(openStub);
+			expect(Reflect.get(HappyDocument.prototype, "open")).not.toBe(openStub);
 			dom.document.open();
 			expect(writes).toEqual(["<open>"]);
 			writes.length = 0;

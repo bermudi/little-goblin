@@ -208,7 +208,9 @@ function settle(){
 	var body=h.doc===document?bodyOf(document):null;
 	if(body)insert(body,newText(document,h.tail),firstOf(body));else write(h.doc,escaped(h.tail));
 }
-function writer(k,end){put(P,k,function(){
+var depth=0,loaded=false;
+function idle(){return depth===0&&(loaded||running(document)===null)}
+function writer(k,end){put(P,k,function(){depth++;try{
 	var s="",i,mine=this===document,by=running(document);for(i=0;i<arguments.length;i++)s+=arguments[i];
 	if(held!==null&&held.doc===this&&held.by===by){s=held.tail+s;if(held.spot&&late===null&&read(held.spot)==="")pull(held.spot);if(held.key!=="")unmark(held,"");held=null}else settle();
 	s=clean(s+end);var p=risky(s),q=p;
@@ -218,9 +220,14 @@ function writer(k,end){put(P,k,function(){
 	write(this,s);
 	if(mine)scan=t;
 	if(tail!==""){settle();var h={doc:this,by:by,tail:tail,spot:null,at:0,key:""};if(mine)place(h,t);held=h}
-})}
-put(P,"close",function close(){var end=running(document)===null,after=held!==null&&held.doc===this&&held.spot;if(!after)settle();if(this===document&&end)scan=null;shut(this);if(after)settle();sweep(end)});
-document.addEventListener("DOMContentLoaded",function(){settle();sweep(true,true)});
+}finally{depth--}})}
+put(P,"close",function close(){var end=idle(),after=held!==null&&held.doc===this&&held.spot;if(!after)settle();if(this===document&&end)scan=null;shut(this);if(after)settle();sweep(end)});
+document.addEventListener("DOMContentLoaded",function(){loaded=true;settle();sweep(true,true)});
+var reopen=U(P.open);put(P,"open",function open(a,b,c){
+	if(arguments.length>2)return reopen(this,a,b,c);
+	if(this===document&&idle()){held=null;scan=null;late=null;quiet(tidy)}
+	return reopen(this);
+});
 writer("write","");writer("writeln","\\n");
 })()</script>`;
 

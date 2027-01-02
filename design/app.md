@@ -1993,7 +1993,9 @@ looks up the link's host — not on https, which is how `tailscale serve`
 serves the app; (c) text only: when a
 script's `document.write` ends in `<`, the guard holds that `<` back and puts it in
 its place later. In unusual pages (scripts that add scripts inside an open tag, or
-after a script from another site) it can land a little off.
+after a script from another site) it can land a little off. Until then, a script that
+reads the page does not see it. A tag split right after its `<` and finished by the
+page itself shows as text, so a script written that way does not run.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old

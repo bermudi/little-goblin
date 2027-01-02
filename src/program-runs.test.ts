@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { describe, expect, test } from "bun:test";
 import { createProgramRuns, PROGRAM_RUNS_KEPT } from "./program-runs.ts";
 import type { ProgramOutcome, ProgramRunFinishStatus } from "./program-runs.ts";
-import { flushProgramAlerts, installProgramAlerts } from "./program-alerts.ts";
+import { flushProgramAlerts, installProgramAlerts, recordRunNotice } from "./program-alerts.ts";
 import { tmpDb } from "./testkit.ts";
 
 const SCHEDULED = new Date("2026-12-20T09:00:00.000Z");
@@ -33,6 +33,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 			expect(runs.latest(8)).toBeNull();
 		} finally {
@@ -59,6 +60,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 			expect(db.query<{ n: number }, []>("SELECT COUNT(*) AS n FROM program_runs").get()?.n).toBe(1);
 		} finally {
@@ -112,6 +114,7 @@ describe("program runs", () => {
 					reason: null,
 					conversationId: null,
 					message: null,
+					notice: null,
 				});
 			}
 		} finally {
@@ -147,6 +150,7 @@ describe("program runs", () => {
 					reason: null,
 					conversationId: null,
 					message: null,
+					notice: null,
 				});
 			}
 			const submittedId = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -280,6 +284,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: "app/run-chat",
 				message: null,
+				notice: null,
 			});
 			const reportedAt = new Date(STARTED.getTime() + 3_000);
 			expect(runs.report(id, "blocked", "Missing access", reportedAt)).toBe(true);
@@ -411,6 +416,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 		} finally {
 			second.close();
@@ -452,6 +458,7 @@ describe("program runs", () => {
 					reason: `why ${outcome}`,
 					conversationId: null,
 					message: null,
+					notice: null,
 				});
 			}
 			const finished = runs.start(7, new Date(SCHEDULED.getTime() + 600_000), STARTED);
@@ -468,6 +475,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 		} finally {
 			db.close();
@@ -494,6 +502,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 			db.run("UPDATE programs SET enabled = 1 WHERE id = 7");
 			expect(runs.report(id, "blocked", "waiting", at)).toBe(true);
@@ -521,6 +530,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 		} finally {
 			db.close();
@@ -557,6 +567,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 			const at = new Date(STARTED.getTime() + 60_000);
 			expect(runs.report(1, "needs_operator", "approve", at)).toBe(true);
@@ -570,6 +581,7 @@ describe("program runs", () => {
 				reason: "approve",
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 			createProgramRuns(db);
 			expect(runs.get(1)?.outcome).toBe("needs_operator");
@@ -580,6 +592,49 @@ describe("program runs", () => {
 			expect(columns).toContain("outcome");
 			expect(columns).toContain("reason");
 			expect(() => db.run("UPDATE program_runs SET outcome = 'bogus' WHERE id = 1")).toThrow();
+		} finally {
+			db.close();
+		}
+	});
+
+	test("an existing program_runs table gains the notice columns and reopening clears a notice", () => {
+		const db = new Database(":memory:");
+		try {
+			createPrograms(db);
+			db.run("INSERT INTO programs (id, enabled) VALUES (7, 1)");
+			db.exec(`CREATE TABLE program_runs (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				program_id INTEGER NOT NULL,
+				scheduled_for TEXT NOT NULL,
+				started_at TEXT NOT NULL,
+				updated_at TEXT NOT NULL,
+				status TEXT NOT NULL,
+				outcome TEXT,
+				reason TEXT,
+				conversation_id TEXT,
+				message TEXT,
+				reply TEXT,
+				chat_id TEXT,
+				UNIQUE (program_id, scheduled_for)
+			)`);
+			db.run(
+				`INSERT INTO program_runs (program_id, scheduled_for, started_at, updated_at, status, outcome)
+				 VALUES (7, ?, ?, ?, 'turn_completed', 'needs_operator')`,
+				[SCHEDULED.toISOString(), STARTED.toISOString(), STARTED.toISOString()],
+			);
+			const runs = createProgramRuns(db);
+			const columns = db
+				.query<{ name: string }, []>("PRAGMA table_info(program_runs)")
+				.all()
+				.map((column) => column.name);
+			expect(columns).toContain("notice_chat_id");
+			expect(columns).toContain("notice_message_id");
+			expect(runs.get(1)?.notice).toBeNull();
+			recordRunNotice(db, 1, "app/notice", "message-1");
+			expect(runs.get(1)?.notice).toEqual({ conversationId: "app/notice", messageId: "message-1" });
+			const reopenedAt = new Date(STARTED.getTime() + 60_000);
+			expect(runs.start(7, SCHEDULED, reopenedAt)).toBe(1);
+			expect(runs.get(1)?.notice).toBeNull();
 		} finally {
 			db.close();
 		}
@@ -613,6 +668,7 @@ describe("program runs", () => {
 				reason: null,
 				conversationId: null,
 				message: null,
+				notice: null,
 			});
 			first.run("UPDATE programs SET enabled = 1 WHERE id = 7");
 			const raced = runs.start(7, new Date(SCHEDULED.getTime() + 60_000), STARTED);

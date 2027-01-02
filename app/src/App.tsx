@@ -1244,14 +1244,20 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 		void acted("conversations");
 		openConversation(id);
 	};
-	const openFound = (hit: AppSearchHit) => {
-		void select(hit.conversationId)
+	const openFound = (hit: Pick<AppSearchHit, "conversationId" | "messageId">) => {
+		void openLinkedRoute({ kind: "conversation", id: hit.conversationId })
 			.then(() => {
 				const route = routeRef.current;
-				if (route.kind !== "conversation" || route.id !== hit.conversationId) return;
+				const conversation = route.kind === "conversation" && route.id === hit.conversationId;
+				const rolling = route.kind === "page" && route.page === "rolling" &&
+					rollingChain.some((chat) => chat.id === hit.conversationId);
+				if (!conversation && !rolling) return;
 				setJump({ conversationId: hit.conversationId, messageId: hit.messageId, n: ++jumps.current });
 			})
 			.catch((err: unknown) => console.error("open found message failed", err));
+	};
+	const openMessage = (conversationId: string, messageId: string) => {
+		openFound({ conversationId, messageId });
 	};
 	const openAttentionTarget = async (target: AppAttentionTarget) => {
 		if (target.kind === "page") {
@@ -1905,6 +1911,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 						conversations={[...all, ...rollingChain]}
 						rollingConversationIds={rollingChain.map((conversation) => conversation.id)}
 						onOpenConversation={openConversation}
+						onOpenMessage={openMessage}
 						onOpenPage={(p) => void openPage(p)}
 					/>
 				)}
@@ -2238,6 +2245,8 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							onSharedApplied={sharedApplied}
 							title="Little Goblin"
 							seed={null}
+							jumpTo={jump?.conversationId === rollingId ? jump : undefined}
+							onJumped={() => setJump(null)}
 							rolling
 							notePins={notesChat === rollingId}
 							onRoll={rollChat}
@@ -2332,6 +2341,7 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 								console.error("open attention target failed", err));
 						}}
 						onOpenConversation={openConversation}
+						onOpenMessage={openMessage}
 						onOpenPage={openPage}
 						onOpenNote={openNote}
 						onOpenConversationLink={(id, historicalRolling) => {
@@ -2380,6 +2390,10 @@ function AppBody({ token, onDeadToken }: { token: string | null; onDeadToken: ()
 							onOpenConversation={(id) => {
 								setGoblinSheetOpen(false);
 								openConversation(id);
+							}}
+							onOpenMessage={(conversationId, messageId) => {
+								setGoblinSheetOpen(false);
+								openMessage(conversationId, messageId);
 							}}
 							onOpenPage={(target) => {
 								setGoblinSheetOpen(false);

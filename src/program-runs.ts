@@ -28,6 +28,7 @@ export interface ProgramRun {
 	reason: string | null;
 	conversationId: string | null;
 	message: string | null;
+	notice: { conversationId: string; messageId: string } | null;
 }
 
 export interface ProgramRuns {
@@ -65,6 +66,8 @@ const rowSchema = z.object({
 	reason: z.string().nullable(),
 	conversation_id: z.string().nullable(),
 	message: z.string().nullable(),
+	notice_chat_id: z.string().nullable(),
+	notice_message_id: z.string().nullable(),
 });
 
 function parseRun(row: unknown): ProgramRun {
@@ -79,6 +82,9 @@ function parseRun(row: unknown): ProgramRun {
 		reason: r.reason,
 		conversationId: r.conversation_id,
 		message: r.message,
+		notice: r.notice_chat_id !== null && r.notice_message_id !== null
+			? { conversationId: r.notice_chat_id, messageId: r.notice_message_id }
+			: null,
 	};
 }
 
@@ -96,6 +102,8 @@ export function createProgramRuns(db: Database): ProgramRuns {
 			reason TEXT,
 			conversation_id TEXT,
 			message TEXT,
+			notice_chat_id TEXT,
+			notice_message_id TEXT,
 			reply TEXT,
 			chat_id TEXT,
 			UNIQUE (program_id, scheduled_for)
@@ -118,6 +126,12 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		if (!columns.has("message")) {
 			db.exec("ALTER TABLE program_runs ADD COLUMN message TEXT");
 		}
+		if (!columns.has("notice_chat_id")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN notice_chat_id TEXT");
+		}
+		if (!columns.has("notice_message_id")) {
+			db.exec("ALTER TABLE program_runs ADD COLUMN notice_message_id TEXT");
+		}
 		if (!columns.has("reply")) {
 			db.exec("ALTER TABLE program_runs ADD COLUMN reply TEXT");
 		}
@@ -136,7 +150,7 @@ export function createProgramRuns(db: Database): ProgramRuns {
 	);
 	const reopen = db.query<null, [string, number]>(
 		`UPDATE program_runs
-		 SET status = 'starting', outcome = NULL, reason = NULL, message = NULL, reply = NULL, chat_id = NULL, started_at = ?1, updated_at = ?1
+		 SET status = 'starting', outcome = NULL, reason = NULL, message = NULL, notice_chat_id = NULL, notice_message_id = NULL, reply = NULL, chat_id = NULL, started_at = ?1, updated_at = ?1
 		 WHERE id = ?2`,
 	);
 	const prune = db.query<null, [number, number]>(
@@ -168,14 +182,14 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		);
 	let reportRow: ReturnType<typeof prepareReport> | null = null;
 	const recentRows = db.query<unknown, [number, number]>(
-		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message, notice_chat_id, notice_message_id
 		 FROM program_runs
 		 WHERE program_id = ?
 		 ORDER BY scheduled_for DESC
 		 LIMIT ?`,
 	);
 	const previousRow = db.query<unknown, [number, number]>(
-		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message, notice_chat_id, notice_message_id
 		 FROM program_runs
 		 WHERE program_id = ?1
 		   AND id <> ?2
@@ -185,7 +199,7 @@ export function createProgramRuns(db: Database): ProgramRuns {
 		 LIMIT 1`,
 	);
 	const getRow = db.query<unknown, [number]>(
-		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message
+		`SELECT id, scheduled_for, started_at, updated_at, status, outcome, reason, conversation_id, message, notice_chat_id, notice_message_id
 		 FROM program_runs
 		 WHERE id = ?`,
 	);

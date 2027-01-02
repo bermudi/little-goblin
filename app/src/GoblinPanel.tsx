@@ -13,7 +13,7 @@ import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { capitalized, PanelSection, relTime, ts, yearIfOther } from "./opsShared.tsx";
-import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
+import { executionStatus, runSummary, scheduleLabel } from "./ProgramsView.tsx";
 import { scheduleWords } from "./RemindersSection.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
@@ -130,6 +130,7 @@ export interface GoblinPanelProps {
 	variant: "column" | "sheet";
 	onOpenTarget(target: AppAttentionTarget): void;
 	onOpenConversation(id: string): void;
+	onOpenMessage(conversationId: string, messageId: string): void;
 	onOpenPage(page: AppPageKey): void;
 	onOpenNote(id: string): void;
 	onOpenProfile: () => void;
@@ -277,6 +278,7 @@ export function byDay(rows: readonly ActivityItem[], now = Date.now()): Array<{ 
 
 export interface ActivityOpeners {
 	onOpenConversation(id: string): void;
+	onOpenMessage(conversationId: string, messageId: string): void;
 	onOpenPage(page: AppPageKey): void;
 }
 
@@ -461,7 +463,12 @@ export function activityRows(
 			const latest = run && (p.lastRun === null || run.startedAt >= p.lastRun) ? run : null;
 			const iso = latest?.updatedAt ?? p.lastRun;
 			if (iso === null) return [];
-			const summary = latest && runSummary(latest);
+			const summary = latest && (latest.status === "starting" || latest.status === "submitted"
+				? executionStatus(latest)
+				: runSummary(latest));
+			const notice = latest?.status === "turn_completed" && latest.outcome === "needs_operator"
+				? latest.notice ?? null
+				: null;
 			return [{
 				key: `program:${p.id}`,
 				at: at(iso),
@@ -471,7 +478,9 @@ export function activityRows(
 				iso,
 				tone: summary?.problem ? "failed" : "quiet",
 				kind: "program",
-				action: () => open.onOpenPage("programs"),
+				action: notice === null
+					? () => open.onOpenPage("programs")
+					: () => open.onOpenMessage(notice.conversationId, notice.messageId),
 			}];
 		}),
 		...posts.map((post): ActivityItem => {

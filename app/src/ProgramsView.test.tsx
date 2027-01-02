@@ -57,6 +57,7 @@ function run(over: Partial<OperatorProgramRun> = {}): OperatorProgramRun {
 		outcome: null,
 		reason: null,
 		conversationId: null,
+		notice: null,
 		...over,
 	};
 }

@@ -7071,6 +7071,15 @@ describe("ChatView jump to a found message", () => {
     expect(server.asked).toEqual([]);
   });
 
+  test("a notice older than the loaded page is paged in and marked", async () => {
+    const notice: UIMessage = { id: "n1", role: "system", parts: [{ type: "text", text: "garden-watch needs your help" }] };
+    const { server, render } = await mount([notice, ...stored]);
+    await render("n1", 1);
+    await settle(() => found() === "n1");
+    expect(server.asked).toEqual(["n1"]);
+    expect(dom.container.querySelector(".quote-source-flash")?.textContent).toContain("garden-watch needs your help");
+  });
+
   test("a found file sent by a stopped turn marks the turn that holds it", async () => {
     const stopped: UIMessage = {
       id: "s-stopped",

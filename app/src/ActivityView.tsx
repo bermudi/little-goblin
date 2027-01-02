@@ -17,12 +17,13 @@ function mergePosts(known: readonly AppPost[], incoming: readonly AppPost[]): Ap
 	return [...byId.values()].sort((a, b) => b.id - a.id);
 }
 
-export function ActivityView({ token, data, conversations, rollingConversationIds, onOpenConversation, onOpenPage }: {
+export function ActivityView({ token, data, conversations, rollingConversationIds, onOpenConversation, onOpenMessage, onOpenPage }: {
 	token: string | null;
 	data: ActivityData;
 	conversations: readonly AppConversationListItem[];
 	rollingConversationIds: readonly string[];
 	onOpenConversation: (id: string) => void;
+	onOpenMessage: (conversationId: string, messageId: string) => void;
 	onOpenPage: (page: AppPageKey) => void;
 }) {
 	const [paged, setPaged] = useState<Paged | null>(null);
@@ -100,7 +101,7 @@ export function ActivityView({ token, data, conversations, rollingConversationId
 	const byId = new Map<number, AppPost>();
 	for (const post of [...paged.posts, ...(data.activity?.posts ?? [])]) byId.set(post.id, post);
 	const posts = [...byId.values()];
-	const rows = activityRows(data, posts, { onOpenConversation, onOpenPage }, conversations, null, rollingConversationIds);
+	const rows = activityRows(data, posts, { onOpenConversation, onOpenMessage, onOpenPage }, conversations, null, rollingConversationIds);
 	const oldestPost = paged.posts.at(-1);
 	const cutoff = paged.more && oldestPost !== undefined ? Date.parse(oldestPost.createdAt) : Number.NEGATIVE_INFINITY;
 	const finished = rows.finished.filter((row) => row.at >= cutoff);

@@ -1,4 +1,5 @@
 import { flushProgramAlerts } from "./program-alerts.ts";
+import { deliverProgramAlerts } from "./program-alert-delivery.ts";
 import { makeWakeDelivery } from "./tg/wake.ts";
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -2031,6 +2032,16 @@ describe("fresh program runs", () => {
 		return new Date(next.nextRun);
 	}
 
+	function deliverScheduleAlerts(h: Harness): void {
+		deliverProgramAlerts({
+			store: h.store,
+			sources: h.sources,
+			config: () => config,
+			emitHistory: () => {},
+			push: { oweNotice: () => {}, sendOwedNotices: () => Promise.resolve() },
+		});
+	}
+
 	test("a late skip of a fresh program creates no run chat", () => {
 		const h = harness();
 		const pinned = h.store.resolve(appAddress("pinned"), "/w");
@@ -2130,6 +2141,8 @@ describe("fresh program runs", () => {
 		expect(text).toContain("Check the fantasy league.");
 		expect(text).toContain("Previous run: none");
 		expect(text).toContain("This run has its own chat.");
+		expect(text).toContain("Report needs_operator only when the operator must decide or do something, and say exactly what.");
+		expect(text).toContain("Urgent news goes in that message with outcome done");
 		expect(h.store.history(pinned.id)).toEqual([]);
 		expect(h.store.listAppConversations().map((c) => c.id)).not.toContain(runConv);
 		const run = h.deps.programs.runs.latest(program.id)!;
@@ -2565,6 +2578,92 @@ describe("fresh program runs", () => {
 		runs.finish(runs.start(chat.id, new Date(at.getTime() + 120_000), at), "interrupted", at);
 		flush();
 		expect(bells).toEqual(["A scheduled job had a problem"]);
+	});
+
+	test("a completed needs-operator notice delivers without waiting for a scan", async () => {
+		const h = harness();
+		h.deps.flushScheduleAlerts = () => deliverScheduleAlerts(h);
+		const { program, pinned } = freshProgram(h);
+		fireScheduled(h.deps, program, new Date());
+		const runId = h.deps.programs.runs.latest(program.id)!.id;
+		expect(h.deps.programs.runs.report(runId, "needs_operator", "checked", new Date(), "Which team?")).toBe(true);
+		await h.submitted[0]!.sink.onDone({ kind: "completed" });
+		const texts = () =>
+			h.store.history(pinned.id).flatMap((message) =>
+				message.parts.flatMap((part) => (part.type === "text" ? [part.text] : [])),
+			);
+		expect(h.deps.programs.runs.get(runId)?.notice).toBeNull();
+		expect(texts().some((text) => text.includes("Which team?"))).toBe(false);
+
+		await new Promise<void>((resolve) => setTimeout(resolve, 0));
+
+		const notice = h.deps.programs.runs.get(runId)?.notice;
+		expect(notice).not.toBeNull();
+		expect(notice?.conversationId).toBe(pinned.id);
+		const message = h.store.history(pinned.id).find((entry) =>
+			entry.parts.some((part) => part.type === "text" && part.text.includes("Which team?")),
+		);
+		expect(message).toBeDefined();
+		expect(notice?.messageId).toBe(message?.id);
+	});
+
+	test("a failing alert flush does not reject onDone and a later scan delivers", async () => {
+		const h = harness();
+		let calls = 0;
+		let failNext = false;
+		h.deps.flushScheduleAlerts = () => {
+			calls++;
+			if (failNext) {
+				failNext = false;
+				throw new Error("notice store busy");
+			}
+			deliverScheduleAlerts(h);
+		};
+		const scheduler = startScheduler(h.deps, 3_600_000);
+		try {
+			expect(calls).toBe(1);
+			const { program } = freshProgram(h);
+			fireScheduled(h.deps, program, new Date());
+			const runId = h.deps.programs.runs.latest(program.id)!.id;
+			expect(h.deps.programs.runs.report(runId, "needs_operator", "checked", new Date(), "Need help")).toBe(true);
+			failNext = true;
+			await expect(Promise.resolve(h.submitted[0]!.sink.onDone({ kind: "completed" }))).resolves.toBeUndefined();
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+			expect(calls).toBe(2);
+			expect(h.deps.programs.runs.get(runId)?.notice).toBeNull();
+
+			scheduler.tick();
+
+			expect(calls).toBe(3);
+			expect(h.deps.programs.runs.get(runId)?.notice).not.toBeNull();
+		} finally {
+			scheduler.stop();
+		}
+	});
+
+	test("a stopped scheduler does not flush from a late onDone", async () => {
+		const h = harness();
+		let calls = 0;
+		h.deps.flushScheduleAlerts = () => {
+			calls++;
+			deliverScheduleAlerts(h);
+		};
+		const scheduler = startScheduler(h.deps, 3_600_000);
+		try {
+			expect(calls).toBe(1);
+			const { program } = freshProgram(h);
+			fireScheduled(h.deps, program, new Date());
+			const runId = h.deps.programs.runs.latest(program.id)!.id;
+			expect(h.deps.programs.runs.report(runId, "needs_operator", "checked", new Date(), "Need help")).toBe(true);
+			const sink = h.submitted[0]!.sink;
+			scheduler.stop();
+			await sink.onDone({ kind: "completed" });
+			await new Promise<void>((resolve) => setTimeout(resolve, 0));
+			expect(calls).toBe(1);
+			expect(h.deps.programs.runs.get(runId)?.notice).toBeNull();
+		} finally {
+			scheduler.stop();
+		}
 	});
 
 	test("the log says delivered only when an alert was shown", () => {

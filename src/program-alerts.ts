@@ -349,9 +349,16 @@ function alertBell(row: AlertRow): AlertBell | null {
 	return { runId: row.run_id, body };
 }
 
+export function recordRunNotice(db: Database, runId: number, conversationId: string, messageId: string): void {
+	db.run(
+		"UPDATE program_runs SET notice_chat_id = ?1, notice_message_id = ?2 WHERE id = ?3",
+		[conversationId, messageId, runId],
+	);
+}
+
 export function flushProgramAlerts(
 	db: Database,
-	notify: (text: string, outside: string[] | null, report: boolean, home: string | null) => void,
+	notify: (text: string, outside: string[] | null, report: boolean, home: string | null, runId: number) => void,
 	publicUrl?: string,
 	ring?: (bell: AlertBell) => void,
 ): void {
@@ -367,14 +374,14 @@ export function flushProgramAlerts(
 		const parsed = alertSchema.safeParse(row);
 		if (!parsed.success) {
 			log.error("invalid scheduled alert", parsed.error, { runId: id });
-			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, null, false, null);
+			notify(`Scheduled run #${id} has an unreadable result. Check Programs for details.`, null, false, null, id);
 			bell = { runId: id, body: "A scheduled job had a problem" };
 		} else {
 			const text = alertText(parsed.data, publicUrl);
 			shown = text !== null;
 			if (text !== null) {
 				const report = isReport(parsed.data, publicUrl);
-				notify(text, outsideOrigins(parsed.data, publicUrl), report, report ? null : parsed.data.home);
+				notify(text, outsideOrigins(parsed.data, publicUrl), report, report ? null : parsed.data.home, id);
 				bell = alertBell(parsed.data);
 			}
 		}

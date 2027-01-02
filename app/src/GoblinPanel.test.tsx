@@ -57,14 +57,14 @@ afterEach(async () => {
 async function mount(working = 0, attention: AppAttentionItem[] = [], callbacks: Partial<Parameters<typeof GoblinPanel>[0]> = {}) {
 	root = createRoot(container);
 	const noop = () => {};
-	await act(async () => root?.render(<GoblinPanel data={baseData(working, attention)} notes={null} variant="column" onOpenTarget={noop} onOpenConversation={noop} onOpenPage={noop} onOpenNote={noop} onOpenProfile={noop} {...callbacks} />));
+	await act(async () => root?.render(<GoblinPanel data={baseData(working, attention)} notes={null} variant="column" onOpenTarget={noop} onOpenConversation={noop} onOpenMessage={noop} onOpenPage={noop} onOpenNote={noop} onOpenProfile={noop} {...callbacks} />));
 }
 
 test("panel shows working count and idle state", async () => {
 	await mount(2);
 	expect(container.textContent).toContain("Working · 2 jobs");
 	expect(container.querySelector(".goblin-avatar")?.hasAttribute("data-working")).toBe(true);
-	await act(async () => root?.render(<GoblinPanel data={baseData(0)} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={baseData(0)} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect(container.textContent).toContain("Idle");
 	expect(container.querySelector(".goblin-avatar")?.hasAttribute("data-working")).toBe(false);
 });
@@ -127,7 +127,7 @@ test("activity keeps delegations before finished work and omits subagent rows", 
 		],
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const rows = [...container.querySelectorAll(".goblin-panel-row")].map((row) => row.textContent ?? "");
 	const running = rows.findIndex((row) => row.includes("fix-sheet"));
 	const finished = rows.findIndex((row) => row.includes("old-task"));
@@ -163,6 +163,7 @@ test("a busy parent groups a busy subagent under one Running row", async () => {
 			variant="column"
 			onOpenTarget={() => {}}
 			onOpenConversation={() => {}}
+			onOpenMessage={() => {}}
 			onOpenPage={() => {}}
 			onOpenNote={() => {}}
 			onOpenProfile={() => {}}
@@ -202,6 +203,7 @@ test("idle parent stays in Running while two subagents run; its chevron collapse
 			variant="column"
 			onOpenTarget={() => {}}
 			onOpenConversation={() => {}}
+			onOpenMessage={() => {}}
 			onOpenPage={() => {}}
 			onOpenNote={() => {}}
 			onOpenProfile={() => {}}
@@ -241,6 +243,7 @@ test("This chat lists busy then finished subagents and does not repeat its paren
 			variant="column"
 			onOpenTarget={() => {}}
 			onOpenConversation={() => {}}
+			onOpenMessage={() => {}}
 			onOpenPage={() => {}}
 			onOpenNote={() => {}}
 			onOpenProfile={() => {}}
@@ -276,6 +279,7 @@ test("This chat opens a nested subagent; a null title uses its preview", async (
 			variant="column"
 			onOpenTarget={() => {}}
 			onOpenConversation={(id) => opened.push(id)}
+			onOpenMessage={() => {}}
 			onOpenPage={() => {}}
 			onOpenNote={() => {}}
 			onOpenProfile={() => {}}
@@ -308,6 +312,7 @@ test("a busy Rolling chat turn shows in Activity and opens the Goblin chat", asy
 				variant="column"
 				onOpenTarget={() => {}}
 				onOpenConversation={(id) => conversations.push(id)}
+				onOpenMessage={() => {}}
 				onOpenPage={(page) => pages.push(page)}
 				onOpenNote={() => {}}
 				onOpenProfile={() => {}}
@@ -352,6 +357,7 @@ test("posts show in Activity by time beside finished work and open their chat", 
 				variant="column"
 				onOpenTarget={() => {}}
 				onOpenConversation={(id) => conversations.push(id)}
+				onOpenMessage={() => {}}
 				onOpenPage={(page) => pages.push(page)}
 				onOpenNote={() => {}}
 				onOpenProfile={() => {}}
@@ -393,7 +399,7 @@ test("Activity offers See all only when rows are hidden, and it opens the activi
 	const render = async (count: number, onOpenPage: (page: string) => void = () => {}) => {
 		const data = { ...baseData(0), activity: { busy: [], otherBusy: 0, posts: posts(count) } } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 		root ??= createRoot(container);
-		await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={onOpenPage} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+		await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={onOpenPage} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	};
 	const seeAll = () => [...container.querySelectorAll("button.goblin-panel-footer")].find((el) => el.textContent === "See all");
 	await render(8);
@@ -412,7 +418,7 @@ test("a post with a title shows the title, then its text", async () => {
 		activity: { busy: [], otherBusy: 0, posts: [{ id: 1, title: "Backup finished", text: "All disks OK.\nNext run Friday.", createdAt: "2026-11-21T03:00:00Z", conversation: null }] },
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const row = container.querySelector(".goblin-panel-post");
 	expect(row?.querySelector("strong")?.textContent).toBe("Backup finished");
 	expect(row?.querySelector(".activity-detail")?.textContent).toBe("All disks OK. Next run Friday.");
@@ -425,7 +431,7 @@ test("delegation rows use their name and never show the brief", async () => {
 		delegations: [{ id: 41, name: "fix-sheet", harness: "codex", task, status: "running", createdAt: new Date().toISOString(), appConversation: null }],
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const row = container.querySelector(".activity-row");
 	expect(row?.querySelector("strong")?.textContent).toBe("fix-sheet");
 	expect(container.textContent).not.toContain("first line");
@@ -443,7 +449,7 @@ test("activity marks statuses and shows status words", async () => {
 	];
 	const data = { ...baseData(0), delegations } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const row = (name: string) => [...container.querySelectorAll(".activity-row")].find((el) => el.querySelector("strong")?.textContent === name);
 	expect(row("running-job")?.querySelector(".mark-working")).toBeTruthy();
 	expect(row("needs-job")?.querySelector(".mark-needs")).toBeTruthy();
@@ -465,12 +471,12 @@ test("activity shows short times and program rows open Programs", async () => {
 	const data = {
 		...baseData(0),
 		activity: { busy: [{ id: "chat", title: null, parentId: null, rolling: true }], otherBusy: 0, posts: [] },
-		programs: [{ id: 1, name: "nightly backup", enabled: true, cron: "0 1 * * *", hasHook: false, maxLatenessMinutes: null, mailFilter: null, target: "default", chatId: 1, threadId: null, createdAt: new Date().toISOString(), nextRun: null, lastRun: twoHoursAgo, recentRuns: [{ id: 1, startedAt: twoHoursAgo, updatedAt: twoHoursAgo, scheduledFor: twoHoursAgo, status: "turn_completed", outcome: "blocked", reason: "Unavailable" }], lastSkippedAt: null, lastSkipReason: null }],
+		programs: [{ id: 1, name: "nightly backup", enabled: true, cron: "0 1 * * *", hasHook: false, maxLatenessMinutes: null, mailFilter: null, target: "default", chatId: 1, threadId: null, createdAt: new Date().toISOString(), nextRun: null, lastRun: twoHoursAgo, recentRuns: [{ id: 1, startedAt: twoHoursAgo, updatedAt: twoHoursAgo, scheduledFor: twoHoursAgo, status: "turn_completed", outcome: "blocked", reason: "Unavailable", notice: null }], lastSkippedAt: null, lastSkipReason: null }],
 		delegations: [{ id: 2, name: "older", harness: "pi", task: "secret", status: "done", createdAt: oldIso, finishedAt: oldIso, appConversation: null }],
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	const pages: string[] = [];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={(page) => pages.push(page)} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={(page) => pages.push(page)} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const rows = [...container.querySelectorAll(".activity-row")];
 	const rolling = rows.find((el) => el.querySelector("strong")?.textContent === "Little Goblin");
 	const program = rows.find((el) => el.querySelector("strong")?.textContent === "nightly backup");
@@ -485,12 +491,156 @@ test("activity shows short times and program rows open Programs", async () => {
 	expect(pages).toEqual(["programs"]);
 });
 
+test("a needs-operator program row with a notice opens its message; others open Programs", async () => {
+	const now = new Date().toISOString();
+	const program = (
+		id: number,
+		name: string,
+		outcome: "needs_operator" | "blocked",
+		notice: { conversationId: string; messageId: string } | null,
+	) => ({
+		id,
+		name,
+		charter: "c",
+		enabled: true,
+		cron: null,
+		maxLatenessMinutes: null,
+		hasHook: false,
+		mailFilter: null,
+		runMode: "fresh" as const,
+		target: "app/chat",
+		chatId: 1,
+		threadId: null,
+		createdAt: now,
+		nextRun: null,
+		lastRun: now,
+		lastSkippedAt: null,
+		lastSkipReason: null,
+		recentRuns: [{
+			id,
+			scheduledFor: now,
+			startedAt: now,
+			updatedAt: now,
+			status: "turn_completed" as const,
+			outcome,
+			reason: null,
+			conversationId: "app/run",
+			notice,
+		}],
+	});
+	const data = {
+		...baseData(0),
+		programs: [
+			program(1, "needs help", "needs_operator", { conversationId: "app/chat", messageId: "msg-1" }),
+			program(2, "no notice", "needs_operator", null),
+			program(3, "blocked job", "blocked", { conversationId: "app/chat", messageId: "msg-2" }),
+		],
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
+	const pages: string[] = [];
+	const messages: [string, string][] = [];
+	root = createRoot(container);
+	await act(async () => root?.render(
+		<GoblinPanel
+			data={data}
+			notes={null}
+			variant="column"
+			onOpenTarget={() => {}}
+			onOpenConversation={() => {}}
+			onOpenMessage={(conversationId, messageId) => messages.push([conversationId, messageId])}
+			onOpenPage={(page) => pages.push(page)}
+			onOpenNote={() => {}}
+			onOpenProfile={() => {}}
+		/>,
+	));
+	const row = (name: string) =>
+		[...container.querySelectorAll(".activity-row")].find((el) => el.querySelector("strong")?.textContent === name);
+	const click = async (name: string) => {
+		await act(async () => row(name)?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	};
+	await click("needs help");
+	expect(messages).toEqual([["app/chat", "msg-1"]]);
+	expect(pages).toEqual([]);
+	await click("no notice");
+	expect(pages).toEqual(["programs"]);
+	await click("blocked job");
+	expect(pages).toEqual(["programs", "programs"]);
+	expect(messages).toEqual([["app/chat", "msg-1"]]);
+});
+
+test("a submitted needs-operator run shows submitted until its turn ends", async () => {
+	const now = new Date().toISOString();
+	const data = (
+		status: "submitted" | "turn_completed",
+		notice: { conversationId: string; messageId: string } | null,
+	) => ({
+		...baseData(0),
+		programs: [{
+			id: 1,
+			name: "nightly",
+			charter: "c",
+			enabled: true,
+			cron: null,
+			maxLatenessMinutes: null,
+			hasHook: false,
+			mailFilter: null,
+			runMode: "fresh",
+			target: "app/chat",
+			chatId: 1,
+			threadId: null,
+			createdAt: now,
+			nextRun: null,
+			lastRun: now,
+			lastSkippedAt: null,
+			lastSkipReason: null,
+			recentRuns: [{
+				id: 1,
+				scheduledFor: now,
+				startedAt: now,
+				updatedAt: now,
+				status,
+				outcome: "needs_operator",
+				reason: null,
+				conversationId: "app/run",
+				notice,
+			}],
+		}],
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"]);
+	const pages: string[] = [];
+	const messages: [string, string][] = [];
+	root = createRoot(container);
+	const view = (status: "submitted" | "turn_completed", notice: { conversationId: string; messageId: string } | null) => (
+		<GoblinPanel
+			data={data(status, notice)}
+			notes={null}
+			variant="column"
+			onOpenTarget={() => {}}
+			onOpenConversation={() => {}}
+			onOpenMessage={(conversationId, messageId) => messages.push([conversationId, messageId])}
+			onOpenPage={(page) => pages.push(page)}
+			onOpenNote={() => {}}
+			onOpenProfile={() => {}}
+		/>
+	);
+	await act(async () => root?.render(view("submitted", null)));
+	const row = () => container.querySelector(".activity-row");
+	expect(row()?.querySelector(".activity-detail")?.textContent).toBe("submitted");
+	expect(row()?.textContent).not.toContain("needs you");
+	expect(row()?.querySelector(".mark-failed")).toBeNull();
+
+	await act(async () => root?.render(view("turn_completed", { conversationId: "app/chat", messageId: "msg-1" })));
+	expect(row()?.querySelector(".activity-detail")?.textContent).toBe("needs you");
+	expect(row()?.querySelector(".mark-failed")).toBeTruthy();
+	await act(async () => row()?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	expect(messages).toEqual([["app/chat", "msg-1"]]);
+	expect(pages).toEqual([]);
+});
+
 test("panel activity headings omit empty groups", async () => {
 	const data = { ...baseData(0), delegations: [{ id: 1, name: "done", harness: "pi", task: "brief", status: "done", createdAt: "2020-01-01T00:00:00Z", finishedAt: "2020-01-01T00:00:00Z", appConversation: null }] } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect([...container.querySelectorAll(".goblin-panel-group")].map((el) => el.textContent)).toEqual(["Earlier"]);
-	await act(async () => root?.render(<GoblinPanel data={baseData(0)} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={baseData(0)} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect(container.querySelectorAll(".goblin-panel-group")).toHaveLength(0);
 });
 
@@ -530,6 +680,7 @@ async function mountActivity(
 			variant="column"
 			onOpenTarget={noop}
 			onOpenConversation={noop}
+			onOpenMessage={noop}
 			onOpenPage={noop}
 			onOpenNote={noop}
 			onOpenProfile={noop}
@@ -620,7 +771,7 @@ test("a scheduled program shows its next run in the server zone and names the zo
 		programs: [{ id: 1, name: "morning brief", enabled: true, cron: "0 0 * * *", hasHook: false, mailFilter: null, nextRun, lastRun: null, recentRuns: [] }],
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const row = [...container.querySelectorAll(".goblin-panel-row")].find((item) => item.textContent?.includes("morning brief"));
 	expect(row?.textContent).toContain(`Daily 00:00 ${tzAbbrev("Asia/Tokyo")} · next ${ts(nextRun, "Asia/Tokyo")}`);
 });
@@ -648,7 +799,7 @@ test("Scheduled lists reminders with programs by next time, with paused programs
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	const pages: string[] = [];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={(page) => pages.push(page)} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={(page) => pages.push(page)} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect(container.querySelectorAll(".goblin-panel-row")).toHaveLength(2);
 	const more = [...container.querySelectorAll<HTMLElement>("button.goblin-panel-footer")].find((el) => el.textContent === "Show 3 more");
 	await act(async () => more?.click());
@@ -673,14 +824,14 @@ test("Scheduled says nothing scheduled only when programs and reminders are empt
 		reminders: [reminder({})],
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect(container.textContent).toContain("Water the plants");
 	expect(container.textContent).not.toContain("Nothing scheduled.");
 	await act(async () => root?.unmount());
 	root = null;
 	const empty = { ...baseData(0), serverTimeZone: "UTC", programs: [], reminders: [] } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={empty} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={empty} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect(container.textContent).toContain("Nothing scheduled.");
 });
 
@@ -693,7 +844,7 @@ test("Scheduled says when reminders cannot load instead of looking empty", async
 		remindersError: true,
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	expect(container.textContent).toContain("Couldn't load reminders.");
 	expect(container.textContent).not.toContain("Nothing scheduled.");
 });
@@ -706,7 +857,7 @@ test("Scheduled comes before running work in Activity", async () => {
 		activity: { busy: [], otherBusy: 1, posts: [] },
 	} as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);
-	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
+	await act(async () => root?.render(<GoblinPanel data={data} notes={null} variant="column" onOpenTarget={() => {}} onOpenConversation={() => {}} onOpenMessage={() => {}} onOpenPage={() => {}} onOpenNote={() => {}} onOpenProfile={() => {}} />));
 	const text = container.querySelector(".goblin-panel-rows")?.textContent ?? "";
 	expect(text).toContain("Running");
 	expect(text.indexOf("1 scheduled")).toBeGreaterThanOrEqual(0);

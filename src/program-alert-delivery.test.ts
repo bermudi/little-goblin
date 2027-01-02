@@ -278,6 +278,25 @@ describe("program alert destination", () => {
 		expect(r.pushed).toEqual([{ conversationId: side.id, key: `program-run:${id}` }]);
 	});
 
+	test("a needs-operator notice records its chat and message, and deleting the chat clears them", () => {
+		const r = rig();
+		const side = r.sideChat("side");
+		const program = r.createProgram(side.id);
+		const { id } = r.freshRun(program.id, { outcome: "needs_operator", message: "Please approve the watering" });
+		r.deliver();
+		const notice = r.programs.runs.get(id)?.notice;
+		expect(notice).not.toBeNull();
+		expect(notice?.conversationId).toBe(side.id);
+		const message = r.store.history(side.id).find((entry) =>
+			entry.parts.some((part) => part.type === "text" && part.text.includes("Please approve the watering")),
+		);
+		expect(message).toBeDefined();
+		expect(notice?.messageId).toBe(message?.id);
+		r.store.deleteConversation(side.id);
+		expect(r.programs.runs.get(id)?.notice).toBeNull();
+		expect(r.programs.runs.get(id)).not.toBeNull();
+	});
+
 	test("a fresh run's blocked and failed notices land in the program's own side chat", () => {
 		const r = rig();
 		const side = r.sideChat("side");

@@ -56,6 +56,15 @@ const TICK_MS = 30_000;
 
 const activeSchedulers = new WeakSet<ProgramsStore>();
 
+function flushScheduledAlerts(deps: SchedulerDeps): void {
+	if (!deps.flushScheduleAlerts) return;
+	try {
+		deps.flushScheduleAlerts();
+	} catch (err) {
+		log.error("scheduled execution alert pending until next scan", err, {});
+	}
+}
+
 /** One ticker per store object; duplicate starts fail until the old owner stops. */
 export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler {
 	if (activeSchedulers.has(deps.programs))
@@ -70,13 +79,7 @@ export function startScheduler(deps: SchedulerDeps, tickMs = TICK_MS): Scheduler
 		if (stopped) return;
 		const now = new Date();
 		reconcilePendingMarks(deps);
-		if (deps.flushScheduleAlerts) {
-			try {
-				deps.flushScheduleAlerts();
-			} catch (err) {
-				log.error("scheduled execution alert pending until next scan", err, {});
-			}
-		}
+		flushScheduledAlerts(deps);
 		if (deps.flushReminders) {
 			try {
 				deps.flushReminders();
@@ -874,6 +877,12 @@ function scheduleRetrySink(
 						const inChat = ranInChat(deps, program, runId);
 						const reply = status === "turn_completed" && inChat ? chatRunReply(finalText) : null;
 						deps.programs.runs.finish(runId, status, wallClock(deps), reply, inChat ? conv.id : null);
+						if (deps.flushScheduleAlerts) {
+							after(0, "scheduled alert delivery", () => {
+								if (ladder.stopped) return;
+								flushScheduledAlerts(deps);
+							}, { unref: true });
+						}
 					}
 				}
 			},

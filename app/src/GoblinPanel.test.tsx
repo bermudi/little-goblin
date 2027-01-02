@@ -567,6 +567,74 @@ test("a needs-operator program row with a notice opens its message; others open 
 	expect(messages).toEqual([["app/chat", "msg-1"]]);
 });
 
+test("a submitted needs-operator run shows submitted until its turn ends", async () => {
+	const now = new Date().toISOString();
+	const data = (
+		status: "submitted" | "turn_completed",
+		notice: { conversationId: string; messageId: string } | null,
+	) => ({
+		...baseData(0),
+		programs: [{
+			id: 1,
+			name: "nightly",
+			charter: "c",
+			enabled: true,
+			cron: null,
+			maxLatenessMinutes: null,
+			hasHook: false,
+			mailFilter: null,
+			runMode: "fresh",
+			target: "app/chat",
+			chatId: 1,
+			threadId: null,
+			createdAt: now,
+			nextRun: null,
+			lastRun: now,
+			lastSkippedAt: null,
+			lastSkipReason: null,
+			recentRuns: [{
+				id: 1,
+				scheduledFor: now,
+				startedAt: now,
+				updatedAt: now,
+				status,
+				outcome: "needs_operator",
+				reason: null,
+				conversationId: "app/run",
+				notice,
+			}],
+		}],
+	} as unknown as Parameters<typeof GoblinPanel>[0]["data"]);
+	const pages: string[] = [];
+	const messages: [string, string][] = [];
+	root = createRoot(container);
+	const view = (status: "submitted" | "turn_completed", notice: { conversationId: string; messageId: string } | null) => (
+		<GoblinPanel
+			data={data(status, notice)}
+			notes={null}
+			variant="column"
+			onOpenTarget={() => {}}
+			onOpenConversation={() => {}}
+			onOpenMessage={(conversationId, messageId) => messages.push([conversationId, messageId])}
+			onOpenPage={(page) => pages.push(page)}
+			onOpenNote={() => {}}
+			onOpenProfile={() => {}}
+		/>
+	);
+	await act(async () => root?.render(view("submitted", null)));
+	const row = () => container.querySelector(".activity-row");
+	expect(row()?.querySelector(".activity-detail")?.textContent).toBe("submitted");
+	expect(row()?.textContent).not.toContain("needs you");
+	expect(row()?.querySelector(".mark-failed")).toBeNull();
+
+	await act(async () => root?.render(view("turn_completed", { conversationId: "app/chat", messageId: "msg-1" })));
+	expect(row()?.querySelector(".activity-detail")?.textContent).toBe("needs you");
+	expect(row()?.querySelector(".mark-failed")).toBeTruthy();
+	await act(async () => row()?.dispatchEvent(new win.MouseEvent("click", { bubbles: true }) as unknown as Event));
+	expect(messages).toEqual([["app/chat", "msg-1"]]);
+	expect(pages).toEqual([]);
+});
+
 test("panel activity headings omit empty groups", async () => {
 	const data = { ...baseData(0), delegations: [{ id: 1, name: "done", harness: "pi", task: "brief", status: "done", createdAt: "2020-01-01T00:00:00Z", finishedAt: "2020-01-01T00:00:00Z", appConversation: null }] } as unknown as Parameters<typeof GoblinPanel>[0]["data"];
 	root = createRoot(container);

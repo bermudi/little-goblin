@@ -13,7 +13,7 @@ import type { TaskDetailReplyInput } from "./TaskDetail.tsx";
 import { GoblinAvatar } from "./GoblinAvatar.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { capitalized, PanelSection, relTime, ts, yearIfOther } from "./opsShared.tsx";
-import { runSummary, scheduleLabel } from "./ProgramsView.tsx";
+import { executionStatus, runSummary, scheduleLabel } from "./ProgramsView.tsx";
 import { scheduleWords } from "./RemindersSection.tsx";
 import type { useGoblinActivity } from "./useGoblinActivity.ts";
 import { flatLine, flatTitle } from "./flatText.ts";
@@ -463,7 +463,9 @@ export function activityRows(
 			const latest = run && (p.lastRun === null || run.startedAt >= p.lastRun) ? run : null;
 			const iso = latest?.updatedAt ?? p.lastRun;
 			if (iso === null) return [];
-			const summary = latest && runSummary(latest);
+			const summary = latest && (latest.status === "starting" || latest.status === "submitted"
+				? executionStatus(latest)
+				: runSummary(latest));
 			const notice = latest?.status === "turn_completed" && latest.outcome === "needs_operator"
 				? latest.notice ?? null
 				: null;

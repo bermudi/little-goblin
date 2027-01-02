@@ -1,13 +1,25 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import type { UIMessage } from "ai";
 import { Window } from "happy-dom";
-import { claimLostEdits, keepPendingEdit, pendingEdits } from "./pendingEdits.ts";
+import { z } from "zod";
+import {
+  claimLostEdits,
+  forgetPendingEdits,
+  isUiParts,
+  keepPendingEdit,
+  pendingEdits,
+} from "./pendingEdits.ts";
 
 const win = new Window();
 const storage = win.localStorage;
 const SCOPE = "app/chat-01";
+const V1_KEY = `goblin.pending-edits.v1:${encodeURIComponent(SCOPE)}`;
+const OWNERS_KEY = `goblin.pending-edit-owners.v1:${encodeURIComponent(SCOPE)}`;
 const parts: UIMessage["parts"] = [{ type: "text", text: "edit me" }];
 const orphan = { messageId: "m1", parts };
+const OLD_V1_SCHEMA = z.array(
+  z.object({ messageId: z.string().min(1), parts: z.custom<UIMessage["parts"]>(isUiParts) }).strict(),
+);
 
 beforeEach(() => {
   Reflect.set(globalThis, "localStorage", storage);
@@ -94,6 +106,138 @@ const installLocks = (options: { tabs?: string[]; reject?: boolean; missing?: bo
     restore,
   };
 };
+
+describe("pending edit storage", () => {
+  const expectOldV1 = () => {
+    const raw = localStorage.getItem(V1_KEY);
+    if (raw === null) throw new Error("missing stored pending edits");
+    const parsed = OLD_V1_SCHEMA.safeParse(JSON.parse(raw));
+    expect(parsed.success).toBeTrue();
+    expect(raw.includes("owner")).toBeFalse();
+    expect(parsed.success ? parsed.data : []).toEqual([orphan]);
+  };
+
+  test("raw v1 records stay owner-free after keep and after a claim", async () => {
+    keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" });
+    expectOldV1();
+    const before = localStorage.getItem(V1_KEY);
+    const fake = installLocks({ tabs: ["tab-a"] });
+    try {
+      const claimed = await claimLostEdits(SCOPE, () => true, "tab-a");
+      expect(claimed.map((edit) => edit.messageId)).toEqual(["m1"]);
+      expect(localStorage.getItem(V1_KEY)).toBe(before);
+      expect(JSON.parse(localStorage.getItem(OWNERS_KEY) ?? "{}")).toEqual({ m1: "tab-a" });
+      expectOldV1();
+    } finally {
+      fake.restore();
+    }
+  });
+
+  test("an older client appending to v1 keeps the first edit and both owners", () => {
+    const secondParts: UIMessage["parts"] = [{ type: "text", text: "old client edit" }];
+    keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" });
+    expect(localStorage.getItem(V1_KEY)).toBe(JSON.stringify([{ messageId: "m1", parts }]));
+    localStorage.setItem(
+      V1_KEY,
+      JSON.stringify([
+        { messageId: "m1", parts },
+        { messageId: "m2", parts: secondParts },
+      ]),
+    );
+    expect(pendingEdits(SCOPE)).toEqual([
+      { messageId: "m1", parts, owner: "tab-a" },
+      { messageId: "m2", parts: secondParts },
+    ]);
+  });
+
+  test("a corrupt owners key still returns the edits without owners", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const corrupt of ["{", JSON.stringify({ m1: 4 })]) {
+        storage.clear();
+        keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" });
+        localStorage.setItem(OWNERS_KEY, corrupt);
+        expect(pendingEdits(SCOPE)).toEqual([orphan]);
+      }
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  test("a failed owner write warns and keeps the edit", () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const failing = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key === OWNERS_KEY) throw new Error("quota");
+        storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    Reflect.set(globalThis, "localStorage", failing);
+    try {
+      expect(() => keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" })).not.toThrow();
+      expect(warn).toHaveBeenCalledTimes(1);
+    } finally {
+      warn.mockRestore();
+      Reflect.set(globalThis, "localStorage", storage);
+    }
+    expect(pendingEdits(SCOPE)).toEqual([orphan]);
+  });
+
+  test("a failed record write throws and drops the owner it wrote", () => {
+    const failing = {
+      getItem: (key: string) => storage.getItem(key),
+      setItem: (key: string, value: string) => {
+        if (key === V1_KEY) throw new Error("quota");
+        storage.setItem(key, value);
+      },
+      removeItem: (key: string) => storage.removeItem(key),
+    };
+    Reflect.set(globalThis, "localStorage", failing);
+    try {
+      expect(() => keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" })).toThrow("quota");
+    } finally {
+      Reflect.set(globalThis, "localStorage", storage);
+    }
+    expect(localStorage.getItem(OWNERS_KEY)).toBeNull();
+    expect(pendingEdits(SCOPE)).toEqual([]);
+  });
+
+  test("keeping without an owner clears an old owner and prunes orphan owners", () => {
+    const secondParts: UIMessage["parts"] = [{ type: "text", text: "second" }];
+    keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" });
+    keepPendingEdit(SCOPE, { messageId: "m1", parts, owner: "tab-b" });
+    expect(JSON.parse(localStorage.getItem(OWNERS_KEY) ?? "{}")).toEqual({ m1: "tab-b" });
+    keepPendingEdit(SCOPE, orphan);
+    expect(localStorage.getItem(OWNERS_KEY)).toBeNull();
+    expect(pendingEdits(SCOPE)).toEqual([orphan]);
+    keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" });
+    localStorage.setItem(OWNERS_KEY, JSON.stringify({ m1: "tab-a", ghost: "tab-c" }));
+    keepPendingEdit(SCOPE, { messageId: "m2", parts: secondParts, owner: "tab-d" });
+    expect(JSON.parse(localStorage.getItem(OWNERS_KEY) ?? "{}")).toEqual({
+      m1: "tab-a",
+      m2: "tab-d",
+    });
+  });
+
+  test("forgetting drops the record and owner and leaves no orphan owners", () => {
+    const secondParts: UIMessage["parts"] = [{ type: "text", text: "second" }];
+    keepPendingEdit(SCOPE, { ...orphan, owner: "tab-a" });
+    keepPendingEdit(SCOPE, { messageId: "m2", parts: secondParts, owner: "tab-b" });
+    localStorage.setItem(OWNERS_KEY, JSON.stringify({ m1: "tab-a", m2: "tab-b", ghost: "tab-c" }));
+    forgetPendingEdits(SCOPE, ["m1"]);
+    expect(pendingEdits(SCOPE)).toEqual([
+      { messageId: "m2", parts: secondParts, owner: "tab-b" },
+    ]);
+    expect(JSON.parse(localStorage.getItem(OWNERS_KEY) ?? "{}")).toEqual({ m2: "tab-b" });
+    forgetPendingEdits(SCOPE, ["m2"]);
+    expect(pendingEdits(SCOPE)).toEqual([]);
+    expect(localStorage.getItem(V1_KEY)).toBeNull();
+    expect(localStorage.getItem(OWNERS_KEY)).toBeNull();
+  });
+});
 
 describe("claimLostEdits", () => {
   test("concurrent claims on one orphaned edit give it to one tab", async () => {

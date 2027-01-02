@@ -19,6 +19,7 @@ How to reach and prove each feature from the user's point of view. Every entry h
 | Hands: pair another computer, run commands there, the screen card | [hands.md](hands.md) |
 | Handovers: pass a request between two bots and stop a loop | [handovers.md](handovers.md) |
 | Home screen: marks, Active, subagent folds, Goblin's face, the start page | [home.md](home.md) |
+| HTML block: one model-written html element renders in a sandboxed frame | [html-block.md](html-block.md) |
 | Log page: filter by level and text | [log.md](log.md) |
 | Live app state: lists update on a feed announcement, reconnect line | [live.md](live.md) |
 | Mail: approve a Gmail form, watch Gmail with a program's mail filter, send from Goblin's own address, search/read/watch its inbox | [mail.md](mail.md) |

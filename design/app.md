@@ -2002,24 +2002,79 @@ client, so a turn parked on a browser round-trip would hang with the tab
 closed.
 
 **Escape hatch: model-written HTML.** Computation answers — a bill splitter,
-a calculator, a small game — render in an iframe sandboxed with
-`allow-scripts`, never `allow-same-origin`, with an injected CSP and a
-minimal base stylesheet from the app's tokens; `base-uri 'none'` keeps any
-`<base href>` inert. The opaque origin reads no app token, storage or DOM;
-mutations reach `/api/app/*` as `Origin: null` / cross-site and the
+a calculator, a small game — render in a frame of their own, `/app/frame`,
+sandboxed with `allow-scripts`, never `allow-same-origin`, with an injected
+CSP and a minimal base stylesheet from the app's tokens; `base-uri 'none'`
+keeps any `<base href>` inert. The frame response carries the CSP as a header
+plus `Connection-Allowlist: (response-origin)`,
+`X-DNS-Prefetch-Control: off`, `Cache-Control: no-store` and `nosniff`;
+`Connection-Allowlist` (Chromium 152+) stops prerender and WebRTC egress; for
+browsers without it, an in-page guard undefines the WebRTC constructors and
+`XSLTProcessor`, and keeps its own copies of the browser functions so a page
+cannot tamper with them. It never lets a `link` element exist, because Firefox
+connects the moment one enters the page and no policy covers it: the `link`
+tag is renamed to `bgsound`, which the parser treats the same way but does
+nothing. It gives `<template` an inert first `shadowrootmode=x` attribute; the
+parser ignores a second one. Tag-looking text is still replaced wherever it
+appears, chosen by where it sits: JS or JSON script text escapes the first
+letter with `\u` (`<\u006cink`), style text uses a six-digit CSS escape,
+`textarea`/`title` text and attribute values use `&lt;`, and markup uses the
+`bgsound` or inert-template replacement, so page strings keep their value and
+no replacement leaves a parseable tag. When a `document.write` ends in what could be
+the start of a `link` or `template` tag, that end is held back. The next write
+from the same script gets it back in front. Otherwise the guard puts it into
+the page as plain text, where the write left off, once another script writes
+or the page has loaded. It finds that place by writing an empty `wbr` element,
+which it removes at once. The guard
+watches the document and every shadow root it hands out, closed ones too, with
+a `MutationObserver` on each, and removes nested frames. It makes sure there
+is stack room before it makes a root, so a root cannot exist unwatched. It
+drops `clonable` and `serializable`, because a cloned root would be unwatched.
+Web components, `document.write`, `setHTMLUnsafe` and `parseHTMLUnsafe` still
+work. **Remaining costs:** no link elements, no `XSLTProcessor`, no
+declarative shadow roots, and a nested frame is removed. Markup read back
+through `innerHTML` shows the extra attribute, script source read back shows
+the escapes, and `String.raw` sees the escape. The clean-up guesses where text sits from
+one string alone, and when it cannot tell, it replaces the tag, because a
+wrong guess must cost a changed word and never a leak. So a page can still
+see `<bgsound` where it wrote `<link` in text it writes in pieces over
+several `document.write` calls, in script tags of a type that holds text
+(such as `text/plain`), in SVG CDATA, in comments, and in `xmp` and
+other old raw-text elements. The guard also removes newer
+HTML-string methods it does not know, such as `appendHTML`. The app hands the
+document to the frame with a `postMessage` ready handshake and sets
+`frame-src 'self'` on its own pages; that closes the 2026-10-10 `location`
+residual — a direct `location` assignment from script can no longer navigate
+the frame to another site. The opaque origin reads no app token, storage or
+DOM; mutations reach `/api/app/*` as `Origin: null` / cross-site and the
 trust-mode gate refuses; reads lack CORS. Height reports via `postMessage`,
-accepted only from that frame's window, clamped; rendered only when input
-is complete — HTML doesn't stream usefully. Navigations are neutralized at
-the source (ruling 2026-10-10): CSP governs fetches, never navigations, and
-a navigated frame sheds the CSP while keeping `allow-scripts` — egress plus
-rendering inside trusted chrome. Meta refresh is stripped; a capture-phase
-click guard cancels anchor clicks (`#fragment` hrefs become the document's
-own `location.hash`, in-place, never through `<base>` or the embedding URL);
-popups and forms are dead under the sandbox flags. **Accepted residual:** a
-direct `location` assignment can still navigate the frame —
-un-interceptable from inside — so the escape hatch stays a prompt-injection
-surface; a frame suddenly rendering a foreign page signals the model was
-injected.
+accepted only from that frame's window, clamped; rendered only when input is
+complete — HTML doesn't stream usefully. Navigations are still neutralized at
+the source: meta refresh is stripped, a capture-phase click guard cancels
+anchor clicks (`#fragment` hrefs become the document's own `location.hash`,
+in-place, never through `<base>` or the embedding URL); popups and forms are
+dead under the sandbox flags. **Remaining limits:** (a) Chromium or Android
+WebView before 152 has no `Connection-Allowlist`, so when a page's script
+navigates the frame there, the browser can look up the host and open a
+connection to it. No page request leaves, but host names can carry data, and a script can use
+many at once; (b) on a plain http address, when a page puts focus on a link, Firefox
+looks up the link's host — not on https, which is how `tailscale serve`
+serves the app; (c) text only: when a
+script's `document.write` ends in `<`, the guard holds that `<` back and puts it in
+its place later: when the script writes more, the page closes or loading ends. Writing
+it at once could let a real link through. The cost, only around that `<`: white space
+or a new line next to it can move or go missing, in any page. In a page that a script
+leaves open after loading, the `<` can stay away until the next write or close. A script
+that reads the page before the `<` is back does not see it. A written script whose code
+is split right after a `<`, with the rest coming from the page itself, runs without that
+`<`: it can give a wrong result or an error. If that `<` began the script's own end tag,
+the script does not run and the rest of the page is missing; with a text box, the rest of
+the page ends up inside the box. In unusual pages (scripts that add scripts
+inside an open tag, text box or table, or after a script from another site) the `<` can
+land a little off or go missing, and very rarely the guard's own marker (`held-` and a
+number) stays. (d) In Chromium, when a script rewrites the whole page after loading
+without a doctype, a table written inside an open paragraph comes after that paragraph,
+as in any page with a doctype.
 
 **Cache.** The tool joins app conversations' tool sets at deploy: one cold
 prefix per live app conversation. Frozen prompt snapshots keep the old
@@ -2064,7 +2119,9 @@ Rendering is by kind: markdown through the shared renderer (relative
 `[t](path)` links are live only inside the viewer — they resolve against
 the doc's own directory and push onto the modal's back stack; in the
 transcript they stay literal syntax), HTML inside the same sandboxed
-srcdoc frame as ui leaves, raster images/audio/video/pdf over object
+`/app/frame` frame as ui leaves (the new-tab `/app/frame-tab` page fetches a
+JSON blob and loads that frame with the same ready handshake), raster
+images/audio/video/pdf over object
 URLs, plain text for the rest of the text kinds past a decode cap, and a
 download affordance for binaries (SVG included — it never renders
 same-origin). The frame CSP grew `media-src data: blob:` so a generated

@@ -8,13 +8,13 @@ import { join } from "node:path";
 // and prints only the resolved target; no dev server, no API calls.
 const repoRoot = join(import.meta.dir, "..");
 
-function proxyTarget(env: Record<string, string | undefined>): string {
+function proxyTarget(env: Record<string, string | undefined>, path = "/api"): string {
 	const result = spawnSync(
 		process.execPath,
 		[
 			"-e",
 			'const c = (await import("./app/vite.config.ts")).default;' +
-				'process.stdout.write(c.server.proxy["/api"].target)',
+				`process.stdout.write(c.server.proxy[${JSON.stringify(path)}].target)`,
 		],
 		{
 			cwd: repoRoot,
@@ -33,4 +33,13 @@ test("the /api proxy falls back to the default goblin http port", () => {
 
 test("GOBLIN_HTTP overrides the /api proxy target exactly", () => {
 	expect(proxyTarget({ GOBLIN_HTTP: "http://127.0.0.1:9123" })).toBe("http://127.0.0.1:9123");
+});
+
+test("the frame page proxies use the same goblin target", () => {
+	for (const path of ["/app/frame", "/app/frame-tab"]) {
+		expect(proxyTarget({ GOBLIN_HTTP: undefined }, path)).toBe("http://127.0.0.1:8787");
+		expect(proxyTarget({ GOBLIN_HTTP: "http://127.0.0.1:9123" }, path)).toBe(
+			"http://127.0.0.1:9123",
+		);
+	}
 });

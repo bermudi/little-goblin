@@ -13,6 +13,7 @@
 
 import { createContext, useContext, useEffect, useMemo, useState } from 'react';
 import { beforeFirst } from "../../src/before-first.ts";
+import { FRAME_TAB_PATH } from "../../src/frame-policy.ts";
 import type { ReactNode } from 'react';
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
 import { fetchAttachment as fetchAttachmentBlob, fetchConversationFile } from "./api.ts";
@@ -24,7 +25,7 @@ import { openPhoto } from "./photoViewer.tsx";
 import { PlayerBar, playTrack, speechTrackLoad, stopPlayer, trackTitle, usePlayerStatus } from "./player.tsx";
 import { Markdown } from "./markdown.tsx";
 import { bytes, takeFocus } from "./opsShared.tsx";
-import { srcdoc } from "./ui/HtmlFrame.tsx";
+import { SandboxFrame, srcdoc } from "./ui/HtmlFrame.tsx";
 import { useCopy } from "./useCopy.ts";
 import { Sheet, SheetTitle } from "./Sheet.tsx";
 
@@ -188,15 +189,12 @@ function resolveRelative(base: string, rel: string): string {
 	return parts.join("/");
 }
 
-const escText = (s: string) =>
-	s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
-const escAttr = (s: string) => escText(s).replace(/"/g, "&quot;");
-
 const tabUrls = new WeakMap<Blob, string>();
 
-export function tabPage(title: string, doc: string): string {
-	return `<!doctype html><meta charset="utf-8"><title>${escText(title)}</title><style>html,body{margin:0;height:100%;background:#fff}iframe{display:block;border:0;width:100%;height:100%}</style><iframe sandbox="allow-scripts" srcdoc="${escAttr(doc)}"></iframe>`;
-}
+type DocTab = {
+	blob: Blob;
+	page: boolean;
+};
 
 type DocRender = "markdown" | "html" | "image" | "audio" | "video" | "pdf" | "text" | "download";
 
@@ -273,7 +271,7 @@ const TEXT_DECODE_MAX = 4 * 1024 * 1024;
 type DocReady = {
 	blob: Blob;
 	text: string | null;
-	tab: Blob | null;
+	tab: DocTab | null;
 	render: DocRender;
 	name: string;
 };
@@ -325,12 +323,12 @@ function DocModal({
 	const downloadable = ready !== null && ready.render !== "pdf" && ready.render !== "download";
 	const openTab = () => {
 		if (tab === null) return;
-		let url = tabUrls.get(tab);
+		let url = tabUrls.get(tab.blob);
 		if (url === undefined) {
-			url = URL.createObjectURL(tab);
-			tabUrls.set(tab, url);
+			url = URL.createObjectURL(tab.blob);
+			tabUrls.set(tab.blob, url);
 		}
-		window.open(url, "_blank", "noopener");
+		window.open(tab.page ? `${FRAME_TAB_PATH}#${url}` : url, "_blank", "noopener");
 	};
 	return (
 		<Sheet onClose={onClose} className={expanded ? "doc doc-full" : "doc"}>
@@ -381,7 +379,7 @@ function DocModal({
 				>
 					{expanded ? "⤡" : "⤢"}
 				</button>
-				{tab !== null && !(window.Capacitor !== undefined && tab.type.startsWith("image/")) && (
+				{tab !== null && !(window.Capacitor !== undefined && tab.blob.type.startsWith("image/")) && (
 					<button
 						type="button"
 						className="doc-tab"
@@ -487,12 +485,21 @@ function DocBody({
 					url = URL.createObjectURL(blob);
 					objectUrl = url;
 				}
-				let tab: Blob | null = null;
+				let tab: DocTab | null = null;
 				if (render === "html")
-					tab = new Blob([tabPage(title, srcdoc(text ?? ""))], { type: "text/html" });
+					tab = {
+						blob: new Blob(
+							[JSON.stringify({ title, document: srcdoc(text ?? "") })],
+							{ type: "application/json" },
+						),
+						page: true,
+					};
 				else if (render === "image" || render === "audio" || render === "video") {
 					const blobType = beforeFirst(mediaType || blob.type, ";");
-					tab = new Blob([blob], { type: blobType.trim().toLowerCase() });
+					tab = {
+						blob: new Blob([blob], { type: blobType.trim().toLowerCase() }),
+						page: false,
+					};
 				}
 				setState({ phase: "ready", blob, url, text, render });
 				onReady({ blob, text, tab, render, name });
@@ -522,11 +529,10 @@ function DocBody({
 			);
 		case "html":
 			return (
-				<iframe
+				<SandboxFrame
 					className="doc-frame"
-					sandbox="allow-scripts"
-					srcDoc={srcdoc(text ?? "")}
 					title={name}
+					doc={srcdoc(text ?? "")}
 				/>
 			);
 		case "image":

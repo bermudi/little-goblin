@@ -3,6 +3,7 @@ import { createHmac } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { waitForIdle } from "../../scripts/release.ts";
+import { FRAME_PATH, FRAME_TAB_PATH } from "../frame-policy.ts";
 import { hookTokenHash } from "../program-hook.ts";
 import type { Config, MemoryConfig } from "../config-schema.ts";
 import { loadConfig } from "../config.ts";
@@ -1639,14 +1640,68 @@ describe("app deep links (Notes)", () => {
 				for (const path of ["/app", "/app/", "/app/index.html", "/app/settings", "/app/c/spun-1_valid"]) {
 					const res = await get(path);
 					expect(res.status, path).toBe(200);
-					expect(res.headers.get("content-security-policy"), path).toBe("frame-ancestors 'self'");
+					expect(res.headers.get("content-security-policy"), path).toBe(
+						"frame-ancestors 'self'; frame-src 'self'",
+					);
 				}
 				for (const path of ["/t", "/t/", "/t/settings", "/t/memory"]) {
 					const res = await get(path);
 					expect(res.status, path).toBe(200);
-					expect(res.headers.get("content-security-policy"), path).toBeNull();
+					expect(res.headers.get("content-security-policy"), path).toBe("frame-src 'self'");
 					expect(res.headers.get("x-frame-options"), path).toBeNull();
 				}
+			} finally {
+				http.stop();
+			}
+		} finally {
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("the frame pages serve at their exact paths only, never from asset paths", async () => {
+		const dir = tmpDir("goblin-appdist-");
+		try {
+			mkdirSync(join(dir, "assets"), { recursive: true });
+			writeFileSync(join(dir, "index.html"), "<html><body>SENTINEL SHELL</body></html>\n");
+			writeFileSync(join(dir, "assets", "fixture.a1b2c3.js"), "export {};\n");
+			const { http, get } = setup(undefined, undefined, undefined, dir);
+			try {
+				const frame = await get(FRAME_PATH);
+				expect(frame.status).toBe(200);
+				expect(frame.headers.get("content-type")).toBe("text/html; charset=utf-8");
+				expect(frame.headers.get("content-security-policy")).toContain("sandbox allow-scripts");
+				expect(frame.headers.get("connection-allowlist")).toBe("(response-origin)");
+				expect(frame.headers.get("x-dns-prefetch-control")).toBe("off");
+				expect(frame.headers.get("cache-control")).toBe("no-store");
+				expect(frame.headers.get("x-content-type-options")).toBe("nosniff");
+				expect(await frame.text()).toContain("goblinDocument");
+				const extra = await get("/app/frame/x");
+				expect(extra.status).toBe(404);
+				expect(extra.headers.get("connection-allowlist")).toBeNull();
+				expect(await extra.text()).not.toContain("goblinDocument");
+				const tab = await get(FRAME_TAB_PATH);
+				expect(tab.status).toBe(200);
+				expect(tab.headers.get("content-type")).toBe("text/html; charset=utf-8");
+				expect(tab.headers.get("content-security-policy")).toBe(
+					"default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src blob:; frame-src 'self'; base-uri 'none'; frame-ancestors 'none'",
+				);
+				expect(tab.headers.get("cache-control")).toBe("no-store");
+				expect(tab.headers.get("x-content-type-options")).toBe("nosniff");
+				expect(tab.headers.get("connection-allowlist")).toBeNull();
+				expect(await tab.text()).toContain("This page is no longer available.");
+				const tabExtra = await get("/app/frame-tab/x");
+				expect(tabExtra.status).toBe(404);
+				expect(await tabExtra.text()).not.toContain("This page is no longer available.");
+				const shell = await get("/app/");
+				expect(shell.status).toBe(200);
+				expect(shell.headers.get("content-security-policy")).toBe(
+					"frame-ancestors 'self'; frame-src 'self'",
+				);
+				expect(await shell.text()).toContain("SENTINEL SHELL");
+				const asset = await get("/app/assets/fixture.a1b2c3.js");
+				expect(asset.status).toBe(200);
+				expect(asset.headers.get("connection-allowlist")).toBeNull();
+				expect(await asset.text()).not.toContain("goblinDocument");
 			} finally {
 				http.stop();
 			}

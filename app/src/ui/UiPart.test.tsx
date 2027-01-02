@@ -11,6 +11,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { ToolUIPart, UIMessage } from "ai";
 import fixture from "../../../src/agent/tools/testdata/ui-all-elements.json" with { type: "json" };
+import { FRAME_PATH } from "../../../src/frame-policy.ts";
 import { MessageParts } from "../chat/MessageParts.tsx";
 import { UiPart } from "./UiPart.tsx";
 
@@ -425,7 +426,7 @@ describe("UiPart + MessageParts (happy-dom)", () => {
 		expect(container.querySelector(".ui")).not.toBeNull();
 	});
 
-	test("the html frame is sandboxed and carries the injected CSP", async () => {
+	test("the html frame is sandboxed and sends the injected CSP", async () => {
 		await mount(
 			<UiPart
 				part={uiPart({
@@ -438,11 +439,22 @@ describe("UiPart + MessageParts (happy-dom)", () => {
 		const frame = container.querySelector("iframe");
 		expect(frame).not.toBeNull();
 		expect(frame!.getAttribute("sandbox")).toBe("allow-scripts");
-		const srcdoc = frame!.getAttribute("srcdoc") ?? "";
-		expect(srcdoc.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(
-			true,
-		);
-		expect(srcdoc).toContain("default-src 'none'");
+		expect(frame!.getAttribute("src")).toBe(FRAME_PATH);
+		expect(frame!.getAttribute("srcdoc")).toBeNull();
+		const sent: unknown[] = [];
+		const ownWindow = { postMessage: (msg: unknown) => sent.push(msg) };
+		Object.defineProperty(frame!, "contentWindow", { value: ownWindow, configurable: true });
+		await act(async () => {
+			win.dispatchEvent(
+				new win.MessageEvent("message", {
+					data: { goblinFrame: "ready" },
+					source: ownWindow as never,
+				}),
+			);
+		});
+		const doc = (sent[0] as { goblinDocument?: string } | undefined)?.goblinDocument ?? "";
+		expect(doc.startsWith('<!doctype html><meta http-equiv="Content-Security-Policy"')).toBe(true);
+		expect(doc).toContain("default-src 'none'");
 	});
 
 	test("choices fire onAction with the [ui] message; busy disables them", async () => {

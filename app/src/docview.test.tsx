@@ -7,8 +7,9 @@ import { createRoot, type Root } from "react-dom/client";
 import { Window } from "happy-dom";
 import type { UIMessage } from "ai";
 import type { Artifact } from "../../src/agent/tools/artifact-schema.ts";
+import { FRAME_PATH, FRAME_TAB_PATH } from "../../src/frame-policy.ts";
 import { MessageParts } from "./chat/MessageParts.tsx";
-import { ArtifactCard, DocViewerProvider, tabPage, useDocViewer } from "./docview.tsx";
+import { ArtifactCard, DocViewerProvider, useDocViewer } from "./docview.tsx";
 import { Markdown, inline } from "./markdown.tsx";
 import { PathChip } from "./tools/bits.tsx";
 import { PhotoViewer } from "./photoViewer.tsx";
@@ -237,7 +238,7 @@ function mountDom() {
 
 	beforeEach(() => {
 		dom.realFetch = globalThis.fetch;
-		dom.win = new Window();
+		dom.win = new Window({ url: "https://goblin.test/app/" });
 		const div = dom.win.document.createElement("div");
 		dom.win.document.body.appendChild(div);
 		dom.container = div as unknown as HTMLElement;
@@ -820,9 +821,10 @@ describe("doc viewer journey (happy-dom)", () => {
 		expect(dialog()?.classList.contains("doc-full")).toBe(false);
 	});
 
-	test("an html doc opens in a new tab behind a sandboxed iframe", async () => {
+	test("an html doc opens in a new tab through the frame-tab page", async () => {
+		const docBody = "<h1>hi</h1><script>1</script>";
 		globalThis.fetch = (async (_input: RequestInfo | URL) =>
-			new Response("<h1>hi</h1><script>1</script>", {
+			new Response(docBody, {
 				status: 200,
 				headers: { "content-type": "text/html" },
 			})) as typeof fetch;
@@ -840,6 +842,24 @@ describe("doc viewer journey (happy-dom)", () => {
 		};
 		try {
 			await openDoc(dom, "page.html");
+			const frame = dom.container.querySelector(".doc-frame");
+			expect(frame).not.toBeNull();
+			expect(frame!.getAttribute("sandbox")).toBe("allow-scripts");
+			expect(frame!.getAttribute("src")).toBe(FRAME_PATH);
+			expect(frame!.getAttribute("srcdoc")).toBeNull();
+			const posted: unknown[] = [];
+			const ownWindow = { postMessage: (msg: unknown) => posted.push(msg) };
+			Object.defineProperty(frame!, "contentWindow", { value: ownWindow, configurable: true });
+			await act(async () => {
+				dom.win.dispatchEvent(
+					new dom.win.MessageEvent("message", {
+						data: { goblinFrame: "ready" },
+						source: ownWindow as never,
+					}),
+				);
+			});
+			const sent = (posted[0] as { goblinDocument: string }).goblinDocument;
+			expect(sent).toContain(docBody);
 			const button = dom.container.querySelector(".doc-tab");
 			expect(button?.getAttribute("aria-label")).toBe("Open in new tab");
 			expect(button?.getAttribute("title")).toBe("Open in new tab");
@@ -849,18 +869,22 @@ describe("doc viewer journey (happy-dom)", () => {
 			await act(async () => {
 				click(dom, button!);
 			});
+			const tabUrl = `${FRAME_TAB_PATH}#blob:doc`;
 			expect(opened).toEqual([
-				["blob:doc", "_blank", "noopener"],
-				["blob:doc", "_blank", "noopener"],
+				[tabUrl, "_blank", "noopener"],
+				[tabUrl, "_blank", "noopener"],
 			]);
 			expect(created.length).toBe(1);
 			const page = created[0]!;
-			expect(page.type.split(";")[0]).toBe("text/html");
-			const text = await page.text();
-			expect(text).toContain('<iframe sandbox="allow-scripts" srcdoc="');
-			expect(text).toContain("&lt;h1&gt;hi&lt;/h1&gt;");
-			expect(text).not.toContain("allow-same-origin");
-			expect(text.replace(/srcdoc="[^"]*"/, "")).not.toContain("<script");
+			expect(page.type.split(";")[0]).toBe("application/json");
+			const payload = JSON.parse(await page.text()) as { title: string; document: string };
+			expect(payload.title).toBe("page.html");
+			expect(payload.document).toContain(docBody);
+			expect(
+				payload.document.startsWith(
+					'<!doctype html><meta http-equiv="Content-Security-Policy"',
+				),
+			).toBe(true);
 		} finally {
 			URL.createObjectURL = realCreate;
 			Reflect.set(dom.win, "open", realOpen);
@@ -873,10 +897,14 @@ describe("doc viewer journey (happy-dom)", () => {
 				status: 200,
 				headers: { "content-type": "image/png" },
 			})) as typeof fetch;
+		const opened: unknown[][] = [];
 		const created: Blob[] = [];
 		const realCreate = URL.createObjectURL;
 		const realOpen = dom.win.open;
-		Reflect.set(dom.win, "open", () => null);
+		Reflect.set(dom.win, "open", (...args: unknown[]) => {
+			opened.push(args);
+			return null;
+		});
 		URL.createObjectURL = (b: Blob) => {
 			created.push(b);
 			return "blob:doc";
@@ -889,6 +917,7 @@ describe("doc viewer journey (happy-dom)", () => {
 			await act(async () => {
 				click(dom, button!);
 			});
+			expect(opened).toEqual([["blob:doc", "_blank", "noopener"]]);
 			expect(created.length).toBe(before + 1);
 			expect(created.at(-1)!.type).toBe("image/png");
 		} finally {
@@ -1095,23 +1124,6 @@ describe("doc viewer journey (happy-dom)", () => {
 			expect(clicks[0]?.href?.startsWith("blob:")).toBe(true);
 		} finally {
 			proto.click = original;
-		}
-	});
-});
-
-describe("tabPage", () => {
-	test("escapes the title and round-trips the srcdoc attribute", async () => {
-		const doc = `<p title="a&b">x</p>`;
-		const out = tabPage(`A <&"B`, doc);
-		const win = new Window();
-		try {
-			const parsed = new win.DOMParser().parseFromString(out, "text/html");
-			expect(parsed.title).toBe(`A <&"B`);
-			const frame = parsed.querySelector("iframe");
-			expect(frame?.getAttribute("srcdoc")).toBe(doc);
-			expect(frame?.getAttribute("sandbox")).toBe("allow-scripts");
-		} finally {
-			await win.happyDOM.close();
 		}
 	});
 });

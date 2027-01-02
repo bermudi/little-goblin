@@ -1992,8 +1992,11 @@ many at once; (b) on a plain http address, when a page puts focus on a link, Fir
 looks up the link's host — not on https, which is how `tailscale serve`
 serves the app; (c) text only: when a
 script's `document.write` ends in `<`, the guard holds that `<` back and puts it in
-its place later. In unusual pages (scripts that add scripts inside an open tag, or
-after a script from another site) it can land a little off. Until then, a script that
+its place later: when the script writes more, the page closes or loading ends. Writing
+it at once could let a real link through. In unusual pages (scripts that add scripts
+inside an open tag, or after a script from another site) it can land a little off or go
+missing, and so can white space next to it. In a page that a script leaves open after
+loading, it can stay away until the next write or close. Until it is back, a script that
 reads the page does not see it, and a written script whose code is split right after
 a `<`, with the rest coming from the page itself, runs without that `<`: it can give a
 wrong result or an error.

@@ -1082,6 +1082,11 @@ export class Runtime {
 					continue;
 				}
 				if (turns.length > 0) {
+					try {
+						turns[0]?.sink.onTurnStart?.();
+					} catch (err) {
+						log.warn("sink onTurnStart failed", err, { conversation: convId });
+					}
 					if (turns.length > 1) {
 						log.info("queued submits coalesced", {
 							conversation: convId,

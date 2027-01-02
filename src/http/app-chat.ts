@@ -764,40 +764,43 @@ export async function handleChatRoute(
 		const acceptedMeanwhile = acceptedResponse(conv);
 		if (acceptedMeanwhile !== null) return acceptedMeanwhile;
 
-		if (deps.titleFor !== undefined && conv.title === null) {
-			const parts = message.parts;
-			const firstText = hasInlineParts(parts)
-				? proseOf(parts)
-				: (parts
-						.map((p) => (p.type === "text" && typeof p.text === "string" ? p.text : ""))
-						.join("\n")
-						.trim());
-			if (firstText !== "") {
-				const cfg = deps.configRef.current;
-				const model = store.readAppSettings(convId, {
-					model: cfg.model,
-					thinking: cfg.thinking,
-				}).model;
-				void deps
-					.titleFor(firstText, { model })
-					.then((title) => {
-						if (title === null || title === "") return;
-						const fresh = store.get(convId);
-						if (fresh !== null && fresh.title === null) {
-							store.setMeta(convId, { title, titleImplicit: false });
-							log.info("app conversation titled", { conversation: convId, title });
-						}
-					})
-					.catch((err: unknown) => {
-						log.warn("app conversation titling failed", err, {
-							conversation: convId,
+		const startTitle = () => {
+			const current = store.get(convId);
+			if (deps.titleFor !== undefined && current !== null && current.title === null) {
+				const parts = message.parts;
+				const firstText = hasInlineParts(parts)
+					? proseOf(parts)
+					: (parts
+							.map((p) => (p.type === "text" && typeof p.text === "string" ? p.text : ""))
+							.join("\n")
+							.trim());
+				if (firstText !== "") {
+					const cfg = deps.configRef.current;
+					const model = store.readAppSettings(convId, {
+						model: cfg.model,
+						thinking: cfg.thinking,
+					}).model;
+					void deps
+						.titleFor(firstText, { model })
+						.then((title) => {
+							if (title === null || title === "") return;
+							const fresh = store.get(convId);
+							if (fresh !== null && fresh.title === null) {
+								store.setMeta(convId, { title, titleImplicit: false });
+								log.info("app conversation titled", { conversation: convId, title });
+							}
+						})
+						.catch((err: unknown) => {
+							log.warn("app conversation titling failed", err, {
+								conversation: convId,
+							});
 						});
-					});
+				}
 			}
-		}
+		};
 
 		log.info("app intake", { conversation: convId, message: message.id });
-		const sink = appConversationSink(convId, media, notifyUnwatched);
+		const sink = appConversationSink(convId, media, notifyUnwatched, startTitle);
 		try {
 			if (runtime.busy(convId)) {
 				const pendingId = runtime.submitPending(

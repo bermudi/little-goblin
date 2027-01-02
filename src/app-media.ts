@@ -90,6 +90,11 @@ export function composeTurnSinks(...sinks: TurnSink[]): TurnSink {
 			};
 		};
 	}
+	if (sinks.some((s) => s.onTurnStart !== undefined)) {
+		sink.onTurnStart = () => {
+			for (const s of sinks) s.onTurnStart?.();
+		};
+	}
 	return sink;
 }
 
